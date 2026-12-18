@@ -230,7 +230,7 @@ void TestFiles() {
     Value tested = Default(attackers);
     tested.on = true;
     Check("files: one with tested numbers is made with them",
-          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "11 8 0 1 11 3 8 4\n");
+          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "11 8 0 1 11 3 8 4\narchers join\n");
     Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
     // What Default shows, and what a fresh install has: exactly the tested settings.
     const Setting& realistic = *Find(L"realistic_grab.txt");

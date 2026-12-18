@@ -192,8 +192,9 @@ inline const std::vector<Default>& All() {
         {L"iai.txt", ""},
         {L"vr_bow.txt", ""},
         // The owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
-        // budget and the crowd 8 -> 11.
-        {L"more_attackers.txt", "11 8 0 1 11 3 8 4\n"},
+        // budget and the crowd 8 -> 11. 2026-12-18 (docs/ENEMY-AI.md): `archers join`, the archers
+        // shoot in the script's melee waves again; `archers apart` is the 12-03 to 12-17 behaviour.
+        {L"more_attackers.txt", "11 8 0 1 11 3 8 4\narchers join\n"},
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.

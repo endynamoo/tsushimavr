@@ -110,6 +110,7 @@ inline constexpr Past kPast[] = {
     {L"main_menu.txt", "vr on\nyard on\n"},
     {L"menu_button.txt", "vr\npause on\nscreen on\n"},
     {L"more_attackers.txt", "11 8 0 1 11 3 8 4\n"},
+    {L"more_attackers.txt", "11 8 0 1 11 3 8 4\narchers join\n"},
     {L"more_attackers.txt", "8 8 0 1 8 3 6 4\n"},
     {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
     {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},

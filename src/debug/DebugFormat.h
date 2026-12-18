@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "game/EnemyAI.h"
 #include "game/Swing.h"
 
 namespace tsv::debugtools {
@@ -258,7 +259,8 @@ struct CensusCount {
     int waiting = 0;
     int pairs = 0;       // in a pair with Jin
     int downed = 0;
-    int archers = 0;     // role 3
+    int archers = 0;     // role 3: shooting now
+    int bows = 0;        // archers by kind (EnemyAI.h), shooting or not
     float nearest = -1.0f;
 };
 
@@ -275,6 +277,7 @@ inline CensusCount Count(const Person* p, int n) {
         if (x.pairWithJin && x.pair != -1) ++c.pairs;
         if (x.life == 2) ++c.downed;
         if (x.role == 3) ++c.archers;
+        if (enemyai::IsArcher(enemyai::Classify(x.archetype, animal::Class::Step))) ++c.bows;
         if (x.meters >= 0.0f && (c.nearest < 0.0f || x.meters < c.nearest)) c.nearest = x.meters;
     }
     return c;
@@ -284,9 +287,9 @@ inline std::string CountText(const CensusCount& c) {
     char text[256];
     std::snprintf(text, sizeof(text),
                   "%d enemies (nearest %.1f m, %d within 4 m), attacking %d (told 3/4), incoming at "
-                  "Jin %d (%d waiting), in a pair with Jin %d, downed %d, archers %d",
+                  "Jin %d (%d waiting), in a pair with Jin %d, downed %d, archers %d shooting of %d",
                   c.people, c.nearest, c.near4, c.attacking, c.incoming, c.waiting, c.pairs,
-                  c.downed, c.archers);
+                  c.downed, c.archers, c.bows);
     return text;
 }
 
@@ -295,9 +298,10 @@ inline std::string Row(const Person& p) {
     char text[320];
     const float half = std::round(p.meters * 2.0f) / 2.0f;
     std::snprintf(text, sizeof(text),
-                  "%06llX %s hp %.0f/%.0f guard %.0f life %d move %d pair %d%s role %d order %d "
+                  "%06llX %s [%s] hp %.0f/%.0f guard %.0f life %d move %d pair %d%s role %d order %d "
                   "%.1f m%s%s%s%s",
-                  static_cast<unsigned long long>(p.who & 0xFFFFFF), p.className, p.health,
+                  static_cast<unsigned long long>(p.who & 0xFFFFFF), p.className,
+                  enemyai::KindName(enemyai::Classify(p.archetype, animal::Class::Step).kind), p.health,
                   p.maxHealth, p.block, p.life, p.move, p.pair, p.pairWithJin ? " WITH JIN" : "",
                   p.role, p.order, half, std::fabs(p.height) >= 1.0f ? " (other height)" : "",
                   p.incoming ? (p.waits ? " INCOMING(waits)" : " INCOMING") : "",

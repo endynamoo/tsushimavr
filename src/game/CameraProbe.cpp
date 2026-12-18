@@ -185,6 +185,8 @@
 #include "game/SmokeAtPoint.h"
 #include "game/HandDepth.h"
 #include "game/KunaiArc.h"
+#include "game/EnemyAIGame.h"
+#include "game/EnemyAITargets.h"
 #include "game/KunaiHand.h"
 #include "render/GadgetShade.h"
 #include "game/MultiHold.h"
@@ -19971,6 +19973,7 @@ HeldWorld g_handWorld[2];
 // their enemies (KunaiTick, the game's thread only); the game's arrow speed at Jin's last launch.
 std::mutex g_kunaiMutex;
 kunai::Config g_kunaiConfig;
+enemyai::ThrownConfig g_kunaiThrown;  // kunai_pick, kunai_animals (EnemyAITargets.h), under g_kunaiMutex
 kunai::Field g_kunaiField;
 std::atomic<float> g_arrowSpeed{0.0f};
 struct KunaiFlight {
@@ -19981,6 +19984,7 @@ struct KunaiFlight {
     kunai::Arc arc;
     int64_t qpc = 0;            // its launch
     float closest = 1.0e9f;     // cm, the nearest it came to his chest
+    float aimCm = kunai::kChestCm;  // his chest above his feet (EnemyAI.h AimHeightCm: animals lower)
     float last[3] = {};         // its place, last read
     float lastV[3] = {};        // its velocity, last read (cm/s): the way it went into him
     float lastSpeed = 0.0f;
@@ -20035,6 +20039,7 @@ MultiNock g_multiNock;
 std::mutex g_arrowAimMutex;
 arrowaim::Config g_arrowAim;
 std::atomic<bool> g_arrowAimOn{true};
+std::atomic<bool> g_arrowAnimals{true};  // arrow_aim_animals (EnemyAITargets.h)
 std::atomic<uint32_t> g_arrowVolley{0};
 struct ArrowQueued {
     uintptr_t object = 0;
@@ -20767,7 +20772,7 @@ void KunaiTick(uintptr_t jin) {
         float chest[3] = {};
         bool down = false;
         const bool enemy = f.who && debugtools::PersonNow(f.who, chest, &down);
-        chest[2] += kunai::kChestCm;
+        chest[2] += f.aimCm;
         const char* end = nullptr;
         if (!alive) {
             end = "it left the game's update list (it hit something)";
@@ -20975,9 +20980,17 @@ bool ArrowWatchWaiting(uintptr_t arrow);  // FollowArrow has not put the game's 
 
 // `who`'s aim point now (ArrowAim.h AimPoint): false when he is no longer a person. `feet` his feet,
 // `down` whether he is down or dead, `bone` whether his bones gave it. The game's thread.
+// `animalCm`: an animal's aim height over his feet (EnemyAI.h AimHeightCm; his bones are not a
+// person's, so not read), -1 for a person.
 bool ArrowAimPoint(uintptr_t who, uintptr_t jin, arrowaim::Target target, float out[3], float feet[3], bool* down,
-                   bool* bone) {
+                   bool* bone, float animalCm) {
     if (!debugtools::PersonNow(who, feet, down)) return false;
+    if (animalCm >= 0.0f) {
+        std::memcpy(out, feet, 3 * sizeof(float));
+        out[2] += animalCm;
+        *bone = false;
+        return true;
+    }
     int16_t roles[ragdoll::kRoles];
     uint32_t joints = 0;
     float head[16], neck[16], chest[16];
@@ -21019,6 +21032,7 @@ void ArrowAimTick(uintptr_t jin) {
         int64_t qpc = 0;        // the arc's start
         float cone = 8.0f;
         float closest = 1.0e9f; // cm, the nearest its sweep came to his aim point
+        float animalCm = -1.0f; // an animal taken: his aim height (EnemyAI.h); -1 a person
         float last[3] = {};
         bool lastKnown = false;
         int steered = 0, refused = 0;
@@ -21085,7 +21099,8 @@ void ArrowAimTick(uintptr_t jin) {
             lookKnown = true;
         }
     }
-    debugtools::NearFoe foesNear[32];
+    enemyai::Target foesNear[32];
+    enemyai::Counted foesCounted;
     float points[32][3];
     int foes = -1;  // read once, when an arrow needs them
     for (int pass = 0; pass < 2; ++pass) {
@@ -21131,13 +21146,16 @@ void ArrowAimTick(uintptr_t jin) {
             }
             f.cone = arrowaim::ConeFor(ac, f.q.count);
             if (foes < 0) {
-                debugtools::FoeCount census;
-                foes = debugtools::AllFoesNear(foesNear, 32, ac.rangeCm + 300.0f, &census);
+                // EnemyAI's list (EnemyAIGame.h): the hostile people, and the animals unless
+                // arrow_aim_animals is no (never Jin's horse, any horse or ox).
+                foes = enemyai::TargetsNear(foesNear, 32, ac.rangeCm + 300.0f,
+                                            g_arrowAnimals.load(std::memory_order_relaxed), &foesCounted);
                 const float height = ac.target == arrowaim::Target::Head ? arrowaim::kHeadCm : arrowaim::kChestCm;
                 for (int i = 0; i < foes; ++i) {
                     points[i][0] = feet[0] + foesNear[i].dx;
                     points[i][1] = feet[1] + foesNear[i].dy;
-                    points[i][2] = feet[2] + foesNear[i].dz + height;
+                    points[i][2] = feet[2] + foesNear[i].dz +
+                                   (enemyai::IsAnimal(foesNear[i].is) ? foesNear[i].aimCm : height);
                 }
             }
             // A multi-nock's arrows each take their own where there are enough (as the kunai's volley).
@@ -21155,7 +21173,9 @@ void ArrowAimTick(uintptr_t jin) {
             float aim[3] = {}, hisFeet[3] = {};
             bool down = false, bone = false;
             const uintptr_t who = choice.pick.index >= 0 ? foesNear[choice.pick.index].who : 0;
-            const bool known = who && ArrowAimPoint(who, jin, ac.target, aim, hisFeet, &down, &bone);
+            const enemyai::Target* taken1 = choice.pick.index >= 0 ? &foesNear[choice.pick.index] : nullptr;
+            const float animalCm = taken1 && enemyai::IsAnimal(taken1->is) ? taken1->aimCm : -1.0f;
+            const bool known = who && ArrowAimPoint(who, jin, ac.target, aim, hisFeet, &down, &bone, animalCm);
             if (who && !known) std::memcpy(aim, points[choice.pick.index], sizeof(aim));
             kunai::Arc arc;
             const bool arcMade = who && arrowaim::MakeArc(at, v, aim, speed, gravity, &arc);
@@ -21177,6 +21197,7 @@ void ArrowAimTick(uintptr_t jin) {
             f.steering = true;
             f.vtable = vtable;
             f.who = who;
+            f.animalCm = animalCm;
             f.arc = arc;
             f.qpc = qpc.QuadPart;
             std::memcpy(f.last, at, sizeof(f.last));
@@ -21193,14 +21214,19 @@ void ArrowAimTick(uintptr_t jin) {
             }
             float end[3];
             kunai::EndOf(arc, aim, end);
-            Log("bow: arrow aim: ARROW %llX (%s, %s) TAKES %llX at %.1f m, %.1f deg off its line (the %.0f deg cone; "
-                "%s), at his %s (%s); %d hostile within %.0f m, %d in range, %d in the cone; its own %.0f cm/s and "
-                "gravity %.0f (draw %.2f): the arc bows %.0f cm over %.2f s",
+            Log("bow: arrow aim: ARROW %llX (%s, %s) TAKES %llX (%s, %s) at %.1f m, %.1f deg off its line (the %.0f deg "
+                "cone; %s), at his %s (%s); %d hostile within %.0f m (%d of them animals), %d in range, %d in the cone; "
+                "its own %.0f cm/s and gravity %.0f (draw %.2f): the arc bows %.0f cm over %.2f s",
                 static_cast<unsigned long long>(object), kind, className ? className : "not a known ammo class",
-                static_cast<unsigned long long>(who), choice.pick.cm / 100.0f, choice.pick.offDeg, f.cone, why,
-                arrowaim::TargetName(ac.target),
-                bone ? "his joint" : (known ? "a height over his feet, his bones not read" : "a height over his feet"),
-                foes, (ac.rangeCm + 300.0f) / 100.0f, choice.pick.inRange, choice.pick.inCone, speed, gravity,
+                static_cast<unsigned long long>(who), enemyai::KindName(taken1->is.kind), animal::Name(taken1->archetype),
+                choice.pick.cm / 100.0f, choice.pick.offDeg, f.cone, why,
+                animalCm >= 0.0f ? "chest" : arrowaim::TargetName(ac.target),
+                animalCm >= 0.0f ? "an animal's height over his feet"
+                : bone           ? "his joint"
+                : known          ? "a height over his feet, his bones not read"
+                                 : "a height over his feet",
+                foes, (ac.rangeCm + 300.0f) / 100.0f, foesCounted.animals, choice.pick.inRange, choice.pick.inCone,
+                speed, gravity,
                 f.q.tension, kunai::Bow(arc, end), arc.seconds);
         }
     }
@@ -21218,7 +21244,7 @@ void ArrowAimTick(uintptr_t jin) {
                            std::isfinite(at[0] + at[1] + at[2]);
         float aim[3] = {}, hisFeet[3] = {};
         bool down = false, bone = false;
-        const bool known = ArrowAimPoint(f.who, jin, ac.target, aim, hisFeet, &down, &bone);
+        const bool known = ArrowAimPoint(f.who, jin, ac.target, aim, hisFeet, &down, &bone, f.animalCm);
         if (alive) {
             if (known) {
                 const float d = f.lastKnown ? arrowaim::SweptDistance(f.last, at, aim) : kunai::Dist(at, aim);
@@ -21382,9 +21408,11 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         ask.thrower = jin;
         const bool isKunai = item == tg::Item::Kunai;
         kunai::Config kc;
+        enemyai::ThrownConfig kt;
         {
             std::lock_guard kunaiLock(g_kunaiMutex);
             kc = g_kunaiConfig;
+            kt = g_kunaiThrown;
         }
         // A kunai let go without a throw: it drops to the ground below the hand, its count spent
         // (picked up again in KunaiTick).
@@ -21411,23 +21439,30 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                               : "");
             continue;
         }
-        // A kunai's enemy: the nearest living hostile within range and the cone of the throw
-        // (KunaiArc.h PickTarget), and its speed the bow's arrows' (LaunchSpeed).
+        // A kunai's enemy: of the living hostiles and animals within range and the cone of the
+        // throw (EnemyAI's list, EnemyAIGame.h), the one nearest the throw's line (kunai_pick aim,
+        // EnemyAITargets.h PickThrown) or the nearest (kunai_pick nearest); and its speed the bow's
+        // arrows' (LaunchSpeed).
         uintptr_t who = 0;
         float chest[3] = {};
+        float whoAimCm = kunai::kChestCm;
+        const char* whoKind = "";
+        const char* whoClass = "";
         kunai::Pick pick;
         const char* speedWhy = "";
         float speed = 0.0f;
         int foes = 0;
+        enemyai::Counted counted;
         if (isKunai && jinPlaced) {
-            debugtools::NearFoe foesNear[32];
-            debugtools::FoeCount census;
-            foes = debugtools::AllFoesNear(foesNear, 32, kc.rangeCm + 300.0f, &census);
+            enemyai::Target foesNear[32];
+            foes = enemyai::TargetsNear(foesNear, 32, kc.rangeCm + 300.0f, kt.animals, &counted);
             float chests[32][3];
+            enemyai::Tier tiers[32];
             for (int i = 0; i < foes; ++i) {
                 chests[i][0] = feet[0] + foesNear[i].dx;
                 chests[i][1] = feet[1] + foesNear[i].dy;
-                chests[i][2] = feet[2] + foesNear[i].dz + kunai::kChestCm;
+                chests[i][2] = feet[2] + foesNear[i].dz + foesNear[i].aimCm;
+                tiers[i] = foesNear[i].tier;
             }
             // multi_hold.txt: the kunai of one volley each take their own enemy where there are
             // enough (MultiHold.h PickUntaken); on its own, the nearest in its cone.
@@ -21444,11 +21479,14 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                     taken[i] = taken[i] || foesNear[i].who == volleyTaken[t];
                 }
             }
-            pick = release.volley ? multihold::PickUntaken(ask.place, ask.line, chests, foes, kc.rangeCm,
-                                                           kc.coneDeg, taken)
-                                  : kunai::PickTarget(ask.place, ask.line, chests, foes, kc.rangeCm, kc.coneDeg);
+            pick = enemyai::PickThrown(ask.place, ask.line, chests, tiers, foes, kc.rangeCm, kc.coneDeg,
+                                       release.volley ? taken : nullptr, kt.rule)
+                       .pick;
             if (pick.index >= 0) {
                 who = foesNear[pick.index].who;
+                whoAimCm = foesNear[pick.index].aimCm;
+                whoKind = enemyai::KindName(foesNear[pick.index].is.kind);
+                whoClass = animal::Name(foesNear[pick.index].archetype);
                 std::memcpy(chest, chests[pick.index], sizeof(chest));
                 if (release.volley && volleyTakenCount < kMostReleases) {
                     volleyTaken[volleyTakenCount++] = who;
@@ -21512,6 +21550,7 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                 f.object = made.object;
                 ReadPointer(made.object, &f.vtable);
                 f.who = who;
+                f.aimCm = whoAimCm;
                 f.arc = arc;
                 f.qpc = qpc.QuadPart;
                 std::memcpy(f.last, ask.place, sizeof(f.last));
@@ -21519,8 +21558,8 @@ void ThrowReleasedGadgets(uintptr_t jin) {
             }
             char targetText[160] = "";
             if (who) {
-                std::snprintf(targetText, sizeof(targetText), " %llX at %.1f m, %.0f deg off the throw",
-                              static_cast<unsigned long long>(who), pick.cm / 100.0f, pick.offDeg);
+                std::snprintf(targetText, sizeof(targetText), " %llX (%s, %s) at %.1f m, %.0f deg off the throw",
+                              static_cast<unsigned long long>(who), whoKind, whoClass, pick.cm / 100.0f, pick.offDeg);
             }
             if (release.volley) {
                 const size_t used = std::strlen(targetText);
@@ -21529,12 +21568,15 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                               release.count, release.volley);
             }
             Log("kunai: thrown at %.1f m/s by the hand%s: released YES from %s at %.0f m/s (%s); "
-                "target %s (%d hostile within %.0f m, %d in range, %d in the %.0f deg cone)%s; arc %s, "
-                "%.0f cm of bend over %.2f s, assist %.2f",
+                "target %s (%d hostile within %.0f m, %d of them animals, %d animals or horses left out; %d in "
+                "range, %d in the %.0f deg cone)%s; arc %s, %.0f cm of bend over %.2f s, assist %.2f",
                 release.speed, release.tracked ? "" : " (NOT tracked at the let-go: its last speed)",
                 from, made.speed / 100.0f, speedWhy,
-                who ? "the nearest enemy" : "none: straight along the throw", foes,
-                (kc.rangeCm + 300.0f) / 100.0f, pick.inRange, pick.inCone, kc.coneDeg,
+                !who                                  ? "none: straight along the throw"
+                : kt.rule == enemyai::PickRule::Aim ? "the enemy nearest the throw's line (kunai_pick aim)"
+                                                      : "the nearest enemy (kunai_pick nearest)",
+                foes, (kc.rangeCm + 300.0f) / 100.0f, counted.animals, counted.left, pick.inRange, pick.inCone,
+                kc.coneDeg,
                 targetText,
                 arcMade ? (arc.aimed ? "bends into him" : "straight") : "NOT made (not steered)",
                 arcMade ? kunai::Bow(arc, end) : 0.0f, arc.seconds, kc.assist);
@@ -30524,6 +30566,14 @@ void ControlThread() {
             }
             {
                 const arrowaim::Config aim = arrowaim::Parse(text.c_str());
+                const bool animals = enemyai::ParseArrowAnimals(text.c_str());
+                static bool animalsSaid = false;
+                if (g_arrowAnimals.exchange(animals) != animals || !animalsSaid) {
+                    animalsSaid = true;
+                    Log("bow: arrow aim %s animals (arrow_aim_animals; EnemyAITargets.h: never a horse, an ox or "
+                        "Jin's own)",
+                        animals ? "takes" : "does NOT take");
+                }
                 arrowaim::Config was;
                 {
                     std::lock_guard lock(g_arrowAimMutex);
@@ -30746,11 +30796,25 @@ void ControlThread() {
                 // The kunai's words (KunaiArc.h): its arc's assist, the most carried, its speed,
                 // the enemy's range and cone, the recovery's reach.
                 const kunai::Config kc = kunai::Parse(text.c_str());
+                const enemyai::ThrownConfig kt = enemyai::ParseKunai(text.c_str());
                 kunai::Config was;
+                enemyai::ThrownConfig ktWas;
                 {
                     std::lock_guard kunaiLock(g_kunaiMutex);
                     was = g_kunaiConfig;
                     g_kunaiConfig = kc;
+                    ktWas = g_kunaiThrown;
+                    g_kunaiThrown = kt;
+                }
+                static bool pickSaid = false;
+                if (!pickSaid || ktWas.rule != kt.rule || ktWas.animals != kt.animals) {
+                    pickSaid = true;
+                    Log("kunai: the target pick is %s (kunai_pick %s; EnemyAITargets.h), animals %s (kunai_animals; "
+                        "hostile ones as any enemy, wildlife only with no enemy in the cone, never a horse, an ox "
+                        "or Jin's own)",
+                        kt.rule == enemyai::PickRule::Aim ? "the enemy nearest the throw's line"
+                                                          : "the nearest enemy in the cone, as before 2026-12-18",
+                        enemyai::PickRuleName(kt.rule), kt.animals ? "taken" : "NOT taken (as before 2026-12-18)");
                 }
                 // kunai_model: the mod's own kunai (the default) or the models file's.
                 gadgetmesh::UseOwnKunai(kc.ownModel);

@@ -83,8 +83,26 @@ int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count);
 
 // One person now (the kunai's target, KunaiArc.h): false when `who` is no longer a person (freed,
 // or another kind of thing now). `at` his feet (cm, the game's space); `down` whether he is down
-// or dead (life state 2 or 3, or no health). Any thread; a few guarded reads.
+// or dead (life state 2 or 3, or no health). Any thread; a few guarded reads. A CHorse (a horse,
+// or a bear: AnimalKind.h) counts too since 2026-12-18, so a kunai or an arrow keeps following
+// an animal it took (EnemyAITargets.h); the lists that feed the other callers hold people only.
 bool PersonNow(uintptr_t who, float at[3], bool* down);
+
+// The animals and horses the game has in its world within `radius` cm of Jin on the flat (the
+// add and take hooks' set, AllFoes.h), living or not, as read: for EnemyAI's target list
+// (EnemyAIGame.cpp), which judges them. Empty without the world's hooks. `ridden`: the one Jin
+// rides now; `heroHorse`: a CHorse whose IS_HERO_HORSE byte is set. Any thread.
+struct NearBeast {
+    uintptr_t who = 0;
+    float dx = 0.0f, dy = 0.0f, dz = 0.0f;  // from Jin's feet, cm
+    int32_t archetype = -1;
+    bool horseClass = false;  // a CHorse (else a CStep)
+    bool heroHorse = false;
+    bool ridden = false;
+    float health = -1.0f;
+    int32_t life = -9;
+};
+int BeastsNear(NearBeast* out, int most, float radius, int* world);
 
 // The same world list, the other side: Jin's living allies within `radius` cm on the flat
 // (AllFoes.h JudgeAlly: of side 1 or 2 and not the hostile one). For the horde's count of the

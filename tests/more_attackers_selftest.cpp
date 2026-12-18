@@ -108,6 +108,27 @@ int main() {
         Check("the budget is 11 floats", kBudgets * 4 == 0x2C);
         Check("the one-archer jump", kOneArcher == 0xAE9EB8 && kJe == 0x74 && kJmp == 0xEB);
     }
+    // Archers join (2026-12-18): the word decides <together>; without it the third number does.
+    {
+        const Settings join = Parse("11 8 0 1 11 3 8 4\narchers join\n");
+        Check("archers join: together, the numbers kept", join.together && join.archersWord == 1 &&
+                                                              join.melee == 11.0f && join.archers == kMostArchers &&
+                                                              join.free && join.crowd == 11 && join.atOnce == 8);
+        const Settings apart = Parse("11 8 1 1 11 3 8 4\narchers apart\n");
+        Check("archers apart: not together, even with a third 1", !apart.together && apart.archersWord == 0 &&
+                                                                     apart.free && apart.atOnce == 8);
+        const Settings none = Parse("11 8 0 1 11 3 8 4\n");
+        Check("no word: the third number, as before", !none.together && none.archersWord == -1);
+        Check("no word, a third 1", Parse("11 8 1").together);
+        Check("the last word counts", Parse("archers apart\narchers join").together);
+        Check("archers 1 is still a number, not the word",
+              Parse("melee 2.5\narchers 1\ntogether 1\n").archersWord == -1);
+        Check("a word around it is not it", ArchersWord("xarchers join") == -1 && ArchersWord("archers joined") == -1);
+        Check("with = and :", ArchersWord("archers=join") == 1 && ArchersWord("archers: apart") == 0);
+        Check("beside the rescue's and the press's words",
+              Parse("11 8 0 1 11 3 8 4\nrescue_count 5\npress on\narchers join\n").together &&
+                  Parse("11 8 0 1 11 3 8 4\nrescue_count 5\npress on\narchers join\n").crowd == 11);
+    }
     // Archers not counted.
     {
         Check("archers are not counted without a fourth number", Parse("20 4 1").free);

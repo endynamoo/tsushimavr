@@ -947,7 +947,7 @@ inline const std::vector<Setting>& Settings() {
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         // Owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
         // budget 8 -> 11 and the crowd 8 -> 11 (x1.33, so the wave has the attackers for it).
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "11 8 0 1 11 3 8 4\n"},
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers; the archers shoot in the melee waves too)", 0, {}, {}, {}, Rule::None, false, true, "11 8 0 1 11 3 8 4\narchers join\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
