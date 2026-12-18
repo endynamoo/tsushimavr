@@ -53,6 +53,7 @@ add_library(tsushimavr SHARED
     src/game/SystemicDumpGame.cpp
     src/game/StoryProbeGame.cpp
     src/game/StoryStampGame.cpp
+    src/game/StoryHideGame.cpp
     src/game/TutorialsGame.cpp
     src/game/GameFadeGame.cpp
     src/game/GamePauseGame.cpp

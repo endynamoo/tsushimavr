@@ -940,6 +940,98 @@ Kamiagata's camps stand on them): the Act 2 story is marked done in a spirit-sta
   title is stamped again (with a new backup). Either way, roll back from the backup to start
   clean.
 
+## After the beach: no story mission, no exile (2026-12-18, `feat/story-stamp-beach`)
+
+The owner: "finish stamping out the story mode so when a player is kicked out on the beach there
+is no mission or exile status." Status: **built, untested in the headset.**
+
+### What is still open after the beach [live, named through the package table]
+
+No spirit-start run was logged after 2026-12-11 (`tsushimavr*.log` in the game folder, the bouts
+in `captures/`, the D: archive). The evidence is bout 256's three graphs and the owner's save:
+
+| Graph | When | Story missions open (Available / Active) | Other |
+|---|---|---|---|
+| `story_tasks_41` | 2026-12-09 16:43, right after the stamp, before overrun's camps | **`m_gp_yuna_backstab` Available** (`t_find_yuna_south_of_kechi` active), **`m_gp_ishikawa_intro` Available** (`t_talkto_inn_keeper`, `t_goto_dojo`, `t_goto_ishikawa_hut` active) | Act 1's tales (`m_sp_*` 9, `m_bp_*` 17) Available; `t_act_2_start`, `t_act_2_recruit_*` complete |
+| `story_tasks_42` | 11 s later, after overrun asked 40 camps Available | **`m_gp_pass` Available** (`t_talkto_yuna_jogaku_temple` active); `m_gp_iki_eagle`, `m_gp_iki_horserescue` Available | 29 `m_gp_*` Complete up to **`m_gp_exile`**; `t_act_2_*`, `t_act_3_*` complete, **`t_act_4_start`** and `t_act_4_reunite_allies` complete; `m_am_akashima_lighthouse_fort` Active with **`t_after_exile`** active |
+| `story_tasks_199` | 2026-12-18 07:58, the owner's save (that game, loaded) | the same as 42 | `tsushimavr.log` 2026-12-17: `the hero's story locks as the game holds them: ExileKamiagata HELD` |
+
+**Why each survived (sure: high on the states, medium on the cause of each):**
+
+- **`m_gp_yuna_backstab`, `m_gp_ishikawa_intro`:** completing `m_gp_storm` (the stamp's last
+  prologue mission) runs its rules forward, which make Act 1's first missions Available
+  (unknown 1's answer, bout 253). The stamp never asks them; nothing takes them back.
+- **`m_gp_pass` and the exile:** overrun's camps (`overrun.txt camps`, shipped) are asked
+  Available once the spirit start is over. The rules complete what a camp stands on: for the
+  northern camps that is Acts 1 and 2 and the start of Kamiagata's act, so `m_gp_exile` (the
+  escape north) is Complete, `t_act_4_start` complete and the next mission, `m_gp_pass`, Available.
+  The hero's `ExileKamiagata` ability (FAST-TRAVEL-UNLOCK.md) is pushed by that state [guess:
+  which task pushes it is unread]. Iki's part of bout 256 is fixed since (`IkiGate.h`); the rest
+  of the chain is not ("Still open" in "Bout 256" above).
+- **What the player sees** [static + guess]: the game follows a newly Available main tale by
+  itself (`+0x6C9CE8`: after the tale's MissionStart banner, `SetFollowedMission`), so the HUD's
+  objective line, the tale's marks and the guiding wind point at it; the journal lists it
+  (`CanShowInJournal` `+0x6C3CC0`); the exile holds the island check and the map's island filter.
+
+### How each is stamped out (built)
+
+Neither direction of the graph is safe: completing `m_gp_pass` runs the story on toward its end
+(and the ending, NG+ and trophies, section 1); asking a mission back to Unavailable runs the rules
+backward (bout 253: the story rolled back and the game warped to a flashback). So the story stays
+in the graph, and is **taken off the player's screens**, with the game's own switches:
+
+| What | How | Saved? |
+|---|---|---|
+| Journal row, objective line, start / available / complete banners | Each story mission's node (all 51 `m_gp_*`, `StoryHide.h kStory`) gets the game's display flags `0x1F` (HideStartBanner, HideAvailableBanner, HideCompleteBanner, HideJournalEntry, HideObjectives) at node `+0x60`, the byte the journal (`+0x6C3CC0`) and "can follow" (`+0x6C3D00`) test. The game's byte is kept and put back when the hide ends | No: node data, rebuilt with each graph [guess, high] |
+| The followed tale (objective line, its marks, the guiding wind) | `SetFollowedMission` `+0x6D68D0` (the only writer of graph `+0x108`) hooked: a story mission is refused; asked while a story mission is followed, that one is let go. A story mission found followed (from a save, or followed during the black) is let go with the game's own unfollow, the same call with no mission and `1, 1`, as a mission's end does (`+0x6C4DA9`) | **Yes** (the followed tale is player state): the save folder is backed up first |
+| The exile (`ExileKamiagata` 0xFC) and the Iki intro (`IkiIntro` 0xFD) | Answered "not held" through the ability getter's hook (`FastTravelUnlockGame.cpp`, the same hook as `unlock_fast_travel.txt`, here for these two locks only). Fast travel, the map's island filter and the island check then act as if never exiled | No: a runtime answer |
+
+**When:** `story.txt` `stamp` (shipped), in the mod's save folder (the stamp's gate), never in the
+title's world or while the spirit start is armed or runs, and only past the prologue
+(`m_gp_storm` Complete). So it covers the spirit start's shore and **every later load of a mod
+save** past the prologue (the owner's present save included). Words: `keep_story` (leave the
+story missions as the game shows them, and the exile with them), `keep_exile` (the exile only);
+`dry` writes nothing. **Backup:** the stamp's own backup of this launch counts; otherwise the
+hide's own (`TsushimaVR Save\backup-<time>\<id>\`) before its first change; a failed backup
+means no hide.
+
+**Not done, on purpose:** no request to the graph (no mission completed, made unavailable or
+started); Act 1's tales (`m_sp_*`, `m_bp_*`) and the ambient `m_am_*` (`t_after_exile`) are the
+tales part's and overrun's (they are not `m_gp_*`).
+
+### Logs (`story hide:`)
+
+- At launch: `story hide: ON (story.txt stamp): after the beach, ...`, `SetFollowedMission
+  (+0x6D68D0) hook in: ...`.
+- Each graph: `the task graph's story missions: 51 of 51 found (N slots)`.
+- Each save past the prologue: `ON for this save ...`, then `on this save the story missions open
+  (Available or Active) are: m_gp_pass Available, ...`, `51 story missions' display flags set
+  (...)`, `the followed tale was m_gp_pass: let go with the game's own unfollow ...`, `the hero's
+  story locks as the game holds them: ExileKamiagata HELD, ... (the exile and the Iki intro
+  answered not held)`, `the exile (ExileKamiagata) and the Iki intro (IkiIntro): answered not held
+  for the hero from now ...`, and `fast travel: the story's lock ExileKamiagata (0xFC) is HELD by
+  the game: answered not held ... for the story stamp`.
+- The game re-opening something: `the game opened m_gp_x Available (its rules or a script): kept
+  hidden ...`; `the game asked to follow m_gp_x ...: refused` (once a mission); flags the game put
+  back: `... display flags set (...): the game had put them back (re-applied)`; a 60 s count of
+  refused follows.
+- Not on: `story hide: not on now: <why>`; off again: `ended (<why>): the game's own display flags
+  put back on N story missions`.
+
+### Risks
+
+- **The map's tale marks of an open, unfollowed main tale** (the start mark at Jogaku temple):
+  how the map draws them is not traced. HideObjectives may not cover them [unknown: the headset
+  test shows it]. The next step, if one shows, is the map's mark for missions of a hidden node.
+- **The flags are the game's data:** a script that reads them (`HideObjectives`) for a story
+  mission's own logic is not known; the story missions never run in our world.
+- **The tales part** (QuestBook / QuestsGame) may hook `SetFollowedMission` or the journal too:
+  one hook each, coordinated (QuestsGame follows destinations through `+0x9665A0`, not this call).
+- **The open world's progression gates:** nothing in the graph changes, so whatever Act 1's or
+  Act 3's state gates (towns' shops, `m_am_*`) is as before the hide.
+- **The camps' chain** (overrun) still marks Acts 1 and 2 done under the hood; it is hidden, not
+  undone.
+
 ## Unknowns
 
 1. ~~Whether a queued state change runs the mission's rules~~: **answered in bout 253: it does**,
