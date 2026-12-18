@@ -42,8 +42,9 @@
 //   voice on|barks|off        the game's hero voice: `on` (the default) every line in it goes to
 //                             the Sounds row's class voice, or silence with none; `barks` only his
 //                             98 barks (his mission and tale dialogue stays); `off` the game's own
-//   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, look,
-//                             mask), for trying the sets in the headset without a build
+//   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, beard,
+//                             look, mask, helmet; an option that shows meshes), for trying the
+//                             sets in the headset without a build
 // '#' starts a comment.
 //
 // tsushimavr_look.json (in the game folder, beside tsushimavr_gear.json): the look now
@@ -272,7 +273,7 @@ struct Option {
 inline constexpr Option kHairs[] = {
     {"game", "game's", ""},
     {"ronin", "Ronin", "hero_hair_ronin"},
-    {"sakai", "Sakai", "hero_hair_sakai_rank1"},
+    {"sakai", "Clan", "hero_hair_sakai_rank1"},
     {"shimura", "Shimura", "hero_shimura_rank2_hair"},
     {"shimura_tail", "Shimura tail", "hero_shimura_rank2_hair_ponytail"},
     {"kamakura", "Kamakura", "hero_kamakura_hair_rank3"},
@@ -292,54 +293,291 @@ inline constexpr Option kHairs[] = {
     {"overgrowth", "Overgrowth", "hero_ghost_overgrowth_mask_hair"},
 };
 
+// The Beard row (the owner, 2026-12-18: "Beards in samurai maker don't do anything from what I
+// can see"). The hero's model has ONE beard (`hero_hair_beard`), shown by the game (the appearance
+// probe: `hero_hair_beard_grp: shown`), so the old "game's / shown / hidden" were two looks under
+// three names. Now: On (the game's own: the beard as the game shows it), Off (hidden), and the
+// beard-like pieces the hero's model carries: three half masks with a beard or a moustache on
+// them (research 8.3). Those are masks, so they hide every other mask (as a Mask row choice does)
+// and the beard under them; with a mask chosen in the Mask row, that mask wins and they are not
+// shown (two masks on one face). The head is hidden in the player's own view, so the page says to
+// look in the preview or a mirror. Keys "game" and "hidden" are the save's old ones.
 inline constexpr Option kBeards[] = {
-    {"game", "game's", ""},
-    {"shown", "shown", "hero_hair_beard"},
-    {"hidden", "hidden", ""},
+    {"game", "On", ""},
+    {"hidden", "Off", ""},
+    {"menpo", "Menpo", "hero_mask_half_menpo_beard"},
+    {"moustache", "Moustache", "hero_mask_half_menpo_mustache"},
+    {"handlebar", "Handlebar", "hero_mask_half_big_mustache"},
 };
+inline constexpr int kBeardOff = 1;   // the beard hidden
+inline constexpr int kBeardMasks = 2; // from here: a half mask with a beard
 
-// The Legends classes' looks on the hero's own model (docs/SAMURAI-CREATOR-RESEARCH.md 2). Which
-// meshes make a whole set is a guess from their names until seen in the headset (`set look`).
+// The Look row: every outfit the hero's own model carries, by set and rank (docs/SAMURAI-CREATOR-
+// RESEARCH.md section 8, the audit of 2026-12-18). A look hides every outfit piece of the model
+// and shows its set, so nothing of the worn armour is left under it (no double sleeves). Which
+// meshes make each rank is read from the meshes' names (`_rank1_2` is shared by ranks 1 and 2,
+// `_shared_all` by all): a guess until seen in the headset, tried without a build with creator.txt
+// `set look <key> <meshes>`. The game's own sets are logged once a model (`creator: the outfit the
+// game shows now`), so wearing each armour once in the game's menu checks them.
 // Option 0 (the default) is the armour the player wears now, with its dye, as the game shows it:
-// the plan hides no outfit piece then (only a class look does), so hair, beard, mask and helmet
-// choices sit on the current armour. The owner (2026-12-16): "It doesn't show the current armor
-// the player has": the class looks are overrides, chosen on purpose.
+// the plan hides no outfit piece then (the owner, 2026-12-16: "It doesn't show the current armor
+// the player has": the looks are overrides, chosen on purpose).
+// The Legends Samurai pieces (`hero_samurai_armor_legends_ash`, 2 to 4 sub-meshes each, bout of
+// 2026-12-18 09:30: "10 part(s)", "5 part(s)", "20 part(s)") are add-ons, not a whole armour: shown
+// alone with the boots they left the body bare and full of holes. They now sit on the Samurai
+// armour's rank 3, as the Legends Samurai class is the Samurai armour with a theme.
+// Bare-skinned looks name the body's groups they need (the worn armour had them removed).
+#define TSV_GHOST3 "hero_ghost_armor_rank3 hero_ghost_armor_shared_all hero_ghost_armor_shared_rank2_3 "
+#define TSV_SAKAI_SHARED3 "hero_sakai_armor_shared_all hero_sakai_armor_shared_rank2_rank3 "
+#define TSV_SAMURAI3                                                                                       \
+    "hero_samurai_armor_base_rank_1_2_3 hero_samurai_armor_footwear_all_ranks hero_samurai_armor_rank_2_3_ropes " \
+    "hero_samurai_armor_rank_2_3_wrist_ropes hero_samurai_armor_shirt_rank_2_3 "                          \
+    "hero_samurai_armor_shoulder_rank_2_3 hero_samurai_armor_elite_rank_3 hero_samurai_thigh_armor_rank_2_3 "
+#define TSV_RONIN3 "hero_ronin_armor_rank_3 hero_ronin_armor_rope_rank_2_3 hero_ronin_armor_shared "
+#define TSV_WANDERER3                                                                                      \
+    "hero_wandering_armor_rank3 hero_wandering_armor_rank2_3 hero_wandering_armor_shared hero_wandering_armor_bottle "
+#define TSV_KIMONO_UNDER "hero_off_battle_hakama hero_off_battle_slipper"
 inline constexpr Option kLooks[] = {
     {"own", "Current armour", ""},
-    {"samurai_ash", "Samurai, Ash", "hero_samurai_armor_legends_ash hero_samurai_armor_footwear_all_ranks"},
-    {"samurai_blood", "Samurai, Blood", "hero_samurai_armor_legends_blood hero_samurai_armor_footwear_all_ranks"},
-    {"samurai_ink", "Samurai, Ink", "hero_samurai_armor_legends_ink hero_samurai_armor_footwear_all_ranks"},
-    {"hunter", "Hunter", "hero_archer_armor_rank3 hero_archer_armor_rank2_3 hero_archer_armor_shared"},
-    {"ronin", "Ronin",
-     "hero_ronin_armor_rank_3 hero_ronin_armor_rope_rank_2_3 hero_ronin_armor_shared hero_ronin_armor_straw_cape"},
-    {"assassin", "Assassin",
-     "hero_ghost_armor_legend_raid hero_ghost_armor_rank3 hero_ghost_armor_shared_all hero_ghost_armor_shared_rank2_3"},
+    // The Legends classes (the old keys kept for the save).
+    {"samurai_ash", "Samurai, Ash", TSV_SAMURAI3 "hero_samurai_armor_legends_ash"},
+    {"samurai_blood", "Samurai, Blood", TSV_SAMURAI3 "hero_samurai_armor_legends_blood"},
+    {"samurai_ink", "Samurai, Ink", TSV_SAMURAI3 "hero_samurai_armor_legends_ink"},
+    {"samurai_fire", "Samurai, Fire", TSV_SAMURAI3 "hero_samurai_armor_legends_volcanic"},
+    {"hunter", "Hunter 3", "hero_archer_armor_rank3 hero_archer_armor_rank2_3 hero_archer_armor_shared"},
+    {"ronin", "Ronin 3", TSV_RONIN3 "hero_ronin_armor_straw_cape"},
+    {"assassin", "Assassin", TSV_GHOST3 "hero_ghost_armor_legend_raid"},
+    {"assassin_fire", "Assassin, Fire", TSV_GHOST3 "hero_ghost_armor_legend_volcanic"},
+    // The Ghost armour.
+    {"ghost_1", "Ghost 1", "hero_ghost_armor_rank1 hero_ghost_armor_shared_all hero_ghost_armor_shared_rank1_2"},
+    {"ghost_2", "Ghost 2",
+     "hero_ghost_armor_rank2 hero_ghost_armor_shared_all hero_ghost_armor_shared_rank1_2 "
+     "hero_ghost_armor_shared_rank2_3 hero_ghost_cloak_rank2_withsword"},
+    {"ghost_3", "Ghost 3", TSV_GHOST3 "hero_ghost_cloak_rank3_withsword"},
+    {"ghost_moss", "Ghost, Moss", TSV_GHOST3 "hero_ghost_armor_overgrowth_barnacles"},
+    {"ghost_colossus", "Ghost, Colossus", TSV_GHOST3 "hero_ghost_alrmor_sotc_hangingbits"},
+    // The Sakai armour.
+    {"sakai_1", "Clan 1", "hero_sakai_armor_rank1 hero_sakai_armor_shared_all hero_sakai_armor_shared_rank1_rank2"},
+    {"sakai_2", "Clan 2",
+     "hero_sakai_armor_rank2 hero_sakai_armor_shared_all hero_sakai_armor_shared_rank1_rank2 "
+     "hero_sakai_armor_shared_rank2_rank3"},
+    {"sakai_3", "Clan 3",
+     TSV_SAKAI_SHARED3 "hero_sakai_armor_rank3 hero_sakai_armor_rank3_shoulder_armor_r hero_sakai_armor_rank3_thightcovers"},
+    {"sakai_sparta", "Clan, Sparta",
+     TSV_SAKAI_SHARED3 "hero_sakai_armor_god_of_war hero_sakai_armor_god_of_war_thigh_covers"},
+    {"sakai_moss", "Clan, Moss", TSV_SAKAI_SHARED3 "hero_sakai_armor_warrior_overgrowth"},
+    {"sakai_raid", "Clan, Raid", TSV_SAKAI_SHARED3 "hero_sakai_armor_raid_guts"},
+    // The Samurai armour.
+    {"samurai_1", "Samurai 1",
+     "hero_samurai_armor_base_rank_1_2_3 hero_samurai_armor_footwear_all_ranks hero_samurai_armor_rank_1_ropes"},
+    {"samurai_2", "Samurai 2",
+     "hero_samurai_armor_base_rank_1_2_3 hero_samurai_armor_footwear_all_ranks hero_samurai_armor_rank_2_3_ropes "
+     "hero_samurai_armor_rank_2_3_wrist_ropes hero_samurai_armor_rank_2_tassles hero_samurai_armor_shirt_rank_2_3 "
+     "hero_samurai_armor_shoulder_rank_2_3 hero_samurai_armor_sleeves_rank2 hero_samurai_thigh_armor_rank_2_3"},
+    {"samurai_3", "Samurai 3", TSV_SAMURAI3},
+    {"broken", "Broken",
+     "hero_samurai_armor_broken hero_samurai_armor_broken_rank_1_shirt hero_samurai_armor_broken_shoulder "
+     "hero_samurai_armor_broken_arrows hero_samurai_armor_footwear_all_ranks"},
+    // The Hunter's (archer) armour.
+    {"hunter_1", "Hunter 1", "hero_archer_armor_rank1 hero_archer_armor_rank1_2 hero_archer_armor_shared"},
+    {"hunter_2", "Hunter 2",
+     "hero_archer_armor_rank2 hero_archer_armor_rank1_2 hero_archer_armor_rank2_3 hero_archer_armor_shared"},
+    {"hunter_seeker", "Hunter, Seeker",
+     "hero_archer_horizon_armor_rank3 hero_archer_horizon_armor_shared hero_archer_horizon_armor_extra "
+     "hero_archer_horizon_fur"},
+    // The Ronin armour (the files' `ronin_armor`).
+    {"ronin_1", "Ronin 1", "hero_ronin_armor_rank_1 hero_ronin_armor_rank_1_2_hakama hero_ronin_armor_shared"},
+    {"ronin_2", "Ronin 2",
+     "hero_ronin_armor_rank_2 hero_ronin_armor_rank_1_2_hakama hero_ronin_armor_rope_rank_2_3 hero_ronin_armor_shared"},
+    {"ronin_crow", "Ronin, Crow", TSV_RONIN3 "hero_ronin_armor_bloodborne_chain hero_ronin_armor_bloodborne_feathers"},
+    {"ronin_moss", "Ronin, Moss", TSV_RONIN3 "hero_ronin_armor_overgrowth hero_ronin_armor_overgrowth_moss"},
+    {"ronin_raid", "Ronin, Raid",
+     "hero_ronin_raid_parts_jacket hero_ronin_raid_parts_hakama hero_ronin_raid_parts_fur hero_ronin_armor_shared"},
+    // The traveller's clothes (the files' `wandering_armor`) and their Legends themes.
+    {"wanderer_1", "Wanderer 1",
+     "hero_wandering_armor_rank1 hero_wandering_armor_rank1_2 hero_wandering_armor_shared hero_wandering_armor_bottle"},
+    {"wanderer_2", "Wanderer 2",
+     "hero_wandering_armor_rank2 hero_wandering_armor_rank1_2 hero_wandering_armor_rank2_3 hero_wandering_armor_shared "
+     "hero_wandering_armor_bottle"},
+    {"wanderer_3", "Wanderer 3", TSV_WANDERER3},
+    {"wanderer_ash", "Wanderer, Ash", TSV_WANDERER3 "hero_wandering_armor_legends_ash"},
+    {"wanderer_blood", "Wanderer, Blood", TSV_WANDERER3 "hero_wandering_armor_legends_blood"},
+    {"wanderer_ink", "Wanderer, Ink", TSV_WANDERER3 "hero_wandering_armor_legends_ink"},
+    // The Kamakura armour.
+    {"kamakura_1", "Kamakura 1",
+     "hero_kamakura_armor_all_ranks hero_kamakura_armor_jacket_rank1 hero_kamakura_armor_shin_wrap_rank1_2"},
+    {"kamakura_2", "Kamakura 2",
+     "hero_kamakura_armor_all_ranks hero_kamakura_armor_jacket_rank2 hero_kamakura_armor_rank2_3 "
+     "hero_kamakura_armor_shin_wrap_rank1_2"},
+    {"kamakura_3", "Kamakura 3",
+     "hero_kamakura_armor_all_ranks hero_kamakura_armor_rank2_3 hero_kamakura_armor_rank3"},
+    // The Sarugami armour (the files' `monkey_armor`).
+    {"sarugami_1", "Sarugami 1",
+     "hero_monkey_armor_all_ranks hero_monkey_armor_belt_rank_1_2 hero_monkey_armor_chest_rank_1 "
+     "hero_monkey_armor_footwear_rank_1 hero_monkey_armor_thighs_rank_1"},
+    {"sarugami_2", "Sarugami 2",
+     "hero_monkey_armor_all_ranks hero_monkey_armor_belt_rank_1_2 hero_monkey_armor_cape_rank_2 "
+     "hero_monkey_armor_cape_rank_2_3 hero_monkey_armor_chest_rank_2 hero_monkey_armor_chest_rank_2_3 "
+     "hero_monkey_armor_footwear_rank_2_3 hero_monkey_armor_thigh_rank_2_3"},
+    {"sarugami_3", "Sarugami 3",
+     "hero_monkey_armor_all_ranks hero_monkey_armor_belt_rank_3 hero_monkey_armor_cape_rank_3 "
+     "hero_monkey_armor_cape_rank_2_3 hero_monkey_armor_chest_rank_3 hero_monkey_armor_chest_rank_2_3 "
+     "hero_monkey_armor_footwear_rank_2_3 hero_monkey_armor_footwear_rank_3 hero_monkey_armor_thigh_rank_2_3 "
+     "hero_monkey_armor_rank_3_fur"},
+    // Whole outfits of one set each.
+    {"mongol", "Mongol",
+     "hero_mongol_armor_chest hero_mongol_armor_armguard hero_mongol_armor_belt hero_mongol_armor_fur "
+     "hero_mongol_armor_pant hero_mongol_armor_shoe hero_mongol_armor_shoulderpad hero_mongol_armor_skirt "
+     "hero_mongol_armor_skirt_armor"},
+    {"adachi", "Adachi",
+     "hero_adachi_costume hero_adachi_costume_boots hero_adachi_costume_bottle hero_adachi_costume_chest "
+     "hero_adachi_costume_hands hero_adachi_costume_pants hero_adachi_costume_skirtarmor "
+     "hero_adachi_costume_thightcovers"},
+    {"ishikawa", "Ishikawa",
+     "hero_ishikawa_costume_shirt hero_ishikawa_costume_pants hero_ishikawa_costume_belt "
+     "hero_ishikawa_costume_gauntlet hero_ishikawa_costume_ropes hero_ishikawa_costume_slipper"},
+    {"ryuzo", "Ryuzo", "hero_ryuzo_costume hero_ryuzo_cape"},
+    {"pirate", "Pirate",
+     "hero_pirate_costume_upper hero_pirate_costume_pant hero_pirate_costume_arm hero_pirate_costume_accessories "
+     "hero_pirate_costume_chainmail_card hero_pirate_costume_rag hero_pirate_costume_rings hero_pirate_costume_ropes "
+     "hero_pirate_costume_thread"},
+    {"kimono", "Kimono", "hero_off_battle_kimono " TSV_KIMONO_UNDER},
+    {"kimono_ash", "Kimono, Ash", "hero_offbattle_legends_ash " TSV_KIMONO_UNDER},
+    {"kimono_blood", "Kimono, Blood", "hero_offbattle_legends_blood " TSV_KIMONO_UNDER},
+    {"kimono_ink", "Kimono, Ink", "hero_offbattle_legends_ink " TSV_KIMONO_UNDER},
+    {"injured", "Injured",
+     "hero_injured_upper_body hero_injured_pants hero_injured_footwear hero_injured_bandages"},
+    {"prisoner", "Prisoner", "hero_cangue_shirt_upper hero_cangue_pants hero_cangue_pants_shirtpiece"},
+    {"cangue", "Cangue",
+     "hero_cangue_armor_shirt_upper hero_cangue_armor_pants hero_cangue_armor_pants_shirtpiece "
+     "hero_cangue_armor_cangue_belt"},
+    {"fundoshi", "Fundoshi",
+     "hero_underwear hero_underwear_belt hero_body_torso hero_body_chest hero_body_shoulders hero_body_lowerbody "
+     "hero_body_legs hero_body_feet hero_body_l_upper_arm hero_body_r_upper_arm hero_body_l_fore_arm "
+     "hero_body_r_fore_arm hero_body_l_lower_arm hero_body_r_lower_arm"},
 };
+#undef TSV_GHOST3
+#undef TSV_SAKAI_SHARED3
+#undef TSV_SAMURAI3
+#undef TSV_RONIN3
+#undef TSV_WANDERER3
+#undef TSV_KIMONO_UNDER
 
+// The Mask row: every mask the hero's model carries (the five Oni masks `hero_oni_mask_01..05`
+// are not on it: bout 354 "shown ones missing", every log since "5 option(s) not on the hero's
+// model": dropped). Option 1 "none" hides every mask.
 inline constexpr Option kMasks[] = {
     {"game", "game's", ""},
     {"none", "none", ""},
-    {"oni_1", "Oni 1", "hero_oni_mask_01"},
-    {"oni_2", "Oni 2", "hero_oni_mask_02"},
-    {"oni_3", "Oni 3", "hero_oni_mask_03"},
-    {"oni_4", "Oni 4", "hero_oni_mask_04"},
-    {"oni_5", "Oni 5", "hero_oni_mask_05"},
     {"kitsune", "Kitsune", "hero_mask_kitsune"},
     {"tengu", "Tengu", "hero_tengu_mask"},
+    {"crow", "Crow", "hero_mask_tengu_crow"},
     {"hashihime", "Hashihime", "hero_hashihime_mask"},
     {"kiba_fudo", "Kiba Fudo", "hero_mask_kibafudo"},
+    {"tsurimanako", "Tsurimanako", "hero_mask_full_tsurimanako"},
+    {"fox", "Fox", "hero_mask_full_fox"},
+    {"fox_half", "Fox half", "hero_mask_half_fox"},
+    {"cat", "Cat", "hero_mask_cat"},
+    {"kappa", "Kappa", "hero_mask_kappa"},
+    {"kappa_bowl", "Kappa bowl", "hero_mask_kappa hero_mask_kappa_bowl"},
+    {"hannya", "Hannya", "hero_mask_hennya_red hero_mask_hennya_horns_small"},
+    {"hannya_raid", "Hannya raid", "hero_mask_hennya_red hero_mask_hennya_horns_raid"},
+    {"many_faced", "Many-faced", "hero_many_faced_mask"},
+    {"long_horns", "Long horns", "hero_many_faced_mask hero_many_faced_mask_long_horns"},
+    {"short_horns", "Short horns", "hero_many_faced_mask hero_many_faced_mask_short_horns"},
+    {"colossus", "Colossus", "hero_mask_sotc"},
+    {"deluxe", "Deluxe", "hero_digital_deluxe_mask"},
     {"menpo", "Menpo", "hero_mask_half_menpo"},
     {"wolf", "Wolf", "hero_mask_half_wolf"},
     {"skull", "Skull", "hero_mask_half_skull"},
-    {"fox", "Fox", "hero_mask_full_fox"},
-    {"cat", "Cat", "hero_mask_cat"},
-    {"kappa", "Kappa", "hero_mask_kappa"},
-    {"many_faced", "Many-faced", "hero_many_faced_mask"},
+    {"monkey", "Monkey", "hero_mask_half_monkey"},
+    {"long_nose", "Long nose", "hero_mask_half_nosy"},
+    {"old_man", "Old man", "hero_mask_half_oldman"},
+    {"broken", "Broken", "hero_mask_half_broken"},
+    {"cloth", "Cloth", "hero_mask_half_cloth"},
+    {"rope", "Rope", "hero_mask_half_twistedrope"},
+    {"ghost", "Ghost", "hero_ghost_armor_rank3_mask"},
+    {"ghost_moss", "Ghost moss", "hero_ghost_armor_overgrowth_mask"},
+    {"sakai_2", "Clan 2", "hero_sakai_armor_rank2_mask"},
+    {"sakai_3", "Clan 3", "hero_sakai_armor_rank3_mask"},
+    {"elite", "Elite", "hero_samurai_elite_mask"},
+    {"kamakura", "Kamakura", "hero_kamakura_armor_mask"},
+    {"sarugami", "Sarugami", "hero_monkey_armor_mask_rank_2_3"},
+    {"mongol", "Mongol", "hero_mongol_armor_mask"},
+    {"adachi", "Adachi", "hero_adachi_costume_mask"},
 };
 
+// The Helmet row: every helmet, hat and headband on the hero's model, with its crest or ropes
+// where the names pair them (a guess until seen). Option 1 "hidden" hides every head piece.
 inline constexpr Option kHelmets[] = {
     {"game", "game's", ""},
     {"hidden", "hidden", ""},
+    {"sakai_1", "Clan 1", "hero_sakai_armor_rank1_helmet"},
+    {"sakai_2", "Clan 2", "hero_sakai_armor_rank2_helmet hero_sakai_armor_rank2_rank3_helmet"},
+    {"sakai_3", "Clan 3",
+     "hero_sakai_armor_rank3_helmet hero_sakai_armor_rank2_rank3_helmet hero_sakai_armor_rank3_helmet_antlers"},
+    {"sakai_crest", "Clan crest",
+     "hero_sakai_armor_rank3_helmet hero_sakai_armor_rank2_rank3_helmet hero_sakai_armor_rank3_helmet_legend_crest"},
+    {"sparta", "Sparta", "hero_sakai_armor_helmet_god_of_war"},
+    {"sakai_moss", "Clan moss", "hero_sakai_armor_helmet_warrior_overgrowth"},
+    {"elite", "Elite",
+     "hero_samurai_elite_helmet hero_samurai_elite_helmet_crest_base hero_samurai_elite_helmet_big_crest"},
+    {"elite_legend", "Elite legend", "hero_samurai_elite_helmet hero_samurai_elite_helmet_legend"},
+    {"legends", "Legends",
+     "hero_samurai_helmet_rank_5_legends hero_samurai_helmet_rank_5_legends_crest "
+     "hero_samurai_helmet_rank_5_legends_logo"},
+    {"kamakura", "Kamakura",
+     "hero_kamakura_armor_helmet hero_kamakura_helmet_crest_base hero_kamakura_helmet_crest_shared"},
+    {"kamakura_2", "Kamakura 2",
+     "hero_kamakura_armor_helmet hero_kamakura_helmet_crest_base hero_kamakura_helmet_crest_legend"},
+    {"kamakura_hat", "Kamakura hat", "hero_kamakura_armor_rank2_hat"},
+    {"sarugami_1", "Sarugami 1", "hero_monkey_armor_helmet_rank_1"},
+    {"sarugami_2", "Sarugami 2", "hero_monkey_armor_helmet_rank_2 hero_monkey_armor_helmet_rank_2_3"},
+    {"sarugami_3", "Sarugami 3", "hero_monkey_armor_helmet_rank_3 hero_monkey_armor_helmet_rank_2_3"},
+    {"ronin_hat_1", "Ronin hat 1", "hero_ronin_armor_rank1_hat"},
+    {"ronin_hat_2", "Ronin hat 2", "hero_ronin_armor_rank2_hat"},
+    {"ronin_hat_3", "Ronin hat 3", "hero_ronin_armor_rank3_hat"},
+    {"ronin_raid", "Ronin raid", "hero_ronin_raid_parts_hat"},
+    {"hunter_hat_2", "Hunter hat 2", "hero_archer_armor_hat_rank2_3 hero_archer_armor_hat_rank2_straps"},
+    {"hunter_hat_3", "Hunter hat 3",
+     "hero_archer_armor_hat_rank2_3 hero_archer_armor_hat_rank3 hero_archer_armor_hat_rank3_straps"},
+    {"straw_1", "Straw 1", "hero_samurai_ronin_straw_hat1"},
+    {"straw_1_legends", "Straw legend", "hero_samurai_ronin_straw_hat1_legends"},
+    {"straw_2", "Straw 2", "hero_samurai_ronin_straw_hat2"},
+    {"straw_3", "Straw 3", "hero_samurai_ronin_straw_hat3"},
+    {"straw_4", "Straw 4", "hero_samurai_ronin_straw_hat4"},
+    {"straw_4_flowers", "Straw 4 bloom", "hero_samurai_ronin_straw_hat4 hero_samurai_ronin_straw_hat4_flowers"},
+    {"straw_5", "Straw 5", "hero_samurai_ronin_straw_hat5"},
+    {"straw_5_moss", "Straw 5 moss", "hero_samurai_ronin_straw_hat5 hero_samurai_ronin_straw_hat5_moss"},
+    {"straw_6", "Straw 6", "hero_samurai_ronin_straw_hat6"},
+    {"straw_6_plume", "Straw 6 plume",
+     "hero_samurai_ronin_straw_hat6 hero_samurai_ronin_straw_hat6_bloodborne_feathers"},
+    {"straw_6_moss", "Straw 6 moss", "hero_samurai_ronin_straw_hat6 hero_samurai_ronin_straw_hat6_overgrowth_moss"},
+    {"straw_6_fungi", "Straw 6 fungi",
+     "hero_samurai_ronin_straw_hat6 hero_samurai_ronin_straw_hat6_overgrowth_mushrooms"},
+    {"tengai", "Tengai", "hero_straw_hat_tengai"},
+    {"curved", "Curved hat", "hero_strawhat_curvedtop"},
+    {"damaged_ash", "Damaged Ash", "hero_strategist_damaged_hat_ash"},
+    {"damaged_blood", "Damaged Blood", "hero_strategist_damaged_hat_blood"},
+    {"damaged_ink", "Damaged Ink", "hero_strategist_damaged_hat_ink"},
+    {"iki_hat_1", "Iki hat 1", "hero_iki_hat_01"},
+    {"iki_hat_2", "Iki hat 2", "hero_iki_hat_02"},
+    {"weaponsmaster", "Weaponsmaster", "hero_weaponsmaster_helmet"},
+    {"eagle", "Eagle", "hero_eagle_helmet"},
+    {"mongol", "Mongol", "hero_mongol_armor_helmet"},
+    {"mongol_2", "Mongol 2", "hero_mongol_antimelee_helmet"},
+    {"adachi", "Adachi", "hero_adachi_costume_helmet"},
+    {"ryuzo", "Ryuzo", "hero_ryuzo_hat"},
+    {"ghost_band", "Ghost band", "hero_ghost_armor_rank3_headband"},
+    {"band_1", "Band 1", "hero_headband_reward_01"},
+    {"band_2", "Band 2", "hero_headband_reward_02"},
+    {"band_3", "Band 3", "hero_headband_reward_03"},
+    {"band_4", "Band 4", "hero_headband_reward_04"},
+    {"band_5", "Band 5", "hero_headband_reward_05"},
+    {"rope_band", "Rope band", "hero_headband_rope"},
+    {"seeker_band", "Seeker band", "hero_horizon_headband"},
+    {"iki_band_1", "Iki band 1", "hero_iki_headband_01"},
+    {"iki_band_2", "Iki band 2", "hero_iki_headband_02"},
 };
 
 // The Sounds row: a Legends class's voice for the onryō (HeroVoice.h kClassSpeakers, in this
@@ -569,8 +807,9 @@ inline Config ParseConfig(const std::string& text, bool present) {
             ok = true;
         } else if (w.size() >= 4 && w[0] == "set") {
             MeshSet s;
-            if (RowOfKey(w[1], &s.row) && (s.row == Row::Hair || s.row == Row::Look || s.row == Row::Mask) &&
-                OptionIndex(s.row, w[2]) > 0) {
+            // Any option that shows meshes of its own (not the game's, "none" or "hidden").
+            const int at = RowOfKey(w[1], &s.row) && s.row != Row::Sounds ? OptionIndex(s.row, w[2]) : -1;
+            if (at > 0 && OptionsOf(s.row).list[at].meshes[0] != '\0') {
                 s.key = w[2];
                 for (size_t i = 3; i < w.size(); ++i) s.meshes += (i > 3 ? " " : "") + detail::Lower(w[i]);
                 c.sets.push_back(s);
@@ -641,17 +880,31 @@ inline std::vector<GroupWant> Plan(const Look& l, const Config& c) {
         const Options o = OptionsOf(Row::Hair);
         for (int i = 1; i < o.count; ++i) detail::PutAll(&plan, MeshesOf(Row::Hair, i, c), Want::Hide, Row::Hair);
     }
-    if (l.at(Row::Mask) > 0) {
-        detail::PutPart(&plan, Part::Mask, Want::Hide, Row::Mask);
-        const Options o = OptionsOf(Row::Mask);
-        for (int i = 2; i < o.count; ++i) detail::PutAll(&plan, MeshesOf(Row::Mask, i, c), Want::Hide, Row::Mask);
+    // A beard mask (a half mask with a beard) is a mask: it hides the others as a Mask row choice
+    // does, unless the Mask row chose one of its own (that one wins: two masks on one face).
+    const bool beardMask = l.at(Row::Beard) >= kBeardMasks && l.at(Row::Mask) <= 1;
+    if (l.at(Row::Mask) > 0 || beardMask) {
+        const Row by = l.at(Row::Mask) > 0 ? Row::Mask : Row::Beard;
+        detail::PutPart(&plan, Part::Mask, Want::Hide, by);
+        for (const Row r : {Row::Mask, Row::Beard}) {
+            const Options o = OptionsOf(r);
+            for (int i = 1; i < o.count; ++i) detail::PutAll(&plan, MeshesOf(r, i, c), Want::Hide, by);
+        }
     }
-    if (l.at(Row::Helmet) == 1) detail::PutPart(&plan, Part::Head, Want::Hide, Row::Helmet);
-    if (l.at(Row::Beard) == 2) detail::Put(&plan, "hero_hair_beard", Want::Hide, Row::Beard);
+    if (l.at(Row::Helmet) > 0) {
+        detail::PutPart(&plan, Part::Head, Want::Hide, Row::Helmet);
+        const Options o = OptionsOf(Row::Helmet);
+        for (int i = 2; i < o.count; ++i) detail::PutAll(&plan, MeshesOf(Row::Helmet, i, c), Want::Hide, Row::Helmet);
+    }
+    // Off, or a beard mask over it: the beard hidden.
+    if (l.at(Row::Beard) == kBeardOff || beardMask) detail::Put(&plan, "hero_hair_beard", Want::Hide, Row::Beard);
     if (l.at(Row::Look) > 0) detail::PutAll(&plan, MeshesOf(Row::Look, l.at(Row::Look), c), Want::Show, Row::Look);
     if (l.at(Row::Hair) > 0) detail::PutAll(&plan, MeshesOf(Row::Hair, l.at(Row::Hair), c), Want::Show, Row::Hair);
+    if (l.at(Row::Helmet) > 1) {
+        detail::PutAll(&plan, MeshesOf(Row::Helmet, l.at(Row::Helmet), c), Want::Show, Row::Helmet);
+    }
     if (l.at(Row::Mask) > 1) detail::PutAll(&plan, MeshesOf(Row::Mask, l.at(Row::Mask), c), Want::Show, Row::Mask);
-    if (l.at(Row::Beard) == 1) detail::Put(&plan, "hero_hair_beard", Want::Show, Row::Beard);
+    if (beardMask) detail::PutAll(&plan, MeshesOf(Row::Beard, l.at(Row::Beard), c), Want::Show, Row::Beard);
     return plan;
 }
 
@@ -698,7 +951,11 @@ struct PageState {
     int shown = 0, hidden = 0, missing = 0;  // the plan's groups; missing: not on the model
     bool soundSeen = false;  // the game has set hero_outfit on the hero's sound object since the start
     bool faulted = false;    // a game call faulted: the look is no longer applied
+    bool headHidden = false; // the head is left out of the player's own view (head_view.txt)
 };
+
+// The Beard row's help line, when the head is hidden in the player's own view.
+inline constexpr const char* kBeardHelp = "Beard: see it in the preview or a mirror.";
 
 inline std::string RowLabel(const Look& l, Row r) {
     return std::string(RowTitle(r)) + ": " + PickedOption(l, r).label;
@@ -732,17 +989,17 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
         p.lines.push_back(line);
     }
-    p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear") +
-                      (l.at(Row::Look) ? " (a Legends class)" : ""));
+    p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear"));
     p.lines.push_back(std::string("Hair: ") + (l.at(Row::Hair) ? PickedOption(l, Row::Hair).label : "as the armour has it"));
+    // The head (beard, hair, mask, helmet) is left out of the player's own view: where to see it.
+    if (s.headHidden) p.lines.push_back(kBeardHelp);
     if (c.sounds) {
         p.lines.push_back(VoiceLine(l, c));
         if (c.soundsTest && l.at(Row::Sounds) && !s.soundSeen) {
             p.lines.push_back("  outfit test: from the next armour change");
         }
     }
-    p.lines.push_back("Kept with each save slot. The game's own save");
-    p.lines.push_back("is never changed.");
+    p.lines.push_back("Kept per save slot; never in the game's save.");
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);
         if (r == Row::Sounds && !c.sounds) continue;
@@ -767,6 +1024,52 @@ struct Missing {
     uint64_t bits[kRows] = {};
     bool Has(Row r, int i) const { return i > 0 && i < 64 && ((bits[static_cast<int>(r)] >> i) & 1ull) != 0; }
 };
+
+// --- The log's lists ----------------------------------------------------------------------------
+// The log names every group a look shows, hides and misses (the owner, 2026-12-18: "look at the
+// looks and wire the missing looks"); a log line holds 2048 characters, so long lists are cut
+// into pieces.
+
+// A mesh's name without "hero_".
+inline std::string ShortName(const std::string& mesh) {
+    return mesh.rfind("hero_", 0) == 0 ? mesh.substr(5) : mesh;
+}
+
+// The names joined with ", ", in pieces of at most `most` characters (a name longer than that is
+// a piece of its own). None: no piece.
+inline std::vector<std::string> JoinChunks(const std::vector<std::string>& names, size_t most) {
+    std::vector<std::string> out;
+    std::string piece;
+    for (const std::string& n : names) {
+        if (!piece.empty() && piece.size() + 2 + n.size() > most) {
+            out.push_back(piece);
+            piece.clear();
+        }
+        piece += (piece.empty() ? "" : ", ") + n;
+    }
+    if (!piece.empty()) out.push_back(piece);
+    return out;
+}
+
+// How much of an option is on the model: its meshes, and those not on it (`onModel` says).
+struct Coverage {
+    int meshes = 0;
+    std::vector<std::string> missing;
+    bool None() const { return meshes > 0 && static_cast<int>(missing.size()) == meshes; }
+    bool Partly() const { return !missing.empty() && static_cast<int>(missing.size()) < meshes; }
+};
+template <typename OnModel>
+Coverage CoverageOf(const std::string& meshes, OnModel onModel) {
+    Coverage c;
+    for (const std::string& m : detail::Words(meshes)) {
+        ++c.meshes;
+        if (!onModel(m)) c.missing.push_back(m);
+    }
+    return c;
+}
+
+// The rows whose options show meshes (the voice's has none).
+inline constexpr Row kMeshRows[] = {Row::Hair, Row::Beard, Row::Look, Row::Mask, Row::Helmet};
 
 // A row clicked: the next option of that row (round), or every row back to the game's own.
 // False: not one of the page's rows (or nothing changed). `missing`: options skipped (not on the

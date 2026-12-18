@@ -71,8 +71,12 @@ void Meshes() {
                 }
                 const Part p = PartOf(m);
                 const Row row = static_cast<Row>(r);
+                // A look is outfit pieces (and the body's own for a bare-skinned one); a beard
+                // option the beard or a half mask with a beard; a helmet a head piece.
                 if ((row == Row::Hair && p != Part::Hair) || (row == Row::Mask && p != Part::Mask) ||
-                    (row == Row::Look && p != Part::Outfit) || (row == Row::Beard && p != Part::Beard)) {
+                    (row == Row::Look && p != Part::Outfit && p != Part::Body) ||
+                    (row == Row::Beard && p != Part::Beard && p != Part::Mask) ||
+                    (row == Row::Helmet && p != Part::Head)) {
                     parted = false;
                     std::printf("  %s in row %s is a %s\n", m.c_str(), RowKey(row), PartName(p));
                 }
@@ -81,13 +85,81 @@ void Meshes() {
     }
     Check("options: every mesh is the hero's", known);
     Check("options: every mesh in its row's part", parted);
+    // The Oni masks are not on the hero's model (bout 354, every log since): no option shows them.
+    bool oni = false;
+    for (int r = 0; r < kRows; ++r) {
+        const Options o = OptionsOf(static_cast<Row>(r));
+        for (int i = 0; i < o.count; ++i) oni = oni || std::string(o.list[i].meshes).find("oni_mask") != std::string::npos;
+    }
+    Check("options: no Oni mask (not on the model)", !oni);
+    // Only the bare-skinned look shows the body's own groups.
+    int bare = 0;
+    for (const Option& o : kLooks) {
+        for (const std::string& m : detail::Words(o.meshes)) {
+            if (PartOf(m) == Part::Body) {
+                ++bare;
+                break;
+            }
+        }
+    }
+    Check("options: one bare-skinned look (the body shown)", bare == 1);
+    // Every outfit set the hero's model carries is offered: each outfit family's mesh is in a look.
+    int outfit = 0, offered = 0;
+    for (int k = 0; k < kHeroMeshCount; ++k) {
+        if (PartOf(kHeroMeshes[k]) != Part::Outfit) continue;
+        ++outfit;
+        bool in = false;
+        for (const Option& o : kLooks) {
+            for (const std::string& m : detail::Words(o.meshes)) in = in || m == kHeroMeshes[k];
+        }
+        if (in) {
+            ++offered;
+        } else {
+            std::printf("  outfit piece in no look: %s\n", kHeroMeshes[k]);
+        }
+    }
+    // Not offered: the two Ghost cloaks without the sword (the `_withsword` ones are) and the Broken
+    // armour's animated shoulder (`_anim`, very likely the prologue's scene piece).
+    Check("options: every outfit piece is in a look (but two sword-less cloaks and an animated shoulder)",
+          outfit - offered == 3);
+    // Every head piece and mask in a Helmet or Mask (or Beard) option.
+    int head = 0, headOffered = 0;
+    for (int k = 0; k < kHeroMeshCount; ++k) {
+        const Part part = PartOf(kHeroMeshes[k]);
+        if (part != Part::Head && part != Part::Mask) continue;
+        if (std::string(kHeroMeshes[k]).find("oni_mask") != std::string::npos) continue;
+        ++head;
+        bool in = false;
+        for (const Row r : {Row::Helmet, Row::Mask, Row::Beard}) {
+            const Options o = OptionsOf(r);
+            for (int i = 0; i < o.count; ++i) {
+                for (const std::string& m : detail::Words(o.list[i].meshes)) in = in || m == kHeroMeshes[k];
+            }
+        }
+        if (in) {
+            ++headOffered;
+        } else {
+            std::printf("  head piece or mask in no option: %s\n", kHeroMeshes[k]);
+        }
+    }
+    // Not offered: the Samurai helmets' two ropes (no helmet of their own named with them).
+    Check("options: every head piece and mask is offered (but the two helmet ropes)", head - headOffered == 2);
 }
 
 void Rows() {
     Check("rows: 20 hair choices", OptionsOf(Row::Hair).count == 20);
-    Check("rows: the classes' looks (own + Ash, Blood, Ink, Hunter, Ronin, Assassin)", OptionsOf(Row::Look).count == 7);
+    Check("rows: the looks (the worn armour + 56 sets)", OptionsOf(Row::Look).count == 57);
+    Check("rows: the beard On (the game's), Off, and three beard masks", OptionsOf(Row::Beard).count == 5 &&
+                                                                         std::string(kBeards[0].label) == "On" &&
+                                                                         std::string(kBeards[0].key) == "game" &&
+                                                                         std::string(kBeards[kBeardOff].label) == "Off" &&
+                                                                         std::string(kBeards[kBeardOff].key) == "hidden");
+    bool beardWords = true;
+    for (const Option& o : kBeards) beardWords = beardWords && std::string(o.label).find(' ') == std::string::npos;
+    Check("rows: the beard's options one word each", beardWords);
+    Check("rows: masks (game, none and 36)", OptionsOf(Row::Mask).count == 38);
     Check("rows: the class sounds (game + 4)", OptionsOf(Row::Sounds).count == 5);
-    Check("rows: helmet shown or hidden", OptionsOf(Row::Helmet).count == 2);
+    Check("rows: helmets (game, hidden and 56)", OptionsOf(Row::Helmet).count == 58);
     // Keys unique within a row; labels short enough for the side column (Row: label, ~21 letters).
     bool unique = true, shortLabels = true;
     for (int r = 0; r < kRows; ++r) {
@@ -103,6 +175,17 @@ void Rows() {
         }
     }
     Check("rows: keys unique", unique);
+    // The Jin persona is not in what the player reads (the owner, 2026-12-18): no "Sakai" (his
+    // clan's name: "Clan") and no "Jin" in any option's label.
+    bool persona = false;
+    for (int r = 0; r < kRows; ++r) {
+        const Options o = OptionsOf(static_cast<Row>(r));
+        for (int i = 0; i < o.count; ++i) {
+            const std::string label = o.list[i].label;
+            if (label.find("Sakai") != std::string::npos || label.find("Jin") != std::string::npos) persona = true;
+        }
+    }
+    Check("rows: no Sakai or Jin in a label", !persona);
     Check("rows: labels fit the side column", shortLabels);
     // The words a player reads: no he/him/his, no Jin.
     bool neutral = true;
@@ -275,22 +358,76 @@ void Plans() {
     Check("plan: the body never touched", !Find(p, "hero_body_torso") && !Find(p, "hero_head"));
     Check("plan: the head pieces not the look's", !Find(p, "hero_sakai_armor_rank3_helmet"));
 
+    // The Samurai, Ash on its armour (the Legends pieces are add-ons: bout of 12-18, 10 parts).
+    Check("plan: the Ash on the Samurai armour's rank 3", Find(p, "hero_samurai_armor_base_rank_1_2_3") &&
+                                                              Find(p, "hero_samurai_armor_base_rank_1_2_3")->want == Want::Show &&
+                                                              Find(p, "hero_samurai_armor_elite_rank_3")->want == Want::Show);
+
     l = Look{};
     l.pick[static_cast<int>(Row::Helmet)] = 1;
-    l.pick[static_cast<int>(Row::Beard)] = 2;
-    l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "oni_3");
+    l.pick[static_cast<int>(Row::Beard)] = kBeardOff;
+    l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "wolf");
     p = Plan(l, c);
     const GroupWant* helmet = Find(p, "hero_sakai_armor_rank3_helmet");
     const GroupWant* hat = Find(p, "hero_samurai_ronin_straw_hat1");
-    const GroupWant* oni3 = Find(p, "hero_oni_mask_03");
-    const GroupWant* oni1 = Find(p, "hero_oni_mask_01");
+    const GroupWant* wolf = Find(p, "hero_mask_half_wolf");
+    const GroupWant* kitsune = Find(p, "hero_mask_kitsune");
     const GroupWant* beard = Find(p, "hero_hair_beard");
     Check("plan: helmet hidden hides helmets and hats", helmet && helmet->want == Want::Hide && hat &&
                                                             hat->want == Want::Hide);
-    Check("plan: the mask chosen shown, the others hidden", oni3 && oni3->want == Want::Show && oni1 &&
-                                                                oni1->want == Want::Hide);
-    Check("plan: beard hidden", beard && beard->want == Want::Hide);
+    Check("plan: the mask chosen shown, the others hidden", wolf && wolf->want == Want::Show && kitsune &&
+                                                                kitsune->want == Want::Hide);
+    Check("plan: beard Off hides it", beard && beard->want == Want::Hide);
     Check("plan: no hair row, no hair touched", !Find(p, "hero_hair_ronin"));
+
+    // A helmet chosen: its pieces shown (with the crest), every other head piece hidden.
+    l = Look{};
+    l.pick[static_cast<int>(Row::Helmet)] = OptionIndex(Row::Helmet, "sakai_3");
+    p = Plan(l, c);
+    const GroupWant* antlers = Find(p, "hero_sakai_armor_rank3_helmet_antlers");
+    const GroupWant* straw = Find(p, "hero_samurai_ronin_straw_hat1");
+    Check("plan: the helmet chosen shown with its crest", Find(p, "hero_sakai_armor_rank3_helmet")->want == Want::Show &&
+                                                              antlers && antlers->want == Want::Show);
+    Check("plan: the other head pieces hidden", straw && straw->want == Want::Hide &&
+                                                    Find(p, "hero_sakai_armor_rank3_helmet_legend_crest")->want == Want::Hide);
+    Check("plan: a helmet touches no mask, hair or outfit", !Find(p, "hero_mask_kitsune") && !Find(p, "hero_hair_ronin") &&
+                                                                !Find(p, "hero_sakai_armor_rank3"));
+
+    // The beard On is the game's own: nothing.
+    l = Look{};
+    Check("plan: beard On (the game's) touches nothing", Plan(l, c).empty());
+    // A beard mask: shown, the beard under it and every other mask hidden.
+    l.pick[static_cast<int>(Row::Beard)] = OptionIndex(Row::Beard, "menpo");
+    p = Plan(l, c);
+    const GroupWant* menpo = Find(p, "hero_mask_half_menpo_beard");
+    beard = Find(p, "hero_hair_beard");
+    kitsune = Find(p, "hero_mask_kitsune");
+    Check("plan: the beard mask shown", menpo && menpo->want == Want::Show && menpo->row == Row::Beard);
+    Check("plan: the beard under it and the other masks hidden", beard && beard->want == Want::Hide && kitsune &&
+                                                                     kitsune->want == Want::Hide &&
+                                                                     Find(p, "hero_mask_half_big_mustache")->want == Want::Hide);
+    // With a mask chosen in the Mask row, that mask wins: the beard mask is not shown.
+    l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "kitsune");
+    p = Plan(l, c);
+    menpo = Find(p, "hero_mask_half_menpo_beard");
+    kitsune = Find(p, "hero_mask_kitsune");
+    beard = Find(p, "hero_hair_beard");
+    Check("plan: a Mask row mask wins over the beard mask", kitsune && kitsune->want == Want::Show && menpo &&
+                                                                menpo->want == Want::Hide && !beard);
+    // With the Mask row on none, the beard mask is the one mask.
+    l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "none");
+    p = Plan(l, c);
+    menpo = Find(p, "hero_mask_half_menpo_beard");
+    Check("plan: no mask but the beard's", menpo && menpo->want == Want::Show);
+
+    // The bare-skinned look: the body's groups shown (the worn armour had them removed).
+    l = Look{};
+    l.pick[static_cast<int>(Row::Look)] = OptionIndex(Row::Look, "fundoshi");
+    p = Plan(l, c);
+    const GroupWant* torso = Find(p, "hero_body_torso");
+    Check("plan: the fundoshi shows the body", torso && torso->want == Want::Show &&
+                                                   Find(p, "hero_underwear")->want == Want::Show &&
+                                                   Find(p, "hero_mongol_armor_chest")->want == Want::Hide);
 
     l = Look{};
     l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "none");
@@ -357,9 +494,18 @@ void Pages() {
     s.shown = 3;
     s.hidden = 120;
     s.missing = 2;
+    s.headHidden = true;
     const im::PageContent q = Page(l, Config{}, s);
     for (const std::string& line : q.lines) fit = fit && line.size() <= 48;
     Check("page: the lines fit left of the rows", fit && q.lines.size() <= static_cast<size_t>(im::kMaxLines));
+    bool help = false;
+    for (const std::string& line : q.lines) help = help || line == kBeardHelp;
+    Check("page: the head hidden in your view: where to see the beard", help);
+    bool noHelp = true;
+    for (const std::string& line : Page(l, Config{}, PageState{}).lines) noHelp = noHelp && line != kBeardHelp;
+    Check("page: no such line when the head is seen", noHelp);
+    const im::PageContent t = Page(l, ParseConfig("sounds test\n", true), s);
+    Check("page: within the lines with the outfit test too", t.lines.size() <= static_cast<size_t>(im::kMaxLines));
     // The page fits the menu: seven pages at most, the creator one of them.
     Check("page: the menu has room (kMaxPages)", im::kMaxPages >= 7);
 
@@ -376,13 +522,17 @@ void Pages() {
 
     // Options not on the model are skipped (bout 354: the five Oni masks showed nothing).
     Missing missing;
-    for (int i = OptionIndex(Row::Mask, "oni_1"); i <= OptionIndex(Row::Mask, "oni_5"); ++i) {
+    for (int i = OptionIndex(Row::Mask, "kitsune"); i <= OptionIndex(Row::Mask, "hashihime"); ++i) {
         missing.bits[static_cast<int>(Row::Mask)] |= 1ull << i;
     }
     Look m;
     m.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "none");
-    Check("click: past the missing Oni masks", Click("next:mask", &m, &status, &missing) &&
-                                                   m.at(Row::Mask) == OptionIndex(Row::Mask, "kitsune"));
+    Check("click: past the missing masks", Click("next:mask", &m, &status, &missing) &&
+                                               m.at(Row::Mask) == OptionIndex(Row::Mask, "kiba_fudo"));
+    // The beard row's words.
+    Look b;
+    Check("click: beard Off", Click("next:beard", &b, &status) && status == "Beard: Off");
+    Check("click: the beard On is the game's", Look{}.at(Row::Beard) == 0 && RowLabel(Look{}, Row::Beard) == "Beard: On");
     Check("click: the game's own is never missing", !missing.Has(Row::Mask, 0));
     Missing all;
     all.bits[static_cast<int>(Row::Helmet)] = ~0ull;
@@ -475,19 +625,22 @@ void CurrentArmour() {
                                                                 std::string(kLooks[0].key) == "own");
     const Options hair = OptionsOf(Row::Hair), beard = OptionsOf(Row::Beard), mask = OptionsOf(Row::Mask),
                   helmet = OptionsOf(Row::Helmet);
+    // Each option of each head row, with the other head rows at their game's, first, "none" and
+    // last option (every combination of all would be 230 000 plans).
     bool none = true;
-    for (int h = 0; h < hair.count; ++h) {
-        for (int b = 0; b < beard.count; ++b) {
-            for (int m = 0; m < mask.count; ++m) {
-                for (int x = 0; x < helmet.count; ++x) {
-                    Look l;
-                    l.pick[static_cast<int>(Row::Hair)] = h;
-                    l.pick[static_cast<int>(Row::Beard)] = b;
-                    l.pick[static_cast<int>(Row::Mask)] = m;
-                    l.pick[static_cast<int>(Row::Helmet)] = x;
-                    for (const GroupWant& g : Plan(l, c)) {
-                        if (PartOf(g.mesh) == Part::Outfit || PartOf(g.mesh) == Part::Body) none = false;
-                    }
+    const Options rows[] = {hair, beard, mask, helmet};
+    const Row keys[] = {Row::Hair, Row::Beard, Row::Mask, Row::Helmet};
+    for (int r = 0; r < 4; ++r) {
+        for (int i = 0; i < rows[r].count; ++i) {
+            for (int other = 0; other < 3; ++other) {
+                Look l;
+                for (int k = 0; k < 4; ++k) {
+                    const int pick = other == 0 ? 0 : other == 1 ? 1 : rows[k].count - 1;
+                    l.pick[static_cast<int>(keys[k])] = pick;
+                }
+                l.pick[static_cast<int>(keys[r])] = i;
+                for (const GroupWant& g : Plan(l, c)) {
+                    if (PartOf(g.mesh) == Part::Outfit || PartOf(g.mesh) == Part::Body) none = false;
                 }
             }
         }
@@ -637,7 +790,7 @@ void Bodies() {
                                                      counts[static_cast<int>(HideAs::Helmet)] == 69);
     for (int r = 0; r < kRows; ++r) {
         const Row row = static_cast<Row>(r);
-        if (row != Row::Hair && row != Row::Beard && row != Row::Mask) continue;
+        if (row != Row::Hair && row != Row::Beard && row != Row::Mask && row != Row::Helmet) continue;
         const Options o = OptionsOf(row);
         for (int i = 0; i < o.count; ++i) {
             std::string meshes = o.list[i].meshes;
@@ -664,6 +817,44 @@ void Bodies() {
     Check("bodies: another rig", std::string(RigVerdict(658)).find("NOT") == 0 && std::string(RigVerdict(-1)) == "not read");
 }
 
+// The log's lists: names in pieces a log line holds, and which pieces of an option are on the model.
+void LogLists() {
+    Check("log: a short name", ShortName("hero_hair_beard") == "hair_beard" && ShortName("x") == "x");
+    Check("log: no names, no piece", JoinChunks({}, 50).empty());
+    const std::vector<std::string> names = {"aaaa", "bbbb", "cccc", "dddd"};
+    const std::vector<std::string> one = JoinChunks(names, 100);
+    Check("log: one piece when it fits", one.size() == 1 && one[0] == "aaaa, bbbb, cccc, dddd");
+    const std::vector<std::string> two = JoinChunks(names, 12);
+    Check("log: cut where a name would not fit", two.size() == 2 && two[0] == "aaaa, bbbb" && two[1] == "cccc, dddd");
+    Check("log: a long name a piece of its own", JoinChunks({"a", "0123456789", "b"}, 5).size() == 3);
+    // 311 names in pieces of 1700: each piece under a log line's 2048.
+    std::vector<std::string> all;
+    for (int i = 0; i < kHeroMeshCount; ++i) all.push_back(ShortName(kHeroMeshes[i]));
+    bool small = true;
+    size_t joined = 0;
+    for (const std::string& piece : JoinChunks(all, 1700)) {
+        small = small && piece.size() <= 1700;
+        joined += piece.size();
+    }
+    Check("log: every hero mesh in pieces under a line", small && joined > 3000);
+    const auto onModel = [](const std::string& m) { return m.find("oni_mask") == std::string::npos; };
+    const Coverage none = CoverageOf("hero_oni_mask_01 hero_oni_mask_02", onModel);
+    const Coverage part = CoverageOf("hero_mask_kitsune hero_oni_mask_02", onModel);
+    const Coverage whole = CoverageOf("hero_mask_kitsune", onModel);
+    const Coverage empty = CoverageOf("", onModel);
+    Check("coverage: none on the model", none.None() && !none.Partly() && none.missing.size() == 2);
+    Check("coverage: in part", part.Partly() && !part.None() && part.missing.size() == 1 &&
+                                   part.missing[0] == "hero_oni_mask_02");
+    Check("coverage: whole", !whole.None() && !whole.Partly());
+    Check("coverage: an option with no meshes is neither", empty.meshes == 0 && !empty.None() && !empty.Partly());
+    // The config's `set` for every row that shows meshes, never for the game's, none or hidden.
+    const Config c = ParseConfig("set helmet sakai_3 hero_sakai_armor_rank3_helmet\nset beard menpo hero_mask_half_menpo\n"
+                                 "set mask none hero_mask_cat\nset sounds hunter x\nset beard hidden x\n",
+                                 true);
+    Check("config: `set` for a helmet and a beard mask", c.sets.size() == 2 && c.sets[0].row == Row::Helmet &&
+                                                             c.sets[1].row == Row::Beard && c.unknown == 3);
+}
+
 }  // namespace
 
 int main() {
@@ -681,6 +872,7 @@ int main() {
     Orbits();
     Times();
     Bodies();
+    LogLists();
     std::printf("samurai_creator_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

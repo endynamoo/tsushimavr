@@ -507,6 +507,162 @@ voice: in 60 s 4 line(s) in the hero's voice asked for: 1 in the class's voice, 
 The first 300 lines a session are logged one by one, then the minute's tally only. "of the hero's
 own that played anyway" must stay 0; a `~hero` name after `PLAYS` on a taken line would be a bug.
 
+## 8. The looks audited, the missing ones wired, the beard made honest (2026-12-18)
+
+The owner (2026-12-18): "Beards in samurai maker don't do anything from what I can see." Then, after
+the answer that the hero's model has one beard mesh: "A and B now also look at the looks and wire
+the missing looks there's a lot missing and some looks are broken but a lot work." Branch
+`feat/creator-looks` from `test/beta`. Tags as in section 7: **[log]** the live log of 12-18
+(`tsushimavr.log`, 08:50-09:31) and bouts 380-383, **[code]**, **[guess]**.
+
+### 8.1 The evidence
+
+- **What is on the model** [log, 08:51:17]: `creator: head pieces' draw keys given to the head hide:
+  1454 part(s) of 130 hair, beard, mask and head-piece group(s) of his model (5 not on it)` and
+  `creator: 5 option(s) not on the hero's model, skipped by their rows: mask oni_1, mask oni_2,
+  mask oni_3, mask oni_4, mask oni_5`. So every hair, beard, mask and head piece of the hero's 311
+  mesh names is a group of his model except the five Oni masks. `appearance: probe: his model has
+  958 groups`.
+- **The outfit pieces** [log, 09:26:19]: `look hunter` with `hair kitsune` (153 outfit + 19 hair
+  groups in the plan, every hair on the model) gave `the look on the hero ...: 4 group(s) to show,
+  160 to hide, 8 of the plan not on this model`: **8 outfit names are not groups of his model**. Which 8 is not logged by name by the old build;
+  the new census line names them (8.5).
+- **Each piece shown** [log, 09:25-09:30, `creator: pieces of the look`]; a "part" is one sub-mesh
+  at one level of detail (five levels: the counts go by five):
+
+| Piece | Parts | Simulated |
+|---|---|---|
+| `hero_samurai_armor_legends_ash` / `_blood` / `_ink` | 10 / 5 / 20 | 0 |
+| `hero_samurai_armor_footwear_all_ranks` | 10 | 5 |
+| `hero_archer_armor_rank3` / `_rank2_3` / `_shared` | 64 / 28 / 75 | 35 / 10 / 40 |
+| `hero_ronin_armor_rank_3` / `_rope_rank_2_3` / `_shared` / `_straw_cape` | 47 / 80 / 20 / 299 | 42 / 45 / 0 / 289 |
+| `hero_ghost_armor_legend_raid` / `_rank3` / `_shared_all` / `_shared_rank2_3` | 40 / 10 / 41 / 84 | 30 / 5 / 25 / 45 |
+| hairs (ronin, sakai, shimura, shimura ponytail, tsurimanako, kiba fudo, kitsune) | 5-10 each | |
+| `hero_mask_kitsune` / `hero_tengu_mask` | 10 / 45 | 0 / 35 |
+
+- **The body under a look** [log]: every `pieces of the look` line of 12-18 ends `the body's groups
+  removed under it: body_feet, body_l_fore_arm, body_l_upper_arm, body_legs, body_lowerbody,
+  body_r_fore_arm, body_r_upper_arm, body_shoulders, body_torso, underwear, underwear_belt`: the worn
+  armour's removals stay under a look, so a look that does not cover them leaves holes.
+
+### 8.2 The audit (the options before this branch)
+
+| Row | Option | Pieces asked for | On the model | Seen in the log | Verdict |
+|---|---|---|---|---|---|
+| Hair | all 20 | one hair mesh each | all 20 | each `1 group(s) to show, 18 to hide, 0 ... not on this model`; 7 drawn per `pieces` | **works** |
+| Beard | game's / shown | none / `hero_hair_beard` | yes | the probe: `hero_hair_beard_grp: shown` by the game | **broken (honest UI)**: the same look under two names |
+| Beard | hidden | hides `hero_hair_beard` | yes | `beard hidden` applied | works, but the head is hidden in the player's own view: seen only in the preview |
+| Look | Current armour | nothing | | `0 group(s) to show, 0 to hide` | **works** |
+| Look | Samurai, Ash / Blood / Ink | the Legends piece + the boots | yes | 2 groups, 15-30 parts | **broken**: the Legends pieces are add-ons of 1-4 sub-meshes; shown alone the body is bare with holes where the worn armour removed it |
+| Look | Hunter | archer rank 3 set | yes | 3 groups, 167 parts | works [guess: a whole set] |
+| Look | Ronin | ronin rank 3 set + straw cape | yes | 4 groups, 446 parts | works [guess] |
+| Look | Assassin | ghost legend raid + ghost rank 3 set | yes | 4 groups, 175 parts | works [guess] |
+| Mask | game's / none | | | | works |
+| Mask | Kitsune, Tengu | one mesh | yes | drawn (10, 45 parts) | **works** |
+| Mask | Hashihime, Kiba Fudo, Menpo, Wolf, Skull, Fox, Cat, Kappa, Many-faced | one mesh | yes (the head keys line) | not cycled in the logs | works [guess] |
+| Mask | Oni 1-5 | `hero_oni_mask_01..05` | **no** | `shown ones missing` (bout 354), skipped since | **broken: removed** |
+| Helmet | game's / hidden | | | | works, but **no helmet to choose** |
+
+**Missing** (on the hero's model, not offered): the story armours and their ranks (Ghost 1-3, Sakai
+1-3, Samurai 1-3, Hunter 1-2, Ronin 1-2, the traveller's clothes 1-3 (`wandering_armor`), Kamakura
+1-3, Sarugami 1-3 (`monkey_armor`), Broken, Mongol, Adachi, Ishikawa, Ryuzo, Pirate, the kimono,
+Injured, the prisoner's clothes (`cangue`), Fundoshi), their themes (Ghost moss and Colossus; Sakai
+Sparta, moss and raid; Hunter Seeker; Ronin crow, moss and raid; Samurai fire; Assassin fire; the
+traveller's and the kimono's Ash, Blood and Ink), 27 more masks, and every helmet, hat and headband
+(56 sets).
+
+### 8.3 The beard: (a) honest now, (b) what a real beard swap would take
+
+**(a)** The Beard row is now **On** (the game's own: the beard as the game shows it; key `game`),
+**Off** (hidden; key `hidden`, the save's old key) and the beard-like pieces below. A save's old
+`shown` is read as On (it was the same look). When the head is left out of the player's own view
+(`head_view.txt`, the draw skips hooked), the page says `Beard: see it in the preview or a mirror.`
+
+**(b)** Beard-like groups on the hero's model [the mesh names; on the model per the head keys line]:
+
+| Group | What | Offered as |
+|---|---|---|
+| `hero_hair_beard` | the beard (one mesh, no styles) | On / Off |
+| `hero_mask_half_menpo_beard` | a half mask (menpo) with a beard on it | Beard: Menpo |
+| `hero_mask_half_menpo_mustache` | a menpo with a moustache | Beard: Moustache |
+| `hero_mask_half_big_mustache` | a half mask with a big moustache | Beard: Handlebar |
+
+The three are masks: chosen in the Beard row they hide the beard under them and every other mask
+(as a Mask row choice does); with a mask chosen in the Mask row, that mask wins (two masks on one
+face would clip). No other beard exists in `hero.xpps` (no `beard`, `mustache`, `stubble` or
+`facial_hair` in its 311 names) [data, section 2].
+
+**A real beard from another model** (research only):
+- The candidates: the Mongols' `mongols_facial_hair_v1..v5` and `mongols_heavy_facial_hair_v6`
+  (flavour options of the Mongol prefabs in `core_common`, LEGENDS-LOOKS 1.3), and the villagers'
+  and named characters' beards (in their own packages, section 2). Each is a mesh **of another
+  model**, skinned to that model's face joints.
+- A group can only show what the model already has: `AddGroup` turns on a range of the model's own
+  parts (`[def+0x90]`, fixed when the package is built). There is no call that adds another
+  package's mesh to the hero's model [static, LEGENDS-LOOKS 1.1].
+- Ways, from cheapest: (1) **a second pawn** ("puppet", section 2) of the Mongol or villager model
+  with only its beard group shown, posed every frame from the hero's head joint (the face joints
+  differ: the beard would follow the head, not the jaw); no spawn of a hero-like pawn is known.
+  (2) **A child object** on the hero's head: a group's range can carry child objects
+  (`[object+0x450]`, LEGENDS-LOOKS 1.1); attaching another model's mesh as a child needs the
+  game's attach call and that model resident. (3) **The mod's own draw** of the beard mesh read from
+  the game's memory at run time (no shipped asset), as the gadget renderer draws kunai: no game
+  light or depth, so it would look pasted on (LEGENDS-LOOKS way 5).
+- Verdict: not for the beta. The three half masks are the beard choices the model has.
+
+### 8.4 What is built (`feat/creator-looks`; untested in the headset)
+
+- **Look: 57 options** (the worn armour + 56 sets). Each set is named by its meshes' family; the
+  ranks follow the names (`_rank1_2` belongs to ranks 1 and 2, `_shared_all` to all, `_rank3` to
+  rank 3) [guess for each set until seen]. A look hides every outfit piece and shows its set, so
+  nothing of the worn armour stays under it (no double sleeves).
+  - **The Samurai, Ash / Blood / Ink / Fire** now sit on the Samurai armour's rank 3 set (base,
+    boots, ropes, shirt, shoulders, thighs, the elite rank 3 piece) with the Legends piece on top:
+    the Legends Samurai class is the Samurai armour with a theme [guess, from the part counts].
+  - **Fundoshi** shows the body's own groups and the underwear (the only look that does; the worn
+    armour had them removed). The other bare-skinned looks (Injured, the kimono, Prisoner) may
+    show holes where the worn armour removed the body: creator.txt `set look <key> <meshes>` takes
+    body meshes too, to try.
+  - Not offered: `hero_ghost_cloak_rank2` and `_rank3` (the `_withsword` ones are, as the onryō
+    always wears the sword [guess]) and `hero_samurai_armor_broken_shoulder_anim` (an animated
+    piece, very likely the prologue's scene).
+- **Mask: 38 options** (game's, none, 36 masks: every mask on the model but the three beard masks;
+  the Oni masks dropped).
+- **Helmet: 58 options** (game's, hidden, 56: every helmet, hat and headband on the model, a
+  helmet with its crest or ropes where the names pair them). A helmet hides every other head
+  piece. Not offered: `hero_samurai_rank2_helmet_rope` and `_rank3_` (ropes of a helmet not named
+  with them).
+- **Beard: 5 options** (8.3).
+- **No "Sakai" in what the player reads** (the owner removes the Jin persona): the Sakai clan's
+  armour, helmets, masks and hair are labelled **Clan** (Clan 1-3, Clan, Sparta / Moss / Raid, Clan
+  crest); the save keys (`sakai_1`, ...) and the mesh names stay, so saves stay valid.
+- creator.txt `set <row> <key> <meshes>` now for every row that shows meshes (hair, beard, look,
+  mask, helmet), for an option that shows meshes of its own.
+- Options none of whose pieces are on the model are skipped by their rows (as before), and now
+  those **partly** on it are logged with the missing pieces.
+
+### 8.5 The log lines (new)
+
+```
+creator: the hero's meshes on his model: 303 of 311 (the model has 958 group(s); the others are groups the mod has no name for)
+creator:   the hero's meshes NOT on his model: oni_mask_01, ..., <the 8 outfit pieces>
+creator: 5 option(s) not on the hero's model, skipped by their rows; 2 shown in part (pieces not on it)
+creator:   options skipped (none of their pieces on the model): ...
+creator:   options shown in part (the pieces not on the model): look ghost_2 (ghost_cloak_rank2_withsword), ...
+creator: the look's groups: 9 shown, 14 hidden that were shown, 150 hidden already removed, 8 not on this model (lists follow)
+creator:   shown by the look: samurai_armor_base_rank_1_2_3, ...
+creator:   hidden by the look (they were shown): sakai_armor_rank3, ...
+creator:   NOT on this model: ...
+creator: the game's own pieces now (no row of the look decides them): 7 outfit group(s) shown, 3 hair, beard, mask and head piece(s) shown, 11 body group(s) removed
+creator:   the outfit the game shows: ...
+creator:   the hair, beard, mask and head pieces the game shows: ...
+creator:   the body's groups the game removed: ...
+```
+(The numbers above are examples.) A list longer than a log line goes on in `(2 of 3)` lines. The
+last block is logged when the game's own pieces change, at most every 2 s: with the Look row on
+"Current armour", changing armour in the game's own gear menu logs **the game's true set for that
+armour and rank**, which is how the guessed sets get checked (and fixed with `set look`).
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
