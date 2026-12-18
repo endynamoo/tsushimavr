@@ -11437,18 +11437,25 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     NoteRealm(realmDrawn, madeShown);
                 }
                 NoteHighlight(shown.scabbard);
-                highlight::Draw(g_list, shown.scabbard);
-                highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
+                // Each glow in its own box (render/Highlight.h DrawBoxed; fix/ki-marks): one was a pass
+                // over the whole eye, so eight Ki marks were eight passes in each eye, every frame.
+                const uint32_t glowW = g_swapchainWidth, glowH = g_swapchainHeight;
+                highlight::DrawBoxed(g_list, shown.scabbard, glowW, glowH);
+                highlight::DrawBoxed(g_list, shown.gadget, glowW, glowH);  // torso_gadgets.txt's marker
                 // The weapons and scabbards on the ground, and their markers (weapon_finder.txt).
                 for (const glow::Glow& dropped : shown.dropped) {
-                    highlight::Draw(g_list, dropped);
+                    highlight::DrawBoxed(g_list, dropped, glowW, glowH);
                 }
-                highlight::Draw(g_list, shown.mount);    // his horse's reins: grab to get on
+                highlight::DrawBoxed(g_list, shown.mount, glowW, glowH);    // his horse's reins: grab to get on
                 for (const glow::Glow& marker : shown.markers) {
-                    highlight::Draw(g_list, marker);
+                    highlight::DrawBoxed(g_list, marker, glowW, glowH);
                 }
-                for (const glow::Glow& mark : shown.kiMarks) {  // Ki sense (ki_levels.txt, game/KiSense.h)
-                    highlight::Draw(g_list, mark);
+                // Ki sense (ki_levels.txt, game/KiSense.h): the marks, and the Ki over the close ones.
+                for (const glow::Glow& mark : shown.kiMarks) {
+                    highlight::DrawBoxed(g_list, mark, glowW, glowH);
+                }
+                for (const glow::Glow& digit : shown.kiDigits) {
+                    highlight::DrawBoxed(g_list, digit, glowW, glowH);
                 }
                 // The torso gadgets, worn or held, lit by this eye's game image around them and
                 // from the game's own sun or moon (light=game). game_depth.txt

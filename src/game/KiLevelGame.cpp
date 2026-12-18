@@ -39,7 +39,9 @@ constexpr uint64_t kSummaryMs = 10000;
 constexpr int kMostOpenings = 8;
 constexpr int kOrder = -200;               // the lethal guards' order: before Gofu's ward (-100)
 constexpr int kMostTakenLines = 200;
-constexpr uint64_t kCloseBannerMs = 2000;  // Ki sense's close-enemy banner: at most one this often
+constexpr uint64_t kCloseLineMs = 2000;    // Ki sense's close-enemy log line: at most one this often
+constexpr uint64_t kCostMs = 60000;        // the cost line (fix/ki-marks)
+constexpr int kMostMetLines = 24;          // "met" lines a minute at most; the rest counted in the cost line
 
 struct Met {
     uintptr_t who = 0;
@@ -81,6 +83,31 @@ int g_markCount = 0;
 // The 10 s summary.
 std::atomic<int> g_strikes{0}, g_taken{0}, g_takenLines{0};
 
+// What Update costs the game's thread (fix/ki-marks, 2026-12-18: "the more that pop up kill
+// performance in spikes"): each part's total and longest, once a minute. The game's thread only.
+struct Cost {
+    uint64_t since = 0;
+    uint32_t updates = 0, scans = 0, mines = 0;
+    double totalMs = 0.0, mostMs = 0.0;
+    double scanMs = 0.0, scanMost = 0.0, mineMs = 0.0, mineMost = 0.0, senseMs = 0.0, senseMost = 0.0;
+    uint32_t marks = 0, marksMost = 0, numbered = 0;  // marks placed (a sum over updates), most at once, with Ki
+};
+Cost g_cost;
+// "met" lines written this minute, and not written (over kMostMetLines): AddLocked runs under g_mutex
+// on the game's thread and from a strike's scale.
+std::atomic<uint32_t> g_metLines{0}, g_metQuiet{0};
+
+double MsSince(const LARGE_INTEGER& start) {
+    static const double perMs = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart) / 1000.0;
+    }();
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return static_cast<double>(now.QuadPart - start.QuadPart) / perMs;
+}
+
 std::string ReadAll(const std::wstring& path, bool* present) {
     std::ifstream file(path, std::ios::binary);
     *present = static_cast<bool>(file);
@@ -117,6 +144,10 @@ Met* AddLocked(uintptr_t who, int32_t archetype, const float feet[3], float dist
     m->seen = now;
     const int mine = g_mine.load(std::memory_order_relaxed);
     const int delta = m->level.level - mine;
+    if (g_metLines.fetch_add(1, std::memory_order_relaxed) >= kMostMetLines) {  // a camp at once: counted
+        g_metQuiet.fetch_add(1, std::memory_order_relaxed);
+        return m;
+    }
     char parts[160];
     Describe(m->level, parts, sizeof(parts));
     char how[40] = "struck before the scan met him";
@@ -130,9 +161,10 @@ Met* AddLocked(uintptr_t who, int32_t archetype, const float feet[3], float dist
     return m;
 }
 
-void RefreshMine(uint64_t now) {
+// True when it ran (once each kMineMs).
+bool RefreshMine(uint64_t now) {
     static uint64_t last = 0;
-    if (now - last < kMineMs) return;
+    if (now - last < kMineMs) return false;
     last = now;
     gear::Inventory inv;
     const bool have = gear::MenuInventory(&inv);
@@ -178,11 +210,13 @@ void RefreshMine(uint64_t now) {
         ki::Announce(line.c_str());
         Log("%s: the banner: \"%s\"", kName, line.c_str());
     }
+    return true;
 }
 
-void Scan(uint64_t now) {
+// True when it ran (once each kScanMs).
+bool Scan(uint64_t now) {
     static uint64_t last = 0;
-    if (now - last < kScanMs) return;
+    if (now - last < kScanMs) return false;
     last = now;
     static debugtools::NearFoe foes[48];
     const int n = debugtools::AllFoesNear(foes, 48, kMeetRadiusCm, nullptr);
@@ -223,6 +257,7 @@ void Scan(uint64_t now) {
             ++i;
         }
     }
+    return true;
 }
 
 // The perfect parries and dodges: an opening on the attacker (or anyone, when not known).
@@ -274,6 +309,7 @@ void ShowSense(uint64_t now) {
     struct Pick {
         uintptr_t who;
         int delta;
+        int ki;
         float dist;
     };
     Pick pick[kisense::kMostMarks];
@@ -294,7 +330,7 @@ void ShowSense(uint64_t now) {
     } else if (uint64_t expected = castUntil; castUntil != 0 && g_castUntil.compare_exchange_strong(expected, 0)) {
         Log("%s: Ki sense's jutsu ended (its time)", kName);
     }
-    const bool active = cast || mode == SenseMode::Always || (mode == SenseMode::Focus && hand >= 0);
+    const bool active = SenseShown(mode, cast, hand);  // `sense focus` (the default): the grip at the right ear
     strength += (active ? 1.0f : -1.0f) * dt * 6.0f;  // about 0.17 s in and out
     strength = strength < 0.0f ? 0.0f : strength > 1.0f ? 1.0f : strength;
     if (strength > 0.0f) {
@@ -303,7 +339,7 @@ void ShowSense(uint64_t now) {
         for (int i = 0; i < g_metCount; ++i) {
             const Met& m = g_met[i];
             if (now - m.seen > kMarkFreshMs || m.distCm > radiusCm) continue;
-            Pick p{m.who, m.level.level - mine, m.distCm};
+            Pick p{m.who, m.level.level - mine, m.level.level, m.distCm};
             if (picked < kisense::kMostMarks) {
                 pick[picked++] = p;
             } else {  // the nearest kept
@@ -322,44 +358,58 @@ void ShowSense(uint64_t now) {
         std::lock_guard lock(g_mutex);
         c = g_config;
     }
-    // A marked enemy close by: his Ki on the banner, once each time the nearest close one changes
-    // (at most one banner each kCloseBannerMs, so two enemies trading places do not flicker it).
+    // A marked enemy close by: its Ki written over its mark (KiSense.h ProjectDigits; fix/ki-marks: it was
+    // the banner, a new strip drawn and sent on the XR thread every 2 s in a fight). The nearest close one
+    // is logged once each time it changes (at most one line each kCloseLineMs).
     static uintptr_t closeWho = 0;
     static uint64_t closeAt = 0;
+    const float closeCm = active && c.senseCloseM > 0.0f ? c.senseCloseM * 100.0f : -1.0f;
     int closest = -1;
-    if (active && c.senseCloseM > 0.0f) {
-        for (int i = 0; i < picked; ++i) {
-            if (pick[i].dist <= c.senseCloseM * 100.0f && (closest < 0 || pick[i].dist < pick[closest].dist)) closest = i;
-        }
+    for (int i = 0; i < picked; ++i) {
+        if (pick[i].dist <= closeCm && (closest < 0 || pick[i].dist < pick[closest].dist)) closest = i;
     }
     if (closest < 0) {
         closeWho = 0;
-    } else if (pick[closest].who != closeWho && now - closeAt >= kCloseBannerMs) {
+    } else if (pick[closest].who != closeWho && now - closeAt >= kCloseLineMs) {
         closeWho = pick[closest].who;
         closeAt = now;
         const int mine = g_mine.load(std::memory_order_relaxed);
-        const std::string line = CloseLine(c, mine + pick[closest].delta, mine);
-        ki::Announce(line.c_str());
-        Log("%s: Ki sense: %llX close (%.1f m): the banner \"%s\"", kName, static_cast<unsigned long long>(closeWho),
-            pick[closest].dist / 100.0f, line.c_str());
+        Log("%s: Ki sense: %llX close (%.1f m): \"%s\" written over its mark (no banner)", kName,
+            static_cast<unsigned long long>(closeWho), pick[closest].dist / 100.0f,
+            CloseLine(c, pick[closest].ki, mine).c_str());
     }
+    // Each enemy keeps its place in the list while it stays marked (KiSense.h Places): a made frame
+    // holds each mark halfway between its own two images (render/FgOverlayHold.h).
+    static uint64_t held[kisense::kMostMarks] = {};
+    static uint64_t freed[kisense::kMostMarks] = {};
+    uint64_t whos[kisense::kMostMarks] = {};
+    int place[kisense::kMostMarks] = {};
+    for (int i = 0; i < picked; ++i) whos[i] = static_cast<uint64_t>(pick[i].who);
+    const int used = kisense::Places(held, freed, whos, picked, now, place);
+    int numbered = 0;
     for (int i = 0; i < picked; ++i) {
         float at[3] = {};
         bool down = false;
-        if (!debugtools::PersonNow(pick[i].who, at, &down) || down) continue;  // where he is this image
-        kisense::Mark& m = marks[n++];
+        if (!debugtools::PersonNow(pick[i].who, at, &down) || down) continue;  // where it is this image
+        kisense::Mark& m = marks[place[i]];
         for (int k = 0; k < 3; ++k) m.feet[k] = at[k];
         m.sense = SenseOf(c, pick[i].delta);
         m.strength = strength;
+        m.ki = pick[i].dist <= closeCm ? pick[i].ki : -1;
+        numbered += m.ki >= 0;
+        ++n;
         ups += m.sense == kilevel::Sense::Up;
         downs += m.sense == kilevel::Sense::Down;
         evens += m.sense == kilevel::Sense::Even;
     }
     {
         std::lock_guard lock(g_markMutex);
-        for (int i = 0; i < n; ++i) g_marks[i] = marks[i];
-        g_markCount = n;
+        for (int i = 0; i < used; ++i) g_marks[i] = marks[i];
+        g_markCount = used;
     }
+    g_cost.marks += static_cast<uint32_t>(n);
+    g_cost.marksMost = static_cast<uint32_t>(n) > g_cost.marksMost ? static_cast<uint32_t>(n) : g_cost.marksMost;
+    g_cost.numbered += static_cast<uint32_t>(numbered);
     g_markShown.store(n > 0, std::memory_order_relaxed);
     if (active != wasActive) {
         wasActive = active;
@@ -546,11 +596,50 @@ void Update(uint64_t now) {
         }
         return;
     }
-    RefreshMine(now);
-    Scan(now);
+    LARGE_INTEGER start, part;
+    QueryPerformanceCounter(&start);
+    Cost& k = g_cost;
+    if (!k.since) k.since = now;
+    part = start;
+    if (RefreshMine(now)) {
+        const double ms = MsSince(part);
+        ++k.mines;
+        k.mineMs += ms;
+        k.mineMost = ms > k.mineMost ? ms : k.mineMost;
+    }
+    QueryPerformanceCounter(&part);
+    if (Scan(now)) {
+        const double ms = MsSince(part);
+        ++k.scans;
+        k.scanMs += ms;
+        k.scanMost = ms > k.scanMost ? ms : k.scanMost;
+    }
     Openings(now);
+    QueryPerformanceCounter(&part);
     ShowSense(now);
+    const double senseMs = MsSince(part);
+    k.senseMs += senseMs;
+    k.senseMost = senseMs > k.senseMost ? senseMs : k.senseMost;
     Summary(now);
+    const double ms = MsSince(start);
+    ++k.updates;
+    k.totalMs += ms;
+    k.mostMs = ms > k.mostMs ? ms : k.mostMs;
+    if (now - k.since >= kCostMs) {
+        const double u = k.updates ? static_cast<double>(k.updates) : 1.0;
+        const uint32_t metAll = g_metLines.exchange(0, std::memory_order_relaxed);
+        const uint32_t metQuiet = g_metQuiet.exchange(0, std::memory_order_relaxed);
+        Log("%s: the cost on the game's thread, the last %.0f s: %u updates, %.3f ms each on average (longest %.2f); "
+            "the scans %u, %.3f ms each (longest %.2f); yours %u, %.3f ms each (longest %.2f); the marks %.3f ms an "
+            "update (longest %.2f): %.1f marks on average, %u at most, %.1f with their Ki; \"met\" lines %u written, "
+            "%u not (over %d a minute)",
+            kName, static_cast<double>(now - k.since) / 1000.0, k.updates, k.totalMs / u, k.mostMs, k.scans,
+            k.scans ? k.scanMs / k.scans : 0.0, k.scanMost, k.mines, k.mines ? k.mineMs / k.mines : 0.0, k.mineMost,
+            k.senseMs / u, k.senseMost, k.marks / u, k.marksMost, k.numbered / u,
+            metAll > metQuiet ? metAll - metQuiet : 0u, metQuiet, kMostMetLines);
+        k = Cost{};
+        k.since = now;
+    }
 }
 
 float StrikeScale(uintptr_t target, int32_t archetype, uint32_t, hitskill::Kind kind) {
