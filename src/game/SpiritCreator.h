@@ -13,8 +13,9 @@
 // `delay <ms>` (0..30000; 2000), `wake hold|free`, `test` (the moment once per mod start at the
 // first play image, on any save, without the spirit start).
 // Stage B (game/DeadSamurai.h; both left out unless the file says so): `body on|off|<pose>` the dead
-// samurai lying near (the game's own lying samurai body, read from the install and drawn by the mod;
-// poses: DeadSamurai.h kPoses), `weapons on|off` the katana and the tanto laid on the ground beside
+// samurai lying near, drawn by the mod from the install: `jin` (the default, stage C) Jin's own model
+// in the look he has at the moment, posed dead and textured; or one of the game's lying samurai bodies
+// (kPoses), `weapons on|off` the katana and the tanto laid on the ground beside
 // it (Dropped: picked up or pulled as any dropped blade), `distance <cm>` (150..600; 260) how far
 // from the samurai it lies.
 //
@@ -59,12 +60,15 @@ struct Config {
     int bad = 0;           // words not known, or values out of range (the defaults kept)
 };
 
-// The dead samurai's poses: the game's own lying samurai bodies (gapack_meshes.psarc), by word.
+// The dead samurai's bodies, by word: `jin` (the default) Jin's own model, posed lying dead and textured
+// (stage C: game/HeroBody.h; mesh null), else the game's own lying samurai bodies (gapack_meshes.psarc,
+// game/ItemModelIndex.h; stage B, flat colours).
 struct PoseName {
     const char* word;
-    const char* mesh;  // game/ItemModelIndex.h
+    const char* mesh;  // game/ItemModelIndex.h; null: Jin's own model
 };
 inline constexpr PoseName kPoses[] = {
+    {"jin", nullptr},
     {"down", "corpse_samurai_a_face_down_a_geom"},
     {"up", "corpse_samurai_b_face_up_a_geom"},
     {"down2", "corpse_samurai_b_face_down_a_geom"},
@@ -170,8 +174,9 @@ inline std::string Describe(const Config& c) {
                   c.delayMs / 1000.0,
                   c.holdWake ? "the wake smoke waits for Rise" : "the wake smoke plays at once (wake free)",
                   c.body ? "lies " : "NOT shown (body off)", c.body ? kPoses[pose].word : "",
-                  c.body ? (std::string(" (") + kPoses[pose].mesh + ", " + std::to_string(c.distanceCm) +
-                            " cm away)").c_str()
+                  c.body ? (std::string(" (") + (kPoses[pose].mesh ? kPoses[pose].mesh : "Jin's own model, textured") +
+                            ", " + std::to_string(c.distanceCm) + " cm away)")
+                               .c_str()
                          : "",
                   c.weapons ? "laid on the ground at Rise (Dropped: pick up or pull)" : "NOT laid (weapons off)",
                   c.test ? "; TEST: once at the first play image of this start, on any save" : "");

@@ -9,13 +9,18 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/ClassBank.h"
 #include "game/DeadSamurai.h"
+#include "game/ChiHomuraGame.h"
+#include "game/EffectCatalogue.h"
 #include "game/GroundRay.h"
+#include "game/HeroBody.h"
+#include "game/HeroBodyIndex.h"
 #include "game/ItemModel.h"
 #include "game/ItemModelIndex.h"
 #include "game/ItemModelLoad.h"
@@ -72,6 +77,24 @@ std::mutex g_seenMu;
 float g_feetSeen[3] = {};
 float g_gazeSeen = 0.0f;
 uint64_t g_seenAt = 0;
+
+// Stage C (HeroBody.h): Jin's own look, read once the moment asks (his shown groups, from the game's
+// thread: reads only), else the default look after kLookWaitMs.
+constexpr uint64_t kLookWaitMs = 3000;
+// The beat after Rise (DeadSamurai.h WakeTongues): when the wake began (0: none; g_mu), and the game's
+// spawn-in sound at the body, asked of the game's thread.
+uint64_t g_beatAt = 0;
+std::atomic<bool> g_beatSound{false};
+constexpr const char* kBeatSound = "fx_legends_player_spawn_in";
+constexpr int kMostTrianglesAMesh = 25000;
+std::atomic<bool> g_lookWanted{false};
+uint64_t g_lookAskedAt = 0;  // g_mu
+// The look when his own cannot be read (the old samurai's: the samurai clan armour, his hair and beard).
+const char* const kDefaultLook[] = {
+    "hero_head", "hero_hair_beard", "hero_hair_sakai_rank1", "hero_body_hands", "hero_body_l_upper_arm",
+    "hero_body_r_upper_arm", "hero_body_l_fore_arm", "hero_body_r_fore_arm", "hero_body_l_lower_arm",
+    "hero_body_r_lower_arm", "hero_samurai_armor_base_rank_1_2_3", "hero_samurai_armor_footwear_all_ranks",
+    "hero_samurai_armor_rank_1_ropes"};
 
 bool ReadFeet(uintptr_t jin, float out[3]) {
     __try {
@@ -185,6 +208,226 @@ void LoadMesh(std::wstring dir, int pose) {
     if (ok && info.length > 10.0f) g_half = 0.5f * info.length;
 }
 
+
+// --- Jin's own look (stage C) ---------------------------------------------------------------------------
+
+// A game read, guarded (the game's thread: Jin's model, read fresh at the capture).
+bool ReadGame(uintptr_t at, void* out, size_t n) {
+    if (at < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(at), n);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
+template <typename T>
+T GetGame(uintptr_t at, T fallback) {
+    T v{};
+    return ReadGame(at, &v, sizeof(T)) ? v : fallback;
+}
+
+// The meshes of the index by their group's name hash ("<mesh>_grp", and without "hero_" as the game
+// names some: SamuraiCreator.h kHeroMeshes).
+const std::unordered_map<uint64_t, int>& GroupNames() {
+    static const std::unordered_map<uint64_t, int> map = [] {
+        std::unordered_map<uint64_t, int> m;
+        for (int i = 0; i < herobody::index::kMeshCount; ++i) {
+            const std::string name = herobody::index::kMeshes[i].name;
+            m.emplace(herobody::NameHash(name + "_grp"), i);
+            if (name.rfind("hero_", 0) == 0) m.emplace(herobody::NameHash(name.substr(5) + "_grp"), i);
+        }
+        return m;
+    }();
+    return map;
+}
+
+// Jin's shown groups that are meshes of the index (AppearanceGame.cpp's reading: [pawn+0x28] his model
+// data, its rig [def+0x190] -> [+0x18], count +0x18 (655: the grown Jin); the groups [def+0x90], count
+// [def+0x98], 0x40 bytes each, then a sorted {hash, group} index; a group's bit u16 +0xC in the removed
+// bits [pawn+0x4F0]; another model at [pawn+0x580]). False (`why`) when it is not Jin's own model.
+bool ReadLook(uintptr_t pawn, std::vector<std::string>* names, const char** why) {
+    names->clear();
+    const uintptr_t def = GetGame<uintptr_t>(pawn + 0x28, 0);
+    const uintptr_t rig = GetGame<uintptr_t>(GetGame<uintptr_t>(def + 0x190, 0) + 0x18, 0);
+    const int32_t joints = GetGame<int32_t>(rig + 0x18, -1);
+    if (!def || joints != 655) return (*why = "the model is not the grown Jin's (655 joints)", false);
+    if (GetGame<uintptr_t>(pawn + 0x580, 0)) return (*why = "another model is on him", false);
+    const uintptr_t groups = GetGame<uintptr_t>(def + 0x90, 0);
+    const int32_t n = GetGame<int32_t>(def + 0x98, -1);
+    if (!groups || n <= 0 || n > 8192) return (*why = "his model's groups were not read", false);
+    const uintptr_t bits = GetGame<uintptr_t>(pawn + 0x4F0, 0);
+    const uintptr_t index = groups + static_cast<uintptr_t>(n) * 0x40;
+    const auto& known = GroupNames();
+    std::vector<bool> taken(herobody::index::kMeshCount, false);
+    for (int32_t k = 0; k < n; ++k) {
+        uint64_t entry[2] = {};
+        if (!ReadGame(index + static_cast<uintptr_t>(k) * 16, entry, sizeof(entry))) return (*why = "a group could not be read", false);
+        auto it = known.find(entry[0]);
+        if (it == known.end() || taken[it->second] || entry[1] < 0x10000) continue;
+        const uint16_t bit = GetGame<uint16_t>(entry[1] + 0xC, 0xFFFF);
+        bool removed = false;
+        if (bit != 0xFFFF && bits) removed = (GetGame<uint64_t>(bits + (bit >> 6) * 8, 0) >> (bit & 63)) & 1;
+        if (removed) continue;
+        taken[it->second] = true;
+        names->push_back(herobody::index::kMeshes[it->second].name);
+    }
+    if (names->empty()) return (*why = "no shown group is a mesh of the index", false);
+    return true;
+}
+
+const herobody::index::Texture* FindTexture(uint64_t hash) {
+    int lo = 0, hi = herobody::index::kTextureCount;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (herobody::index::kTextures[mid].hash < hash) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < herobody::index::kTextureCount && herobody::index::kTextures[lo].hash == hash
+               ? &herobody::index::kTextures[lo]
+               : nullptr;
+}
+
+// One entry of an archive, whole (or its first `most` bytes).
+bool ReadEntry(im::Archives* archives, const char* archive, const uint8_t md5[16], uint32_t size,
+               std::vector<uint8_t>* out, const char** why, size_t most = SIZE_MAX) {
+    classbank::Dsar* d = archives->Get(archive, why);
+    if (!d) return false;
+    auto read = [d](uint64_t off, uint8_t* dst, size_t n) { return d->Read(off, dst, n); };
+    classbank::Entry e;
+    if (!classbank::FindEntry(read, md5, &e, why)) return false;
+    if (e.size != size) return (*why = "its size is not the index's (the install changed?)", false);
+    out->resize(static_cast<size_t>(std::min<uint64_t>(e.size, most)));
+    if (!d->Read(e.offset, out->data(), out->size())) return (*why = "its bytes are not readable", false);
+    return true;
+}
+
+void LoadJin(std::wstring dir, std::vector<std::string> names, std::string source) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    const uint64_t start = GetTickCount64();
+    im::Archives archives([dir](const std::string& name) { return OpenFile(dir, name); });
+    const char* why = "";
+    std::vector<uint8_t> package;
+    herobody::Package pkg;
+    bool ok = ReadEntry(&archives, herobody::index::kPackageArchive, herobody::index::kPackageMd5,
+                        herobody::index::kPackageSize, &package, &why) &&
+              herobody::ParsePackage(package.data(), package.size(),
+                                     [](uint64_t h) { return FindTexture(h) != nullptr; }, &pkg, &why);
+    if (!ok) {
+        Log("%s: FAILED: Jin's model (/hero.xpps) NOT read from the install (%s): no body is drawn", kName, why);
+        std::lock_guard lock(g_mu);
+        g_meshBusy = false;
+        g_meshReady = false;
+        return;
+    }
+    package.clear();
+    package.shrink_to_fit();
+    const std::vector<herobody::M4> rest = herobody::RestPose(pkg.joints);
+    const std::vector<herobody::M4> pose = herobody::DeadPose(pkg.joints, rest);
+    std::vector<herobody::M4> skin(rest.size());
+    for (size_t j = 0; j < rest.size(); ++j) skin[j] = herobody::Mul(pose[j], herobody::Inverse(rest[j]));
+    std::vector<herobody::Part> parts;
+    std::vector<bool> cut;
+    int meshesRead = 0, unskinned = 0;
+    std::string missing;
+    for (const std::string& name : names) {
+        const herobody::index::File* f = nullptr;
+        for (int i = 0; i < herobody::index::kMeshCount; ++i) {
+            if (name == herobody::index::kMeshes[i].name) f = &herobody::index::kMeshes[i];
+        }
+        std::vector<uint8_t> x;
+        herobody::MeshInfo info;
+        const char* mwhy = "not in the index";
+        const size_t before = parts.size();
+        if (f && ReadEntry(&archives, "gapack_meshes.psarc", f->md5, f->size, &x, &mwhy) &&
+            herobody::SkinMesh(x.data(), x.size(), pkg, skin, kMostTrianglesAMesh, &parts, &info, &mwhy)) {
+            ++meshesRead;
+            unskinned += info.unskinned;
+            const bool hair = name.find("hair") != std::string::npos || name.find("beard") != std::string::npos;
+            cut.resize(parts.size(), hair);
+        } else {
+            parts.resize(before);
+            missing += (missing.empty() ? "" : ", ") + name + " (" + mwhy + ")";
+        }
+    }
+    float extent[3] = {};
+    bool turned = false;
+    herobody::Centre(&parts, extent, &turned);
+    // The textures, each once, in the order the parts first name them.
+    gm::RuntimeModel model;
+    std::unordered_map<uint64_t, int> textureOf;
+    int texturesWanted = 0;
+    std::string badTextures;
+    uint64_t textureBytes = 0;
+    for (const herobody::Part& p : parts) {
+        if (!p.colour || textureOf.count(p.colour)) continue;
+        ++texturesWanted;
+        textureOf[p.colour] = gm::kNoTexture;
+        if (static_cast<int>(model.textures.size()) >= gm::kMostRuntimeTextures) continue;
+        const herobody::index::Texture* t = FindTexture(p.colour);
+        const char* twhy = "not in the index";
+        std::vector<uint8_t> bytes;
+        herobody::Texture tex;
+        if (t && ReadEntry(&archives, herobody::index::kArchives[t->archive], t->md5, t->size, &bytes, &twhy) &&
+            herobody::ParseTexture(bytes.data(), bytes.size(), bytes.size(), &tex, &twhy)) {
+            gm::RuntimeTexture rt;
+            rt.dxgi = tex.dxgi;
+            rt.blockBytes = tex.blockBytes;
+            rt.width = tex.width;
+            rt.height = tex.height;
+            rt.levels = tex.levels;
+            rt.data.assign(bytes.begin() + static_cast<std::ptrdiff_t>(tex.start),
+                           bytes.begin() + static_cast<std::ptrdiff_t>(tex.start + tex.bytes));
+            textureBytes += rt.data.size();
+            textureOf[p.colour] = static_cast<int>(model.textures.size());
+            model.textures.push_back(std::move(rt));
+        } else if (badTextures.size() < 300) {
+            badTextures += std::string(badTextures.empty() ? "" : "; ") + twhy;
+        }
+    }
+    int triangles = 0;
+    for (size_t k = 0; k < parts.size(); ++k) {
+        gm::Part part;
+        part.first = static_cast<uint32_t>(model.vertices.size());
+        part.count = static_cast<uint32_t>(parts[k].vertices.size());
+        part.texture = parts[k].colour ? textureOf[parts[k].colour] : gm::kNoTexture;
+        part.cutout = k < cut.size() && cut[k] && part.texture != gm::kNoTexture;
+        model.vertices.insert(model.vertices.end(), parts[k].vertices.begin(), parts[k].vertices.end());
+        model.parts.push_back(part);
+        triangles += static_cast<int>(part.count / 3);
+    }
+    const size_t vertexBytes = model.vertices.size() * sizeof(gm::Vertex);
+    const int textures = static_cast<int>(model.textures.size());
+    ok = !model.vertices.empty() && gadgetmesh::SetRuntimeModel(gm::kDeadBody, std::move(model));
+    const uint64_t ms = GetTickCount64() - start;
+    if (ok) {
+        Log("%s: Jin's own model read from the install in %llu ms (%s look): %d of %zu mesh(es), %zu part(s), %d "
+            "triangles (%.1f MB), %d of %d colour texture(s) (%.1f MB, block-compressed as stored), %d joints, posed "
+            "dead (arms down, head fallen) and laid on his back, box %.0f x %.0f x %.0f cm%s",
+            kName, static_cast<unsigned long long>(ms), source.c_str(), meshesRead, names.size(), parts.size(),
+            triangles, vertexBytes / 1048576.0, textures, texturesWanted, textureBytes / 1048576.0,
+            static_cast<int>(pkg.joints.size()), extent[0], extent[1], extent[2],
+            unskinned ? " (some vertices had no joints: left at rest)" : "");
+        if (!missing.empty()) Log("%s: meshes NOT drawn: %s", kName, missing.c_str());
+        if (!badTextures.empty()) Log("%s: textures NOT read (their parts in flat grey): %s", kName, badTextures.c_str());
+    } else {
+        Log("%s: FAILED: Jin's own model gave nothing to draw (%s%s)", kName, missing.empty() ? "no mesh" : "meshes: ",
+            missing.c_str());
+    }
+    std::lock_guard lock(g_mu);
+    g_meshBusy = false;
+    g_meshReady = ok;
+    if (ok && extent[0] > 10.0f) g_half = 0.5f * extent[0];
+}
+
+void StartJin(const std::wstring& dir, std::vector<std::string> names, const char* source) {
+    // g_mu held by the caller.
+    g_meshBusy = true;
+    g_meshReady = false;
+    g_lookWanted.store(false, std::memory_order_relaxed);
+    std::thread(LoadJin, dir, std::move(names), std::string(source)).detach();
+}
+
 }  // namespace
 
 // --- The control thread -------------------------------------------------------------------------------
@@ -196,7 +439,12 @@ void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int d
     g_pose = pose >= 0 && pose < spiritcreator::kPoseCount ? pose : 0;
     g_weapons = weapons;
     g_distance = distanceCm;
-    if (body && !g_meshBusy && g_meshPose != g_pose) {
+    if (body && !g_meshBusy && g_meshPose != g_pose && spiritcreator::kPoses[g_pose].mesh == nullptr) {
+        // Jin's own model: read once the moment asks (his look then), MomentAsked.
+        g_meshPose = g_pose;
+        g_meshReady = false;
+        gadgetmesh::SetRuntimeShape(gadgetmesh::kDeadBody, {});
+    } else if (body && !g_meshBusy && g_meshPose != g_pose) {
         g_meshPose = g_pose;
         g_meshBusy = true;
         g_meshReady = false;
@@ -208,6 +456,11 @@ void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int d
 
 void MomentAsked() {
     std::lock_guard lock(g_mu);
+    if (g_body && spiritcreator::kPoses[g_pose].mesh == nullptr && !g_meshBusy && !g_meshReady) {
+        g_lookWanted.store(true, std::memory_order_relaxed);
+        g_lookAskedAt = GetTickCount64();
+        Log("%s: Jin's look is wanted (the moment asks): his shown groups read at the next image", kName);
+    }
     if (!(g_body || g_weapons) || g_layout.known || g_wantPlace) return;
     g_wantPlace = true;
     g_wantedAt = GetTickCount64();
@@ -219,6 +472,12 @@ void MomentAsked() {
 
 void MomentEnded(const char* how) {
     std::lock_guard lock(g_mu);
+    if (g_body && !g_beatAt) {
+        g_beatAt = GetTickCount64() + 500;  // a moment after the menu closes
+        g_beatSound.store(true, std::memory_order_relaxed);
+        Log("%s: the beat after %s: the samurai's spirit rises from the body for %.0f s, the spawn-in sound at it",
+            kName, how ? how : "the moment", kWakeSeconds);
+    }
     if (!g_weapons) return;
     const uint64_t now = GetTickCount64();
     if (g_layout.known) {
@@ -238,6 +497,14 @@ void Reset(const char* why) {
     std::lock_guard lock(g_mu);
     const bool had = g_layout.known || g_wantPlace || g_lay[0].has || g_lay[1].has;
     g_layout = Layout{};
+    g_beatAt = 0;
+    g_beatSound.store(false, std::memory_order_relaxed);
+    // Jin's own model: his look read again at the next moment (a new game's samurai).
+    if (spiritcreator::kPoses[g_pose].mesh == nullptr && !g_meshBusy) {
+        g_meshReady = false;
+        g_meshPose = -1;
+        g_lookWanted.store(false, std::memory_order_relaxed);
+    }
     g_wantPlace = false;
     g_bladesWanted = false;
     g_lay[0] = Ask{};
@@ -252,6 +519,11 @@ void Tick() {
     float gaze = 0.0f;
     const bool seen = Seen(feet, &gaze, now);
     std::lock_guard lock(g_mu);
+    if (g_lookWanted.load(std::memory_order_relaxed) && !g_meshBusy && now - g_lookAskedAt >= kLookWaitMs) {
+        Log("%s: Jin's look was not read in %.0f s: the default look (the samurai clan armour, his hair and beard)",
+            kName, kLookWaitMs / 1000.0);
+        StartJin(g_dir, std::vector<std::string>(std::begin(kDefaultLook), std::end(kDefaultLook)), "the default");
+    }
     if (g_wantPlace && now - g_wantedAt >= kGroundWaitMs && seen) {
         // No ray answered on the camera's thread: the gaze's way, at his feet's height.
         CommitLocked(Lay(feet, gaze, static_cast<float>(g_distance), feet[2]), now);
@@ -289,6 +561,44 @@ void Tick() {
 // --- The game's thread ----------------------------------------------------------------------------------
 
 void OnBody(const feature::BodyCtx& c) {
+    if (g_lookWanted.load(std::memory_order_relaxed) && c.jin && c.bodyHero) {
+        // His look now (before the creator changes it): his shown groups, read fresh here (reads only).
+        std::vector<std::string> names;
+        const char* why = "";
+        const bool own = ReadLook(c.jin, &names, &why);
+        std::lock_guard lock(g_mu);
+        if (g_lookWanted.load(std::memory_order_relaxed) && !g_meshBusy) {
+            if (own) {
+                std::string list;
+                for (const std::string& n : names) list += (list.empty() ? "" : " ") + n;
+                Log("%s: Jin's look read from his model: %zu shown mesh group(s): %s", kName, names.size(), list.c_str());
+                StartJin(g_dir, std::move(names), "his own");
+            } else {
+                Log("%s: Jin's look NOT read (%s): the default look", kName, why);
+                StartJin(g_dir, std::vector<std::string>(std::begin(kDefaultLook), std::end(kDefaultLook)), "the default");
+            }
+        }
+    }
+    if (g_beatSound.load(std::memory_order_relaxed) && c.jin) {
+        // The cue to look toward the body: the game's spawn-in sound played there (chihomura's audio
+        // spawn, the spirit's wake's own call), once its place is known and the beat has begun.
+        float at[3] = {};
+        bool due = false;
+        {
+            std::lock_guard lock(g_mu);
+            due = g_layout.known && g_beatAt && GetTickCount64() >= g_beatAt;
+            if (due) {
+                std::memcpy(at, g_layout.origin, sizeof(at));
+                at[2] += 30.0f;
+            }
+        }
+        if (due && g_beatSound.exchange(false)) {
+            const int played = chihomura::SoundPlayOnce(c.jin, fxcat::NameHash(kBeatSound), at);
+            Log("%s: the beat's sound (%s) %s at the body (%.0f, %.0f, %.0f)", kName, kBeatSound,
+                played == 1 ? "played" : played == -1 ? "NOT played (the audio code not found)" : "NOT played", at[0],
+                at[1], at[2]);
+        }
+    }
     if (!g_wantGround.load(std::memory_order_relaxed) || !c.jin || !c.bodyHero || !std::isfinite(c.gaze)) return;
     float feet[3];
     if (!ReadFeet(c.jin, feet)) return;
@@ -370,6 +680,39 @@ bool Placed(const float eye[3], gadgetmesh::Placed* out) {
                               (eye[2] - g_layout.origin[2]) * (eye[2] - g_layout.origin[2]));
     if (d < g_nearest) g_nearest = d;
     return true;
+}
+
+bool AddToScene(uint64_t now, flame::Scene* scene) {
+    if (!scene) return false;
+    Layout l;
+    float half = 0.0f, seconds = -1.0f;
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_body || !g_meshReady || !g_beatAt || now < g_beatAt) return false;
+        l = g_layout;
+        half = g_half;
+        seconds = static_cast<float>(now - g_beatAt) / 1000.0f;
+    }
+    flame::Tongue tongues[kWakeTongues];
+    const int n = WakeTongues(l, half, seconds, tongues);
+    if (n == 0) return false;
+    if (scene->count <= 0) {
+        *scene = flame::Scene();
+        scene->strength = 1.0f;
+        scene->intensity = 1.0f;
+        const int ramp = flame::RampIndex("spirit");
+        const flame::Ramp& r = flame::kRamps[ramp >= 0 ? ramp : 0];
+        std::memcpy(scene->color, r.color, sizeof(scene->color));
+        scene->dark = r.dark;
+        scene->rim = r.rim;
+        scene->count = 0;
+    }
+    int added = 0;
+    for (int i = 0; i < n && scene->count < flame::kTongues; ++i) {
+        scene->tongue[scene->count++] = tongues[i];
+        ++added;
+    }
+    return added > 0;
 }
 
 bool TakeLay(int which, float place[16]) {

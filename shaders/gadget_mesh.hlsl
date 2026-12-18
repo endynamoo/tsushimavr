@@ -150,8 +150,12 @@ float ValueNoise(float2 p) {
 }
 
 float4 PSMain(VSOut i) : SV_TARGET {
-    float3 texel = colourMap.Sample(colourSampler, i.uv).rgb;
-    float3 base = lerp(i.color, texel, paint.x);
+    // paint.x 2: the texture's alpha cuts the part (the dead samurai's hair: render/GadgetMeshData.h
+    // Part::cutout); 1 and 0 as before.
+    float4 texel4 = colourMap.Sample(colourSampler, i.uv);
+    float3 texel = texel4.rgb;
+    float3 base = lerp(i.color, texel, saturate(paint.x));
+    float cutout = lerp(1.0, step(0.5, texel4.a), saturate(paint.x - 1.0));
     float3 flat = base * i.shade;
 
     // The light where it is: one place for the whole shape (spot.xy, its origin), so what lies
@@ -330,5 +334,5 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float k11 = KeepFade(i.viewCm, gameDepth.Load(int3(t1.x, t1.y, 0)), fade);
     float soft = lerp(lerp(k00, k10, df.x), lerp(k01, k11, df.x), df.y);
     float keep = lerp(hard, soft, saturate(spot.z));
-    return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0) * keep);
+    return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0) * keep * cutout);
 }
