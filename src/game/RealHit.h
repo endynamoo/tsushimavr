@@ -321,6 +321,18 @@ struct ShieldFeed {
     shieldbash::Config bash;
 };
 void SetShield(const ShieldFeed& feed);
+// 2026-12-18, the shield brace (ShieldBrace.h): the shield held in `side`'s hand now (fed within
+// the last 150 ms): its face's middle and outer face in the world, its mass, name and
+// enemy_weapons.txt's words. Any thread; false when that hand holds none.
+struct HeldShieldNow {
+    int side = -1;
+    float centre[3] = {};
+    float normal[3] = {};
+    float mass = 0.0f;
+    const char* name = "a shield";  // a literal
+    shieldbash::Config bash;
+};
+bool HeldShield(int side, HeldShieldNow* out);
 // The bare hands (Unarmed.h, hand_to_hand.txt, hand-to-hand H1 and H2): from the pose, in each
 // image, in the world (cm). A closed fist's knuckles punch (through the held scabbard's blunt
 // path, with the katana's weapon object, so it works sheathed); each forearm that guards goes to

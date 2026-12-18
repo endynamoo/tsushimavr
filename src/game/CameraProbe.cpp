@@ -13337,6 +13337,17 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 }
             }
         }
+        // 2026-12-18, the shield brace (ShieldBrace.h): the hand that holds a shield is knocked back
+        // by an enemy's bash it braced, and springs back; the shield follows the hand (PoseForeign).
+        if ((side == 0 ? leftControl : control) >= 1.0f && !realhit::Finishing()) {
+            float shove[3], inModel[3];
+            if (blockhit::ShieldShove(side, shove)) {
+                toModel(shove, inModel);
+                for (int k = 0; k < 3; ++k) {
+                    target.wrist[k] += inModel[k];
+                }
+            }
+        }
         // The blade in his hand stops at Jin and at solid things, and the hand goes with it
         // (stopBlade): the first blade, and the second held one (the weapon system).
         if (side == bladeSide) {

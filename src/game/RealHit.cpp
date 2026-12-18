@@ -9392,6 +9392,26 @@ void SetShield(const ShieldFeed& feed) {
     }
 }
 
+bool HeldShield(int side, HeldShieldNow* out) {
+    if (!out || (side != 0 && side != 1)) return false;
+    ShieldFeed feed;
+    {
+        std::lock_guard guard(g_shieldLock);
+        const uint64_t tick = g_heldShieldTick[side];
+        if (tick == 0 || GetTickCount64() - tick > 150) return false;
+        feed = g_heldShield[side];
+    }
+    if (!feed.held || !shieldbash::OuterFace(feed.frame, out->normal)) return false;
+    float local[shieldbash::kFacePoints][3];
+    shieldbash::FaceLocal(feed.face, local);
+    shieldbash::ToWorld(local[0], feed.frame, out->centre);
+    out->side = side;
+    out->mass = feed.mass;
+    out->name = feed.name && feed.name[0] ? feed.name : "a shield";
+    out->bash = feed.bash;
+    return true;
+}
+
 namespace {
 std::atomic<uint32_t> g_chargedPunches{0};
 }  // namespace
@@ -11218,13 +11238,15 @@ struct BashFace {
     float normal[3] = {};  // its outer face (unit)
     float centre[3] = {};  // its middle
     float root[3] = {};    // Jin's place: a push is measured away from it, toward whom it meets
+    float body[3] = {};    // the body's share of each point's motion (ShieldBash.h BodyShare), cm/s
     int side = -1;         // the hand: 0 the left, 1 the right
     float mass = 0.0f;
     const char* name = "a shield";  // a literal
     shieldbash::Config config;
 };
 
-// A ray of a held shield met something at `velocity` (that point's, cm/s, Jin's run left out): a
+// A ray of a held shield met something at `velocity` (that point's, cm/s, with the body's share of
+// Jin's run, shield_bash_run: BashFace body): a
 // person its face drives into at shield_bash_hit or more along it is BUMPED, at
 // shield_bash_launch SENT FLYING (ShieldBash.h). Through the blunt path (BluntTarget: a person,
 // alive, no ally, once a stroke; held just after a block). True if it hit.
@@ -11236,6 +11258,15 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
     const shieldbash::Grade grade = f.ok ? shieldbash::GradeOf(f.push, face.config) : shieldbash::Grade::None;
     const int side = face.side == 0 ? 0 : 1;
     const char* hand = unarmed::HandName(side);
+    // 2026-12-18: how much of that push is the body's own run (shield_bash_run), for each line.
+    char run[96];
+    {
+        const float d = std::sqrt(toward[0] * toward[0] + toward[1] * toward[1]);
+        const float bodyToward =
+            d > 1.0f ? (face.body[0] * toward[0] + face.body[1] * toward[1]) / d : 0.0f;
+        std::snprintf(run, sizeof(run), "; the body's run %.0f cm/s of it (shield_bash_run x%.2f)",
+                      std::isfinite(bodyToward) ? bodyToward : 0.0f, shieldbash::Valid(face.config).run);
+    }
     if (grade == shieldbash::Grade::None) {
         // A person met, but not by its face driving in: said once a stroke.
         static uint32_t saidStroke = 0;
@@ -11247,10 +11278,10 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
                 ++g_bashTally.edge;
             }
             Log("shield bash: %s (the %s hand) met %llX at %.0f cm/s, but NO bash: %s (%.0f cm/s toward "
-                "him, %.0f deg off that; the point %.0f cm %s it)",
+                "him, %.0f deg off that; the point %.0f cm %s it%s)",
                 face.name, hand, static_cast<unsigned long long>(who), f.speed,
                 f.ok ? "slower than shield_bash_hit toward him" : f.why, f.push, f.off, std::fabs(f.ahead),
-                f.ahead < 0.0f ? "behind" : "in front of");
+                f.ahead < 0.0f ? "behind" : "in front of", run);
         }
         return false;
     }
@@ -11334,11 +11365,11 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
                                    : StumbleOrStagger(jin, ignore, target, way, rank == eliteboss::Rank::Boss, &hit,
                                                       text, sizeof(text));
         ++g_bashTally.bumps;
-        Log("shield bash: %s (the %s hand) BUMPS %llX (%s) at %.0f cm/s along its face (%.0f cm/s, %.0f deg "
-            "off it; shield_bash_hit %.0f, shield_bash_launch %.0f)%s: %.1f into %.2f health (x%.2f of the "
+        Log("shield bash: %s (the %s hand) BUMPS %llX (%s) at %.0f cm/s toward him (%.0f cm/s, %.0f deg "
+            "off it; shield_bash_hit %.0f, shield_bash_launch %.0f%s)%s: %.1f into %.2f health (x%.2f of the "
             "katana's %.1f); his guard %.1f of %.1f, worn %.1f%s; %s%s",
             face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.hit,
-            c.launch,
+            c.launch, run,
             grade == shieldbash::Grade::Launch
                 ? " (hard enough to launch, but Mushin, a standoff, a game's move or its slow motion: a bump)"
                 : "",
@@ -11419,10 +11450,10 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
     xr::CuePulse(0.7f, 160, haptics::Category::Impact);
     BodyKick(jin, target, ray.at, velocity, measured, killed);
     ++g_bashTally.launches;
-    Log("shield bash: %s (the %s hand) SENDS %llX (%s) FLYING at %.0f cm/s along its face (%.0f cm/s, %.0f deg "
-        "off it; shield_bash_launch %.0f), impulse x%.2f (mass %.2f, force x%.2f): %.1f into %.2f health (x%.2f "
+    Log("shield bash: %s (the %s hand) SENDS %llX (%s) FLYING at %.0f cm/s toward him (%.0f cm/s, %.0f deg "
+        "off it; shield_bash_launch %.0f%s), impulse x%.2f (mass %.2f, force x%.2f): %.1f into %.2f health (x%.2f "
         "of the katana's %.1f), through his guard%s; %s%s%s; %s %.1f m in %.2f s along (%.2f %.2f); %s%s",
-        face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.launch, impulse,
+        face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.launch, run, impulse,
         face.mass, c.force, hit.amount, before, c.damage, plain, effect.guardBreak ? ", his guard BROKEN" : "",
         fall, *reaction ? "; " : "", reaction,
         distance > 0.0f ? (launched ? "launched" : "NOT launched (his place could not be read)")
@@ -11516,7 +11547,12 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     const bool timed = lastKnown && dt > 0.0f && dt <= 0.5f;
     float rootMove[3] = {};
     for (int k = 0; k < 3 && timed; ++k) {
-        rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the shield's
+        rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the hand's
+    }
+    // 2026-12-18 (the owner: "Hard shield bash should happen easily when running"): the body's run
+    // on the ground counts shield_bash_run times (ShieldBash.h BodyShare); none past kMostBody.
+    if (timed) {
+        shieldbash::BodyShare(rootMove, config.run, face.body);
     }
     float velocity[kRaysMade][3] = {};
     float best = 0.0f;
@@ -11525,7 +11561,8 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         float size = 0.0f, push = 0.0f;
         for (int k = 0; k < 3; ++k) {
             velocity[i][k] = (here[i][k] - last[i][k]) / dt - rootMove[k];
-            size += velocity[i][k] * velocity[i][k];
+            size += velocity[i][k] * velocity[i][k];  // the hand's alone, for the jump test
+            velocity[i][k] += face.body[k];
         }
         {  // away from Jin on the ground: toward whoever it can meet (PushToward)
             const float out[3] = {here[i][0] - feed.root[0], here[i][1] - feed.root[1], 0.0f};
