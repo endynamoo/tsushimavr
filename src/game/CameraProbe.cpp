@@ -4083,37 +4083,14 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             std::memcpy(spin, realSpin, sizeof(spin));
         }
         if (realhit::JinIsDown()) {
+            // Away from his body, up and out, tumbling end over end (JinDown.h Fling; the point-down
+            // roll below stops the tumble if it comes).
             static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
-            tossSeed = tossSeed * 1664525u + 1013904223u;
-            const float r1 = static_cast<float>((tossSeed >> 8) & 0xFFFF) / 65535.0f;
-            const float r2 = static_cast<float>((tossSeed >> 20) & 0xFFF) / 4095.0f;
-            float away[2] = {place[12] - root[12], place[13] - root[13]};
-            float len = std::hypot(away[0], away[1]);
-            if (len < 5.0f) {  // the hand over his middle: along the blade instead
-                away[0] = place[0];
-                away[1] = place[1];
-                len = std::hypot(away[0], away[1]);
-            }
-            if (len > 1e-3f) {
-                const float turn = (r1 - 0.5f) * 1.2f;  // up to about 35 degrees either way
-                const float c = std::cos(turn), s = std::sin(turn);
-                const float x = away[0] / len, y = away[1] / len;
-                const float across = 220.0f + 180.0f * r2;  // cm/s
-                flung[0] += (x * c - y * s) * across;
-                flung[1] += (x * s + y * c) * across;
-            }
-            flung[2] += 260.0f + 120.0f * r1;
-            // And it tumbles end over end, 4 to 8 rad/s, about the level line across it
-            // (weapon_physics.txt; the point-down roll below stops the tumble if it comes).
-            float across[3] = {place[9], -place[8], 0.0f};
-            const float size = std::hypot(across[0], across[1]);
-            if (size > 0.1f) {
-                for (int i = 0; i < 2; ++i) {
-                    spin[i] += across[i] / size * (4.0f + 4.0f * r2);
-                }
-            }
-            Log("drop: on his death or down the sword flies out of his hand at %.0f cm/s",
-                std::hypot(flung[0], flung[1], flung[2]));
+            const float hand = std::hypot(flung[0], flung[1], flung[2]);
+            jindown::Fling(place, root, jindown::NextToss(&tossSeed), flung, spin);
+            Log("drop: on his %s the sword flies out of his hand at %.0f cm/s (the hand %.0f, %s)",
+                realhit::JinIsDead() ? "death" : "DOWN", std::hypot(flung[0], flung[1], flung[2]), hand,
+                fromHand ? "its own launch" : "its tracked speed");
             v = flung;
         }
         nativedrop::Body katana = nativedrop::kKatana;
@@ -9165,6 +9142,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             v = real;
             turning = realSpin;
         }
+        // On the samurai's down or death it flies out as the katana does (JinDown.h Fling, 2026-12-18:
+        // "The held weapons needs to fly out too to reflect the death").
+        float flung[3] = {v[0], v[1], v[2]}, flungSpin[3] = {turning[0], turning[1], turning[2]};
+        if (in.dead && shownKnown) {
+            static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            const float hand = std::hypot(v[0], v[1], v[2]);
+            jindown::Fling(place, root, jindown::NextToss(&tossSeed), flung, flungSpin);
+            v = flung;
+            turning = flungSpin;
+            Log("tanto: on the samurai's %s it flies out of the %s hand at %.0f cm/s (the hand %.0f)",
+                realhit::JinIsDead() ? "death" : "DOWN", dualwield::SideName(side), std::hypot(v[0], v[1], v[2]),
+                hand);
+        }
         const bool ok = shownKnown && fallen.Drop(place, v, turning, root[14],
                                                   heldblade::DropBody(
                                                       spec, g_bladeStick.load(std::memory_order_relaxed)),
@@ -10823,7 +10813,19 @@ void PoseForeignHand(uintptr_t job, int of, const foreignweapon::Now& now, bool 
         // On his death too, as a release of the grip (ThrowRelease.h DeathEdge, 2026-12-10).
         const bool launched = known && now.phase == foreignweapon::Phase::Held &&
                               ThrowLaunch(def.name, side, world, def.spec.balance, def.throwScale, v, spin);
-        foreignweapon::Let(now.take, launched ? v : nullptr, launched ? spin : nullptr, why);
+        // On his death, or a down with final death, it flies out as the katana does (JinDown.h Fling,
+        // 2026-12-18), a shield too; a down with a revive possible lets it fall as before.
+        const bool flung = hands.dead && (realhit::JinIsDead() || spirit::DeathIsFinal()) && known &&
+                           now.phase == foreignweapon::Phase::Held;
+        if (flung) {
+            static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            const float hand = std::hypot(v[0], v[1], v[2]);
+            jindown::Fling(world, root, jindown::NextToss(&tossSeed), v, spin);
+            Log("foreign: on the samurai's %s %s flies out of the %s hand at %.0f cm/s (the hand %.0f%s)",
+                realhit::JinIsDead() ? "death" : "DOWN", def.name, dualwield::SideName(side),
+                std::hypot(v[0], v[1], v[2]), hand, launched ? "" : ", its launch not known");
+        }
+        foreignweapon::Let(now.take, launched || flung ? v : nullptr, launched || flung ? spin : nullptr, why);
         gliding = 0;
         return;
     }
@@ -12401,6 +12403,32 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
 }
 // --- back-slot: end --------------------------------------------------------------------------------
 
+// The down is the dying (JinDown.h HandsLetGoInDown, 2026-12-18): the game's down has his arms
+// (TurnJin: control 0), so PoseJinArms returns before DriveDraw, and the hands' release waited for
+// his death (08:54:57.701 downed, 08:55:01.299 the katana flew out). With final death the release
+// runs here through the down: DriveDraw (its DeathEdge, and the fallen sword's fall) and DriveTanto,
+// with no hand of the player's (the launch is the drawn hands' own motion, TrackThrowHands). An
+// enemy's weapon lets go in PoseForeign as before. Nothing of the arms is posed.
+void DownRelease(uintptr_t joints, uint32_t count, const float world[16], float scabbard[16]) {
+    static bool was = false;
+    const bool now = jindown::HandsLetGoInDown(realhit::JinIsDowned(), spirit::DeathIsFinal());
+    if (now != was) {
+        was = now;
+        if (now) {
+            Log("down: the samurai is down and death is final: the hands let go now, not at the death (the game "
+                "has the arms; the katana's and the tanto's release runs through the down)");
+        }
+    }
+    if (!now) {
+        return;
+    }
+    const float wrists[2][3] = {};
+    const bool tracked[2] = {false, false};
+    float leftHand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const nativedraw::SwordDraw::Output draw = DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
+    DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);
+}
+
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame,
                                           const nativesword::Before& before, float scabbard[16],
@@ -12472,6 +12500,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // into a finisher because only the pair's return below said so).
         chihomura::PoseJobAlive();
         if (late) late->gameHas = true;  // the second hand on the hilt stays a while (SecondGrip.h)
+        DownRelease(joints, count, world, scabbard);  // a down with final death: the hands let go
         return {};  // climbing, rolling or a finisher: the game has his arms
     }
     ProbeReinJoints(joints, count, false);  // bout 139
@@ -12538,6 +12567,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         }
         mushin::Drive(g_mainImageBase, mushin::Hands{});  // the focus goes on (see above)
         chihomura::PoseJobAlive();  // a kill move is no stall: the burn goes on through it
+        DownRelease(joints, count, world, scabbard);  // a pair's kill move on the downed samurai
         return {};
     }
     // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from

@@ -117,6 +117,25 @@ The mod's own "back up": CameraProbe's `drop: Jin is alive again ... the sword i
 the respawn (and hard mode decides about the give-back, below). A get-up from downed with final
 death on is logged loudly (`spirit: death is final, yet Jin GOT UP`).
 
+**The down is the dying (2026-12-18, `JinDown.h`, `down_blow`).** The owner: "When down/dying
+state kicks in it can be double triggered while being hit in progress, it should accelerate you
+down not retry the down state. The held weapons needs to fly out too to reflect the death."
+
+- [static] Past the down's end the downed update builds the killing hit itself and submits it at
+  `+0xB86856` (`call +0x85AA40`, the hits' submit, mode 1; return `+0xB8685B`). The end is an int on
+  the game's clock (1/1440 s: `+0x8E1EC0` is `(t/1440 + s) * 1440 + 0.5`); `0x7FFFFFFF` is never.
+- With final death, an inline hook on `+0x8FB990` (its first 16 bytes checked, 0x24 before the
+  `+0x8FB9B4` piece) takes the blows' cut off the end it returns: the game's own death, sooner.
+  Nothing of Jin's is written.
+- An enemy's hit on the downed samurai is dropped at the submit (BlockHit.cpp OnSubmit, as the
+  blade's met hits are: no damage, no reaction), one blow per (striker, attack id) and per striker
+  within 150 ms; each blow cuts `down_blow` seconds (1.5 by default; `end` ends the down). The
+  down's own killing hit (by its return address, checked at the install) and a pair's kill move on
+  him (his pair state not -1) go to the game. Without the checked return address nothing is dropped.
+- The hands let go at the down (CameraProbe.cpp DownRelease): the game has the arms then, and the
+  release used to wait for the death. Katana, tanto and an enemy's weapon or shield fly out (the
+  hand's launch plus JinDown.h Fling). With a revive possible (final death off) as before.
+
 **The "Jin died" event**: SpiritGame.h `OnDeath(listener)`: Downed, Died, GotUp, Back (alive
 again after a death), on the game's thread, from realhit's JinState. Weapon release at death is
 feat/weapon-inherit's (ThrowRelease); it can subscribe here.
@@ -147,7 +166,8 @@ On with no file? No: shipped on (`ShippedDefaults.h`: `on`, `spawn_fx legends`, 
 `final_death on`, `hard off`). Words: `off`, `on`, `spawn_fx legends|legends_only|smoke|off|probe`
 (section 8; `probe`, section 9: the smoke bomb shown, the Legends spawn-in looked for and logged; the old `smoke auto|psys|bomb|off` still works, the same four choices),
 `effect <hex|name>` (a psys tried by name after the hero's effect),
-`final_death on|off`, `hard on|off` (or bare `hard`), `wake on|off`, `delay <ms>` (0..10000),
+`final_death on|off`, `hard on|off` (or bare `hard`), `down_blow <s>|end` (0..10, 1.5 by default:
+seconds each blow on the downed samurai cuts off the down), `wake on|off`, `delay <ms>` (0..10000),
 `anytime` (no gate, tests). Logs: `spirit: smoke on Jin (<key>) at <why>`,
 `spirit: death is final: <what was suppressed>`, `spirit: hard: the weapons stay where they fell`.
 

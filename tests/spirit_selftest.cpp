@@ -512,8 +512,30 @@ void TestShipped() {
 
 }  // namespace
 
+// spirit.txt `down_blow` (JinDown.h DownBlows, 2026-12-18): seconds cut off the down per blow.
+void TestDownBlow() {
+    int bad = -1;
+    Settings s = Parse(true, "", &bad);
+    Check("down_blow: 1.5 s by default", s.downBlow == 1.5f && bad == 0);
+    s = Parse(true, "down_blow 2.5", &bad);
+    Check("down_blow: a number", s.downBlow == 2.5f && bad == 0);
+    s = Parse(true, "down_blow 0", &bad);
+    Check("down_blow: 0 leaves the down alone", s.downBlow == 0.0f && bad == 0);
+    s = Parse(true, "down_blow END hard", &bad);
+    Check("down_blow: end, then the next word", s.downBlow == kMostDownBlow && s.hard && bad == 0);
+    s = Parse(true, "down_blow 11", &bad);
+    Check("down_blow: over 10 refused", s.downBlow == 1.5f && bad == 1);
+    s = Parse(true, "down_blow -1", &bad);
+    Check("down_blow: under 0 refused", s.downBlow == 1.5f && bad == 1);
+    s = Parse(true, "down_blow x", &bad);
+    Check("down_blow: not a number refused", s.downBlow == 1.5f && bad == 1);
+    s = Parse(true, "down_blow", &bad);
+    Check("down_blow: no value refused", s.downBlow == 1.5f && bad == 1);
+}
+
 int main() {
     TestParse();
+    TestDownBlow();
     TestNames();
     TestGate();
     TestLife();

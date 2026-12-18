@@ -12633,7 +12633,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     const bool noHealth = healthRead && !(health > 0.0f);
     if (lifeRead && (life != lastLife || noHealth != lastNoHealth)) {
         Log("real hit: Jin's life state %d, health %.1f%s", life, health,
-            noHealth && !dead ? " (no health, but not dead: downed, his sword stays)" : "");
+            noHealth && !dead ? " (no health, but not dead: downed; with final death the hands let go now, else at a death)" : "");
     }
     lastLife = lifeRead ? life : lastLife;
     lastNoHealth = noHealth;
