@@ -232,6 +232,7 @@ struct Ask {
 };
 
 inline constexpr float kMostKeys = 10.0f;
+inline constexpr float kMostGearMost = 2.0f;  // the most slots gear adds (Pool::SetGearMost)
 inline constexpr float kMostCost = 10.0f;
 inline constexpr float kMostGain = 5.0f;
 inline constexpr float kSlack = 1e-3f;  // 0.999 keys is a key (float sums)
@@ -540,6 +541,25 @@ public:
         return extra_;
     }
 
+    // ki levels (docs/KI-LEVELS.md 6): the slots the worn gear adds over `most` (the Ki-slot perk,
+    // at most 2), while it is worn. 0 takes them away: Ki over the new most is trimmed to it.
+    // Returns the Ki trimmed.
+    float SetGearMost(float slots) {
+        std::lock_guard lock(lock_);
+        gear_ = slots > 0.0f && std::isfinite(slots) ? (slots < kMostGearMost ? slots : kMostGearMost) : 0.0f;
+        float trimmed = 0.0f;
+        if (have_ > CapLocked()) {
+            trimmed = have_ - CapLocked();
+            have_ = CapLocked();
+        }
+        ++version_;
+        return trimmed;
+    }
+    float GearMost() const {
+        std::lock_guard lock(lock_);
+        return gear_;
+    }
+
     // Out of combat: `ms` of the regen, up to `regenTo` keys (never takes Ki away).
     float Regen(uint64_t ms) {
         std::lock_guard lock(lock_);
@@ -560,7 +580,7 @@ public:
         std::lock_guard lock(lock_);
         return have_;
     }
-    // `most`, with the extra slot while it is given.
+    // `most`, with the extra slot while it is given and the gear's slots while worn.
     float Most() const {
         std::lock_guard lock(lock_);
         return CapLocked();
@@ -603,11 +623,12 @@ private:
         return have_ - before;
     }
 
-    float CapLocked() const { return config_.most + extra_; }
+    float CapLocked() const { return config_.most + extra_ + gear_; }
 
     mutable std::mutex lock_;
     Config config_;
     float extra_ = 0.0f;  // SetExtraMost
+    float gear_ = 0.0f;   // SetGearMost
     float have_ = 0.0f;
     float last_[kAbilities] = {};
     uint64_t readyAt_[kAbilities] = {};

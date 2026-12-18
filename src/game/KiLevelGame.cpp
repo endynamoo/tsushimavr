@@ -16,6 +16,10 @@
 #include "game/DefenseEvents.h"
 #include "game/GearGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/Jutsu.h"
+#include "game/JutsuArts.h"
+#include "game/JutsuGame.h"
+#include "game/KiGame.h"
 #include "game/KiLevel.h"
 #include "game/SkillTreeGame.h"
 #include "game/Territory.h"
@@ -35,6 +39,7 @@ constexpr uint64_t kSummaryMs = 10000;
 constexpr int kMostOpenings = 8;
 constexpr int kOrder = -200;               // the lethal guards' order: before Gofu's ward (-100)
 constexpr int kMostTakenLines = 200;
+constexpr uint64_t kCloseBannerMs = 2000;  // Ki sense's close-enemy banner: at most one this often
 
 struct Met {
     uintptr_t who = 0;
@@ -56,6 +61,10 @@ std::atomic<bool> g_scale{false};
 std::atomic<int> g_mine{kLeast};
 std::atomic<bool> g_guardIn{false};
 std::atomic<bool> g_markShown{false};  // Ki sense's marks are up (cleared once when the word goes)
+std::atomic<int> g_gearSlots{0};        // the Ki slots the worn gear adds, as last given to Ki
+// Ki sense as a jutsu (stage 2): the marks until this tick (ms), within this (cm).
+std::atomic<uint64_t> g_castUntil{0};
+std::atomic<float> g_castRadiusCm{0.0f};
 
 std::mutex g_mutex;  // all below
 Config g_config;
@@ -139,19 +148,35 @@ void RefreshMine(uint64_t now) {
         h.fortress = p.kind == territory::Kind::Fortress;
         held.push_back(h);
     }
-    std::lock_guard lock(g_mutex);
-    const Onryo was = g_onryo;
-    g_onryo = OnryoLevel(g_config, have ? &inv : nullptr, hara);
-    g_held.swap(held);
-    g_mine.store(g_onryo.level, std::memory_order_relaxed);
-    static bool said = false;
-    if (!said || was.level != g_onryo.level || was.pieces != g_onryo.pieces) {
-        said = true;
-        Log("%s: yours is Ki %d: your gear's weighted average %.1f (%d of %d places worn%s, an empty one Ki %.0f), "
-            "Hara %d (+%.0f)%s; %zu Mongol-held places known",
-            kName, g_onryo.level, g_onryo.gearAverage, g_onryo.pieces, kWeighted,
-            have ? "" : ": gear.txt off or not read yet", g_config.bare, hara, g_onryo.haraKi,
-            g_onryo.capped ? ", held to the cap" : "", g_held.size());
+    // Stage 2: the Ki slots the worn gear adds (the Ki-slot perk), given to the Ki pool when they change.
+    const int slots = have ? GearKiSlots(inv) : 0;
+    if (g_gearSlots.exchange(slots, std::memory_order_relaxed) != slots) ki::SetGearSlots(slots, "the worn gear");
+    int bannerWas = -1, bannerNow = -1;
+    {
+        std::lock_guard lock(g_mutex);
+        const Onryo was = g_onryo;
+        g_onryo = OnryoLevel(g_config, have ? &inv : nullptr, hara);
+        g_held.swap(held);
+        g_mine.store(g_onryo.level, std::memory_order_relaxed);
+        static bool said = false;
+        if (!said || was.level != g_onryo.level || was.pieces != g_onryo.pieces) {
+            // The banner only for a change after the first (not the session's start).
+            if (said && was.level != g_onryo.level) {
+                bannerWas = was.level;
+                bannerNow = g_onryo.level;
+            }
+            said = true;
+            Log("%s: yours is Ki %d: your gear's weighted average %.1f (%d of %d places worn%s, an empty one Ki %.0f), "
+                "Hara %d (+%.0f)%s; %zu Mongol-held places known; the gear's Ki slots +%d",
+                kName, g_onryo.level, g_onryo.gearAverage, g_onryo.pieces, kWeighted,
+                have ? "" : ": gear.txt off or not read yet", g_config.bare, hara, g_onryo.haraKi,
+                g_onryo.capped ? ", held to the cap" : "", g_held.size(), slots);
+        }
+    }
+    if (bannerNow >= 0) {
+        const std::string line = ChangeLine(bannerWas, bannerNow);
+        ki::Announce(line.c_str());
+        Log("%s: the banner: \"%s\"", kName, line.c_str());
     }
 }
 
@@ -260,7 +285,16 @@ void ShowSense(uint64_t now) {
         radiusCm = g_config.senseRadiusM * 100.0f;
     }
     const int hand = xr::FocusGripHand();
-    const bool active = mode == SenseMode::Always || (mode == SenseMode::Focus && hand >= 0);
+    // Stage 2: Ki sense as a jutsu (Reigan's signs) shows the marks while it lasts, whatever `sense` says.
+    const uint64_t castUntil = g_castUntil.load(std::memory_order_relaxed);
+    const bool cast = castUntil > now;
+    if (cast) {
+        const float castCm = g_castRadiusCm.load(std::memory_order_relaxed);
+        radiusCm = castCm > radiusCm ? castCm : radiusCm;
+    } else if (uint64_t expected = castUntil; castUntil != 0 && g_castUntil.compare_exchange_strong(expected, 0)) {
+        Log("%s: Ki sense's jutsu ended (its time)", kName);
+    }
+    const bool active = cast || mode == SenseMode::Always || (mode == SenseMode::Focus && hand >= 0);
     strength += (active ? 1.0f : -1.0f) * dt * 6.0f;  // about 0.17 s in and out
     strength = strength < 0.0f ? 0.0f : strength > 1.0f ? 1.0f : strength;
     if (strength > 0.0f) {
@@ -288,6 +322,27 @@ void ShowSense(uint64_t now) {
         std::lock_guard lock(g_mutex);
         c = g_config;
     }
+    // A marked enemy close by: his Ki on the banner, once each time the nearest close one changes
+    // (at most one banner each kCloseBannerMs, so two enemies trading places do not flicker it).
+    static uintptr_t closeWho = 0;
+    static uint64_t closeAt = 0;
+    int closest = -1;
+    if (active && c.senseCloseM > 0.0f) {
+        for (int i = 0; i < picked; ++i) {
+            if (pick[i].dist <= c.senseCloseM * 100.0f && (closest < 0 || pick[i].dist < pick[closest].dist)) closest = i;
+        }
+    }
+    if (closest < 0) {
+        closeWho = 0;
+    } else if (pick[closest].who != closeWho && now - closeAt >= kCloseBannerMs) {
+        closeWho = pick[closest].who;
+        closeAt = now;
+        const int mine = g_mine.load(std::memory_order_relaxed);
+        const std::string line = CloseLine(c, mine + pick[closest].delta, mine);
+        ki::Announce(line.c_str());
+        Log("%s: Ki sense: %llX close (%.1f m): the banner \"%s\"", kName, static_cast<unsigned long long>(closeWho),
+            pick[closest].dist / 100.0f, line.c_str());
+    }
     for (int i = 0; i < picked; ++i) {
         float at[3] = {};
         bool down = false;
@@ -310,7 +365,10 @@ void ShowSense(uint64_t now) {
         wasActive = active;
         if (active) {
             Log("%s: Ki sense on (%s): %d enem%s within %.0f m: %d up, %d even, %d down (yours Ki %d)", kName,
-                mode == SenseMode::Always ? "always" : hand == 0 ? "the focused hearing, the left hand" : "the focused hearing, the right hand",
+                cast                         ? "the jutsu"
+                : mode == SenseMode::Always ? "always"
+                : hand == 0                  ? "the focused hearing, the left hand"
+                                             : "the focused hearing, the right hand",
                 n, n == 1 ? "y" : "ies", radiusCm / 100.0f, ups, evens, downs, g_mine.load(std::memory_order_relaxed));
         } else {
             Log("%s: Ki sense off", kName);
@@ -373,6 +431,58 @@ float TakenGuard(uintptr_t, float damage) {
     return damage * scale;
 }
 
+// --- Ki sense as a jutsu (stage 2, docs/KI-LEVELS.md 5) ----------------------------------------
+// A stand-in for Reigan (霊眼, the spirit eye: "every enemy near, through wood and stone"; its own
+// art is not built, docs/JUTSU-TREE.md): its signs, its Ki row and its loadout place show Ki
+// sense's marks for `sense_jutsu` s within its m, x the row's power with two hands. Registered
+// `interim`, so Reigan's own code replaces it; `available` only while ki_levels.txt is on, so
+// without the word Reigan stays "coming later" exactly as before. The XR thread (the gate's cast).
+constexpr float kMostCastM = kMeetRadiusCm / 100.0f;  // the marks need the enemies met (60 m)
+
+bool CastSense(const jutsu::CastIn& in) {
+    if (!g_on.load(std::memory_order_relaxed)) {  // not reached: `available` hides it while off
+        Log("%s: Ki sense's jutsu refused: ki_levels.txt off", kName);
+        return false;
+    }
+    Config c;
+    {
+        std::lock_guard lock(g_mutex);
+        c = g_config;
+    }
+    if (in.pay == jutsu::Pay::Resolve && !ki::Pay(jutsu::Base(), ki::Ability::Reigan, in.ki)) {
+        Log("%s: Ki sense's jutsu not paid (%.2f %s, its line above): no marks", kName, in.ki, ki::Unit());
+        return false;
+    }
+    const float power = in.power > 0.0f && std::isfinite(in.power) ? in.power : 1.0f;
+    const float seconds = c.senseJutsuS * power;
+    float meters = c.senseJutsuM * power;
+    if (meters > kMostCastM) meters = kMostCastM;
+    g_castRadiusCm.store(meters * 100.0f, std::memory_order_relaxed);
+    g_castUntil.store(in.now + static_cast<uint64_t>(seconds * 1000.0f), std::memory_order_relaxed);
+    Log("%s: Ki sense CAST (standing in for Reigan; %s, x%.2f): the marks for %.0f s within %.0f m, whatever `sense` "
+        "says (yours Ki %d)",
+        kName, in.empowered ? "two hands" : "one hand", power, seconds, meters, g_mine.load(std::memory_order_relaxed));
+    return true;
+}
+
+bool SenseUp() { return g_castUntil.load(std::memory_order_relaxed) > GetTickCount64(); }
+
+void EndSense(const char* why) {
+    if (g_castUntil.exchange(0, std::memory_order_relaxed) != 0) {
+        Log("%s: Ki sense's jutsu ended (%s)", kName, why ? why : "?");
+    }
+}
+
+bool SenseAvailable() { return g_on.load(std::memory_order_relaxed); }
+
+const bool g_senseRegistered = jutsu::Register({.id = "reigan",
+                                                .cast = CastSense,
+                                                .running = SenseUp,
+                                                .end = EndSense,
+                                                .interim = true,
+                                                .what = "Ki sense's marks",
+                                                .available = SenseAvailable});
+
 }  // namespace
 
 void ReadSwitch(const std::wstring& dir) {
@@ -393,6 +503,10 @@ void ReadSwitch(const std::wstring& dir) {
     g_scale.store(c.on && c.scale, std::memory_order_relaxed);
     if (!present || !c.on) {
         Log("%s: ki_levels.txt %s: off (no levels, no Ki sense, today's damage)", kName, present ? "read" : "not there");
+        // Stage 2: the gear's Ki slots go (SetGearSlots says nothing when there were none) and the
+        // jutsu's marks end; Reigan is "coming later" again (CastSense's `available`).
+        if (g_gearSlots.exchange(0, std::memory_order_relaxed) != 0) ki::SetGearSlots(0, "ki_levels.txt off");
+        EndSense("ki_levels.txt off");
         return;
     }
     Log("%s: ki_levels.txt read: ON; damage %s; Ki sense %s within %.0f m; yours from the gear (an empty place Ki "
@@ -406,6 +520,13 @@ void ReadSwitch(const std::wstring& dir) {
         c.band[2][1], c.borderM[0], c.borderM[1], c.cls[0], c.cls[1], c.cls[2], c.cls[3], c.cls[4], c.cls[5], c.fort,
         c.fortress, c.fortRadiusM, c.khan ? "the Khan's ring set" : "no Khan's ring", c.jitter, c.even, c.dealt,
         c.dealtLeast, c.dealtDown, c.dealtMost, c.taken, c.takenMost, c.takenDown, c.takenLeast, c.openingS);
+    Log("%s: stage 2: drops %s; the Ki-slot perk on an Epic %.0f%%, a Legendary %.0f%% (a charm or a chest piece; +%d "
+        "at most from gear); Ki sense as a jutsu (Reigan's signs: %s) %.0f s within %.0f m; a marked enemy within %.0f m "
+        "on the banner",
+        kName, c.drops ? "at the enemy's Ki (a rarity step, at most the cap + 5)" : "at Gear.h's levels (drops off)",
+        c.slotEpic * 100.0f, c.slotLegendary * 100.0f, kMostGearSlots,
+        g_senseRegistered ? "registered" : "NOT registered (Reigan's own art took its place)", c.senseJutsuS,
+        c.senseJutsuM, c.senseCloseM);
     if (c.scale && !g_guardIn.load()) {
         const bool in = jinbuffs::SetLethalGuard(&TakenGuard, kOrder);
         g_guardIn.store(in);
@@ -467,6 +588,49 @@ float StrikeScale(uintptr_t target, int32_t archetype, uint32_t, hitskill::Kind 
         static_cast<unsigned long long>(target), animal::Name(archetype), hitskill::Name(kind), his, mine, his - mine,
         scale);
     return scale;
+}
+
+bool OnDrop(uintptr_t who, int32_t archetype, const float at[3], float levelUnit, float slotUnit, gear::Item* item) {
+    if (!g_on.load(std::memory_order_relaxed) || !item || !item->Valid() || !at) return false;
+    Config c;
+    Enemy e;
+    bool met = false;
+    {
+        std::lock_guard lock(g_mutex);
+        c = g_config;
+        const Met* m = FindLocked(who);
+        if (m && m->archetype == archetype) {
+            e = m->level;
+            met = true;
+        } else {  // never met (killed from afar): his level from where he fell
+            const hitskill::Kind kind = hitskill::KindOf(animal::Flags(archetype), archetype);
+            e = EnemyLevel(c, kind, at[0], at[1], g_held.data(), static_cast<int>(g_held.size()), static_cast<uint64_t>(who));
+        }
+    }
+    const int was = item->level;
+    if (c.drops) item->level = DropLevel(e.level, item->rarity, levelUnit, c.cap);
+    const bool slot = RollKiSlot(c, *item, slotUnit);
+    if (slot) item->kiSlots = 1;
+    Log("%s: %llX's drop (%s %s), his Ki %d%s: the piece's Ki %d%s%s", kName, static_cast<unsigned long long>(who),
+        gear::RarityName(item->rarity), gear::KindName(item->kind), e.level, met ? "" : " (not met: from where he fell)",
+        item->level, c.drops ? (was == item->level ? " (as rolled)" : "") : " (drops off: as rolled)",
+        slot                         ? ", with the Ki-slot perk (+1 Ki slot)"
+        : gear::KiSlotFits(*item)    ? ", no Ki-slot perk (the roll)"
+                                     : "");
+    if (c.drops && was != item->level) {
+        Log("%s: (that piece's Ki by Gear.h's class table would have been %d)", kName, was);
+    }
+    return true;
+}
+
+std::string MenuText() {
+    if (!g_on.load(std::memory_order_relaxed)) return "";
+    Onryo o;
+    {
+        std::lock_guard lock(g_mutex);
+        o = g_onryo;
+    }
+    return MenuLine(o, g_gearSlots.load(std::memory_order_relaxed));
 }
 
 int Marks(kisense::Mark* out, int most) {

@@ -423,6 +423,42 @@ void TestSave() {
                                             back.satchel[1].id == 21 &&
                                             back.satchel[1].rarity == Rarity::Epic);
     Check("save: the same text again", ToJson(back) == text);
+    // ki levels: the Ki-slot perk saves only when there is one, and reads back only where it may be.
+    {
+        Inventory ks;
+        ks.nextId = 9;
+        Item charm = Make(3, Kind::Charm, Rarity::Epic, Stat::Defence, 0.12f);
+        charm.kiSlots = 1;
+        Item common = Make(4, Kind::Charm, Rarity::Common, Stat::Defence, 0.03f);
+        Stash(ks, charm);
+        Stash(ks, common);
+        const std::string t = ToJson(ks);
+        Check("ki slot: written for the Epic charm only",
+              t.find("\"ki_slots\": 1") != std::string::npos && t.find("\"ki_slots\"") == t.rfind("\"ki_slots\""));
+        Inventory b;
+        std::string e;
+        Check("ki slot: reads back", FromJson(t, &b, &e) && b.satchel.size() == 2 && b.satchel[0].kiSlots == 1 &&
+                                         b.satchel[1].kiSlots == 0);
+        Check("ki slot: the same text again", ToJson(b) == t);
+        Check("ki slot: in the log's description", Describe(b.satchel[0]).find("+1 Ki slot") != std::string::npos &&
+                                                       Describe(b.satchel[1]).find("Ki slot") == std::string::npos);
+        // A hand-edited file cannot put it on a Common.
+        std::string forged = ToJson(ks);
+        const size_t at = forged.find("\"source\"", forged.find("\"id\": 4"));
+        forged.insert(at, "\"ki_slots\": 1, ");
+        Check("ki slot: not on a Common, even from the file", FromJson(forged, &b, &e) && b.satchel.size() == 2 &&
+                                                                  b.satchel[1].kiSlots == 0);
+        Check("ki slot: where it may be", KiSlotFits(charm) && !KiSlotFits(common) &&
+                                              !KiSlotFits(Make(5, Kind::Katana, Rarity::Legendary, Stat::MeleeDamageScale, 0.1f)));
+        Item chest;
+        chest.id = 6;
+        chest.kind = Kind::Armour;
+        chest.rarity = Rarity::Legendary;
+        chest.gearKind = kChestSamurai;
+        Item helmet = chest;
+        helmet.gearKind = 0;  // HeadHelmet01
+        Check("ki slot: a chest piece, not a helmet", KiSlotFits(chest) && !KiSlotFits(helmet));
+    }
     // Vanilla: an empty inventory.
     Inventory empty;
     Check("save: vanilla reads back", FromJson(ToJson(empty), &back, &error) && !back.In(Slot::Katana).Valid() &&

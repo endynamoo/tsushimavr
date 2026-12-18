@@ -357,6 +357,9 @@ struct Item {
     int32_t type = 0;   // Taken: the game's weapon type (ForeignWeapon.h ClassSpec)
     uint8_t source = 0; // Source below
     bool fresh = false; // the "new" marker: not yet opened on the Equipment page
+    // ki levels (ki_levels.txt, KiLevel.h; docs/KI-LEVELS.md 6): a second perk, one more Ki slot
+    // while worn (0 or 1; only on an Epic or Legendary charm or chest piece, KiSlotFits).
+    uint8_t kiSlots = 0;
     bool Valid() const { return id != 0; }
 };
 
@@ -387,6 +390,13 @@ inline bool FitsSlot(const Item& item, Slot s) {
     const Slot own = SlotOfItem(item);
     if (own == Slot::Count) return false;
     return item.kind == Kind::Charm ? CharmSlot(s) : own == s;
+}
+
+// ki levels (docs/KI-LEVELS.md 6): whether `item` may carry the Ki-slot perk: an Epic or a
+// Legendary charm, or chest armour, only.
+inline bool KiSlotFits(const Item& item) {
+    if (item.rarity != Rarity::Epic && item.rarity != Rarity::Legendary) return false;
+    return item.kind == Kind::Charm || (item.kind == Kind::Armour && SlotOfItem(item) == Slot::Chest);
 }
 
 // The rarity of an armour piece by its look (the doc's rule): a story outfit in its default dye
@@ -765,7 +775,9 @@ inline std::string DescribeArmour(const Item& item) {
     std::snprintf(text, sizeof(text), "#%u %s armour \"%s\"%s (%s %d, %s; %s), Ki %d%s", item.id, RarityName(item.rarity),
                   item.name.c_str(), item.own ? " (Jin's own)" : "", item.augment.c_str(), item.gearKind, look,
                   ThemeName(item.theme), item.level, perk);
-    return text;
+    std::string out = text;
+    if (item.kiSlots) out += ", +1 Ki slot";  // ki levels
+    return out;
 }
 
 // "Rare katana (MeleeStone), Ki 52: MeleeDamageScale +9.6%"
@@ -784,6 +796,7 @@ inline std::string Describe(const Item& item) {
                   item.level, perk);
     std::string out = text;
     if (item.kind == Kind::Taken) out += ", weapon type " + std::to_string(item.type);  // equip-loot
+    if (item.kiSlots) out += ", +1 Ki slot";  // ki levels
     return out;
 }
 
@@ -1255,6 +1268,7 @@ inline void WriteExtra(std::string& out, const Item& item) {
                   item.fresh ? "true" : "false");
     out += extra;
     if (item.kind == Kind::Taken) out += " \"type\": " + std::to_string(item.type) + ",";
+    if (item.kiSlots) out += " \"ki_slots\": 1,";  // ki levels: only when it has one (older saves unchanged)
 }
 
 inline void WriteArmour(std::string& out, const Item& item) {
@@ -1454,6 +1468,9 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
                 item.source = static_cast<uint8_t>(src);
             }
             item.fresh = v["new"].IsTrue();
+            // ki levels: the Ki-slot perk, kept only where it may be (KiSlotFits); a missing word is none.
+            double kiSlots = 0.0;
+            item.kiSlots = detail::Number(v["ki_slots"], &kiSlots) && kiSlots >= 1.0 && KiSlotFits(item) ? 1 : 0;
             double type = 0.0;
             if (item.kind == Kind::Taken) {
                 ok = detail::Number(v["type"], &type) && type == std::floor(type) && type > 0.0 && type < 100000.0;

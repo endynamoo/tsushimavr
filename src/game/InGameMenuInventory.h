@@ -343,7 +343,7 @@ inline PageContent Build(const State& st, const In& in) {
             } else if (gameinv::Reads(in.mode)) {
                 p.lines.push_back(equip::detail::GameNotRead(in));
             }
-            p.lines.push_back(StatsText(inv));
+            p.lines.push_back(StatsLine(inv, in.kiLine));
             p.lines.push_back("Pick a group, then a piece to inspect it.");
             if (!in.last.empty()) p.lines.push_back(in.last);
             readOnly(&p);

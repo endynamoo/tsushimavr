@@ -131,6 +131,25 @@ void TestExtraMost() {
     Check("extra: not a number is none", (p.SetExtraMost(NAN), Near(p.Most(), 5)));
 }
 
+// ki levels (docs/KI-LEVELS.md 6): the worn gear's Ki slots over `most`, beside the extra slot.
+void TestGearMost() {
+    Pool p;
+    Config c;
+    c.start = 5.0f;
+    p.Configure(c, true);
+    Check("gear: none at first", Near(p.GearMost(), 0) && Near(p.Most(), 5));
+    Check("gear: one slot", Near(p.SetGearMost(1.0f), 0) && Near(p.Most(), 6) && Near(p.Have(), 5));
+    Check("gear: filled to it", Near(p.Fill(), 1) && Near(p.Have(), 6));
+    Check("gear: at most 2", (p.SetGearMost(5.0f), Near(p.GearMost(), 2) && Near(p.Most(), 7)));
+    Check("gear: with the extra slot too", (p.SetExtraMost(1.0f), Near(p.Most(), 8)));
+    Check("gear: a new ki.txt keeps it", (p.Configure(c, false), Near(p.Most(), 8)));
+    p.SetExtraMost(0.0f);
+    p.Fill();
+    Check("gear: taken off full, trimmed", Near(p.SetGearMost(0.0f), 2) && Near(p.Have(), 5) && Near(p.Most(), 5));
+    Check("gear: not a number is none", (p.SetGearMost(NAN), Near(p.Most(), 5)));
+    Check("gear: below 0 is none", (p.SetGearMost(-1.0f), Near(p.GearMost(), 0)));
+}
+
 void TestCooldown() {
     Pool p;
     Config c;
@@ -337,6 +356,7 @@ void TestReadout() {
 
 int main() {
     TestExtraMost();
+    TestGearMost();
     TestDefaults();
     TestIds();
     TestKeys();

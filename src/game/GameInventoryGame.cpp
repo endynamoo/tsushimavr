@@ -18,6 +18,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
 #include "game/InGameMenuInventory.h"
+#include "game/KiLevelGame.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -269,6 +270,7 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
     in.loadoutPage = FirstPage({"Loadout", ingamemenu::kPageWar, "War table"});
     in.last = gear::LastMenuResult();
     gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
+    in.kiLine = tsv::kilevel::MenuText();      // ki levels: "" while ki_levels.txt is off
     return in;
 }
 

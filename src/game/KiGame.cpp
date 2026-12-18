@@ -146,6 +146,17 @@ void EndGrant(const char* why) {
 
 bool Granted() { return The().ExtraMost() > 0.0f; }
 
+void SetGearSlots(int slots, const char* why) {
+    const float want = slots > 0 ? static_cast<float>(slots) : 0.0f;
+    if (The().GearMost() == want) return;
+    const float mostWas = The().Most();
+    const float before = The().Have();
+    const float trimmed = The().SetGearMost(want);
+    Log("%s: the gear's Ki slots +%.0f (%s): most %.0f -> %.0f, Ki %.2f -> %.2f (%.2f over it trimmed)%s", kName,
+        The().GearMost(), why ? why : "?", mostWas, The().Most(), before, The().Have(), trimmed,
+        On() ? "" : "; ki.txt off: the game's Resolve pays, so they wait for Ki");
+}
+
 void Refund(Ability a, const char* why) {
     if (!On()) return;
     const float back = The().Refund(a);

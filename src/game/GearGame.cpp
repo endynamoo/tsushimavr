@@ -513,6 +513,13 @@ void OnDeath(const Foe& foe) {  // g_mutex held
             hitskill::Name(kind), animal::Name(foe.archetype), loot::Chance(kind, kFort) * 100.0f);
         return;
     }
+    // ki levels (ki_levels.txt, docs/KI-LEVELS.md 7 and 6): the piece at his Ki, and the Ki-slot perk
+    // where it may be. Without the word nothing here changes, not even the rolls (no units drawn).
+    if (kilevel::On()) {
+        const float levelUnit = g_rng.Unit();
+        const float slotUnit = g_rng.Unit();
+        kilevel::OnDrop(foe.who, foe.archetype, foe.at, levelUnit, slotUnit, &item);
+    }
     item.id = g_inv.NewId();
     char why[160];
     std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance; his weapon type %d)",

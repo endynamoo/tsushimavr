@@ -393,6 +393,10 @@ the smoke."*
 
 *"For a breath, the onryō sees every living enemy near, through wood and stone."*
 
+Stand-in (2026-12-18, `feat/ki-levels-2`): with `ki_levels.txt` on, Reigan's signs cast **Ki sense**
+(docs/KI-LEVELS.md 5: an up, down or even mark over each enemy, 15 s within 40 m; 22 s and 60 m with two
+hands), registered `interim` so this art replaces it. Without the word Reigan is "coming later" as before.
+
 | | |
 |---|---|
 | Signs | `L-90R+90` then `L+90` (raise the eye); one hand out, in, in |
