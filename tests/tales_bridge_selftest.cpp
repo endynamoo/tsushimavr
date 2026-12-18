@@ -250,6 +250,32 @@ void TestAdopt() {
     Check("adopt: a raid's village is not a fortress", tb::AdoptPick(village, 0, 0, false, book, 0) == 0);
 }
 
+void TestPlaceMap() {
+    using P = tb::PlaceTale;
+    tb::PlaceRead r;
+    Check("place: not in this world", tb::MapPlace(r) == P::NoPlace && tb::TaleNodeOf(r) == 0);
+    r.found = true;
+    r.placeKind = 0;  // a Town with no occupation missions (live 2026-12-18: 0x26691D0AC6151C5F)
+    Check("place: a town with no liberation mission", tb::MapPlace(r) == P::NoMission && tb::TaleNodeOf(r) == 0);
+    r.hasOcc = true;
+    Check("place: its mission unread", tb::MapPlace(r) == P::Unread && tb::TaleNodeOf(r) == 0);
+    r.occRead = true;
+    r.occId = 0xD940CAA826BCB89Dull;  // m_gp_rescue_shimura, a castle's
+    r.occKind = 0;
+    r.occState = 4;
+    Check("place: a story mission is never followed", tb::MapPlace(r) == P::Story && tb::TaleNodeOf(r) == 0);
+    r.occId = 0x1234;
+    r.occKind = 23;  // Ambient
+    Check("place: not a camp's kind", tb::MapPlace(r) == P::NotCamp && tb::TaleNodeOf(r) == 0);
+    r.occKind = 21;  // Farmstead
+    r.placeKind = 3;
+    Check("place: a camp's tale", tb::MapPlace(r) == P::Camp && tb::TaleNodeOf(r) == 0x1234);
+    r.occKind = 8;  // Silver: a side tale's node in a place's slot is not ours
+    Check("place: a side tale is not ours", tb::MapPlace(r) == P::NotCamp);
+    Check("place: texts", std::string(tb::PlaceTaleText(P::NoMission)).find("no liberation mission") == 0 &&
+                              std::string(tb::PlaceTaleText(P::Camp)).find("followable") != std::string::npos);
+}
+
 void TestNames() {
     tb::Tale t = MakeTale(0x10, 8, 2);
     Check("names: with a title", tb::TaleName(t, "The Heart") == "Silver \"The Heart\" (0x0000000000000010)");
@@ -269,6 +295,7 @@ int main() {
     TestGuard();
     TestPlan();
     TestAdopt();
+    TestPlaceMap();
     TestNames();
     std::printf("tales_bridge_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

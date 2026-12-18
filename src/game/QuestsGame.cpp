@@ -1082,6 +1082,57 @@ void FollowedTaleNow(uintptr_t base, uintptr_t* node, uint64_t* id) {
     if (*node && !Rd(*node + tales::kNodeId, id, sizeof(*id))) *id = 0;
 }
 
+// The picked place's tale node (TalesBridge.h MapPlace, the fortress code's link: the place's
+// Occupied-kind mission), 0 none; each place's mapping logged once a load. A place not found or
+// not read yet is looked at again every 10 s. The game's thread.
+std::unordered_map<uint64_t, uint64_t> g_placeTale;  // place -> node id (0: none), this load
+uint64_t g_placeRetryAt = 0, g_placeRetryFor = 0;
+
+uint64_t TaleOfPlace(uint64_t place, uint64_t now, std::vector<std::string>* lines) {
+    if (!place) return 0;
+    if (const auto it = g_placeTale.find(place); it != g_placeTale.end()) return it->second;
+    if (place == g_placeRetryFor && now < g_placeRetryAt) return 0;
+    std::vector<occupation::Location> locs;
+    int bad = 0;
+    tales::PlaceRead r;
+    const bool read = occupation::ReadLocations(&locs, &bad);
+    for (const occupation::Location& l : locs) {
+        if (l.classId != kDestinationClass || territory::IdOf(l) != place) continue;
+        const occupation::Task& occ = l.task[occupation::kOccupied];
+        r.found = true;
+        r.placeKind = l.dataRead ? l.kind : -1;
+        r.hasOcc = occ.set;
+        r.occRead = occ.set && occ.read && occ.headRead;
+        r.occId = occ.read ? occ.id : 0;
+        r.occKind = occupation::NodeMissionKind(occ);
+        r.occState = occ.state;
+        break;
+    }
+    const tales::PlaceTale m = tales::MapPlace(r);
+    char b[160];
+    std::snprintf(b, sizeof(b), "place 0x%016llX (%s) -> ", static_cast<unsigned long long>(place),
+                  r.found ? fortress::KindName(r.placeKind) : "?");
+    std::string line = b;
+    if (r.hasOcc && r.occRead) {
+        const int story = storyhide::StoryIndex(r.occId);
+        std::snprintf(b, sizeof(b), "its liberation mission 0x%016llX%s%s (%s, %s): ", static_cast<unsigned long long>(r.occId),
+                      story >= 0 ? " " : "", story >= 0 ? storyhide::kStory[story].name : "", fortress::MissionKindName(r.occKind),
+                      tales::StateName(r.occState));
+        line += b;
+    }
+    line += tales::PlaceTaleText(m);
+    if (!read || m == tales::PlaceTale::NoPlace || m == tales::PlaceTale::Unread) {
+        if (place != g_placeRetryFor) TalesLine(lines, line + "; looked at again every 10 s");
+        g_placeRetryFor = place;
+        g_placeRetryAt = now + 10000;
+        return 0;
+    }
+    TalesLine(lines, line);
+    const uint64_t node = tales::TaleNodeOf(r);
+    g_placeTale[place] = node;
+    return node;
+}
+
 // Once a second: the followed tale's reading (a line when it moves), then tales_follow's step.
 void FollowTick(uint64_t now, std::vector<std::string>* lines) {
     if (now < g_followNext) return;
@@ -1127,7 +1178,7 @@ void FollowTick(uint64_t now, std::vector<std::string>* lines) {
     const bool follow = g_talesFollow.load(std::memory_order_relaxed);
     if (g_followCode < 0 || (!follow && !g_ours)) return;
     tales::FollowIn in;
-    in.want = follow ? g_followWant.load(std::memory_order_acquire) : 0;
+    in.want = follow ? TaleOfPlace(g_followWant.load(std::memory_order_acquire), now, lines) : 0;
     in.followed = fid;
     in.ours = g_ours;
     const uint32_t pick = g_pickSerial.load(std::memory_order_acquire);
@@ -1215,6 +1266,8 @@ void TalesTick(uint64_t now, bool load, std::vector<std::string>* lines) {
         g_followedSeen = ~0ull;
         g_ours = 0;  // the save's own followed tale is the player's
         g_oursFollowed.store(0, std::memory_order_relaxed);
+        g_placeTale.clear();  // a new world: each place mapped (and logged) again
+        g_placeRetryFor = 0;
     }
     if (!g_talesCode) {
         const uintptr_t base = Base();
@@ -1553,7 +1606,7 @@ void TalesLocked(const Settings& s) {
         g_talesSaidWant = want;
         if (s.on && s.tales && s.talesFollow) {
             Log("%s: tales: follow: %s", kTag,
-                want ? ("the picked fortress tale " + PinName(want) + " as the game's own followed tale").c_str()
+                want ? ("the picked fortress tale " + PinName(want) + ": its liberation mission followed as the game's own tale, if it has one (the `place ... ->` line)").c_str()
                      : "no fortress tale picked: ours (if any) let go");
         }
     }
