@@ -85,7 +85,7 @@ uintptr_t TargetOf(uintptr_t person) {
 using CanBlockFn = int (*)(uintptr_t gadget, uint64_t key, uintptr_t defender);
 
 // The game's "can he block it": -1, 0, 1; 99 when it could not be asked.
-int CanBlock(uintptr_t gadget, uintptr_t defender) {
+int CanBlockNow(uintptr_t gadget, uintptr_t defender) {
     if (!g_canBlockKnown) return 99;
     uintptr_t row = 0;
     uint64_t key = 0;
@@ -147,7 +147,7 @@ void OnSetState(SafetyHookContext& ctx) {
     if (lastWindup == windup && now - lastMs < kSameAttackMs) return;
 
     const bool atJin = ShouldTell(true, attacker, target, jin);
-    const int canBlock = atJin ? CanBlock(gadget, jin) : 99;
+    const int canBlock = atJin ? CanBlockNow(gadget, jin) : 99;
     Kind kind = Kind::Blue;
     bool tell = false;
     {
@@ -190,6 +190,10 @@ void Install(uintptr_t base) {
 }
 
 void Remove() { g_hook = {}; }
+
+int CanBlock(uintptr_t gadget, uintptr_t defender) {
+    return gadget >= 0x10000 && defender >= 0x10000 ? CanBlockNow(gadget, defender) : 99;
+}
 
 void SetFiles(bool glintsExists, const std::string& glintsText, bool tellExists,
               const std::string& tellText) {

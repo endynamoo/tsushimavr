@@ -87,6 +87,10 @@ struct ArmGuards {
     const char* shieldName[2] = {"", ""};  // literals
 };
 void SetArmGuards(const ArmGuards& arms);
+// 2026-12-18, the shield brace (ShieldBrace.h): how far the hand holding a shield is knocked back
+// now by an enemy's bash it braced (cm, the world's), springing back. Any thread (the pose's); false
+// (and zeros) when it is not.
+bool ShieldShove(int side, float out[3]);
 // Any thread (dual_wield.txt, DualWield.h): whether the first blade (the one Update is given)
 // and the second (a blade in the other hand, SetHeldGuard's) are held in REVERSE. A reverse
 // blade lies along the forearm and is swept round the elbow, so whether it swings INTO an
