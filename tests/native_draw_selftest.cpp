@@ -4127,6 +4127,177 @@ void TestNeverStuck() {
     stuck::TestNoLockout();
 }
 
+// The roof's ridge (RidgeDraw.h, ridge_draw.txt; the owner, 2026-12-18: "auto sheathes weapons and
+// doesn't let me pull them out"): where the game will not have its sword drawn, the mod holds it.
+void TestModHold() {
+    {
+        Player p;  // a hand draw on the ridge: the game refuses, the sword comes out all the same
+        p.gameWorks = false;
+        p.in.keepOut = true;
+        p.in.holdOnRefusal = true;
+        p.in.grip[1] = true;
+        p.Run(50);
+        bool started = false, drawing = false;
+        const int steps = 700 / 14;
+        for (int i = 0; i < steps; ++i) {
+            p.in.at[1][2] += -75.0f / steps;
+            p.Once();
+            drawing = drawing || p.out.state == State::Drawing;
+            started = started || p.out.modHoldStarted == ModHold::Ridge;
+        }
+        p.Run(300);
+        Check("mod hold: the ridge's draw started as a draw", drawing);
+        Check("mod hold: the ridge's draw became the mod's", started);
+        Check("mod hold: in the hand", p.out.state == State::Held && p.out.modHold && p.out.place == 0.0f);
+        Check("mod hold: the game still has it put away", p.in.drawn == 0);
+        Check("mod hold: one press only, the first", p.drawPresses == 1);
+        p.Run(5000);
+        Check("mod hold: no presses while on the ridge", p.drawPresses == 1 && p.out.state == State::Held);
+        // Off the ridge: offered to the game at once, which takes it.
+        p.gameWorks = true;
+        p.in.keepOut = false;
+        p.Once();
+        Check("mod hold: offered as the ridge ends", p.out.handBack && p.out.pressDraw);
+        p.Once();
+        Check("mod hold: the game took it over",
+              p.in.drawn == 1 && !p.out.modHold && p.out.modHoldEnded == ModHoldEnd::GameDrew &&
+                  p.out.state == State::Held);
+        p.Run(300);
+        Check("mod hold: still in the hand, the game's", p.out.state == State::Held && !p.out.modHold);
+    }
+    {
+        Player p;  // in the hand, the game puts it away on the ridge: it stays in the hand
+        DrawIt(&p);
+        const int presses = p.drawPresses;
+        p.in.keepOut = true;
+        p.in.holdOnRefusal = true;
+        p.gameWorks = false;
+        p.in.drawn = 0;
+        p.Once();
+        Check("mod hold: kept in the hand", p.out.state == State::Held && p.out.modHold &&
+                                               p.out.modHoldStarted == ModHold::Kept && !p.out.pressDraw);
+        p.Run(4000);
+        Check("mod hold: kept, no presses", p.out.state == State::Held && p.drawPresses == presses);
+        // Put back by hand: the hold ends, and it is the game's stored sword again.
+        Blade(&p, 130.0f, 0.0f, 0.0f);
+        p.Run(200);
+        Blade(&p, 80.0f, 0.0f, 0.0f);
+        for (int i = 0; i < 20 && p.out.state != State::Sliding; ++i) {
+            p.Once();
+        }
+        Check("mod hold: goes in", p.out.state == State::Sliding && p.out.inserting && p.out.modHold);
+        for (float out = 80.0f; out > 3.0f && p.out.state == State::Sliding; out -= 1.0f) {
+            Blade(&p, out, 0.0f, 0.0f);
+            p.Once();
+        }
+        p.in.grip[1] = false;
+        p.Once();
+        Check("mod hold: ends in the scabbard", !p.out.modHold && p.out.modHoldEnded == ModHoldEnd::PutAway);
+        p.Run(100);
+        Check("mod hold: stored, as the game has it", p.out.state == State::Stored && p.in.drawn == 0);
+        Check("mod hold: never pressed", p.drawPresses == presses);
+    }
+    for (const bool ridge : {true, false}) {
+        Player p;  // held, lost from sight by the hop onto it, the game put it away meanwhile
+        DrawIt(&p);
+        p.in.drawn = -1;
+        p.Run(300);
+        Check("mod hold: not known", p.out.state == State::Unknown);
+        p.in.drawn = 0;
+        p.gameWorks = false;
+        p.in.keepOut = ridge;
+        p.in.holdOnRefusal = ridge;
+        p.Once();
+        if (ridge) {
+            Check("mod hold: back in the hand", p.out.state == State::Held && p.out.modHold &&
+                                                    p.out.modHoldStarted == ModHold::Restored);
+            p.Run(1000);
+            Check("mod hold: stays", p.out.state == State::Held && p.out.modHold);
+        } else {
+            Check("mod hold: off the ridge, put away as before", p.out.state == State::Stored && !p.out.modHold);
+        }
+    }
+    {
+        Player p;  // lost too long, or the grip let go meanwhile: no restore
+        DrawIt(&p);
+        p.in.drawn = -1;
+        p.Run(4100);
+        p.in.drawn = 0;
+        p.in.keepOut = true;
+        p.Once();
+        Check("mod hold: too long out of sight", p.out.state == State::Stored && !p.out.modHold);
+        Player q;
+        DrawIt(&q);
+        q.in.drawn = -1;
+        q.Run(300);
+        q.in.grip[1] = false;
+        q.in.drawn = 0;
+        q.in.keepOut = true;
+        q.Once();
+        Check("mod hold: the grip let go", q.out.state == State::Stored && !q.out.modHold);
+        Player r;  // let go while out of sight and taken again: not the same hold
+        DrawIt(&r);
+        r.in.drawn = -1;
+        r.Run(200);
+        r.in.grip[1] = false;
+        r.Run(100);
+        r.in.grip[1] = true;
+        r.Run(100);
+        r.in.drawn = 0;
+        r.in.keepOut = true;
+        r.Once();
+        Check("mod hold: a grip let go meanwhile", r.out.state == State::Stored && !r.out.modHold);
+        Player t;  // the ridge's key only comes 2.5 s after the loss (the thatch climb before it)
+        DrawIt(&t);
+        t.in.drawn = -1;
+        t.Run(300);
+        t.in.drawn = 0;
+        t.gameWorks = false;
+        t.Run(2200);
+        Check("mod hold: off the ridge yet, stored", t.out.state == State::Stored && !t.out.modHold);
+        t.in.keepOut = true;
+        t.Run(100);
+        Check("mod hold: back in the hand once on the ridge", t.out.state == State::Held && t.out.modHold);
+    }
+    {
+        Player p;  // any_refusal: refused off the ridge, the mod holds it after the game's wait
+        p.gameWorks = false;
+        p.in.holdOnRefusal = true;
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -75.0f, 700);
+        p.Run(600);
+        Check("mod hold: a refusal becomes the mod's",
+              p.out.modHold && p.in.drawn == 0 && p.out.state == State::Held);
+        const int presses = p.drawPresses;
+        p.Run(7000);
+        Check("mod hold: offered to the game every few seconds", p.drawPresses == presses + 2);
+        p.gameWorks = true;
+        p.Run(3500);
+        Check("mod hold: taken over once the game will", p.in.drawn == 1 && !p.out.modHold &&
+                                                             p.out.state == State::Held);
+    }
+    {
+        Player p;  // neither: refused as before
+        p.gameWorks = false;
+        p.in.grip[1] = true;
+        p.Run(50);
+        p.Move(1, -75.0f, 700);
+        p.Run(800);
+        Check("mod hold: off, refused as before", p.out.state == State::Stored && !p.out.modHold);
+    }
+    {
+        Player p;  // with the bow up nothing is kept
+        DrawIt(&p);
+        p.in.keepOut = true;
+        p.in.busy = true;
+        p.in.drawn = 0;
+        p.gameWorks = false;
+        p.Run(100);
+        Check("mod hold: not with the bow", p.out.state == State::Stored && !p.out.modHold);
+    }
+}
+
 int main() {
     TestLocal();
     TestBlend();
@@ -4184,6 +4355,7 @@ int main() {
     TestEmptyRightGrip();
     TestLeftTrigger();
     TestNeverStuck();
+    TestModHold();
     std::printf("native_draw: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

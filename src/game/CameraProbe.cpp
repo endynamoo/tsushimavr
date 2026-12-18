@@ -215,6 +215,7 @@
 #include "game/EnemyReactionGame.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
+#include "game/RidgeDrawGame.h"
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
 #include "game/MoveSolveGame.h"
@@ -3886,6 +3887,35 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.restOnHilt = true;
         in.busy = true;
     }
+    // The roof's ridge (ridge_draw.txt, RidgeDraw.h): where the game's no-weapon key is on Jin it
+    // puts the katana away and refuses its draw; the mod then holds it itself (Input keepOut). Its
+    // answer to the game's own ask of that key is published after the step (below).
+    const ridgedraw::Settings ridge = ridgedraw::Now();
+    ridgedraw::Where ridgeWhere;
+    const uintptr_t ridgeJin = g_heroPawn.load(std::memory_order_acquire);
+    {
+        ridgedraw::Begin(g_mainImageBase, g_dir);
+        ridgeWhere.onFoot = riding == 0;
+        ridgeWhere.cutscene = CutscenePovActive();
+        ridgeWhere.climbing = g_climbing.load(std::memory_order_relaxed);
+        ridgeWhere.down = realhit::JinIsDown();
+        ridgeWhere.bowBusy = in.busy;
+        ridgeWhere.standoff = in.standoff;
+        int ctlMode = -1;
+        static int ctlModeWas = -2;
+        static uint64_t ctlModeRead = 0;
+        // The controller mode only for the lines (a walk of his skills): at most twice a second.
+        if (ridge.on && in.now - ctlModeRead >= 500) {
+            ctlModeRead = in.now;
+            mushinloco::Stance stance;
+            ctlModeWas = mushinloco::StanceNow(&stance) ? stance.ctlMode : -1;
+        }
+        ctlMode = ctlModeWas;
+        ridgeWhere.tagged = ridge.on && !noKatana &&
+                            ridgedraw::Tagged(ridgeJin, in.now, ridge.probe, ctlMode, HeroOnThatch());
+        in.keepOut = !noKatana && ridgedraw::KeepOut(ridge, ridgeWhere);
+        in.holdOnRefusal = !noKatana && ridgedraw::HoldOnRefusal(ridge, ridgeWhere);
+    }
     // The lethal tanto's put-back (Backstab.h): the katana back in the hand it had, held by that
     // hand whatever its grip until the grip is down again.
     {
@@ -3924,6 +3954,73 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         out.inReach[0] = false;
         out.inReach[1] = false;
         out.pressDraw = false;
+    }
+    {
+        // ridge_draw.txt: the mod's hold, the draws on the ridge, and the answer to the game's ask.
+        using ridgedraw::DrawOutcome;
+        static uint64_t holdSince = 0;
+        static uint64_t ridgeDrawAt = 0;  // a hand draw started with the key on Jin (0: none)
+        static uint64_t lostAt = 0;       // a held sword went out of sight then
+        if (out.modHoldStarted != nativedraw::ModHold::None) {
+            holdSince = in.now;
+            Log("draw: the MOD HOLDS the sword (%s): the game has it put away%s; shown in the hand all the "
+                "same (its thing on joint 637), the game asked to take it over once the key is gone",
+                nativedraw::ModHoldName(out.modHoldStarted),
+                in.keepOut ? " (the ridge: the game's no-weapon key on Jin)" : " (ridge_draw.txt any_refusal)");
+            if (out.modHoldStarted == nativedraw::ModHold::Kept) {
+                ridgedraw::NoteDraw(DrawOutcome::Kept);
+            } else if (out.modHoldStarted == nativedraw::ModHold::Restored) {
+                ridgedraw::NoteDraw(DrawOutcome::Restored);
+            }
+        }
+        if (out.modHoldEnded != nativedraw::ModHoldEnd::None) {
+            Log("draw: the mod's hold ENDS after %.1f s: %s", holdSince ? (in.now - holdSince) / 1000.0 : 0.0,
+                nativedraw::ModHoldEndName(out.modHoldEnded));
+            holdSince = 0;
+        }
+        if (out.handBack) {
+            Log("draw: the held sword offered to the game (one press of %s, its no-weapon key %s on Jin)",
+                horsesword::Name(plan.button[0]), ridgeWhere.tagged ? "still" : "no longer");
+        }
+        if (last.state != State::Drawing && out.state == State::Drawing && ridgeWhere.tagged) {
+            ridgeDrawAt = in.now;
+            ridgedraw::NoteDraw(DrawOutcome::Asked);
+            Log("ridge: a hand draw ON THE RIDGE (the game's no-weapon key on Jin): the game's draw pressed; "
+                "the mod holds it itself after 250 ms if the game does not draw (hold %s, the key answered no "
+                "%llu times so far, its hook %s)",
+                ridge.hold ? "on" : "off", static_cast<unsigned long long>(ridgedraw::Answers()),
+                ridgedraw::HookIn() ? "in" : "NOT in");
+        }
+        if (ridgeDrawAt != 0 && out.state != State::Drawing) {
+            const uint64_t ms = in.now - ridgeDrawAt;
+            const DrawOutcome how = out.modHold && out.modHoldStarted != nativedraw::ModHold::None
+                                        ? DrawOutcome::ModHeld
+                                    : in.drawn == 1 ? DrawOutcome::GameDrew
+                                                    : DrawOutcome::Refused;
+            ridgedraw::NoteDraw(how);
+            Log("ridge: that hand draw on the ridge: %s after %llu ms (now %s)",
+                how == DrawOutcome::ModHeld    ? "the game did NOT draw it, so the MOD HOLDS it"
+                : how == DrawOutcome::GameDrew ? "the GAME DREW it (its no-weapon key answered no)"
+                                               : "NOT drawn: back in the scabbard (hold off, or let go)",
+                static_cast<unsigned long long>(ms),
+                out.state == State::Sliding ? "sliding out" : out.state == State::Held ? "in the hand"
+                                                                                       : "stored");
+            ridgeDrawAt = 0;
+        }
+        if (last.state == State::Held && out.state == State::Unknown) {
+            lostAt = in.now;  // out of sight while held (the hop onto the ridge)
+        } else if (out.state == State::Held) {
+            lostAt = 0;
+        }
+        // The answer: while the katana is in a hand (the game's or the mod's), drawn by hand, or
+        // held just before it went out of sight with the grip still down.
+        const bool held = out.state == State::Held || out.state == State::Sliding ||
+                          out.state == State::Dropped || out.modHold;
+        const bool wanted = ridgedraw::Want(held, out.state == State::Drawing, in.now, lostAt, xr::GripHeld(1));
+        const bool allowed = ridgedraw::Allowed(ridgeWhere) && !noKatana;
+        ridgedraw::Publish(ridgeJin, ridgedraw::AnswerNo(ridge, ridgeJin != 0, ridgedraw::kNoWeaponKey, wanted,
+                                                         allowed),
+                           in.now);
     }
     {
         static uint64_t refusedSaid = 0;
@@ -7573,9 +7670,12 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     static uint32_t own = 0;            // and the joint it came from (592)
     static uint32_t rewrites = 0;
     static uint64_t rewriteLog = 0;
+    // The mod's hold (ridge_draw.txt, NativeDraw.h modHold): the game has it put away, and the
+    // sword is shown out of the scabbard, in the hand or where it fell, all the same.
     const bool raised =
-        (draw.state == nativedraw::State::Stored || draw.state == nativedraw::State::Drawing) &&
-        draw.travel > kRaised;
+        ((draw.state == nativedraw::State::Stored || draw.state == nativedraw::State::Drawing) &&
+         draw.travel > kRaised) ||
+        (draw.modHold && draw.state != nativedraw::State::Stored);
     if (!raised && !item) {  // the usual case: nothing to read
         g_katanaRaised.store(false, std::memory_order_relaxed);
         return;

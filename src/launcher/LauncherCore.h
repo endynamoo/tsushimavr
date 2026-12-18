@@ -609,6 +609,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, activity, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
+        L"ridge_draw.txt",  // the katana kept in the hand and drawn on a roof's ridge, the game's no-weapon key; answer, hold, any_refusal, probe (RidgeDraw.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
         L"no_weapon_grip.txt",  // the old grip at a take: each hand's own grip when across or pulled (Weapon.h)
         L"no_two_hand.txt",  // only the katana's left hand as its second, as before (TwoHand.h)

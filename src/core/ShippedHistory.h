@@ -144,6 +144,7 @@ inline constexpr Past kPast[] = {
     {L"real_hits.txt", ""},
     {L"recoil.txt", ""},
     {L"reins.txt", ""},
+    {L"ridge_draw.txt", "on\n"},
     {L"room_scale.txt", ""},
     {L"save.txt", "carry\n"},
     {L"seamless_boot.txt", "arrival probe\n"},

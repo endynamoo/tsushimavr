@@ -269,6 +269,7 @@ removes all of these files.
 | File | Shipped |
 |---|---|
 | `head_view.txt` | `on` |
+| `ridge_draw.txt` | `on` |
 | `tanto_impale.txt` | empty file |
 | `dual_wield.txt` | `left_roll -90; flip_spin 1.76` |
 | `grab_system.txt` | empty file |
