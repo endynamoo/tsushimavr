@@ -116,6 +116,84 @@ void TestWords() {
                                    Parse("stamp keep_exile", true, &bad).hideStory && bad == 0);
     Check("words: hide_story after keep_story", Parse("keep_story hide_story stamp", true, &bad).hideStory);
     Check("words: exile after keep_exile", Parse("keep_exile exile stamp", true, &bad).exileOpen && bad == 0);
+    // The act on the map card: on with the shipped stamp unless keep_act.
+    Check("words: the shipped stamp hides the act", shipped.hideAct);
+    Check("words: keep_act", !Parse("stamp keep_act", true, &bad).hideAct &&
+                                 Parse("stamp keep_act", true, &bad).hideStory && bad == 0);
+    Check("words: hide_act after keep_act", Parse("keep_act hide_act stamp", true, &bad).hideAct && bad == 0);
+}
+
+// The act on the map card (StoryHide.h): the game's act text ids, our text, the words' match.
+void TestActCard() {
+    using tsv::storyhide::ActForm;
+    using tsv::storyhide::ActTextByWords;
+    using tsv::storyhide::ActTextFor;
+    using tsv::storyhide::ActWordAt;
+    using tsv::storyhide::FindActText;
+    using tsv::storyhide::kActTextCount;
+    using tsv::storyhide::kActTexts;
+    using tsv::storyhide::OurActText;
+    using tsv::storyhide::WarCount;
+    // The ids: twelve, none twice; "Act III" and "Act 3: ..." among them.
+    Check("act: twelve ids", kActTextCount == 12);
+    std::set<uint64_t> ids;
+    for (const auto& a : kActTexts) ids.insert(a.tbid);
+    Check("act: no id twice", ids.size() == kActTextCount);
+    Check("act: Act III bare", FindActText(0xC3145DE58193F760ull) &&
+                                   FindActText(0xC3145DE58193F760ull)->form == ActForm::Bare);
+    Check("act: Act 3 titled", FindActText(0x384FAC3F863ACB44ull) &&
+                                   FindActText(0x384FAC3F863ACB44ull)->form == ActForm::Titled);
+    Check("act: two lines", FindActText(0xAFC0F74B6D2EEC8Bull) &&
+                                FindActText(0xAFC0F74B6D2EEC8Bull)->form == ActForm::TwoLines);
+    Check("act: the Map tab is not an act", !FindActText(0x493A7ABD1845E903ull));
+    Check("act: no id (-1)", !FindActText(~0ull));
+    // Our text, with and without the war's count.
+    const WarCount none{};
+    const WarCount some{3, 40};
+    Check("ours: bare, no book", OurActText(ActForm::Bare, none) == "Tsushima");
+    Check("ours: bare, the count", OurActText(ActForm::Bare, some) == "Tsushima: 3 of 40 freed");
+    Check("ours: titled", OurActText(ActForm::Titled, some) == "Retake Tsushima: 3 of 40 freed");
+    Check("ours: two lines", OurActText(ActForm::TwoLines, some) == "Retake Tsushima\n3 of 40 freed");
+    Check("ours: titled, no book", OurActText(ActForm::Titled, none) == "Retake Tsushima");
+    Check("ours: held above the total is the total", OurActText(ActForm::Bare, WarCount{50, 40}) ==
+                                                         "Tsushima: 40 of 40 freed");
+    Check("ours: held below 0 is 0", OurActText(ActForm::Bare, WarCount{-2, 40}) == "Tsushima: 0 of 40 freed");
+    for (const auto& a : kActTexts) {
+        const std::string t = OurActText(a.form, some);
+        Check("ours: never the word Act", t.find("Act") == std::string::npos);
+        Check("ours: no he or Jin", t.find("Jin") == std::string::npos && t.find(" he ") == std::string::npos);
+    }
+    // The words.
+    Check("word: Act III", ActWordAt("Act III", 0) == 7);
+    Check("word: Act IV", ActWordAt("Act IV", 0) == 6);
+    Check("word: Act 3:", ActWordAt("Act 3: x", 0) == 5);
+    Check("word: ACT II", ActWordAt("ACT II", 0) == 6);
+    Check("word: not Actor", ActWordAt("Actor 3", 0) == 0);
+    Check("word: not Class Act", ActWordAt("Class Act", 6) == 0);
+    Check("word: not Act now", ActWordAt("Act now", 0) == 0);
+    Check("word: not Act 12", ActWordAt("Act 12", 0) == 0);
+    Check("word: not Act IIx", ActWordAt("Act IIx", 0) == 0);
+    Check("word: not mid-word", ActWordAt("xAct 3", 1) == 0);
+    Check("word: Act with no number", ActWordAt("Act", 0) == 0 && ActWordAt("Act ", 0) == 0);
+    std::string out;
+    Check("by words: Act 3", ActTextByWords("Act 3", some, &out) && out == "Tsushima: 3 of 40 freed");
+    Check("by words: Act III: ...", ActTextByWords("Act III: Something", some, &out) &&
+                                        out == "Retake Tsushima: 3 of 40 freed");
+    Check("by words: Act 1 newline ...", ActTextByWords("Act 1\nSomething", some, &out) &&
+                                             out == "Retake Tsushima\n3 of 40 freed");
+    Check("by words: inside a label", ActTextByWords("Kamiagata - Act III", some, &out) && out == "Kamiagata");
+    Check("by words: inside, two lines", ActTextByWords("Kamiagata\nAct III", some, &out) && out == "Kamiagata");
+    Check("by words: lead, more words", ActTextByWords("Act III Complete", some, &out) && out == "Complete");
+    Check("by words: Class Act is kept", !ActTextByWords("Class Act", some, &out));
+    Check("by words: no act", !ActTextByWords("Track Location", some, &out));
+    Check("by words: empty", !ActTextByWords("", some, &out));
+    // By id first (any language's text), then by words.
+    const tsv::storyhide::ActText* byId = nullptr;
+    Check("for: by id, any text", ActTextFor(0xC3145DE58193F760ull, "III. Akt", some, &out, &byId) && byId &&
+                                      out == "Tsushima: 3 of 40 freed");
+    Check("for: by id, no text read", ActTextFor(0x384FAC3F863ACB44ull, "", none, &out) && out == "Retake Tsushima");
+    Check("for: by words, unknown id", ActTextFor(0x1234ull, "Act II", some, &out, &byId) && !byId);
+    Check("for: neither", !ActTextFor(0x1234ull, "Map", some, &out));
 }
 
 // After the beach (StoryHide.h): the story list, the flags, the followed tale, what is open, why not.
@@ -488,6 +566,7 @@ int main() {
     TestBackup();
     TestShore();
     TestHide();
+    TestActCard();
     std::printf("story_stamp_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
