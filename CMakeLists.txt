@@ -160,6 +160,7 @@ add_library(tsushimavr SHARED
     src/game/JutsuGame.cpp
     src/game/ArtFlightGame.cpp
     src/game/OnibiGame.cpp
+    src/game/EnemyAIGame.cpp
     src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
     src/game/SkillTreeGame.cpp
@@ -4262,3 +4263,7 @@ tsv_selftest(walkup_selftest)
 # (the live save never touched), the empty folders removed. Run:
 #   build\bin\save_backup_selftest.exe
 tsv_selftest(save_backup_selftest)
+
+# EnemyAI: who an enemy is, his slot, which thrown targets may be taken, and the kunai's pick
+# (EnemyAI.h, EnemyAITargets.h; docs/ENEMY-AI.md). Run: build/bin/enemy_ai_selftest.exe
+tsv_selftest(enemy_ai_selftest)

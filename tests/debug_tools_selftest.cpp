@@ -163,6 +163,7 @@ void TestCensus() {
     Person a;
     a.who = 0x4E12A3456;
     a.className = "Spearman";
+    a.archetype = 2;  // Spearman (AnimalKind.h)
     a.health = 120.0f;
     a.maxHealth = 120.0f;
     a.block = 50.0f;
@@ -176,6 +177,7 @@ void TestCensus() {
     Person b = a;
     b.who = 0x4E12B0000;
     b.className = "Archer";
+    b.archetype = 3;  // Archer
     b.role = 3;
     b.order = 0;
     b.meters = 12.0f;
@@ -196,12 +198,14 @@ void TestCensus() {
     Check("census: the dead are not counted", n.people == 3);
     Check("census: attacking", n.attacking == 1);
     Check("census: archers", n.archers == 1);
+    Check("census: archers by kind (EnemyAI.h)", n.bows == 1);
     Check("census: near", n.near4 == 2 && n.nearest == 1.0f);
     Check("census: pairs with Jin", n.pairs == 1);
     Check("census: downed", n.downed == 1);
     Check("census: incoming", n.incoming == 2);
     const std::string text = CountText(n);
-    Check("census: the count line", Has(text, "3 enemies") && Has(text, "attacking 1"));
+    Check("census: the count line", Has(text, "3 enemies") && Has(text, "attacking 1") &&
+                                        Has(text, "archers 1 shooting of 1"));
     const std::string row = Row(a);
     Check("census: a row", Has(row, "Spearman") && Has(row, "order 4") && Has(row, "ATTACKING") &&
                                Has(row, "INCOMING") && Has(row, "2.0 m"));
@@ -212,6 +216,7 @@ void TestCensus() {
     moved.meters = 2.9f;
     Check("census: a bigger one is not", Row(moved) != row);
     Check("census: a pair with Jin shows", Has(Row(c), "WITH JIN"));
+    Check("census: the row names the kind", Has(Row(b), "Archer [archer]") && Has(row, "[melee]"));
 }
 
 void TestJin() {

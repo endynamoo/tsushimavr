@@ -280,6 +280,10 @@ std::atomic<bool> g_ranged{false};
 std::atomic<int> g_rangedAtOnce{kDefaultAtOnce};
 std::atomic<uint64_t> g_rangedTold{0};  // melee told to attack in a ranged wave
 std::atomic<int> g_rangedLines{0};
+// Why RangedState could not read a ranged wave's member (docs/ENEMY-AI.md section 3: bout 378
+// 13:25:37 "not readable 348" in the game's own arrow waves), since the last wave line.
+std::atomic<uint32_t> g_unreadDirector{0}, g_unreadMembers{0}, g_unreadFault{0};
+std::atomic<int> g_unreadLines{0};
 std::atomic<int> g_waveLines{0};  // "before this wave" lines, at most kMostWaveLines a run
 constexpr int kMostWaveLines = 400;
 
@@ -511,11 +515,13 @@ bool RangedState(uintptr_t wave, uintptr_t holder, uintptr_t actor, int* busy, b
     __try {
         const uintptr_t director = *reinterpret_cast<const uintptr_t*>(wave + kWaveDirector);
         if (director < 0x10000) {
+            g_unreadDirector.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
         const uintptr_t members = *reinterpret_cast<const uintptr_t*>(director + kMembers);
         const int32_t n = *reinterpret_cast<const int32_t*>(director + kMemberCount);
         if (members < 0x10000 || n < 1 || n > kMostMembers) {
+            g_unreadMembers.fetch_add(1, std::memory_order_relaxed);
             return false;
         }
         int count = 0;
@@ -537,8 +543,24 @@ bool RangedState(uintptr_t wave, uintptr_t holder, uintptr_t actor, int* busy, b
         *ready = when && now >= *when;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_unreadFault.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
+}
+
+// Before each new wave: why melee in ranged waves could not read members since the last one,
+// when any failed (logging only; at most 200 lines a run).
+void NoteUnread() {
+    const uint32_t d = g_unreadDirector.exchange(0, std::memory_order_relaxed);
+    const uint32_t m = g_unreadMembers.exchange(0, std::memory_order_relaxed);
+    const uint32_t f = g_unreadFault.exchange(0, std::memory_order_relaxed);
+    if (d + m + f == 0 || g_unreadLines.fetch_add(1, std::memory_order_relaxed) >= 200) {
+        return;
+    }
+    Log("attackers: melee in ranged waves: not readable since the last wave: %u no director at the "
+        "wave's +0x28, %u its members not sensible, %u a fault (the members or the not-before call): "
+        "those melee were left to the game (instruction 0)",
+        d, m, f);
 }
 
 bool SetInstruction(uintptr_t holder, int32_t instruction) {
@@ -682,7 +704,7 @@ bool Together(uintptr_t director, const ListView* melee, uintptr_t from) {
         g_gate.Mixed(director, now);
     }
     const uint64_t mixed = g_mixed.fetch_add(1, std::memory_order_relaxed) + 1;
-    Log("attackers: wave %llu: %d archer(s) shoot while %d attack (of %d; %d chosen; "
+    Log("attackers: archers join: wave %llu: %d archer(s) shoot while %d attack (of %d; %d chosen; "
         "script melee waves %llu, the game's own %llu)",
         static_cast<unsigned long long>(mixed), n, meleeCount, members, chosen,
         static_cast<unsigned long long>(g_scriptWaves.load(std::memory_order_relaxed)),
@@ -840,6 +862,7 @@ void NoteWaveBefore(uintptr_t director, bool arrow) {
 void OnSetMeleeWave(uintptr_t director, const ListView* melee) {
     const uintptr_t from = reinterpret_cast<uintptr_t>(_ReturnAddress()) - g_base;
     NoteWaveBefore(director, false);
+    NoteUnread();
     int32_t given = -1;
     ReadValue(reinterpret_cast<uintptr_t>(melee) + 8, &given);
     wavetrace::OnWave(false, director, from, given, 0);
@@ -919,6 +942,7 @@ void OnSetArrowWave(uintptr_t director, const ListView* archers, const ListView*
         ReadValue(reinterpret_cast<uintptr_t>(archers) + 8, &archerCount);
     }
     NoteWaveBefore(director, true);
+    NoteUnread();
     wavetrace::OnWave(true, director, from, meleeCount, archerCount);
     debugtools::NoteDirector(director);
     if (!Fill(director, archers, melee, from)) {
@@ -1210,8 +1234,18 @@ void Set(bool on, const Settings& settings) {
         settings.melee, budget[0], budget[kBudgets - 1], g_tablesReady ? "" : " NOT written",
         settings.archers, archers[0], archers[3], archers[4], archers[7],
         g_tablesReady ? "" : " NOT written", g_jumpReady ? "off" : "kept",
-        together ? "ON (a mixed wave is an arrow wave: its melee attackers only wait)"
+        together ? (g_ranged.load() ? "ON (a mixed wave is an arrow wave; melee in ranged waves keeps its melee attacking)"
+                                    : "ON (a mixed wave is an arrow wave: with melee in ranged waves off its melee only wait)")
                  : (settings.together ? "NOT ready" : "off"));
+    Log("attackers: archers %s (more_attackers.txt %s): %s",
+        together ? "join" : "apart",
+        settings.archersWord == 1   ? "\"archers join\""
+        : settings.archersWord == 0 ? "\"archers apart\""
+                                    : "third number, no archers word",
+        together ? "each script melee wave against Jin also has the archers the game chooses shoot, one after "
+                   "another, while its melee attack"
+                 : "archers shoot only in arrow waves and wait (role 2) through every melee wave, as from "
+                   "2026-12-03");
     const char* rule = !free ? "keeps the game's rule"
                        : ruleWritten ? "lets melee groups form as a melee wave does"
                                      : "NOT changed (not ready)";

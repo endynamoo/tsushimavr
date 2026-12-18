@@ -122,7 +122,7 @@ today's behaviour. Untested in the headset.
 **Fix:** a target list with animals (EnemyAI `ThrownTier`: hostile animals like people, passive
 wildlife only when nobody else is in the cone, never a horse, an ox, Jin's own horse, a villager or
 an ally), aimed at a height for their kind, and the kunai's pick by aim (`AimScore`: degrees off
-the throw plus 0.5 degree a metre) instead of the nearest. Words in torso_gadgets.txt:
+the throw plus a degree a metre) instead of the nearest. Words in torso_gadgets.txt:
 `kunai_pick aim|nearest` (nearest = before), `kunai_animals yes|no`; vr_bow.txt
 `arrow_aim_animals yes|no`. An archer beyond `kunai_range` (25 m) is still not taken: the word
 raises it (`kunai_range 35`).
@@ -132,16 +132,19 @@ raises it (`kunai_range 35`).
 One place that answers "who is this, what is the game having him do, and what may the mod do
 with him". Modules ask it instead of reading flags and roles themselves.
 
-- `Who Classify(archetype, vtableClass, heroHorse)`: `Kind` (Melee, Archer, Grenadier, Brute,
+- `Who Classify(archetype, vtableClass)`: `Kind` (Melee, Archer, Grenadier, Brute,
   Beast (hostile animal), Wildlife, Stock (horse, ox), Villager, Hero, Unknown), `oni`, `rank`
   (EliteBoss.h), by the game's flag names above.
 - `Slot SlotOf(role)`: MeleeAttacker (0), Waiting (2), Shooting (3, 4), None (not in a director).
 - `Doing DoingOf(instruction)`: None, HoldBack, CloseIn, Told, Attacking, Recovering, Other.
-- `Tier ThrownTier(who, alive, ally, ownMount)`: may a thrown or shot thing take him.
+- `Tier ThrownTier(who, alive, ownMount)`: may a thrown or shot thing take him (people come
+  already judged hostile by AllFoes.h, so allies never reach it).
 - `float AimHeightCm(who, archetype)`: his chest above his feet (people 130; dog, wolf, boar,
   bear, deer: their own [guess, by eye]).
-- `Pick PickThrown(...)`: the kunai's pick: by tier, untaken first, by aim or nearest.
-- `bool IsArcher(who)`, `KindName`, `SlotName`, `DoingName` for the logs.
+- `Picked PickThrown(...)` (EnemyAITargets.h): the kunai's pick: by tier, untaken first, by aim
+  or nearest (`nearest` gives exactly the old KunaiArc PickTarget / MultiHold PickUntaken picks,
+  the selftest checks it).
+- `IsArcher`, `IsAnimal`, `KindName`, `SlotName`, `DoingName`, `TierName` for the logs.
 
 Game side (src/game/EnemyAIGame.h/.cpp): `enemyai::TargetsNear(...)` = AllFoesNear's people
 (already judged hostile) plus `debugtools::BeastsNear` (the world list's animals and horses),
@@ -163,11 +166,15 @@ classification (DebugFormat.h: each row names the kind, the count line counts ar
 
 ## 6. What the logs show now
 
-- `kunai: thrown ... target the aimed enemy ... <id> (<Kind>, <class>) at X m, Y deg off ...`;
-  `none` lines say how many animals were in the list.
-- `bow: arrow aim: ARROW ... TAKES <id> (<Kind> <class>) ...`.
-- `attackers: archers join: wave N: K archer(s) shoot while M attack ...` (the mixed wave line),
-  and the start line `attackers: archers join (more_attackers.txt "archers"): ...`.
-- `attackers: melee in ranged waves: not readable since the last wave: D no director, M members,
-  C the not-before call` before each wave (when any failed).
+- At the start: `kunai: the target pick is the enemy nearest the throw's line (kunai_pick aim; ...),
+  animals taken ...` and `bow: arrow aim takes animals (arrow_aim_animals; ...)`.
+- Each throw: `kunai: thrown ... target the enemy nearest the throw's line (kunai_pick aim) (N hostile
+  within 28 m, A of them animals, L animals or horses left out; ...) <id> (archer, Eaglemaster) at
+  X m, Y deg off the throw ...`.
+- Each arrow: `bow: arrow aim: ARROW ... TAKES <id> (beast, Wolf) at ... (an animal's height over his
+  feet); N hostile within 43 m (A of them animals) ...`.
+- `attackers: archers join (more_attackers.txt "archers join"): each script melee wave ...` at the
+  start, then each mixed wave `attackers: archers join: wave N: K archer(s) shoot while M attack`.
+- Before each wave, when any read failed: `attackers: melee in ranged waves: not readable since
+  the last wave: D no director at the wave's +0x28, M its members not sensible, F a fault ...`.
 - The census row: `576000 Eaglemaster [archer] hp ...`; the count: `archers 2 shooting of 6`.

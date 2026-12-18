@@ -794,7 +794,8 @@ int NearFoes(NearFoe* out, int most, int* everyone) {
 }
 
 bool PersonNow(uintptr_t who, float at[3], bool* down) {
-    if (!who || !IsPerson(who)) {
+    // A CHorse too (a horse or a bear): EnemyAI's thrown targets include animals (2026-12-18).
+    if (!who || !(IsPerson(who) || VtableOf(who) == animal::kHorseVtable)) {
         return false;
     }
     float place[3] = {};
@@ -977,6 +978,49 @@ uintptr_t HeroHorseInWorld(const float around[3], float radius) {
         }
     }
     return best;
+}
+
+int BeastsNear(NearBeast* out, int most, float radius, int* worldCount) {
+    static uintptr_t world[allfoes::Registry::kSize];
+    static std::mutex lock;
+    std::lock_guard guard(lock);
+    if (worldCount) *worldCount = 0;
+    if (!out || most <= 0 || !g_worldHooked.load(std::memory_order_relaxed)) return 0;
+    const uintptr_t jin = Get<uintptr_t>(g_base + kLocalHero, 0);
+    float jinAt[3] = {};
+    if (!jin || VtableOf(jin) != animal::kHeroVtable || !Read(jin + kPlace, jinAt, sizeof(jinAt)) ||
+        !std::isfinite(jinAt[0] + jinAt[1] + jinAt[2])) {
+        return 0;
+    }
+    const uintptr_t mount = Get<uintptr_t>(jin + animal::kMount, 0);
+    const int seen = g_world.Snapshot(world, allfoes::Registry::kSize);
+    if (worldCount) *worldCount = seen;
+    int n = 0;
+    for (int i = 0; i < seen && n < most; ++i) {
+        const uintptr_t who = world[i];
+        if (!who || who == jin) continue;
+        const animal::Class cls = animal::ClassOf(VtableOf(who));
+        if (cls != animal::Class::Step && cls != animal::Class::StepSwap && cls != animal::Class::Horse) continue;
+        const int32_t archetype = Get<int32_t>(who + animal::kArchetype, -1);
+        if (cls != animal::Class::Horse && !animal::IsAnimal(archetype)) continue;  // people: AllFoesNear's
+        float at[3] = {};
+        if (!Read(who + kPlace, at, sizeof(at)) || !std::isfinite(at[0] + at[1] + at[2])) continue;
+        const float dx = at[0] - jinAt[0], dy = at[1] - jinAt[1];
+        if (!(allfoes::Flat(dx, dy) <= radius)) continue;
+        NearBeast& b = out[n++];
+        b = NearBeast{};
+        b.who = who;
+        b.dx = dx;
+        b.dy = dy;
+        b.dz = at[2] - jinAt[2];
+        b.archetype = archetype;
+        b.horseClass = cls == animal::Class::Horse;
+        b.heroHorse = b.horseClass && Get<uint8_t>(who + animal::kHeroHorse, 0) != 0;
+        b.ridden = who == mount;
+        b.health = Get<float>(who + kHealth, -1.0f);
+        b.life = Get<int32_t>(who + gamemove::kLifeState, -9);
+    }
+    return n;
 }
 
 bool InFight(uintptr_t who) {

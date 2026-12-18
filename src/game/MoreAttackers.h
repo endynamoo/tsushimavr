@@ -7,6 +7,7 @@
 // in docs/RE-NOTES.md. No game or Windows code here, so the logic can be tested on its own
 // (more_attackers_selftest).
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -284,6 +285,17 @@ inline int32_t RangedOrder(int32_t told, int busy, int atOnce, bool ready) {
 // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", all optional.
 // Lines that start with a `rescue` word are the rescue's (Rescue.h), those with a `press` word the
 // brutes' press's (BrutePress.h), and their numbers are not these.
+//
+// Archers join (2026-12-18, docs/ENEMY-AI.md section 3). The owner: "since we excluded them from
+// the attack slots there has been some wierd behavior but their AI is correct, perhaps now is the
+// time to include them again". <together> put the archers in every script melee wave until
+// 2026-12-03, when it went off because a mixed wave's melee never attacked; the fix for that
+// (<melee in ranged waves>, bout 124) came the same day and <together> stayed off. Since then an
+// archer shoots only in arrow waves: in bouts 376 and 378, 147 of 161 and 739 of 896 census rows
+// of archers were waiting (role 2), some 2 to 5 m from Jin. The word `archers join` turns
+// <together> on (each script melee wave: the archers the game chooses shoot, one after another,
+// while its melee attack), `archers apart` off (as 2026-12-03 to 2026-12-17); with neither the
+// third number decides, as before.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -302,7 +314,29 @@ struct Settings {
     float often = kDefaultOften;      // each enemy waits 1/often as long between attacks
     float archerGap = kDefaultArcherGap;  // seconds between archers of an arrow wave (0: volleys)
     bool ranged = true;  // melee attackers keep attacking while a ranged wave runs (RangedOrder)
+    int archersWord = -1;  // `archers join` 1, `archers apart` 0, none -1 (then <together> as read)
 };
+
+// "archers join|apart" anywhere in `text` (the word on its own): 1, 0, or -1 when not there. The
+// last one counts. Neither has a digit, so Parse's numbers pass over them as over any word
+// ("archers 1" stays the second number, as before).
+inline int ArchersWord(const char* text) {
+    int found = -1;
+    if (!text) return found;
+    for (const char* p = text; *p; ++p) {
+        if (std::strncmp(p, "archers", 7) != 0) continue;
+        if (p > text && (std::isalnum(static_cast<unsigned char>(p[-1])) || p[-1] == '_')) continue;
+        const char* q = p + 7;
+        if (*q != ' ' && *q != '\t' && *q != '=' && *q != ':') continue;
+        while (*q == ' ' || *q == '\t' || *q == '=' || *q == ':') ++q;
+        auto is = [&](const char* w, size_t n) {
+            return std::strncmp(q, w, n) == 0 && !(std::isalnum(static_cast<unsigned char>(q[n])) || q[n] == '_');
+        };
+        if (is("join", 4)) found = 1;
+        if (is("apart", 5)) found = 0;
+    }
+    return found;
+}
 
 // A number from the file, or the default when there is none or it is not a number. Out of
 // range is held to the range.
@@ -348,6 +382,8 @@ inline Settings Parse(const char* text) {
     if (n > 7) s.often = std::fmax(Valid(read[7], kDefaultOften, kMostOften), 1.0f);
     if (n > 8) s.archerGap = Valid(read[8], kDefaultArcherGap, kMostArcherGap);
     if (n > 9) s.ranged = read[9] != 0.0f;
+    s.archersWord = ArchersWord(text);
+    if (s.archersWord >= 0) s.together = s.archersWord == 1;
     return s;
 }
 
