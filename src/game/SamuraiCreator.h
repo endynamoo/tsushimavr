@@ -145,8 +145,11 @@ inline constexpr const char* kHeroMeshes[] = {
     "hero_monkey_armor_mask_rank_2_3", "hero_monkey_armor_rank_3_fur",
     "hero_monkey_armor_thigh_rank_2_3", "hero_monkey_armor_thighs_rank_1", "hero_off_battle_hakama",
     "hero_off_battle_kimono", "hero_off_battle_slipper", "hero_offbattle_legends_ash",
-    "hero_offbattle_legends_blood", "hero_offbattle_legends_ink", "hero_oni_mask_01",
-    "hero_oni_mask_02", "hero_oni_mask_03", "hero_oni_mask_04", "hero_oni_mask_05",
+    "hero_offbattle_legends_blood", "hero_offbattle_legends_ink",
+    // The Legends Oni masks (the gear HeadOniMask01..06): their meshes are `hero_oni_mask_01..05`,
+    // but their groups drop the `hero_`: `oni_mask_01_grp` .. `_05_grp` are in hero.xpps' group
+    // index (958 entries, the live count), `hero_oni_mask_0N_grp` are not (research section 9).
+    "oni_mask_01", "oni_mask_02", "oni_mask_03", "oni_mask_04", "oni_mask_05",
     "hero_pirate_costume_accessories", "hero_pirate_costume_arm",
     "hero_pirate_costume_chainmail_card", "hero_pirate_costume_pant", "hero_pirate_costume_rag",
     "hero_pirate_costume_rings", "hero_pirate_costume_ropes", "hero_pirate_costume_thread",
@@ -464,9 +467,12 @@ inline constexpr Option kLooks[] = {
 #undef TSV_WANDERER3
 #undef TSV_KIMONO_UNDER
 
-// The Mask row: every mask the hero's model carries (the five Oni masks `hero_oni_mask_01..05`
-// are not on it: bout 354 "shown ones missing", every log since "5 option(s) not on the hero's
-// model": dropped). Option 1 "none" hides every mask.
+// The Mask row: every mask the hero's model carries. Option 1 "none" hides every mask. The five
+// Legends Oni masks were dropped on 2026-12-16 (bout 354 "shown ones missing: hero_oni_mask_01")
+// because they were asked for under their meshes' names; their groups are `oni_mask_01..05_grp`
+// (hero.xpps' group index, research section 9), so they are back at the end (the owner,
+// 2026-12-18: "pull legends heads and add that to the samurai creator"). Appended, so the saves'
+// keys and the other options' places stay.
 inline constexpr Option kMasks[] = {
     {"game", "game's", ""},
     {"none", "none", ""},
@@ -506,6 +512,12 @@ inline constexpr Option kMasks[] = {
     {"sarugami", "Sarugami", "hero_monkey_armor_mask_rank_2_3"},
     {"mongol", "Mongol", "hero_mongol_armor_mask"},
     {"adachi", "Adachi", "hero_adachi_costume_mask"},
+    // The Legends Oni masks (Legends gear, slot ArmorMaskFull; docs/armour-catalogue.csv).
+    {"oni_1", "Oni 1", "oni_mask_01"},
+    {"oni_2", "Oni 2", "oni_mask_02"},
+    {"oni_3", "Oni 3", "oni_mask_03"},
+    {"oni_4", "Oni 4", "oni_mask_04"},
+    {"oni_5", "Oni 5", "oni_mask_05"},
 };
 
 // The Helmet row: every helmet, hat and headband on the hero's model, with its crest or ropes
@@ -1034,7 +1046,8 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
 // The options of a row that are not on the hero's model (none of their meshes is a group of it):
 // bit i for option i, the game's side (SamuraiCreatorGame.cpp) reads them once a model. The bout of
 // 2026-12-16 10:23: the five Oni masks ("shown ones missing: hero_oni_mask_01" ...) each showed
-// nothing, five clicks for no change.
+// nothing, five clicks for no change (asked under their meshes' names, not their groups': fixed
+// 2026-12-18, research section 9).
 struct Missing {
     uint64_t bits[kRows] = {};
     bool Has(Row r, int i) const { return i > 0 && i < 64 && ((bits[static_cast<int>(r)] >> i) & 1ull) != 0; }

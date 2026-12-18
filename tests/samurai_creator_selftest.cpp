@@ -53,7 +53,7 @@ void Meshes() {
     Check("part: a helmet", PartOf("hero_samurai_helmet_rank_5_legends") == Part::Head);
     Check("part: a straw hat", PartOf("hero_samurai_ronin_straw_hat1") == Part::Head);
     Check("part: a mask's hair is hair", PartOf("hero_mask_kitsune_hair") == Part::Hair);
-    Check("part: a mask", PartOf("hero_oni_mask_03") == Part::Mask);
+    Check("part: a mask", PartOf("hero_oni_mask_03") == Part::Mask && PartOf("oni_mask_03") == Part::Mask);
     Check("part: the Ash armour is an outfit", PartOf("hero_samurai_armor_legends_ash") == Part::Outfit);
     Check("part: the hakama is an outfit (not a hat)", PartOf("hero_off_battle_hakama") == Part::Outfit);
     Check("part: the flashback costume a prop", PartOf("hero_youngjin_costume") == Part::Prop);
@@ -85,13 +85,28 @@ void Meshes() {
     }
     Check("options: every mesh is the hero's", known);
     Check("options: every mesh in its row's part", parted);
-    // The Oni masks are not on the hero's model (bout 354, every log since): no option shows them.
-    bool oni = false;
+    // The Legends Oni masks: bout 354 asked for `hero_oni_mask_0N` (their meshes' names), not on the
+    // model; their groups are `oni_mask_0N_grp` (hero.xpps' group index, research section 9). No
+    // option asks for the old names; the Mask row shows the five by their groups' names.
+    bool oldOni = false;
     for (int r = 0; r < kRows; ++r) {
         const Options o = OptionsOf(static_cast<Row>(r));
-        for (int i = 0; i < o.count; ++i) oni = oni || std::string(o.list[i].meshes).find("oni_mask") != std::string::npos;
+        for (int i = 0; i < o.count; ++i) oldOni = oldOni || std::string(o.list[i].meshes).find("hero_oni_mask") != std::string::npos;
     }
-    Check("options: no Oni mask (not on the model)", !oni);
+    Check("options: no Oni mask by its mesh's name (not a group of the model)", !oldOni);
+    bool oniByGroup = true;
+    for (int n = 1; n <= 5; ++n) {
+        char key[8], mesh[16];
+        std::snprintf(key, sizeof(key), "oni_%d", n);
+        std::snprintf(mesh, sizeof(mesh), "oni_mask_0%d", n);
+        const int at = OptionIndex(Row::Mask, key);
+        oniByGroup = oniByGroup && at > 0 && std::string(kMasks[at].meshes) == mesh && PartOf(mesh) == Part::Mask &&
+                     HeadHideOf(mesh) == HideAs::Mask;
+    }
+    Check("options: the five Oni masks by their groups' names, masks to the rows and the head hide", oniByGroup);
+    Check("options: the Oni masks' groups hash as the package has them",
+          GroupHash("oni_mask_01") == tsv::appearance::NameHash("oni_mask_01_grp") &&
+              GroupHash("oni_mask_01") != tsv::appearance::NameHash("hero_oni_mask_01_grp"));
     // Only the bare-skinned look shows the body's own groups.
     int bare = 0;
     for (const Option& o : kLooks) {
@@ -127,7 +142,6 @@ void Meshes() {
     for (int k = 0; k < kHeroMeshCount; ++k) {
         const Part part = PartOf(kHeroMeshes[k]);
         if (part != Part::Head && part != Part::Mask) continue;
-        if (std::string(kHeroMeshes[k]).find("oni_mask") != std::string::npos) continue;
         ++head;
         bool in = false;
         for (const Row r : {Row::Helmet, Row::Mask, Row::Beard}) {
@@ -157,7 +171,7 @@ void Rows() {
     bool beardWords = true;
     for (const Option& o : kBeards) beardWords = beardWords && std::string(o.label).find(' ') == std::string::npos;
     Check("rows: the beard's options one word each", beardWords);
-    Check("rows: masks (game, none and 36)", OptionsOf(Row::Mask).count == 38);
+    Check("rows: masks (game, none, 36 and the five Oni)", OptionsOf(Row::Mask).count == 43);
     Check("rows: the class sounds (game + 4)", OptionsOf(Row::Sounds).count == 5);
     Check("rows: helmets (game, hidden and 56)", OptionsOf(Row::Helmet).count == 58);
     // Keys unique within a row; labels short enough for the side column (Row: label, ~21 letters).
@@ -434,7 +448,7 @@ void Plans() {
     p = Plan(l, c);
     bool allHidden = !p.empty();
     for (const GroupWant& g : p) allHidden = allHidden && g.want == Want::Hide;
-    Check("plan: no mask hides every mask", allHidden && Find(p, "hero_oni_mask_05"));
+    Check("plan: no mask hides every mask", allHidden && Find(p, "oni_mask_05"));
 
     Config off;
     off.on = false;
