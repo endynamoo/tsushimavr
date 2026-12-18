@@ -197,10 +197,9 @@ may change.
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
 | Punch at an enemy a few metres away | 🧪 The punch dash: you dash in and the punch lands; the next punch soon after chains to another enemy |
 | Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
-| Draw the katana fast and across, at an enemy in front | Iai Flash |
-| The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you. Until the fight ends, any draw or pull is an Iai Flash |
-| Raise the scabbard or the sword over your head (or rest the left thumb as above), then clap your controllers together within 4 s, triggers not held | 🔜 The war horn, to call every enemy within 200 m: not working yet (see [Known issues](#known-issues)) |
-| Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut them down (up to five) |
+| Draw the katana fast from the scabbard, at an enemy in front | Iai Flash; a kill by it costs 1 Ki and slows the world for 2 s, where every fast stroke flashes again (the chain) |
+| The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies ahead come at you, and you get one more Ki, filled, for the Iai Flash |
+| 🔜 The war horn | Shelved for a rework (see [Known issues](#known-issues)) |
 | Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
 | Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
 | Left grip over the left shoulder, right grip at the lower back on the right | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot. Each right trigger press adds an arrow, up to four |
@@ -230,7 +229,7 @@ ammunition back). The game's own Resolve (reviving) is separate and untouched. T
 | 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests (or on the sticks): a toggle | 1 |
 | 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
 | 🧪 **Kage-Kubi** (影首) | The tanto in hand, an enemy who hasn't noticed you (or who stands in its smoke), tap the right stick click | 1 |
-| **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
+| **Iai Flash** (居合) | Draw the katana fast from the scabbard at an enemy | 1 a kill (its slow-motion chain) |
 | 🧪 **Chi-Homura** (血焔) | Its hand sign: a toggle | 1 |
 | 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
 | 🧪 **An arrow** | Loosed (each arrow of a multi-nock) | 1 |
@@ -448,7 +447,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 - 🧪 Three ways to cast: the clap (two hands, empowered), the one-hand seal and the fist seal (empowered)
 - 🧪 Ki, no cooldowns: each spell costs 1 to 3 Ki
-- 🧪 **Ghost Host**, **Kemuri**, **Chi-Homura**, **Genjutsu**, **Hachiman's Fury**, the **Spirit Dog** and the
+- 🧪 **Bunshin** (the shadow double, Ghost Host before), **Kemuri**, **Chi-Homura**, **Genjutsu**, **Hachiman's Fury**, the **Spirit Dog** and the
   **Guide**
 - 🧪 **The jutsu loadout:** equip your jutsu on the VR menu's Jutsu page (6 slots; the secret stays hidden)
 - ✅ ⛩ **Shuradō: Kanashibari** (preview): a secret jutsu. Find the sign

@@ -979,7 +979,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"tanto.txt", Kind::On, L"The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Sword, L"no_sword_body.txt", Kind::Off, L"The drawn katana stops at your own body", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_highlight.txt", Kind::Off, L"Highlight on the scabbard", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto him a little", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto the target a little", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_heavy_swing.txt", Kind::Off, L"A big, hard swing is the game's heavy attack (Y)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_sword_hold.txt", Kind::Off, L"Keep the sword in the moved hand", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Sword, L"no_sword_turn.txt", Kind::Off, L"Turn the sword and scabbard half way", 0, {}, {}, {}, Rule::None, true, false},
@@ -1019,7 +1019,7 @@ inline const std::vector<Setting>& Settings() {
         // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
         // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
         // every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time). Raise the scabbard or the sword over your head (or rest the thumb), then clap: the war horn calls every enemy within 200 m. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to call the enemies in front to you and gain one more Ki, filled, for the Iai Flash (a fast draw from the scabbard; each kill by it costs 1 Ki and slows the world, where every fast stroke flashes again). The extra Ki goes when that slow motion ends. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: a weapon in hand, the other hand a fist (or on the handle), both at the ribs, thumbs on the thumb rests, held a moment: the world slowed; the stance again or sheathing ends it", 0, {}, {}, {}, Rule::None, false, true},
@@ -1060,7 +1060,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
         // The skill tree (2026-12-17; SkillTree.h, docs/JUTSU-TREE.md 4). On by default; not
         // headset-tested yet.
-        {Tab::Combat, L"skill_tree.txt", Kind::On, L"Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Jutsu page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
+        {Tab::Combat, L"skill_tree.txt", Kind::On, L"Skill tree: kills, elites, challenges and freed camps earn Tama; spend it on the VR menu's Skills page on skills of four schools, and set each jutsu's signs there (Signs). The jutsu you have are yours from the start. Unticked: no tree, the page as before", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
         // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
         // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
         {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
@@ -1128,17 +1128,17 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, the samurai's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
         // Body
         {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"The samurai's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_body_follow.txt", Kind::Off, L"His chest and spine follow", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_leg_follow.txt", Kind::Off, L"His legs follow", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_body_turn.txt", Kind::Off, L"His body turns with you", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_walk_turn.txt", Kind::Off, L"He turns toward where you walk", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"no_body_follow.txt", Kind::Off, L"The samurai's chest and spine follow", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_leg_follow.txt", Kind::Off, L"The samurai's legs follow", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_body_turn.txt", Kind::Off, L"The samurai's body turns with you", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_walk_turn.txt", Kind::Off, L"The samurai turns toward where you walk", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"The samurai's arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"show_head.txt", Kind::On, L"Show the samurai's head", 0, {}, {}, {}, Rule::None, true, false},
         // Parts of his head left out of your view only, his shadow keeping them (the beta's
         // hair/mask/helmet toggles, docs/HEADWEAR.md). For a shown head; not headset-tested yet.
-        {Tab::Body, L"hide_hair.txt", Kind::On, L"With his head shown: hide his hair from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
-        {Tab::Body, L"hide_mask.txt", Kind::On, L"With his head shown: hide his mask from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
-        {Tab::Body, L"hide_helmet.txt", Kind::On, L"With his head shown: hide his helmet or hat from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_hair.txt", Kind::On, L"With the head shown: hide the hair from your view (the shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_mask.txt", Kind::On, L"With the head shown: hide the mask from your view (the shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_helmet.txt", Kind::On, L"With the head shown: hide the helmet or hat from your view (the shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
         // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt on the first start, until one
         // succeeds (the owner, 2026-12-12; later the VR main menu's Recalibrate), the gesture at
@@ -1152,12 +1152,12 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
         {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: the samurai follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Movement, L"no_room_steps.txt", Kind::Off, L"His legs step as he follows", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_room_steps.txt", Kind::Off, L"The samurai's legs step as the body follows", 0, {}, {}, {}, Rule::None, false, false},
         // Room scale in the saddle (SaddleLead.h, 2026-12-07); not headset-tested yet.
         {Tab::Movement, L"no_saddle_lead.txt", Kind::Off, L"Room scale on the horse: your head stays in a box over the saddle", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_mount_lead_zero.txt", Kind::Off, L"Room scale: getting on or off the horse starts from where you are (no slide)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep him upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep the samurai upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep the samurai upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
@@ -1170,8 +1170,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move; past a run, the faster your arms the faster you run (firm swings 2.5x, all-out 3x; a quick burst is a dash)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has the samurai's arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has the samurai's arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
         // Comfort (also on the Comfort page, which players see): off by default.
         {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
@@ -1686,7 +1686,7 @@ inline std::wstring RuntimeName(const std::wstring& path) {
 
 // --- The version under the name ---------------------------------------------------------
 //
-// "Alpha 0.1.0 RC1 · build 4f29bcb": the release in the game folder (its tag and commit), or
+// "Beta 0.3.6 · build 4f29bcb" ("Alpha 0.1.0 RC1 · ..." before 0.3): the release in the game folder (its tag and commit), or
 // else this launcher's own (the version and commit it was built with). The owner, bout 135:
 // "give a version number so users know exactly what build they're on".
 inline std::wstring VersionLine(const std::string& tag, const std::string& commit, const std::string& builtVersion) {
@@ -1705,7 +1705,17 @@ inline std::wstring VersionLine(const std::string& tag, const std::string& commi
     }
     std::string lower;
     for (char c : pre) lower += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    std::wstring stage = lower.find("beta") != std::string::npos ? L"Beta" : L"Alpha";
+    // Beta from 0.3 on (the pre-beta v0.3.0 "Shura" and the beta of 2026-12-18; their tags say no
+    // "beta": v0.3.6 read "Alpha 0.3.6"), or when the tag says so.
+    unsigned major = 0, minor = 0;
+    {
+        size_t i = 0;
+        while (i < number.size() && number[i] >= '0' && number[i] <= '9') major = major * 10 + (number[i++] - '0');
+        if (i < number.size() && number[i] == '.') ++i;
+        while (i < number.size() && number[i] >= '0' && number[i] <= '9') minor = minor * 10 + (number[i++] - '0');
+    }
+    const bool beta = lower.find("beta") != std::string::npos || major > 0 || minor >= 3;
+    std::wstring stage = beta ? L"Beta" : L"Alpha";
     std::wstring line = stage + L" " + std::wstring(number.begin(), number.end());
     const size_t rc = lower.find("rc");
     if (rc != std::string::npos) {
@@ -2772,10 +2782,10 @@ struct StatusCheck {
 
 inline const wchar_t* FixLabel(Fix fix) {
     switch (fix) {
-        case Fix::Browse: return L"Browse...";
-        case Fix::OpenFolder: return L"Game folder";
-        case Fix::GetVigem: return L"Get ViGEmBus";
-        case Fix::GetVcRuntime: return L"Get runtime";
+        case Fix::Browse: return L"Browse";
+        case Fix::OpenFolder: return L"Folder";
+        case Fix::GetVigem: return L"ViGEmBus";
+        case Fix::GetVcRuntime: return L"Runtime";
         case Fix::InstallGuide: return L"Guide";
         case Fix::Install: return L"Install";
         case Fix::Update: return L"Update";

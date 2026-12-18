@@ -15,11 +15,11 @@ expect problems, and keep your saves backed up.
   tested with Virtual Desktop.
 - **No gamepad driver.** Since 2026-12-15 the VR controllers go straight into the game's own
   pad: ViGEmBus is no longer needed. It is legacy, used only if `vr_input.txt` says `vigem`;
-  then the launcher's **System** page checks it and its **Get ViGEmBus** button opens
+  then the launcher's **System** page checks it and its **ViGEmBus** button (shown only then) opens
   <https://github.com/nefarius/ViGEmBus/releases>. The launcher never installs a driver.
 - **An OpenXR runtime set as Windows' active one**: your headset's PC software does it
   (Virtual Desktop's Streamer, the Meta Quest Link app, SteamVR's settings, or Windows Mixed
-  Reality). **Settings**, **System**, **OpenXR help** says how for each.
+  Reality). **Settings**, **System**, **OpenXR** says how for each.
 
 The Visual C++ runtime is no longer needed: the mod and the launcher carry their own.
 
@@ -35,7 +35,7 @@ runtime, whether the game folder can be written, other D3D hooks in the game fol
 2. Download `TsushimaVR.exe` from the release page,
    <https://github.com/endynamoo/tsushimavr/releases>, and open it. It can be anywhere
    (Downloads is fine).
-3. It finds the game through Steam (or press **Browse...** in **Settings**, **System**).
+3. It finds the game through Steam (or press **Browse** in **Settings**, **System**).
    The banner says **Not installed**: press **Install**. The launcher checks your PC first
    (Windows, the graphics card, the game and its version, an OpenXR runtime, the
    game folder and free disk space), says what it found, and asks. Then it downloads the
@@ -43,7 +43,7 @@ runtime, whether the game folder can be written, other D3D hooks in the game fol
    file against the release's manifest), and puts it in the game folder. If the game folder
    needs administrator rights, Windows asks for them, for the copy only.
 4. Under the big **Play** button, one line says whether you can play. If something is
-   missing it names it, with one button to fix it (**Install**, **Browse...** ...). After installing
+   missing it names it, with one button to fix it (**Install**, **Browse** ...). After installing
    something, press **Recheck**.
 5. Pick your headset's software under **Headset** and press **Play**. The game
    starts through Steam.
@@ -71,7 +71,7 @@ When there is a newer one, a banner says **Update available** with an **Update**
 Nothing is installed without that button (or Auto update, below), and never an older version. An update keeps your
 settings; the files it replaces (and files of older versions that are no longer used) go to
 `TsushimaVR\backup-<date>` in the game folder, and if anything fails, everything is put back.
-**Settings**, **Help** shows the version and has **Check updates**. What the
+**Settings**, **Help** shows the version and has **Updates**. What the
 launcher did, step by step, is in `%LOCALAPPDATA%\TsushimaVR\launcher.log`.
 
 **Auto update (recommended)**: tick it on the home screen, under Skip launcher, to join the
@@ -91,10 +91,11 @@ A `d3d12.dll` or `dinput8.dll` in the game folder that is not the ASI loader the
 ## The launcher
 
 The home screen has the big **Play** button, one line about whether you can play, and
-**Settings**. **Settings** has **Graphics** (the cards: Recommended, Performance, Quality,
-Custom, Flat, and the game's graphics under them), **Comfort**, **System** (your PC and what
-the mod needs, and **Copy report**) and **Help** (the version, the log, the report,
-**Uninstall**). In the alpha the mod's own settings are not open to change.
+**Settings**. **Settings** has **Controls** (every control in five tabs: Movement, Sword, Riding, Gear,
+Menus), **Graphics** (the cards: Recommended, Performance, Quality, Custom, Flat, and the
+game's graphics under them), **System** (your PC and what
+the mod needs, and **Report**) and **Help** (the version, **Updates**, **Log**, **Report**,
+**Folder**, **Guide**, **Calibrate**, **Uninstall**). The mod's own settings are not open to change.
 
 **Skip launcher**: tick it (on the home screen, or at the bottom of Settings), and opening
 `TsushimaVR.exe` starts the game after a 3-second countdown, with your settings as they
@@ -104,7 +105,7 @@ opens instead and says why. **Stop** stops the countdown.
 
 **The safe mode launcher**: `TsushimaVR-safe-mode.bat` in the game folder, or hold **Shift**
 while opening `TsushimaVR.exe`. It always opens the launcher, turns Skip launcher off, and
-offers **Safe start** (the mod's extras off for one start) and **Play flat**. Use it if
+offers **Safe** (the mod's extras off for one start) and **Flat** (play flat). Use it if
 the game keeps failing to start, or to play flat.
 
 ## Graphics settings
@@ -116,13 +117,13 @@ back, and so does uninstalling.
 
 ## Play flat
 
-Choose the **Flat** card in the launcher's **Settings**, **Graphics** (or press **Play flat** in the safe mode launcher). The mod then does nothing at all.
+Choose the **Flat** card in the launcher's **Settings**, **Graphics** (or press **Flat** in the safe mode launcher). The mod then does nothing at all.
 
 ## When something goes wrong
 
-In the launcher's **Settings**, **Help**, **Copy report** copies what the launcher found
+In the launcher's **Settings**, **Help**, **Report** copies what the launcher found
 (the checks and everything on the **System** page) and the end of the mod's log
-(`tsushimavr.log` in the game folder). **Copy report** on the System page copies the same
+(`tsushimavr.log` in the game folder). **Report** on the System page copies the same
 report. Paste it into your bug report, with what you did and what went wrong.
 
 ## Troubleshooting
@@ -164,8 +165,7 @@ If the game still closes, try these in order, and start the game after each one:
    installer offers one.
 
 Then send `tsushimavr.log`, `tsushimavr_crash.dmp` and `tsushimavr_progress.txt` from the
-game folder (**Game folder** on Help), and the launcher's report (**Copy a
-report**).
+game folder (**Folder** on Help), and the launcher's report (**Report**).
 
 ## Uninstall
 

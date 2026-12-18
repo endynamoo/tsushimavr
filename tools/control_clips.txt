@@ -76,3 +76,14 @@
 # take-gourd         REC.mp4  START  DUR
 # heal               REC.mp4  START  DUR
 # put-back           REC.mp4  START  DUR
+# --- 2026-12-18 (the launcher's controls brought up to date)
+# ki-sense           REC.mp4  START  DUR
+# iai-flash          REC.mp4  START  DUR
+# corpse-hits        REC.mp4  START  DUR
+# shield             REC.mp4  START  DUR
+# seal-stance        REC.mp4  START  DUR
+# one-hand-seal      REC.mp4  START  DUR
+# fist-seal          REC.mp4  START  DUR
+# jutsu-level        REC.mp4  START  DUR
+# sign-picker        REC.mp4  START  DUR
+# gesture-guard      REC.mp4  START  DUR

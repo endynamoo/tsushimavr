@@ -23,6 +23,7 @@
 #include "game/HudStyle.h"
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/LauncherArt.h"
 #include "launcher/HeadsetPresets.h"
 #include "launcher/ResolutionPicker.h"
 #include "xr/FlatUi.h"
@@ -906,6 +907,66 @@ void TestDiagnostics() {
 }
 
 // The version under the name.
+// The ink look's pictures and strokes (LauncherArt.h, the owner 2026-12-18: the launcher in the VR
+// menu's art style).
+void TestLauncherArt() {
+    namespace la = tsv::launcherart;
+    Check("art: pictures baked", la::data::kPictureCount >= 20);
+    std::set<std::string> names;
+    for (const la::data::Picture& p : la::data::kPictures) {
+        std::vector<uint8_t> bytes;
+        Check("art: each picture decodes exactly", la::Bytes(p, &bytes) && bytes.size() == static_cast<size_t>(p.w) * p.h);
+        Check("art: a name once", names.insert(p.name).second);
+        size_t inked = 0;
+        for (uint8_t b : bytes) inked += b != 0;
+        Check("art: something painted", inked > bytes.size() / 200);
+    }
+    // Every name the launcher asks for is a picture.
+    for (int page : {1, 2, 3, 4, 7}) {
+        const la::Header h = la::HeaderOf(page);
+        Check("art: a header's painting", la::Has(h.painting) && la::Find(h.painting)->kind == la::data::Kind::Header);
+        Check("art: a header's seal and title", h.seal && *h.seal && h.title && *h.title);
+        Check("art: a page's icon", la::Has(la::PageIcon(page)));
+    }
+    Check("art: no header for home", !*la::HeaderOf(0).title);
+    for (int c = 0; c < 5; ++c) Check("art: a tab's icon", la::Has(la::TabIcon(c)));
+    Check("art: the home paintings", la::Has(la::kHomeLeft) && la::Has(la::kHomeRight));
+    for (const char* icon : {"resume", "controls", "settings", "previous", "learn", "reset", "equip", "map", "tales",
+                             "satchel", "guide", "dummy", "drop", "more", "reigan", "quit", "charm", "game", "done"}) {
+        Check("art: a button's icon", la::Has(icon) && la::Find(icon)->kind == la::data::Kind::Icon);
+    }
+    Check("art: unknown names", !la::Has("") && !la::Has("no such picture") && la::Render("nope", 10, 10, {}, {}).Empty());
+    // A picture at a size: its shape kept, premultiplied (no channel over its alpha).
+    const la::Image icon = la::Render("katana", 40, 30, la::kPaper, la::kVermilion);
+    Check("art: fitted", icon.w == 30 && icon.h == 30 && icon.px.size() == 900u);
+    const la::Image wide = la::Render("head_controls", 400, 400, la::kPaper, la::kVermilion);
+    Check("art: a wide one keeps its shape", wide.w == 400 && wide.h == 64);
+    bool premultiplied = true, any = false;
+    for (const la::Image* im : {&icon, &wide}) {
+        for (uint32_t v : im->px) {
+            const uint32_t a = v >> 24;
+            premultiplied = premultiplied && ((v >> 16) & 255) <= a && ((v >> 8) & 255) <= a && (v & 255) <= a;
+            any = any || a > 200;
+        }
+    }
+    Check("art: premultiplied", premultiplied);
+    Check("art: solid ink somewhere", any);
+    const la::Image big = la::Render("controls", 192, 192, la::kPaper, la::kVermilion);
+    Check("art: grown past its bake", big.w == 192 && big.h == 192);
+    // A button's stroke: solid in its middle, nothing at its very ends, the lit one redder.
+    const la::Image plain = la::Stroke(200, 40, la::State::Plain, 1.0f), lit = la::Stroke(200, 40, la::State::Lit, 1.0f);
+    const uint32_t middle = plain.px[20 * 200 + 100], litMiddle = lit.px[20 * 200 + 100];
+    Check("art: a stroke's middle is solid", (middle >> 24) > 200 && (litMiddle >> 24) > 200);
+    Check("art: a stroke's start is soft", (plain.px[20 * 200 + 0] >> 24) < (middle >> 24));
+    Check("art: a stroke's end is frayed", (plain.px[20 * 200 + 199] >> 24) < 40);
+    Check("art: lit is redder", ((litMiddle >> 16) & 255) > ((middle >> 16) & 255));
+    Check("art: a stroke at 175%", la::Stroke(350, 70, la::State::Grey, 1.75f).px.size() == 350u * 70u);
+    Check("art: no stroke of nothing", la::Stroke(0, 10, la::State::Plain, 1.0f).Empty());
+    // The gold rule: pressed at its start, faded at its end.
+    const la::Image rule = la::Rule(300, 5);
+    Check("art: the rule", rule.w == 300 && rule.h == 5 && (rule.px[2 * 300 + 30] >> 24) > (rule.px[2 * 300 + 299] >> 24));
+}
+
 void TestVersionLine() {
     const std::string sha = "4f29bcb11edaa0ba4273bb43781b7e4b6a3fba2e";
     Check("version: a release candidate", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0") == L"Alpha 0.1.0 RC1  ·  build 4f29bcb");
@@ -913,6 +974,11 @@ void TestVersionLine() {
     Check("version: a beta", VersionLine("v1.0.0-beta.2", sha, "0.1.0") == L"Beta 1.0.0  ·  build 4f29bcb");
     Check("version: no tag: the build's own", VersionLine("", "8d99c4e", "0.1.0") == L"Alpha 0.1.0  ·  build 8d99c4e");
     Check("version: nothing known", VersionLine("", "", "0.1.0") == L"Alpha 0.1.0  ·  build dev");
+    // From 0.3 on it is the beta (2026-12-18: the v0.3.x tags say no "beta").
+    Check("version: 0.3 is the beta", VersionLine("v0.3.6", sha, "0.1.0") == L"Beta 0.3.6  ·  build 4f29bcb");
+    Check("version: a named 0.3", VersionLine("v0.3.3-ryogan", sha, "0.1.0") == L"Beta 0.3.3  ·  build 4f29bcb");
+    Check("version: a 0.3 build's own", VersionLine("", "8d99c4e", "0.3.6") == L"Beta 0.3.6  ·  build 8d99c4e");
+    Check("version: 0.2 stays the alpha", VersionLine("v0.2.36", sha, "0.1.0") == L"Alpha 0.2.36  ·  build 4f29bcb");
     Check("version: a tag that is not a version", VersionLine("dev-20261203-faf12e0", "faf12e0", "0.1.0") ==
                                                       L"Alpha 0.1.0  ·  build faf12e0");
     Check("version: no parentheses", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0").find(L'(') == std::wstring::npos);
@@ -2276,6 +2342,7 @@ int main(int argc, char** argv) {
     TestResolutionPicker();
     TestHeadsetPick();
     TestVersionLine();
+    TestLauncherArt();
     TestNoProbesShipped();
     TestSplashSkip();
     TestTitleBackground();
