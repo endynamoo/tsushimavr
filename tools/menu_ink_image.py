@@ -42,6 +42,10 @@ PAGES = [
     ('equipment', 'Equipment: what is worn'),
     ('equipment-item', 'Equipment > an Epic helmet'),
     ('training', 'Training'),
+    ('samurai-grid', 'Phase 2: Samurai, what is worn as pictures (Mask pointed at)'),
+    ('samurai-head-grid', 'Phase 2: Samurai > Head'),
+    ('inventory-weapons-grid', 'Phase 2: Inventory > Weapons as pictures'),
+    ('inventory-weapons-models', 'Phase 2: Inventory > Weapons, item_models.txt on (models not read here)'),
     # `skill_tree_selftest.exe --preview DIR`, then this with --raw DIR.
     ('skills', 'Skills: the first view, Combat pointed at'),
     ('skills-combat', 'Skills > Combat'),

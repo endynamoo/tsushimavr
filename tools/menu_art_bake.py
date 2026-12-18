@@ -413,28 +413,6 @@ def talisman(a, x, y, w, h, angle=0.0, alpha=1.0, seal=True, seed=0):
         a.disc(c[0], c[1], w * 0.24, layer='acc', alpha=alpha)
 
 
-def hand_seal(a, cx, cy, h, alpha=1.0):
-    """Two palms pressed together, upright (a seal), seen from the side: fingers up."""
-    s = h / 100.0
-
-    def P(x, y):
-        return (cx + (x - 50) * s, cy + (y - 50) * s)
-
-    palms = [P(50, 2), P(56, 10), P(60, 30), P(62, 52), P(60, 66), P(57, 74), P(58, 100), P(42, 100), P(43, 74),
-             P(40, 66), P(38, 52), P(40, 30), P(44, 10)]
-    a.fill(palms, alpha=alpha * 0.92, rough=0.4 * s, soft=0.3 * s)
-    # the line where the palms meet, the fingers' joints, the thumbs
-    a.stroke([P(50, 6), P(50, 40), P(50, 70)], 1.6 * s, profile='taper', dry=0.0, mode='erase')
-    for y in (22, 34):
-        a.stroke([P(42, y), P(47, y + 1)], 1.0 * s, profile='taper', dry=0.0, mode='erase')
-        a.stroke([P(53, y + 1), P(58, y)], 1.0 * s, profile='taper', dry=0.0, mode='erase')
-    a.stroke([P(41, 60), P(47, 52), P(49, 46)], 1.4 * s, profile='taper', dry=0.0, mode='erase')
-    a.stroke([P(59, 60), P(53, 52), P(51, 46)], 1.4 * s, profile='taper', dry=0.0, mode='erase')
-    # sleeves
-    a.wash([P(30, 82), P(44, 76), P(46, 104), P(26, 104)], alpha=alpha * 0.55, blur=1.5 * s)
-    a.wash([P(70, 82), P(56, 76), P(54, 104), P(74, 104)], alpha=alpha * 0.55, blur=1.5 * s)
-
-
 def kunai(a, butt, tip, width=4.0, ring=True, layer='ink', alpha=1.0):
     bx, by = butt
     tx, ty = tip
@@ -472,9 +450,10 @@ def arrow_head(a, tip, angle, size, layer='ink', alpha=1.0):
 PICTURES = {}  # name -> (painter, kind)
 
 
-def pic(name, kind='icon'):
+def pic(name, kind='icon', size=None):
+    """A picture: `kind` icon (ICON square, 0..100 units), header or scene (pixels); `size` (w, h) its own."""
     def deco(fn):
-        PICTURES[name] = (fn, kind)
+        PICTURES[name] = (fn, kind, size)
         return fn
     return deco
 
@@ -718,20 +697,6 @@ def p_resume(a):
     a.stroke([(8, 92), (30, 74)], 7.0, profile='even', dry=0.4, alpha=0.8)
 
 
-@pic('game')
-def p_game(a):
-    # the game's own menu: a folding screen, its four panels
-    xs = [14, 32, 50, 68, 86]
-    for i in range(4):
-        y0 = 22 + (i % 2) * 6
-        y1 = 84 - (i % 2) * 6
-        a.fill([(xs[i], y0 + (6 if i % 2 == 0 else -6) * 0), (xs[i + 1], y0 + (6 if i % 2 == 0 else -6)),
-                (xs[i + 1], y1 + (6 if i % 2 == 0 else -6)), (xs[i], y1)], alpha=0.85 - 0.12 * (i % 2), rough=0.3)
-    a.ring(40, 48, 10, 3.0, layer='acc', profile='even', dry=0.1)
-    ridge_pts = [(52, 66), (62, 50), (70, 58), (78, 46), (86, 62)]
-    a.stroke(ridge_pts, 2.4, mode='erase', profile='taper', dry=0.0)
-
-
 @pic('map')
 def p_map(a):
     # a rolled map: the sheet, the rollers, a coast and a red mark
@@ -882,22 +847,6 @@ def p_loadout(a):
         else:
             a.stroke([(x, y), (x + 18, y), (x + 18, y + 22), (x, y + 22), (x, y)], 2.6, profile='even', dry=0.3, alpha=0.8)
     a.disc(27, 37, 4.5, layer='acc')
-
-
-@pic('clap')
-def p_clap(a):
-    hand_seal(a, 50, 50, 92)
-
-
-@pic('fist')
-def p_fist(a):
-    # one fist at the chest: the knuckles, the thumb across, the wrist
-    a.fill([(28, 30), (70, 26), (78, 40), (76, 64), (60, 74), (34, 72), (24, 56)], alpha=0.92, rough=0.5)
-    for x in (38, 50, 62):
-        a.stroke([(x, 28), (x + 1, 44)], 1.6, mode='erase', profile='taper', dry=0.0)
-    a.stroke([(30, 52), (48, 50), (62, 56)], 2.2, mode='erase', profile='brush', dry=0.0)
-    a.wash([(36, 72), (62, 72), (66, 98), (32, 98)], alpha=0.6, blur=1.2)
-    a.disc(78, 22, 5, layer='acc')
 
 
 # ================================================================================================
@@ -1059,27 +1008,6 @@ def p_class_hunter(a):
     p_bow(a)
 
 
-@pic('class_ronin')
-def p_class_ronin(a):
-    # a ronin's straw hat over a shadowed face
-    a.fill([(10, 52), (50, 18), (90, 52), (70, 56), (30, 56)], alpha=0.9, rough=0.4)
-    for k in range(5):
-        a.stroke([(50, 20), (14 + k * 18, 52)], 1.2, mode='erase', profile='taper', dry=0.0)
-    a.wash([(32, 56), (68, 56), (62, 88), (38, 88)], alpha=0.5, blur=1.0)
-    a.stroke([(40, 66), (46, 66)], 2.2, layer='acc', profile='even')
-    a.stroke([(54, 66), (60, 66)], 2.2, layer='acc', profile='even')
-
-
-@pic('class_assassin')
-def p_class_assassin(a):
-    # a hooded mask, the eyes' slit, a blade
-    a.fill(arc_pts(50, 52, 30, 36, 180, 360, 16) + [(80, 90), (20, 90)], alpha=0.9, rough=0.5)
-    a.fill([(30, 48), (70, 48), (66, 58), (34, 58)], mode='erase')
-    a.stroke([(38, 53), (46, 53)], 3, layer='acc', profile='even')
-    a.stroke([(54, 53), (62, 53)], 3, layer='acc', profile='even')
-    kunai(a, (78, 94), (96, 60), width=4.0, ring=False)
-
-
 def dummy_shape(a, x, base, h, alpha=0.9, tilt=0.0):
     """A straw training dummy on its post: the post, the arms' bar, the straw body tied, the head."""
     s = h / 100.0
@@ -1205,22 +1133,6 @@ def bolt(a, pts, width, layer='ink', alpha=1.0):
              widths=[1.0] + [0.85] * (len(pts) - 2) + [0.1])
 
 
-@pic('school_spirit')
-def p_school_spirit(a):
-    soul(a, 40, 62, 30, lean=0.5)
-    soul(a, 70, 40, 18, lean=0.3, alpha=0.75)
-    a.disc(40, 62, 6, layer='acc')
-
-
-def soul(a, cx, cy, r, lean=0.4, alpha=1.0, layer='ink'):
-    """A hitodama: a round head, a long tail wavering up and away."""
-    a.disc(cx, cy, r * 0.62, layer=layer, alpha=alpha, soft=r * 0.08)
-    a.stroke([(cx - r * 0.55, cy - r * 0.05), (cx - r * 0.3 + lean * r * 0.4, cy - r * 0.9),
-              (cx + lean * r * 0.9, cy - r * 1.4), (cx - r * 0.2 + lean * r * 1.6, cy - r * 2.0)],
-             r * 0.9, layer=layer, alpha=alpha * 0.85, profile='tip', dry=0.45)
-    a.disc(cx - r * 0.18, cy + r * 0.12, r * 0.22, layer=layer, alpha=0.6, soft=r * 0.1, mode='erase')
-
-
 @pic('school_stealth')
 def p_school_stealth(a):
     # a crescent moon behind a hooded face, its eyes' slit
@@ -1324,17 +1236,6 @@ def p_sumigakure(a):
     a.disc(52, 22, 3, layer='acc')
 
 
-@pic('kagefumi')
-def p_kagefumi(a):
-    # a shadow step: footprints in a long shadow toward a red mark
-    a.wash([(6, 90), (60, 72), (96, 40), (88, 34), (50, 60), (4, 78)], alpha=0.45, blur=2.0)
-    for k, (x, y) in enumerate(((18, 84), (34, 74), (50, 64), (64, 54))):
-        a.wash(None, alpha=1.0, blur=0.15, edge=0.3, ellipse=(x, y, 5, 8.5))
-        a.wash(None, alpha=1.0, blur=0.15, edge=0.3, ellipse=(x + 1, y - 11, 3.5, 3))
-    a.ring(82, 34, 10, 3.5, layer='acc', profile='even', dry=0.2)
-    a.disc(82, 34, 4, layer='acc')
-
-
 @pic('reigan')
 def p_reigan(a):
     # the spirit eye: an open eye, rays through stone
@@ -1345,21 +1246,6 @@ def p_reigan(a):
     for ang in range(-160, -10, 25):
         ca, sa = math.cos(math.radians(ang)), math.sin(math.radians(ang))
         a.stroke([(50 + ca * 26, 50 + sa * 26), (50 + ca * 44, 50 + sa * 44)], 2.2, profile='taper', dry=0.2)
-
-
-@pic('nukegara')
-def p_nukegara(a):
-    # the shell left behind: a cicada's empty husk, split down its back
-    a.stroke(arc_pts(50, 54, 22, 34, 0, 360, 28), 3.5, profile='even', dry=0.5, alpha=0.95)
-    a.stroke([(50, 22), (50, 62)], 2.0, layer='acc', profile='taper')
-    for side in (-1, 1):
-        a.stroke([(50 + side * 18, 34), (50 + side * 42, 22), (50 + side * 44, 48), (50 + side * 22, 56)], 2.4,
-                 profile='taper', dry=0.4, alpha=0.8)
-        for k in range(3):
-            y = 44 + k * 12
-            a.stroke([(50 + side * 20, y), (50 + side * 32, y + 6), (50 + side * 34, y + 14)], 2.0, profile='taper')
-    a.disc(42, 24, 3, alpha=0.8)
-    a.disc(58, 24, 3, alpha=0.8)
 
 
 @pic('shijima')
@@ -1703,6 +1589,272 @@ def s_paused(a):
     pine(a, 520, 160, 80, alpha=0.6, lean=0.1)
     a.stroke([(244, 150), (330, 148)], 2, profile='taper', alpha=0.5)
     a.fade_edges(24)
+# ================================================================================================
+# Phase 2 (2026-12-18): the weak icons redrawn, the rows that had none, the boot menu's art
+# ================================================================================================
+
+
+def soul(a, cx, cy, r, lean=0.4, alpha=1.0, layer='ink'):
+    """A hitodama: a teardrop of pale fire, its tail streaming up and away in wisps."""
+    s = r / 30.0
+    head = arc_pts(cx, cy, r * 0.62, r * 0.6, 20, 160, 10)
+    tip = (cx - r * 0.15 + lean * r * 1.1, cy - r * 1.9)
+    pts = head + [(cx - r * 0.62, cy - r * 0.1), (cx - r * 0.35 + lean * r * 0.3, cy - r * 0.8), tip,
+                  (cx + r * 0.25 + lean * r * 0.5, cy - r * 0.7), (cx + r * 0.62, cy - r * 0.1)]
+    a.fill(pts, layer=layer, alpha=alpha * 0.9, rough=0.3 * s, soft=1.2 * s, grain=0.25)
+    for k, off in enumerate((-0.25, 0.1, 0.4)):
+        a.stroke([(cx + off * r, cy - r * 0.5), (cx + off * r + lean * r * 0.5, cy - r * 1.3),
+                  (cx + off * r * 0.4 + lean * r * 1.4, cy - r * (2.0 + 0.25 * k))], r * 0.16, layer=layer,
+                 alpha=alpha * 0.6, profile='tip', dry=0.5)
+    a.disc(cx - r * 0.1, cy + r * 0.05, r * 0.28, layer=layer, alpha=0.5 * alpha, soft=r * 0.15, mode='erase')
+
+
+def hand_seal(a, cx, cy, h, alpha=1.0):
+    """Two hands pressed together, fingers up (a seal), from the front: rounded fingertips, the
+    fingers' lines, the thumbs crossed at the bottom, the sleeves."""
+    s = h / 100.0
+
+    def P(x, y):
+        return (cx + (x - 50) * s, cy + (y - 50) * s)
+
+    palms = arc_pts(cx, cy - 26 * s, 15 * s, 12 * s, 180, 360, 12) + [P(65, 30), P(66, 60), P(62, 76), P(38, 76),
+                                                                      P(34, 60), P(35, 30)]
+    a.fill(palms, alpha=alpha * 0.95, rough=0.3 * s, soft=0.4 * s)
+    for x in (42, 50, 58):  # the fingers' lines
+        a.stroke([P(x, 18 + abs(x - 50) * 0.3), P(x, 46)], 1.6 * s, profile='taper', dry=0.0, mode='erase')
+    for k, y in enumerate((30, 40)):  # the knuckles
+        a.stroke([P(39, y), P(61, y)], 0.8 * s, profile='taper', dry=0.0, mode='erase', alpha=0.6)
+    a.stroke([P(36, 66), P(46, 56), P(52, 52)], 3.6 * s, profile='brush', dry=0.1, mode='erase')  # the thumbs
+    a.stroke([P(36, 66), P(46, 56), P(52, 52)], 2.0 * s, profile='brush', dry=0.1, alpha=alpha)
+    a.stroke([P(64, 66), P(54, 58), P(49, 55)], 2.0 * s, profile='brush', dry=0.1, alpha=alpha)
+    for side in (-1, 1):  # sleeves
+        a.wash([P(50 + side * 12, 76), P(50 + side * 34, 82), P(50 + side * 36, 104), P(50 + side * 4, 104)],
+               alpha=alpha * 0.55, blur=1.5 * s)
+
+
+@pic('clap')
+def p_clap(a):
+    hand_seal(a, 50, 52, 96)
+
+
+@pic('fist')
+def p_fist(a):
+    # a fist from the side: four knuckles over curled fingers, the thumb across, the wrist
+    a.fill([(24, 40), (30, 26), (72, 22), (80, 32), (82, 56), (74, 74), (40, 78), (26, 66)], alpha=0.95, rough=0.4)
+    for k in range(4):  # the curled fingers' lines
+        y = 34 + k * 10
+        a.stroke([(32, y), (60, y - 2), (78, y + 2)], 1.4, mode='erase', profile='taper', dry=0.0)
+    for k in range(4):  # the knuckles: bumps along the top
+        a.stroke(arc_pts(36 + k * 12, 26, 6, 4, 180, 360, 6), 1.6, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(26, 64), (44, 56), (62, 58)], 6.0, profile='brush', dry=0.1, mode='erase')  # the thumb across
+    a.stroke([(26, 64), (44, 56), (62, 58)], 4.2, profile='brush', dry=0.1)
+    a.wash([(38, 78), (66, 76), (70, 100), (34, 100)], alpha=0.6, blur=1.2)
+    a.disc(86, 16, 5, layer='acc')
+
+
+@pic('game')
+def p_game(a):
+    # the game's own menu: a folding fan, open, a red edge
+    for k in range(9):
+        ang = math.radians(200 + k * 17.5)
+        a.stroke([(50, 84), (50 + 46 * math.cos(ang), 84 + 46 * math.sin(ang))], 7.5, profile='even', dry=0.3,
+                 alpha=0.92 - 0.05 * (k % 2))
+    a.stroke(arc_pts(50, 84, 46, 46, 200, 340, 16), 4.0, layer='acc', profile='even', dry=0.2)
+    a.stroke(arc_pts(50, 84, 20, 20, 200, 340, 10), 2.0, mode='erase', profile='even', dry=0.0)
+    a.disc(50, 84, 4.5)
+
+
+@pic('kagefumi')
+def p_kagefumi(a):
+    # a shadow step: the onryo's fading shape left behind, its steps, the onryo at the red mark
+    figure(a, 22, 92, 56, alpha=0.3, sword=False)
+    for k, (x, y) in enumerate(((38, 88), (50, 84), (62, 80))):
+        a.wash(None, alpha=0.5 + 0.15 * k, blur=0.15, edge=0.3, ellipse=(x, y, 3.2, 1.8))
+    a.ring(80, 90, 12, 3.0, layer='acc', profile='even', dry=0.2, alpha=0.9)
+    figure(a, 80, 90, 64, sword=False)
+
+
+@pic('nukegara')
+def p_nukegara(a):
+    # the empty shell: the onryo's outline left standing, the onryo stepping out of it
+    figure(a, 40, 96, 90, alpha=0.95, sword=False)
+    figure(a, 40, 93, 82, alpha=1.0, sword=False, mode='erase')
+    a.stroke([(40, 30), (42, 52)], 1.6, layer='acc', profile='taper')
+    figure(a, 76, 96, 56, alpha=0.9, sword=False)
+
+
+@pic('class_ronin')
+def p_class_ronin(a):
+    # a ronin: a wide straw hat over a shadowed face, a straw cape on the shoulders
+    a.fill([(20, 98), (26, 70), (40, 58), (60, 58), (74, 70), (80, 98)], alpha=0.75, rough=0.5)
+    for k in range(9):
+        a.stroke([(26 + k * 6, 62), (22 + k * 7, 98)], 1.2, mode='erase', profile='taper', dry=0.0)
+    a.disc(50, 50, 13, alpha=0.5)
+    a.fill([(8, 48), (50, 14), (92, 48), (74, 52), (26, 52)], alpha=0.95, rough=0.4)
+    for k in range(7):
+        a.stroke([(50, 16), (14 + k * 12, 50)], 1.0, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(36, 52), (50, 66), (64, 52)], 1.4, profile='taper', alpha=0.8)  # the chin cord
+    a.stroke([(42, 56), (47, 56)], 2.4, layer='acc', profile='even')
+    a.stroke([(53, 56), (58, 56)], 2.4, layer='acc', profile='even')
+
+
+@pic('class_assassin')
+def p_class_assassin(a):
+    # a hooded face, a cloth over the mouth, the eyes' red glint, a kunai behind
+    kunai(a, (82, 92), (96, 52), width=4.5, ring=False)
+    a.fill([(20, 96), (22, 56), (32, 28), (50, 14), (68, 28), (78, 56), (80, 96)], alpha=0.95, rough=0.5)
+    a.fill(arc_pts(50, 54, 18, 20, 0, 360, 20), mode='erase', rough=0.2)
+    a.fill([(30, 58), (70, 58), (66, 80), (50, 86), (34, 80)], alpha=0.85, rough=0.3)  # the mouth cloth
+    for k in range(3):
+        a.stroke([(34, 64 + k * 6), (66, 64 + k * 6)], 0.9, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(37, 48), (46, 49)], 3.2, layer='acc', profile='taper')
+    a.stroke([(54, 49), (63, 48)], 3.2, layer='acc', profile='taper')
+    a.stroke([(32, 28), (50, 20), (68, 28)], 1.4, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('school_spirit')
+def p_school_spirit(a):
+    soul(a, 38, 76, 26, lean=0.5)
+    soul(a, 72, 58, 17, lean=0.3, alpha=0.7)
+    a.disc(38, 78, 5, layer='acc')
+
+
+# --- Rows that had no picture
+
+@pic('rise')
+def p_rise(a):
+    # rise: the onryo standing up out of the ground, the red sun rising behind
+    a.disc(50, 56, 30, layer='acc', soft=0.8)
+    a.wash([(0, 78), (100, 74), (100, 100), (0, 100)], alpha=0.8, blur=1.2, edge=0.7)
+    figure(a, 50, 84, 74)
+    for k in (-1, 1):
+        a.stroke([(50 + k * 34, 30), (50 + k * 44, 18)], 2.4, layer='acc', profile='taper')
+    a.stroke([(50, 6), (50, 16)], 2.4, layer='acc', profile='taper')
+
+
+@pic('tip_in')
+def p_tip_in(a):
+    a.disc(50, 50, 10, layer='acc')
+    for side in (-1, 1):
+        a.stroke([(50 + side * 44, 50), (50 + side * 22, 50)], 7, profile='brush', dry=0.4)
+        arrow_head(a, (50 + side * 16, 50), 0 if side < 0 else 180, 13)
+
+
+@pic('tip_out')
+def p_tip_out(a):
+    a.disc(50, 50, 10, layer='acc')
+    for side in (-1, 1):
+        a.stroke([(50 + side * 18, 50), (50 + side * 38, 50)], 7, profile='brush', dry=0.4)
+        arrow_head(a, (50 + side * 46, 50), 180 if side < 0 else 0, 13)
+
+
+@pic('load')
+def p_load(a):
+    # load: kept tales, three scrolls stacked, a red cord on the top one
+    for k, y in enumerate((80, 60, 40)):
+        a.stroke([(16 + k * 3, y), (84 - k * 3, y - 6)], 15, profile='even', dry=0.2, alpha=0.95 - 0.1 * k)
+        a.ring(16 + k * 3, y, 7, 2.2, profile='even', dry=0.0)
+    a.stroke([(50, 26), (52, 48)], 3.5, layer='acc', profile='even')
+
+
+@pic('new')
+def p_new(a):
+    # new: the sun rising over the sea, a first light
+    a.disc(50, 66, 26, layer='acc', soft=0.6)
+    a.fill([(0, 66), (100, 66), (100, 100), (0, 100)], mode='erase', rough=0.0)
+    for k in range(4):
+        y = 72 + k * 7
+        a.stroke([(26 - k * 4, y), (74 + k * 4, y)], 3.0 - 0.4 * k, profile='taper', dry=0.4, alpha=0.9 - 0.15 * k)
+    for ang in (200, 230, 260, 290, 320, 340):
+        ca, sa = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+        a.stroke([(50 + 32 * ca, 66 + 32 * sa), (50 + 44 * ca, 66 + 44 * sa)], 2.4, profile='taper', dry=0.2)
+
+
+@pic('fresh')
+def p_fresh(a):
+    # fresh: a sprout on a clean sheet
+    a.fill([(14, 70), (86, 66), (88, 92), (12, 94)], alpha=0.6, rough=0.5)
+    a.stroke([(50, 70), (50, 50), (52, 34)], 3.5, profile='brush', dry=0.2)
+    a.fill([(52, 40), (66, 26), (80, 26), (70, 40), (56, 44)], alpha=0.95, rough=0.3)
+    a.fill([(50, 48), (36, 34), (22, 36), (32, 48), (46, 52)], alpha=0.95, rough=0.3)
+    a.disc(52, 32, 3.5, layer='acc')
+
+
+@pic('recalibrate')
+def p_recalibrate(a):
+    # recalibrate: the body standing in a T, a level line through the shoulders
+    figure(a, 50, 96, 86, sword=False)
+    a.stroke([(8, 34), (34, 34)], 5, profile='even', dry=0.3)
+    a.stroke([(66, 34), (92, 34)], 5, profile='even', dry=0.3)
+    a.stroke([(4, 30), (96, 30)], 1.8, layer='acc', profile='even', dry=0.0)
+    arrow_head(a, (98, 30), 0, 7, layer='acc')
+    arrow_head(a, (2, 30), 180, 7, layer='acc')
+
+
+@pic('save')
+def p_save(a):
+    # a save: a scroll with a red seal
+    a.fill([(22, 18), (78, 18), (78, 84), (22, 84)], alpha=0.85, rough=0.5)
+    a.stroke([(18, 14), (82, 14)], 6, profile='even', dry=0.2)
+    a.stroke([(18, 88), (82, 88)], 6, profile='even', dry=0.2)
+    for x in (66, 56, 46):
+        a.stroke([(x, 26), (x + 1, 44), (x, 58)], 2.4, mode='erase', profile='brush', dry=0.0)
+    a.fill([(28, 62), (42, 62), (42, 76), (28, 76)], layer='acc', alpha=0.95, rough=0.2)
+
+
+# --- The boot menu's art: the realm (red sky, a pale moon, the spirit gate)
+
+@pic('head_home', 'header')
+def h_home(a):
+    a.disc(330, 30, 24, layer='acc', alpha=0.9, soft=2.0)
+    tx = 330
+    a.stroke([(tx - 44, 22), (tx - 32, 26), (tx + 32, 26), (tx + 44, 20)], 5, profile='even', dry=0.3)
+    a.stroke([(tx - 34, 34), (tx + 34, 34)], 3, profile='even', dry=0.3)
+    a.stroke([(tx - 26, 24), (tx - 28, 70)], 4.5, profile='even', dry=0.3)
+    a.stroke([(tx + 26, 24), (tx + 28, 70)], 4.5, profile='even', dry=0.3)
+    for k, x in enumerate((230, 262, 396)):
+        soul(a, x, 46 - (k % 2) * 8, 7, lean=0.5, alpha=0.6)
+    ridge(a, 60, 4, 0.4, 61, x0=140, x1=420, depth=10)
+    a.fade_x(140, 240)
+
+
+@pic('head_load', 'header')
+def h_load(a):
+    for k, (x, y) in enumerate(((300, 52), (318, 38), (336, 24))):
+        a.stroke([(x - 50, y + 4), (x + 50, y - 4)], 11, profile='even', dry=0.2, alpha=0.9 - 0.15 * k)
+        a.ring(x - 50, y + 4, 5, 1.6, profile='even', dry=0.0, alpha=0.9 - 0.15 * k)
+    a.stroke([(340, 20), (342, 32)], 3, layer='acc', profile='even')
+    a.stroke([(180, 66), (420, 64)], 2.5, profile='taper', dry=0.6, alpha=0.7)
+    a.fade_x(140, 240)
+
+
+@pic('head_new', 'header')
+def h_new(a):
+    a.disc(330, 56, 30, layer='acc', soft=1.5)
+    a.fill([(0, 56), (420, 56), (420, 72), (0, 72)], mode='erase', rough=0.0)
+    for k in range(4):
+        y = 60 + k * 3.5
+        a.stroke([(300 - k * 14, y), (360 + k * 14, y)], 1.6, profile='taper', dry=0.4, alpha=0.8 - 0.15 * k)
+    figure(a, 250, 56, 40, alpha=0.9)
+    a.fade_x(140, 240)
+
+
+@pic('scene_realm', 'scene', size=(280, 232))
+def s_realm(a):
+    # the realm under a red moon: the spirit gate, the onryo before it, souls drifting, mist
+    a.disc(140, 70, 46, layer='acc', alpha=0.9, soft=3.0)
+    gx = 140
+    a.stroke([(gx - 70, 52), (gx - 50, 58), (gx + 50, 58), (gx + 70, 50)], 8, profile='even', dry=0.3)
+    a.stroke([(gx - 56, 72), (gx + 56, 72)], 5, profile='even', dry=0.3)
+    a.stroke([(gx - 40, 56), (gx - 43, 150)], 7, profile='even', dry=0.35)
+    a.stroke([(gx + 40, 56), (gx + 43, 150)], 7, profile='even', dry=0.35)
+    figure(a, gx, 200, 80)
+    a.stroke([(gx - 43, 150), (gx - 46, 196)], 7, profile='even', dry=0.35)
+    a.stroke([(gx + 43, 150), (gx + 46, 196)], 7, profile='even', dry=0.35)
+    for (x, y, r, l) in ((40, 140, 10, 0.5), (240, 110, 9, 0.3), (228, 176, 7, 0.6), (56, 70, 7, 0.4)):
+        soul(a, x, y, r, lean=l, alpha=0.65)
+    mist(a, 190, 22, alpha=0.4)
+    a.fade_edges(18)
 
 # ================================================================================================
 # Baking
@@ -1712,8 +1864,10 @@ SIZES = {'icon': (ICON, ICON, ICON / 100.0), 'header': (HEAD_W, HEAD_H, 1.0), 's
 
 
 def paint(name):
-    fn, kind = PICTURES[name]
+    fn, kind, size = PICTURES[name]
     w, h, unit = SIZES[kind]
+    if size:
+        w, h = size
     seed = sum(ord(c) * (i + 1) for i, c in enumerate(name)) & 0xFFFF
     a = Art(w, h, unit, seed)
     fn(a)

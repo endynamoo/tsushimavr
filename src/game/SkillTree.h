@@ -1550,13 +1550,27 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
             } else if (s.all) {
                 add("skill_tree.txt all: everything is learned.");
             } else {
-                addWrapped("Earn Tama by kills, assassinations, standoffs, freed camps and fortresses, elites, raids "
-                           "held and rewards found.",
-                           3);
+                addWrapped("Earn Tama by kills, standoffs, freed camps, elites, raids held and rewards.", 2);
             }
-            add("Pick a school to learn, or Loadout.");
             for (const SchoolInfo& school : kSchoolTable) {
                 p.rows.push_back(Row(std::string("school:") + school.id, school.name));
+                // The schools as pictures (InGameMenu.h grid), lit with their rows.
+                ingamemenu::GridCell cell;
+                cell.icon = std::string("school_") + school.id;
+                cell.caption = school.name;
+                cell.row = std::string("school:") + school.id;
+                cell.detail = std::string(school.name) + " " + school.kanji + ": " + school.says;
+                const double spent = SpentIn(state, school.school);
+                if (spent > 0.0) cell.badge = TamaText(spent) + " spent";
+                p.grid.push_back(cell);
+            }
+            {
+                ingamemenu::GridCell cell;
+                cell.icon = "loadout";
+                cell.caption = "Loadout";
+                cell.row = "loadout";
+                if (in.loadoutOn) cell.badge = std::to_string(in.equipped.size()) + " / " + std::to_string(in.slots);
+                p.grid.push_back(cell);
             }
             p.rows.push_back(Row("loadout", "Loadout"));
             p.rows.push_back(Row("respec", "Respec", s.on && !s.all));
@@ -1570,13 +1584,40 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
             p.art = std::string("school_") + info->id;
             p.artCaption = info->kanji;
             p.artNote = info->name;
+            p.artSub = info->says;
+            p.hero = true;  // the school's picture stands for this first line
             std::snprintf(b, sizeof(b), "Tama %s. Spent: %s here, %s in all.", TamaText(state.tama).c_str(),
                           TamaText(SpentIn(state, st.school)).c_str(), TamaText(Spent(state)).c_str());
             add(b);
             const std::vector<const Node*> nodes = SchoolNodes(st.school);
             std::vector<const Node*> shown;
             ListRows(&p, nodes, st.page, in, &shown);
-            for (const Node* n : shown) add(NodeLine(*n, in));
+            for (const Node* n : shown) {
+                // Each node a picture (InGameMenu.h grid) standing for its line: its rank or price above
+                // it, greyed until learned; its line under the grid while its row is lit.
+                ingamemenu::GridCell cell;
+                cell.line = static_cast<int>(p.lines.size());
+                add(NodeLine(*n, in));
+                const Face* old = OldFace(*n, in);
+                cell.icon = n->id;
+                cell.caption = old ? old->button : n->button;
+                cell.row = std::string("node:") + n->id;
+                cell.detail = p.lines.back();
+                const int r = RankOf(state, s, *n);
+                const Offer o = NextOf(state, s, *n);
+                if (!Built(*n, 1)) {
+                    cell.badge = "later";
+                } else if (r >= 1) {
+                    cell.badge = Roman(r);
+                } else if (o.why == Why::Ok || o.why == Why::NoTama) {
+                    std::snprintf(b, sizeof(b), "%.0f Tama", o.cost);
+                    cell.badge = b;
+                } else {
+                    cell.badge = "locked";
+                }
+                cell.dim = r < 1;
+                p.grid.push_back(cell);
+            }
             if (st.school == School::Combat) add(kAlsoCombat);
             return p;
         }
@@ -1602,22 +1643,31 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 } else {
                     line += jutsu::SpellName(spell);
                 }
-                if (p.lines.size() + 2 < static_cast<size_t>(ingamemenu::kMaxLines)) add(line);
-            }
-            add("Pick an art: Equip or Unequip.");
-            // The slots as pictures (game/MenuArt.h): each equipped art's, the free slots dim.
-            for (jutsu::Spell spell : in.equipped) {
-                const Node* n = NodeOfSpell(spell);
-                ingamemenu::ArtTile t;
-                t.icon = n ? n->id : "seal";
-                p.tiles.push_back(t);
+                if (p.lines.size() + 2 < static_cast<size_t>(ingamemenu::kMaxLines)) {
+                    // The slot as a picture (InGameMenu.h grid) standing for its line.
+                    ingamemenu::GridCell cell;
+                    cell.line = static_cast<int>(p.lines.size());
+                    add(line);
+                    cell.icon = n ? n->id : "seal";
+                    cell.caption = line.substr(line.find(' ') + 1);
+                    if (n && n->kind != Kind::Secret) cell.caption = NameNow(*n, in);
+                    const size_t space = cell.caption.find(' ');
+                    if (space != std::string::npos) cell.caption.resize(space);  // the name, not its kanji
+                    cell.badge = std::to_string(i);
+                    if (n) cell.row = std::string("node:") + n->id;
+                    cell.detail = line;
+                    p.grid.push_back(cell);
+                }
             }
             for (int k = static_cast<int>(in.equipped.size()); in.loadoutOn && k < in.slots; ++k) {
-                ingamemenu::ArtTile t;
-                t.icon = "seal";
-                t.dim = true;
-                p.tiles.push_back(t);
+                ingamemenu::GridCell cell;
+                cell.icon = "seal";
+                cell.caption = "free";
+                cell.badge = std::to_string(k + 1);
+                cell.dim = true;
+                p.grid.push_back(cell);
             }
+            add("Pick an art: Equip or Unequip.");
             ListRows(&p, LoadoutNodes(in), st.page, in, nullptr);
             return p;
         }
@@ -1660,8 +1710,16 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 if (!out) continue;
                 const Face* old = OldFace(*out, in);
                 std::snprintf(b, sizeof(b), "%d. ", static_cast<int>(i) + 1);
+                ingamemenu::GridCell cell;
+                cell.line = static_cast<int>(p.lines.size());
                 add(b + (out->kind == Kind::Secret ? std::string(out->name) : NameNow(*out, in)));
                 p.rows.push_back(Row(std::string("replace:") + out->id, old ? old->button : out->button));
+                cell.icon = out->id;
+                cell.caption = old ? old->button : out->button;
+                cell.badge = std::to_string(static_cast<int>(i) + 1);
+                cell.row = std::string("replace:") + out->id;
+                cell.detail = p.lines.back();
+                p.grid.push_back(cell);
             }
             if (pages > 1) {
                 std::snprintf(b, sizeof(b), "Next (%d of %d)", page + 1, pages);
@@ -1777,6 +1835,9 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 }
                 const jutsu::SpellInfo* info = jutsu::InfoOf(spell);
                 p.art = n->id;
+                p.artNote = info ? info->name : n->name;
+                p.artSub = "A secret jutsu";
+                p.hero = true;
                 add(info ? jutsu::loadout::FullName(*info) : std::string(n->name));
                 if (info && info->says) addWrapped(info->says, 3);
                 add("Two hands: the secret sign you found.");
@@ -1789,6 +1850,9 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 p.art = n->id;
                 p.artCaption = old ? old->kanji : n->kanji;
                 p.artNote = old && old->name ? old->name : n->name;
+                p.hero = true;  // the art's picture, kanji and name stand for the heading line
+                p.artSub = std::string(school ? school->name : "") + (n->kind == Kind::Skill ? " skill" : " art");
+                if (r >= 1 && n->ranks > 1) p.artSub += std::string(", rank ") + Roman(r) + " of " + Roman(n->ranks);
                 std::snprintf(b, sizeof(b), "%s, %s%s", NameNow(*n, in).c_str(), school ? school->name : "",
                               n->kind == Kind::Skill ? " skill" : "");
                 add(b);
@@ -1848,10 +1912,18 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                     put("Seal (one fist): " + (twoOnly ? std::string("none; needs both hands") : tips.empty() ? std::string("none yet: Signs") : tips));
                 }
                 // What it is in two lines when they fit, else one; the rest as many as fit.
-                const char* what = old ? old->says : n->says;
-                const std::vector<std::string> says = WrapAtMost(what, 0);
-                for (const std::string& l : says) add(l);
+                // Its first sentence up top (the hero's picture says the rest of what it is: the owner,
+                // 2026-12-18, "it's too much text and we need images"); the other sentences after the
+                // rank, the price and the signs, where More reaches them on a long page.
+                const std::string what = old ? old->says : n->says;
+                const size_t stop = what.find(". ");
+                const std::string first = stop == std::string::npos ? what : what.substr(0, stop + 1);
+                const std::string rest = stop == std::string::npos ? std::string() : what.substr(stop + 2);
+                for (const std::string& l : WrapAtMost(first, 0)) add(l);
                 for (const std::string& l : body) add(l);
+                if (!rest.empty()) {
+                    for (const std::string& l : WrapAtMost(rest, 0)) add(l);
+                }
                 // Learn: there is a rank to buy (greyed with the line above saying why).
                 if (o.rank >= 1) p.rows.push_back(Row(std::string("learn:") + n->id, "Learn", o.why == Why::Ok));
             }

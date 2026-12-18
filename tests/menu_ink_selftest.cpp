@@ -24,6 +24,7 @@
 #include "game/ControlsCard.h"
 #include "game/InGameMenuInventory.h"
 #include "game/InGameMenuPanel.h"
+#include "game/SamuraiArt.h"
 #include "game/SamuraiCreator.h"
 #include "game/SkillTree.h"
 #include "game/VrMainMenuPanel.h"
@@ -113,10 +114,21 @@ ig::PageContent SettingsContent() {
     ig::PageContent page;
     page.title = ig::kPageSettings;
     page.lines.push_back("More settings: the launcher's Settings, and Game > Options.");
-    page.lines.push_back("Menu button: this menu (menu_button.txt vr; game for the game's START).");
+    page.lines.push_back("Menu button: this menu (menu_button.txt vr).");
     page.rows.push_back({"guide", ig::kSettingsControls, true, false, false});
     page.rows.push_back({"debug", ig::kSettingsDebug, true, false, false});
     page.rows.push_back({"card", controlscard::kRowShow, true, false, false});
+#ifndef MENU_INK_BEFORE
+    page.side = true;  // phase 2: as xr/HeadTracking.cpp makes it, its rows' pictures under the lines
+    for (const char* row : {"guide", "debug", "card"}) {
+        ig::GridCell cell;
+        cell.icon = tsv::menuart::RowIcon(row, "");
+        cell.caption = row == std::string("guide") ? "Controls" : row == std::string("debug") ? "Debug" : "Tips";
+        cell.row = row;
+        cell.detail = cell.caption + ": its line.";
+        page.grid.push_back(cell);
+    }
+#endif
     return page;
 }
 
@@ -351,6 +363,49 @@ int Preview(const std::string& dir, const char* prefix) {
         dp::Canvas c(ig::kWidth, ig::kHeight, false);
         ig::Draw(&c, m, hands, true);
         Dump(dir, std::string(prefix) + "samurai-head", c);
+    }
+    // Phase 2: the pictures before words (the grids), as the game draws them: the page, then its
+    // model cells (here every model "not read": the icon in its place, as with item_models.txt off).
+    {
+        const auto shoot = [&](const char* name, const char* page, const ig::PageContent& content, size_t hover) {
+            ig::Machine m = OnPage(page, content);
+            ig::Hand hands[2];
+            Hover(&m, hands, hover);
+            tsv::menuink::Painter painter;
+            dp::Canvas c(ig::kWidth, ig::kHeight, false);
+            ig::Draw(&c, m, hands, true, nullptr, &painter);
+            tsv::itemshelf::DrawCells(&c, m.content().models, nullptr,
+                                      [&](dp::Canvas* cv, const tsv::itemshelf::Cell& cell, int x, int y, int w, int h) {
+                                          return tsv::menuart::Draw(cv, painter.Art(), cell.icon, x, y, w, h);
+                                      });
+            Dump(dir, std::string(prefix) + name, c);
+        };
+        creator::Look look;
+        look.pick[static_cast<int>(creator::Row::Look)] = 2;
+        look.pick[static_cast<int>(creator::Row::Mask)] = 20;   // Menpo: one of the inventory's models
+        look.pick[static_cast<int>(creator::Row::Helmet)] = 2;  // Clan 1: one of them too
+        look.pick[static_cast<int>(creator::Row::Hair)] = 1;
+        creator::Config cfg;
+        creator::PageState st;
+        st.previewOn = true;
+        st.shown = 14;
+        st.hidden = 3;
+        ig::PageContent main = creator::Page(look, cfg, st);
+        tsv::samuraiart::AddGrid(&main, look, cfg, st);
+        shoot("samurai-grid", ig::kPageSamurai, main, 2);
+        st.headView = true;
+        ig::PageContent head = creator::Page(look, cfg, st);
+        tsv::samuraiart::AddGrid(&head, look, cfg, st);
+        shoot("samurai-head-grid", ig::kPageSamurai, head, 0);
+        const tsv::gear::Inventory inv = MakeGear();
+        tsv::ingamemenu::equip::In in = GearIn(inv);
+        namespace ip = tsv::ingamemenu::invpage;
+        ip::State weapons;
+        weapons.view = ip::View::Group;
+        weapons.group = ip::Group::Weapons;
+        shoot("inventory-weapons-grid", ig::kPageInventory, ip::Build(weapons, in), 1);
+        in.models = true;
+        shoot("inventory-weapons-models", ig::kPageInventory, ip::Build(weapons, in), 0);
     }
 #endif
     std::printf("preview written to %s\n", dir.c_str());
@@ -619,9 +674,17 @@ void Art() {
                            "learn:urami", "equip:urami", "swap:urami", "unequip:urami", "signs:urami", "clap:urami",
                            "seal:urami", "reset:urami", "wear:1", "stash:1", "drop:1", "tale:7", "class:samurai",
                            "class:hunter", "class:ronin", "class:assassin", "link:Jutsu", "link:Equipment", "link:War",
-                           "hand:L", "dir:forward", "tip:back"}) {
+                           "hand:L", "dir:forward", "tip:back", "tip:in", "tip:out", "list", "spirit:rise", "pick:gofu",
+                           "takeoff:gofu"}) {
         need(ma::RowIcon(id, ""), id);
     }
+    for (const char* word : {"Continue", "Load", "New", "Fresh", "Training", "Settings", "Recalibrate", "Quit", "Back", "Yes",
+                             "No"}) {
+        need(ma::BootIcon(word), std::string("boot ") + word);
+    }
+    for (const char* seal : {"Home", "Load", "New", "Busy"}) need(ma::BootHeader(seal), std::string("boot ") + seal);
+    need(ma::kSaveIcon, "a save");
+    need(ma::kRealmScene, "the realm");
     for (const char* line : {"Katana: x", "Tanto: x", "Bow: x", "Back: x", "Head: x", "Armour: x", "Belt: x", "Charms: x",
                              "Look: x", "Hair: x", "Voice: x", "Stats: x", "Perk: x", "Cost: x", "Clap (both hands): x",
                              "Seal (one fist): x", "Supplies 3, flowers 2", "Worn: x", "Satchel: x", "Source: x"}) {
@@ -713,6 +776,105 @@ void Art() {
     }
 }
 
+// Phase 2: pictures before words. The hero stands for line 0, a grid's cells for their lines; a grid
+// that does not fit leaves the page its words; the cells lit with their rows; the Samurai grid's game
+// models only for meshes the inventory knows; a grid page composes in time.
+void Grids() {
+    namespace sk = tsv::skills;
+    ig::PageContent p;
+    p.side = true;
+    p.art = "urami";
+    p.hero = true;
+    for (int i = 0; i < 6; ++i) p.lines.push_back("line " + std::to_string(i));
+    for (int i = 2; i < 5; ++i) {
+        ig::GridCell cell;
+        cell.icon = "katana";
+        cell.line = i;
+        cell.row = "r" + std::to_string(i);
+        p.grid.push_back(cell);
+    }
+    ig::GridPlan g = ig::PlanOf(p, true);
+    Check("grids: the hero drawn, line 0 under it", g.hero && g.linesTop == ig::kHeroLinesTop &&
+                                                        (g.shown.empty() || g.shown.front() != 0));
+    Check("grids: the cells' lines not drawn, the rest are", g.grid && g.shown == std::vector<size_t>({1, 5}));
+    Check("grids: the cells under the lines, five a row", g.boxes.size() == 3 &&
+                                                              g.gridTop >= g.linesTop + 2 * ig::kLineH &&
+                                                              g.boxes[1].x0 == g.boxes[0].x1 + ig::kGridGapX);
+    Check("grids: no hero without its picture", !ig::PlanOf(p, false).hero && ig::PlanOf(p, false).linesTop == 96);
+    for (int i = 0; i < 12; ++i) p.grid.push_back(p.grid.front());
+    g = ig::PlanOf(p, true);
+    Check("grids: one that does not fit: the words", !g.grid && g.shown.size() == 5);
+    ig::PageContent wide = p;
+    wide.side = false;
+    Check("grids: none on a page without the side column", !ig::PlanOf(wide, true).grid && !ig::PlanOf(wide, true).hero);
+    // The Samurai grid: Look, Mask, Helmet, Hair (and Voice), each with its row; Menpo's mesh one of the
+    // inventory's models, the hidden helmet none.
+    creator::Look look;
+    look.pick[static_cast<int>(creator::Row::Mask)] = 20;  // Menpo
+    creator::Config cfg;
+    creator::PageState st;
+    ig::PageContent sam = creator::Page(look, cfg, st);
+    tsv::samuraiart::AddGrid(&sam, look, cfg, st);
+    bool rows = sam.grid.size() >= 4;
+    for (const ig::GridCell& cell : sam.grid) {
+        bool found = false;
+        for (const ig::PageRow& r : sam.rows) found = found || r.id == cell.row;
+        rows = rows && found && tsv::menuart::Has(cell.icon);
+    }
+    Check("grids: the Samurai page's cells, each a row of its", rows);
+    Check("grids: a known mask shows its model", sam.grid.size() > 1 && sam.grid[1].mesh == "hero_mask_half_menpo" &&
+                                                     sam.gridModels && sam.models.size() == 1);
+    Check("grids: the Samurai grid fits", ig::PlanOf(sam, true).grid);
+    st.headView = true;
+    ig::PageContent head = creator::Page(look, cfg, st);
+    tsv::samuraiart::AddGrid(&head, look, cfg, st);
+    Check("grids: the Head view's cells", head.grid.size() == 3 && ig::PlanOf(head, true).grid && head.models.empty());
+    // A grid page drawn: a lit row lights its cell (gold under it); the time.
+    tsv::menuink::Painter painter;
+    ig::Hand hands[2];
+    dp::Canvas c(ig::kWidth, ig::kHeight, false);
+    {
+        ig::Machine first;
+        first.Open(Pages());
+        ig::Draw(&c, first, hands, true, nullptr, &painter);
+    }
+    ig::Machine m = OnPage(ig::kPageSamurai, sam);
+    const auto t0 = std::chrono::steady_clock::now();
+    ig::Draw(&c, m, hands, true, nullptr, &painter);
+    const double cold = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const ig::GridPlan sp = ig::PlanOf(sam, true);
+    const auto goldUnder = [&](const dp::Canvas& cv, size_t i) {
+        int n = 0;
+        for (int x = sp.boxes[i].x0 + 6; x < sp.boxes[i].x1 - 6; ++x) {
+            const uint32_t px = At(cv, x, sp.boxes[i].y1 - 3);
+            n += (px & 0xFF) > 190 && ((px >> 8) & 0xFF) > 140 && ((px >> 16) & 0xFF) < 140;
+        }
+        return n;
+    };
+    const int before = goldUnder(c, 1);
+    ig::Input in;
+    Point(&in.hand[1], m.Buttons(), 2);  // the Mask row
+    m.Update(in);
+    const auto t1 = std::chrono::steady_clock::now();
+    ig::Draw(&c, m, hands, true, nullptr, &painter);
+    const double warm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+    Check("grids: the lit row lights its cell", before < 10 && goldUnder(c, 1) > 40);
+    std::printf("menu art: a grid page composed in %.2f ms making its pictures, %.2f ms with them kept (%zu kept, %zu KB)\n",
+                cold, warm, painter.Art()->kept(), painter.Art()->bytes() / 1024);
+    Check("grids: a grid page composes in time", cold < 60.0 && painter.Art()->kept() <= tsv::menuart::Library::kMostKept);
+    // The boot menu: its painting and the realm in the first page's corner.
+    vm::Machine bm;
+    bm.Open(true, false, Saves(), true, true);
+    dp::Canvas bc(vm::kWidth, vm::kHeight, false);
+    vm::Draw(&bc, bm, hands);
+    int realm = 0;
+    for (int y = 330; y < 540; ++y) {
+        for (int x = 660; x < 900; ++x) realm += (At(bc, x, y) & 0xFF) > 150;
+    }
+    Check("grids: the boot menu's realm painting", realm > 500);
+    (void)sizeof(sk::kNodes);
+}
+
 void Words() {
     // The fit: a word too wide for its row at its size goes down a size, never past the least.
     const mi::Metrics m = mi::MenuMetrics();
@@ -738,6 +900,7 @@ int main(int argc, char** argv) {
     Boot();
     Words();
     Art();
+    Grids();
     // With the system's fonts: the same checks hold (the menus draw with them in the headset).
     dp::wideglyphs::Install();
     {

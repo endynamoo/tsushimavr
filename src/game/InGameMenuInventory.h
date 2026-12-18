@@ -447,6 +447,18 @@ inline PageContent Build(const State& st, const In& in) {
                 if (in.inv && equip::Find(*in.inv, e.id, nullptr, nullptr, &item)) {
                     SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
                     p.rows.back().icon = ItemIcon(item);
+                    // The piece as a picture (InGameMenu.h grid) standing for its line: its rarity's
+                    // frame, its Ki level under it; its line under the grid while its row is lit.
+                    GridCell cell;
+                    cell.icon = ItemIcon(item);
+                    cell.frame = static_cast<int>(item.rarity);
+                    cell.caption = "Ki " + std::to_string(item.level);
+                    cell.badge = e.fresh ? "NEW" : n;
+                    cell.line = static_cast<int>(p.lines.size()) - 1;
+                    cell.row = "open:" + std::to_string(e.id);
+                    cell.detail = e.text;
+                    if (in.models) cell.mesh = itemmodel::MeshOf(item);
+                    p.grid.push_back(cell);
                 }
             }
             if (entries.empty()) {
@@ -466,6 +478,7 @@ inline PageContent Build(const State& st, const In& in) {
             if (!in.last.empty()) p.lines.push_back(in.last);
             if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             detail::Row(&p, "back", "Back");
+            AddGridModels(&p);
             break;
         }
         case View::Item: {

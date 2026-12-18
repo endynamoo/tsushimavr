@@ -382,6 +382,18 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m) {
     const Page page = m.page();
     const char* title = page == Page::Load ? "Load" : page == Page::ConfirmNew ? "New game" : kInkTitle;
     const char* seal = page == Page::Load ? "Load" : page == Page::ConfirmNew ? "New" : page == Page::Busy ? "Busy" : "Home";
+    // The art (game/MenuArt.h, phase 2): the realm's painting behind the title, a picture on each button,
+    // the realm under its red moon in the first page's empty corner.
+    namespace ma = tsv::menuart;
+    ma::Library* art = p->Art();
+    if (const ma::data::Picture* pic = ma::Find(ma::BootHeader(seal))) {
+        ma::Draw(c, art, pic->name, 930 - pic->w, mm.ruleY + 2 - pic->h, 0, 0, ma::kHeader);
+    }
+    if (page == Page::Main) {
+        if (const ma::data::Picture* scene = ma::Find(ma::kRealmScene)) {
+            ma::Draw(c, art, scene->name, 640, 316, 0, 0, ma::kHeader);
+        }
+    }
     mi::Header(c, mm, title, p->Seal(seal, mm.seal, c->bgra));
     const auto line = [&](int x, int top, const std::string& text, int right, dp::Rgba colour) {
         mi::Words(c, x, top + mm.lineCap, text, mi::Face::Body, mm.lineCap, mm.lineMinCap, right - x, colour);
@@ -409,7 +421,18 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m) {
         }
         mi::Stroke(c, p, b.x0, b.y0, b.x1, b.y1, !b.enabled ? mi::State::Grey : lit ? mi::State::Lit : mi::State::Plain);
         const std::string label = Label(b, m);
-        const int x = b.x0 + 20, right = b.x1 - 18;
+        int x = b.x0 + 20, right = b.x1 - 18;
+        const std::string icon = b.item == Item::Save ? std::string(ma::kSaveIcon) : ma::BootIcon(label);
+        const ma::Tint tint = b.enabled ? ma::kPlain : ma::kGrey;
+        if (b.item == Item::Continue && ma::Has(icon)) {
+            const int size = b.y1 - b.y0 - 16;  // at the right end of the tall button, as Resume's
+            ma::Draw(c, art, icon, b.x1 - 30 - size, b.y0 + 8, size, size, tint);
+            right = b.x1 - 30 - size - 12;
+        } else if (ma::Has(icon)) {
+            const int size = std::min(44, b.y1 - b.y0 - 10);
+            ma::Draw(c, art, icon, x - 6, b.y0 + (b.y1 - b.y0 - size) / 2, size, size, tint);
+            x += size + 4;
+        }
         if (b.item == Item::Continue) {
             mi::Words(c, x, b.y0 + 18 + mm.navCap, label, mi::Face::Title, mm.navCap, mm.navMinCap, right - x, ink);
             const int i2 = NewestContinue(m.saves());

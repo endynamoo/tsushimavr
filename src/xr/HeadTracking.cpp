@@ -5817,13 +5817,32 @@ ingamemenu::PageContent InGameSettingsPage() {
     page.title = ingamemenu::kPageSettings;
     page.lines.push_back("More settings: the launcher's Settings, and Game > Options.");
     page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
-                             ? "Menu button: this menu (menu_button.txt vr; game for the game's START)."
-                             : "Menu button: the game's START (menu_button.txt game).");
+                             ? "Menu button: this menu (menu_button.txt vr)."
+                             : "Menu button: the game's START (menu_button.txt).");
     // One word a button (InGameMenu.h OneWord): Controls (the controls guide), Debug (the debug
     // panel shown or hidden), Tips (the first-run card again).
     page.rows.push_back({"guide", ingamemenu::kSettingsControls, true, false, false});
     page.rows.push_back({"debug", ingamemenu::kSettingsDebug, true, false, false});
     page.rows.push_back({"card", controlscard::kRowShow, true, false, false});
+    // Pictures before words (game/MenuArt.h, InGameMenu.h grid): the rows on the right, a picture of
+    // each under the lines, its line under them while its row is lit.
+    page.side = true;
+    const struct {
+        const char* row;
+        const char* icon;
+        const char* caption;
+        const char* detail;
+    } kCells[] = {{"guide", "controls", ingamemenu::kSettingsControls, "Controls: every control, page by page."},
+                  {"debug", "debug", ingamemenu::kSettingsDebug, "Debug: the debug panel, shown or hidden."},
+                  {"card", "tips", controlscard::kRowShow, "Tips: the first card again."}};
+    for (const auto& k : kCells) {
+        ingamemenu::GridCell cell;
+        cell.icon = k.icon;
+        cell.caption = k.caption;
+        cell.row = k.row;
+        cell.detail = k.detail;
+        page.grid.push_back(cell);
+    }
     return page;
 }
 

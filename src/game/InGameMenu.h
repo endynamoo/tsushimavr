@@ -310,6 +310,23 @@ struct ArtTile {
     bool dim = false;
 };
 
+// A cell of a page's grid of pictures (PageContent::grid; the owner, 2026-12-18: "it's too much text
+// and we need images"): a large picture with a short caption under it, standing for one of the page's
+// lines (`line`: that line is not drawn while the grid is, the picture says it) or for nothing but
+// itself (-1). `row`: the row it stands for (lit with it); `detail`: the line shown under the grid
+// while it is lit. `mesh`: a game model drawn in its place (ItemShelf.h cells, item_models.txt).
+struct GridCell {
+    std::string icon;
+    std::string caption;
+    std::string badge;   // at its top right: a rank, a price, "NEW"
+    int frame = -1;      // a rarity's frame (0..4)
+    bool dim = false;    // not learned, empty, locked
+    int line = -1;
+    std::string row;
+    std::string detail;
+    std::string mesh;
+};
+
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
@@ -335,6 +352,13 @@ struct PageContent {
     // Inventory v2 (game/ItemCell.h, docs/INVENTORY-3D.md): the items' models (or icons) in boxes of
     // the picture, drawn over the page (ItemShelf.h DrawCells); the page leaves its lines blank there.
     std::vector<itemshelf::Cell> models;
+    // Pictures before words (a side page; InGameMenuPanel.h Compose, GridPlan below). `hero`: `art` at
+    // the top left with its caption, `artNote` and `artSub` beside it, standing for line 0 (the page's
+    // heading, kept in `lines` for the More paging, not drawn). `grid`: large pictures under the lines.
+    bool hero = false;
+    std::string artSub;
+    std::vector<GridCell> grid;
+    bool gridModels = false;  // `models` are the grid's own (AddGridModels), not the page's cells
 };
 
 // Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
@@ -344,6 +368,7 @@ inline void SetLineIcon(PageContent* p, size_t line, const std::string& icon) {
 }
 
 inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
+
 inline constexpr int kSideX0 = 640, kSideX1 = 920;
 inline constexpr int kSideRows = 8;      // rows in the right column (the last ends at 536)
 inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
@@ -364,6 +389,108 @@ inline constexpr int kMaxLines = 10;  // a page's text lines
 inline constexpr int kMaxRows = 6;
 inline constexpr int kLineH = 28;     // a text line (scale 2)
 inline constexpr int kRowsBottom = 500;  // the status line under them (506)
+
+// --- Pictures before words: the hero and the grid's places (pure; the panel and the pages agree) --
+
+inline constexpr int kHeroSize = 96;           // the hero's picture, at (40, 96)
+inline constexpr int kHeroLinesTop = 96 + kHeroSize + 14;
+inline constexpr int kGridLeft = 40, kGridRight = 624;
+inline constexpr int kGridW = 108, kGridH = 112, kGridGapX = 8, kGridGapY = 6;
+inline constexpr int kGridCols = (kGridRight - kGridLeft + kGridGapX) / (kGridW + kGridGapX);  // 5
+inline constexpr int kGridBottom = 500;        // above the status line (506)
+inline constexpr int kGridDetailH = 26;        // the lit cell's line under the grid
+
+struct GridPlan {
+    bool hero = false;                // the hero is drawn (line 0 stands under it)
+    bool grid = false;                // the grid is drawn (its cells' lines stand under it)
+    int linesTop = 96;
+    std::vector<size_t> shown;        // the lines drawn, in order (at most kMaxLines)
+    int gridTop = 0;
+    struct Box {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    };
+    std::vector<Box> boxes;           // the grid's cells
+    int detailTop = 0;                // the lit cell's line (0: no room)
+};
+
+// Where a side page's hero, lines and grid go. The grid is drawn only when all its cells fit above
+// kGridBottom under the lines left (else the page is words, as before).
+inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
+    GridPlan g;
+    if (!c.side || !c.dots.empty() || (!c.models.empty() && !c.gridModels)) {
+        for (size_t i = 0; i < c.lines.size() && i < static_cast<size_t>(kMaxLines); ++i) g.shown.push_back(i);
+        return g;
+    }
+    g.hero = c.hero && heroArt && !c.lines.empty();
+    g.linesTop = g.hero ? kHeroLinesTop : 96;
+    const auto lines = [&](bool grid) {
+        std::vector<size_t> out;
+        for (size_t i = 0; i < c.lines.size(); ++i) {
+            if (g.hero && i == 0) continue;
+            bool under = false;
+            for (const GridCell& cell : c.grid) under = under || (grid && cell.line == static_cast<int>(i));
+            if (!under) out.push_back(i);
+        }
+        if (out.size() > static_cast<size_t>(kMaxLines)) out.resize(kMaxLines);
+        return out;
+    };
+    if (!c.grid.empty()) {
+        const std::vector<size_t> left = lines(true);
+        const int top = g.linesTop + static_cast<int>(left.size()) * kLineH + (left.empty() ? 0 : 10);
+        const int n = static_cast<int>(c.grid.size());
+        const int rows = (n + kGridCols - 1) / kGridCols;
+        const int bottom = top + rows * kGridH + (rows - 1) * kGridGapY;
+        if (bottom <= kGridBottom) {
+            g.grid = true;
+            g.shown = left;
+            g.gridTop = top;
+            for (int i = 0; i < n; ++i) {
+                GridPlan::Box b;
+                b.x0 = kGridLeft + (i % kGridCols) * (kGridW + kGridGapX);
+                b.y0 = top + (i / kGridCols) * (kGridH + kGridGapY);
+                b.x1 = b.x0 + kGridW;
+                b.y1 = b.y0 + kGridH;
+                g.boxes.push_back(b);
+            }
+            g.detailTop = bottom + 4 + kGridDetailH <= kGridBottom + 4 ? bottom + 4 : 0;
+            return g;
+        }
+    }
+    g.shown = lines(false);
+    return g;
+}
+
+// The grid's picture box inside cell box `b` (its caption under it).
+inline constexpr int kGridPicture = 72;
+inline void GridPicture(const GridPlan::Box& b, int* x, int* y, int* size) {
+    *size = kGridPicture;
+    *x = b.x0 + (b.x1 - b.x0 - kGridPicture) / 2;
+    *y = b.y0 + 6;
+}
+
+// The grid's game models (GridCell::mesh) as ItemShelf cells in their pictures' places: call when the
+// page is built (the models are drawn over the composed page). `heroArt`: the hero's picture exists.
+inline void AddGridModels(PageContent* p, bool heroArt = true) {
+    const GridPlan g = PlanOf(*p, heroArt);
+    if (!g.grid) return;
+    for (size_t i = 0; i < p->grid.size() && i < g.boxes.size(); ++i) {
+        const GridCell& cell = p->grid[i];
+        if (cell.mesh.empty()) continue;
+        int x = 0, y = 0, size = 0;
+        GridPicture(g.boxes[i], &x, &y, &size);
+        itemshelf::Cell m;
+        m.mesh = cell.mesh;
+        m.icon = cell.icon;
+        m.x0 = x;
+        m.y0 = y;
+        m.x1 = x + size;
+        m.y1 = y + size;
+        m.rarity = cell.frame;
+        m.dim = cell.dim;
+        p->models.push_back(m);
+        p->gridModels = true;
+    }
+}
 
 enum class Page { Main, Added, ConfirmQuit };
 
