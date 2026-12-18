@@ -22,6 +22,7 @@
 #include "game/JinDown.h"
 #include "game/JinState.h"
 #include "game/NativeDrop.h"
+#include "game/HurtReactGame.h"
 #include "game/ShieldSoundGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
@@ -247,11 +248,14 @@ void OnAudioSpawn(SafetyHookContext& ctx) {
     // place (+0x80).
     if (ctx.r9 != ~0ull) {
         uintptr_t entity = 0, place = 0;
-        if (Read(ctx.rsp + 0x70, &entity, sizeof(entity)) && Read(ctx.rsp + 0x80, &place, sizeof(place)) &&
-            shieldsound::DropCue(ctx.r9, ctx.rdx, entity, place)) {
+        const bool read =
+            Read(ctx.rsp + 0x70, &entity, sizeof(entity)) && Read(ctx.rsp + 0x80, &place, sizeof(place));
+        if (read && shieldsound::DropCue(ctx.r9, ctx.rdx, entity, place)) {
             ctx.r9 = ~0ull;
             return;
         }
+        // A real hit's sound (HurtReactGame.h): the game's own flesh cue heard on him is not doubled.
+        if (read) hurtreact::NoteCue(ctx.r9, ctx.rdx, entity, place);
     }
     const uint64_t bomb = g_bomb.load(std::memory_order_relaxed);
     if (!bomb) return;

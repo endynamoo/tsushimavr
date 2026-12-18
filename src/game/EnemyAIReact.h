@@ -62,6 +62,9 @@ inline constexpr float kDefendDefault = 0.8f;       // an alerted sword, spear o
 inline constexpr float kArcherDefault = 0.4f;       // an alerted bow or bomb man steps back
 inline constexpr uint64_t kDodgeGapDefault = 3000;  // ms between two dodges of his
 inline constexpr float kFirstDefault = 0.0f;        // a normal man defends a swing before he is alerted
+// His hurt (HurtReact.h, the owner after bout 401): the way the blow drove him, and its sound.
+inline constexpr int kHurtSoundOff = 0, kHurtSoundMissing = 1, kHurtSoundAlways = 2;
+inline constexpr float kFlinchMost = 3.0f;           // `flinch`: up to the most power there is
 
 struct Settings {
     bool on = true;
@@ -78,17 +81,22 @@ struct Settings {
     float archer = kArcherDefault;
     uint64_t dodgeGapMs = kDodgeGapDefault;
     float first = kFirstDefault;
+    bool hurtWay = true;                  // his Stumble goes the way the blow drove him
+    int hurtSound = kHurtSoundMissing;    // the game's flesh cue when none of the game's was heard
+    float flinchBelow = 0.0f;             // a blow under this power gets his Flinch (0: never)
     bool operator==(const Settings& o) const {
         return on == o.on && parry == o.parry && repeat == o.repeat && most == o.most &&
                chase == o.chase && dodgeCm == o.dodgeCm && safeMs == o.safeMs && front == o.front &&
                reachCm == o.reachCm && alertMs == o.alertMs && defend == o.defend &&
-               archer == o.archer && dodgeGapMs == o.dodgeGapMs && first == o.first;
+               archer == o.archer && dodgeGapMs == o.dodgeGapMs && first == o.first &&
+               hurtWay == o.hurtWay && hurtSound == o.hurtSound && flinchBelow == o.flinchBelow;
     }
 };
 
 // "off" (or "no"); "parry <0..1>", "repeat <0..1>", "most <0..1>", "chase <0..5>",
 // "dodge_cm <0 or 100..600>", "safe <0..1500>", "front yes|no", "reach <0 or 150..600>",
-// "alert <0..15000>", "defend <0..1>", "archer <0..1>", "dodge_gap <0..10000>", "first <0..1>".
+// "alert <0..15000>", "defend <0..1>", "archer <0..1>", "dodge_gap <0..10000>", "first <0..1>",
+// "hurt_way yes|no", "hurt_sound yes|no|always", "flinch <0..3>" (HurtReact.h).
 // Anything else is left alone.
 inline Settings Parse(const std::string& text, bool exists) {
     Settings s;
@@ -122,7 +130,9 @@ inline Settings Parse(const std::string& text, bool exists) {
     for (int i = 0; i < count; ++i) {
         const std::string& w = words[i];
         if (w == "off" || w == "no") {
-            if (i == 0 || words[i - 1] != "front") s.on = false;
+            if (i == 0 || (words[i - 1] != "front" && words[i - 1] != "hurt_way" && words[i - 1] != "hurt_sound")) {
+                s.on = false;
+            }
             continue;
         }
         if (i + 1 >= count) continue;
@@ -130,6 +140,12 @@ inline Settings Parse(const std::string& text, bool exists) {
         const std::string& next = words[i + 1];
         if (w == "front") {
             s.front = !(next == "no" || next == "off" || next == "0");
+        } else if (w == "hurt_way") {
+            s.hurtWay = !(next == "no" || next == "off" || next == "0");
+        } else if (w == "hurt_sound") {
+            s.hurtSound = next == "always"                               ? kHurtSoundAlways
+                          : (next == "no" || next == "off" || next == "0") ? kHurtSoundOff
+                                                                          : kHurtSoundMissing;
         } else if (!number(next, &v)) {
             continue;
         } else if (w == "parry" && v >= 0.0f && v <= 1.0f) {
@@ -156,6 +172,8 @@ inline Settings Parse(const std::string& text, bool exists) {
             s.dodgeGapMs = static_cast<uint64_t>(v);
         } else if (w == "first" && v >= 0.0f && v <= 1.0f) {
             s.first = v;
+        } else if (w == "flinch" && v >= 0.0f && v <= kFlinchMost) {
+            s.flinchBelow = v;
         }
     }
     return s;

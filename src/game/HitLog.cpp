@@ -24,6 +24,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/KanashibariGame.h"
+#include "game/HurtReactGame.h"
 #include "game/KnockDownGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
@@ -284,6 +285,9 @@ void OnDamage(safetyhook::Context& ctx) {
     // chi_homura.txt: while Chi-Homura burns, a hit Jin lands gives him back a share of the
     // health it takes (ChiHomuraGame.h). Before the damage: the amount and his health now.
     chihomura::OnDamage(target, hit);
+    // enemy_react.txt hurt_way (HurtReactGame.h): the mod's own hit on a man it watches gets its stun's
+    // way (the way the blow drove him), before his stun skill reads it.
+    hurtreact::OnDamage(target, hit);
     // The stun the game gave a person (KnockDownGame.h): `stun:` lines, read only.
     knockdown::OnDamage(target, hit);
     {
