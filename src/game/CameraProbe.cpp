@@ -26411,11 +26411,20 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         // Ki sense's marks over the enemies near (ki_levels.txt, KiSense.h): none without its word.
         static_assert(sizeof(rendered.kiMarks) / sizeof(rendered.kiMarks[0]) == kisense::kMostMarks,
                       "FrameCapture.h's kiMarks has a place for each of Ki sense's marks");
+        static_assert(sizeof(rendered.kiDigits) / sizeof(rendered.kiDigits[0]) ==
+                          kisense::kMostMarks * kisense::kDigitsPerMark,
+                      "FrameCapture.h's kiDigits has the places for each mark's Ki");
         kisense::Mark kiMarks[kisense::kMostMarks];
         const int kiCount = kilevel::Marks(kiMarks, kisense::kMostMarks);
         for (int i = 0; i < kisense::kMostMarks; ++i) {
             rendered.kiMarks[i] = glow::Glow();
-            if (i < kiCount) kisense::Project(kiMarks[i], t_pose, tangents[0], tangents[1], &rendered.kiMarks[i]);
+            glow::Glow* digits = &rendered.kiDigits[i * kisense::kDigitsPerMark];
+            if (i < kiCount) {
+                kisense::Project(kiMarks[i], t_pose, tangents[0], tangents[1], &rendered.kiMarks[i]);
+                kisense::ProjectDigits(kiMarks[i], t_pose, tangents[0], tangents[1], digits);
+            } else {
+                for (int j = 0; j < kisense::kDigitsPerMark; ++j) digits[j] = glow::Glow();
+            }
         }
     }
     glow::Line mount;

@@ -48,7 +48,7 @@
 //                               carries the Ki-slot perk (0.25 0.5); +2 slots at most from gear
 //   sense_jutsu <s> <m>         Ki sense cast as a jutsu (Reigan's signs, a stand-in): this long
 //                               and this far with one hand, x the row's power with two (15 40)
-//   sense_close <m>             a marked enemy this near: his Ki on the banner (8; 0 none)
+//   sense_close <m>             a marked enemy this near: its Ki written over its mark (8; 0 none)
 //
 // Pure: no game or Windows code (tests/ki_level_selftest.cpp). The game side is KiLevelGame.cpp.
 
@@ -551,7 +551,16 @@ inline std::string ChangeLine(int was, int now) {
     return b;
 }
 
-// The banner for a marked enemy close by: "Ki 47: stronger (yours 32)".
+// Whether Ki sense's marks show now (the owner, 2026-12-18: "ki sense should only work during focused
+// hearing so when I put grip on right ear"): with `sense focus` (the default, `on` alone) only while a
+// grip holds the focused hearing at the right ear (`focusHand` >= 0: xr::FocusGripHand); `always`;
+// never with `off`; and while Reigan's jutsu (the timed cast) lasts, whatever `sense` says. The marks'
+// Ki digits over the close ones follow the same rule (they are drawn only with the marks).
+inline bool SenseShown(SenseMode mode, bool cast, int focusHand) {
+    return cast || mode == SenseMode::Always || (mode == SenseMode::Focus && focusHand >= 0);
+}
+
+// A marked enemy close by, for the log (its Ki is written over its mark): "Ki 47: stronger (yours 32)".
 inline std::string CloseLine(const Config& c, int his, int mine) {
     const Sense s = SenseOf(c, his - mine);
     char b[64];

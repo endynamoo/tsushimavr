@@ -686,6 +686,7 @@ struct FakeView {
     uint64_t pair = 0;
     glow::Glow scabbard, gadget, mount;
     glow::Glow dropped[3], markers[3];
+    glow::Glow kiMarks[2], kiDigits[3];  // Ki sense's marks and the Ki over them (game/KiSense.h)
     gadgetmesh::Shown meshes;
     sparks::Shown sparks;
     flame::Shown flame;
@@ -857,6 +858,22 @@ void TestOverlayHold() {
         Check("view: the arts' fire and spirit light held halfway",
               std::fabs(ao.jutsuFire.tongue[0][0] - 0.1f) < 1e-6f && std::fabs(ao.jutsuSpirit.tongue[0][0] - 0.1f) < 1e-6f &&
                   ac.flame.held == 3);  // and the Spirit school's light that v0 and v1 carry
+    }
+    // fix/ki-marks: Ki sense's marks and their digits are held as the finder's markers are.
+    {
+        FakeView k0 = v0, k1 = v1, ko;
+        k0.kiMarks[1] = g0, k1.kiMarks[1] = g1;
+        k0.kiDigits[2] = g0, k1.kiDigits[2] = g1;
+        ViewCounts kc;
+        HoldView(k0, k1, 0.5f, &ko, &kc);
+        Check("view: Ki sense's marks and their digits held halfway",
+              std::fabs(ko.kiMarks[1].point[0][0] - 0.15f) < 1e-6f && std::fabs(ko.kiDigits[2].point[0][0] - 0.15f) < 1e-6f &&
+                  kc.glows.held == 3);  // and the dropped weapon's that v0 and v1 carry
+        FakeView z0 = k0;
+        z0.tanH = 1.0f;  // another frustum: not mixed
+        ViewCounts zc;
+        HoldView(z0, k1, 0.5f, &ko, &zc);
+        Check("view: Ki marks of another frustum are moved by the turn only", zc.glows.held == 0 && zc.glows.shifted == 3);
     }
     v0.tanH = 1.0f;
     ViewCounts vc2;

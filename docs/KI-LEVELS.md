@@ -99,8 +99,11 @@ Up is the highlight's orange, down the Uncommon green, even the Common grey; the
 reads without colour. The marks are drawn by the highlight's own pipeline, like the dropped-weapon
 finder's markers (`WeaponFinder.h`): nearly constant in size, through grass, in each eye with its camera.
 
-**When:** `sense focus` (the default) while the focused hearing is held by the grip at the right ear
-(`FocusGrip.h`); `sense always` for tests; `sense off` (the free form off; the jutsu below still works).
+**When:** `sense focus` (the default: `on` alone) only while the focused hearing is held by the grip at
+the right ear (`FocusGrip.h`; the owner, 2026-12-18: "ki sense should only work during focused hearing so
+when I put grip on right ear"; `KiLevel.h` SenseShown); the Ki over a close mark follows the same rule (it
+is drawn only with the marks). `sense always` for tests; `sense off` (the free form off; the jutsu below
+still works for its time).
 
 **As a jutsu (stage 2, built):** Ki sense stands in for **Reigan** 霊眼, the spirit eye (Stealth, tier 1,
 earned; its own art, the glow through walls, is not built: docs/JUTSU-TREE.md). Its signs (`L-90R+90`
@@ -111,11 +114,27 @@ Reigan's own code replaces it; and `available` only while `ki_levels.txt` is on 
 Art::available, new): without the word Reigan stays "coming later" and cannot be equipped, exactly
 as before. The focused hearing stays the free, always-available form.
 
-**An enemy's level, close:** while the marks show, the nearest marked enemy within `sense_close`
-(8 m) puts his number on the banner over the Ki readout, once each time he changes: "Ki 47:
-stronger (yours 32)". The marks themselves stay shapes: the highlight's pipeline draws 9 glowing dots
-a mark (`GlowMath.h` kPoints), too few for digits; numbers in the world need a text renderer we do not
-have yet.
+**An enemy's level, close (fix/ki-marks, 2026-12-18):** every marked enemy within `sense_close` (8 m)
+has its Ki written over its mark, in the mark's colour: each digit one more glow of the same pipeline, a
+seven-segment figure traced as one stroke of the 9 points (`KiSense.h` DigitOf, ProjectDigits; a part is
+drawn twice where a pen would lift). It replaced the banner ("Ki 47: stronger (yours 32)"), which in a
+fight drew and sent a new ink strip on the XR thread every 2 s (24 fade steps each) and took the banner's
+place from the real notices. The nearest close one is still logged once each time it changes:
+`ki levels: Ki sense: <id> close (6.5 m): "Ki 32: even (yours 28)" written over its mark (no banner)`.
+
+**What the marks cost (fix/ki-marks):** each glow of the highlight's pipeline was a triangle over the
+whole eye (2688 x 2880), every headset frame, in each eye: 8 marks were 8 full-eye passes with blending.
+Now each glow is drawn with the scissor cut to its own box (`GlowMath.h` BoxOf, `Highlight.h` DrawBoxed):
+a mark is a few thousand pixels (under 0.1% of the eye), one out of the image costs nothing. The scabbard's
+highlight, the finder's markers and the dropped weapons' highlights go the same way. Logged once a
+minute: `highlight: the last 60 s: N glows drawn in their own boxes (P px each on average, x% of the eye ...)`
+and `ki levels: the cost on the game's thread, the last 60 s: ...` (the scans, your level, the marks).
+
+**Steady across frame generation's made frames (fix/ki-marks):** the marks and their digits are held
+halfway between the eye's two real images like the finder's markers (`FgOverlayHold.h` HoldView); each
+enemy keeps its place in the list while it stays marked (`KiSense.h` Places), so a made frame mixes a
+mark only with its own earlier self. Before, a made frame showed the newer image's marks, half a step
+ahead of the world under them, and back on the next real image: they shimmered.
 
 **Your level:** on the Equipment page (the paper doll) and the Inventory page's top, before the
 stats: "Your Ki 34 (gear 32.4, Hara +2); +1 Ki slot from your gear. Stats: ...". When it changes
@@ -187,7 +206,7 @@ opening 2.5                 # s after a perfect parry or dodge
 drops off                   # stage 2: drops keep Gear.h's levels (default: at the enemy's Ki)
 ki_slot 0.25 0.5            # the Ki-slot perk's chance on an Epic, a Legendary charm or chest
 sense_jutsu 15 40           # Ki sense as a jutsu (Reigan's signs): s and m with one hand
-sense_close 8               # m: a marked enemy this near puts his Ki on the banner (0 none)
+sense_close 8               # m: a marked enemy this near has its Ki written over its mark (0 none)
 ```
 
 ## 10. The prototype (what is built, what is a guess)
@@ -215,8 +234,7 @@ the headset. None of stage 2 has been in the headset.
 
 **Not in it:** hits-to-kill off (`damage.txt` `hits off`) or a most health not read leaves plain strikes
 unscaled; arrows and kunai are not scaled (they do not pass `StrikeFloorOwn`); a striker more than 60 m away
-(an archer) is not scaled until met; the marks are not held across frame generation's made frames (they
-keep the newer image's); no chapter caps (one `cap` for now); no numbers drawn in the marks (the banner instead); Ki sense
+(an archer) is not scaled until met; no chapter caps (one `cap` for now); Ki sense
 has no tree node of its own (it borrows Reigan's until Reigan's art is built: then a node, or Reigan
 showing the marks too, is the owner's call); the taken weapons kept the first time a type is taken
 (`Loot.h` MakeTaken's level-20 piece) are not drops and keep their level.
@@ -227,14 +245,16 @@ much stronger enemy might press harder: fewer waits, more unblockables).
 
 ## 11. A three-minute headset test
 
-1. Put `ki_levels.txt` in the game folder with `on` (and `sense always` for the first minute).
-2. Near a Mongol camp: each enemy gets a mark over his head (orange ^ above you, grey - even, green v below).
+1. Put `ki_levels.txt` in the game folder with `on` (`sense focus` is the default).
+2. Near a Mongol camp, close the right grip at the right ear (the focused hearing): each enemy gets a mark
+   over its head (orange ^ above you, grey - even, green v below); let go: the marks fade. Within 8 m its Ki
+   is written over its mark.
    Log: `ki levels: ki_levels.txt read: ON`, `ki levels: yours is Ki N`, `ki levels: met ...` per enemy.
 3. Fight one marked ^: plain strikes take more cuts; his hits hurt more. Log: `ki levels: your plain strike on
    ... x0.xx` and `ki levels: a blow by ... (x1.xx)`.
 4. Perfect-parry him, then strike within 2.5 s: `ki levels: a perfect parry of ...'s attack: his Ki ignored`
    and `your strike in a perfect parry's or dodge's opening ... x1.00`. A perfect counter kills as today.
-5. Change to `sense focus`: the marks show only while the right hand grips at the right ear.
+5. Change to `sense always`: the marks show without the grip (for tests); `sense off`: never (Reigan's cast still does).
 6. Remove the file: `ki levels: ki_levels.txt not there: off`, the marks go, damage is today's.
 
 Stage 2, three more minutes (with `on` and `skill_tree.txt` `all`, so Reigan is learned):
@@ -245,7 +265,8 @@ Stage 2, three more minutes (with `on` and `skill_tree.txt` `all`, so Reigan is 
    gear's own `dropped by` line with the same Ki. The piece's Ki is near his (Common 6 under, Legendary 6 over).
 9. Put Reigan on the jutsu loadout (it shows as built only with `on`), make its signs: the marks for 15 s
    with `sense off` too. Log `ki levels: Ki sense CAST (standing in for Reigan; one hand, x1.00): the marks for
-   15 s within 40 m`, then `Ki sense's jutsu ended (its time)`. Walk within 8 m of a marked enemy: the banner
-   "Ki 47: stronger (yours 32)".
+   15 s within 40 m`, then `Ki sense's jutsu ended (its time)`. Walk within 8 m of a marked enemy: its Ki
+   written over its mark (no banner); log `Ki sense: <id> close (... m): "Ki 47: stronger (yours 32)" written
+   over its mark`.
 10. An Epic or Legendary charm or chest with "Ki slot" on its item page (a Legendary has 1 in 2): wear it,
     the Ki readout shows one more key; log `ki: the gear's Ki slots +1 (the worn gear): most 5 -> 6`.

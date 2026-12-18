@@ -27,7 +27,8 @@ void Update(uint64_t now);
 // perfect parry's or dodge's opening on him, or when his level cannot be had). Logged.
 float StrikeScale(uintptr_t target, int32_t archetype, uint32_t flags, hitskill::Kind kind);
 
-// The render thread: Ki sense's marks now (at most `most`), for the highlight's pipeline.
+// The render thread: Ki sense's marks now (at most `most`), for the highlight's pipeline. Each enemy
+// keeps its place while it stays marked (KiSense.h Places): a place may be empty (strength 0).
 int Marks(kisense::Mark* out, int most);
 
 // Stage 2 (docs/KI-LEVELS.md 6, 7, 5).
