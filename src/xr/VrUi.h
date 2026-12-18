@@ -31,7 +31,8 @@
 //   hud_fight_turn <deg>         in a fight only past this turn (0: the same as hud_turn) (70)
 //   hud_size <deg>               30..80, the game's image width as seen (52; hud.txt's was 46)
 //   hud_up <deg>                 -10..30, the highest a HUD quad's middle above the horizon (6)
-//   banner_distance <m>          0.5..3, the banners' distance (1.1; they were 0.9)
+//   banner_distance <m>          0.5..3, the banners' distance (1.6, behind the HUD's 1.4: the owner,
+//                                2026-12-18, "all titles should be 'Further' away"; 1.1 before, 0.9 first)
 //   banner_scale <x>             0.5..2, their size on top of the distance (1)
 //   banner_turn <deg>            2..90, the banners' dead zone (25)
 //   style ink | shared | old     the banners as an ink-wash notice (xr/BannerArt.h), in the menus'
@@ -105,7 +106,7 @@ struct Settings {
     float hudFightTurn = 70.0f;  // degrees (0: hudTurn)
     float hudSize = 52.0f;       // degrees for the game's whole image
     float hudUp = 6.0f;          // degrees above the horizon, at most
-    float bannerDistance = 1.1f; // m
+    float bannerDistance = 1.6f; // m (the same angle at any distance)
     float bannerScale = 1.0f;
     float bannerTurn = 25.0f;    // degrees
     bool sharedStyle = true;

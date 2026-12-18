@@ -40,6 +40,17 @@
 //                           view's middle (3 with no word; 1: not moved)
 //   top_band_rect u0 v0 u1 v1, top_right_rect u0 v0 u1 v1   the rectangles moved (shares of the
 //                           image), for when a headset run shows an element outside its own.
+//   region_to <u> <v>       a place's name ("KOMODA TOWN") drawn there while it is up (0.45 0.50; 0 0:
+//                           where the game drew it)
+//   title_scale <x>         0.4..1, the moved titles' size (0.75 with no word; 1: the game's size)
+// The tight cutouts on the HUD's quad (xr/HudHealth.h, with `health`; the owner, 2026-12-18: "The
+// elements on the UI need tight cutouts because there is artifacts bleeding through"):
+//   cut_ink <0..1>          the text's rectangles (the prompt line, the subtitles and the bottom
+//                           prompts) keep only light ink: a pixel whose UI colour is lighter than this
+//                           in every channel (0.6 with no word; 0: everything the UI pass changed, as
+//                           before)
+//   cut_bar <0..1>          the health bar's rectangle keeps only pixels the UI covers at least this
+//                           much (0.4 with no word; 0: as before)
 // A word's number missing or not understood leaves its value as it was, and is logged.
 //
 // Pure (no Windows, no game), so game_hud_selftest can test it on its own.
@@ -48,6 +59,7 @@
 #include <cstring>
 #include <string>
 
+#include "xr/HudHealth.h"
 #include "xr/HudMoves.h"
 
 namespace tsv::gamehud {
@@ -75,6 +87,8 @@ struct Config {
     Mode mode = Mode::Health;
     bool unknown = false;  // a word not understood (logged)
     hudmoves::Settings moves;  // top_band_down, top_right_in and their rectangles
+    float cutInk = hudhealth::kCutInk;  // cut_ink (0: no ink gate)
+    float cutBar = hudhealth::kCutBar;  // cut_bar (0: no cover gate)
 };
 
 // A number word: the whole word read as a float.
@@ -92,7 +106,8 @@ inline Config Parse(const std::string& text) {
     std::string word;
     bool comment = false;
     // A word that takes numbers: which (1 top_band_down, 2 top_right_in, 3 top_band_rect, 4
-    // top_right_rect, 5 region_to), how many it still wants, and those read so far.
+    // top_right_rect, 5 region_to, 6 title_scale, 7 cut_ink, 8 cut_bar), how many it still wants, and
+    // those read so far.
     int key = 0, wanted = 0, got = 0;
     float numbers[4] = {};
     const auto finish = [&]() {
@@ -106,6 +121,12 @@ inline Config Parse(const std::string& text) {
         } else if (key == 5) {
             c.moves.regionU = numbers[0];
             c.moves.regionV = numbers[1];
+        } else if (key == 6) {
+            c.moves.titleScale = hudmoves::TitleScale(numbers[0]);
+        } else if (key == 7) {
+            c.cutInk = hudhealth::CutLevel(numbers[0], hudhealth::kCutInk);
+        } else if (key == 8) {
+            c.cutBar = hudhealth::CutLevel(numbers[0], hudhealth::kCutBar);
         } else {
             const hudmoves::Rect r = {numbers[0], numbers[1], numbers[2], numbers[3]};
             if (!hudmoves::Valid(r)) {
@@ -140,6 +161,10 @@ inline Config Parse(const std::string& text) {
         } else if (word == "region_to") {
             key = 5;
             wanted = 2;
+            got = 0;
+        } else if (word == "title_scale" || word == "cut_ink" || word == "cut_bar") {
+            key = word == "title_scale" ? 6 : word == "cut_ink" ? 7 : 8;
+            wanted = 1;
             got = 0;
         } else if (word == "health" || word == "health_only") {
             c.mode = Mode::Health;

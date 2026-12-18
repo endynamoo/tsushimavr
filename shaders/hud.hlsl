@@ -43,7 +43,8 @@ cbuffer Hud : register(b0) {
     float4 cutAt;    // the composite's rows where a left-out run starts (unused: 2)
     float4 cutAdd;   // each run's height (unused: 0)
     float4 health;   // game_hud.txt health (xr/HudHealth.h): x 1 on, y the game's image's width over
-                     // its height (the bottom rectangles are in widths up from the bottom edge); zw 0
+                     // its height (the bottom rectangles are in widths up from the bottom edge); z
+                     // cut_ink, w cut_bar (the single quad's gates, HudHealth.h GateShare; 0: none)
     float4 moveOut;  // xr/HudMoves.h: x 1 in the eyes' own draw, which leaves moveA and moveB out
                      // (each is drawn again at its new place by a draw of its own); y 1 while
                      // moveC is moved: left out of every pass; z 1 in moveC's own draw
@@ -468,9 +469,11 @@ float4 PSMain(VSOut input) : SV_Target {
     // tools' corner are dropped from every pass, the eyes too.
     float wh = max(health.y, 0.01);
     float healthOn = step(0.5, health.x);
-    float keepH = KeepIn(uv, Bottom(float4(0.03, 0.015, 0.45, 0.036), wh));
-    keepH = max(keepH, KeepIn(uv, Bottom(float4(0.30, 0.030, 0.70, 0.190), wh)));
-    keepH = max(keepH, KeepIn(uv, float4(0.25, 0.54, 0.75, 0.64)));
+    // The bar's rectangle (its gate the UI's cover) and the text's (their gate light ink).
+    float keepBar = KeepIn(uv, Bottom(float4(0.08, 0.020, 0.45, 0.035), wh));
+    float keepText = max(KeepIn(uv, Bottom(float4(0.30, 0.030, 0.70, 0.190), wh)),
+                         KeepIn(uv, float4(0.27, 0.55, 0.73, 0.63)));
+    float keepH = max(keepBar, keepText);
     float dropH = max(DropIn(uv, Bottom(float4(0.03, 0.036, 0.30, 0.075), wh)),
                       DropIn(uv, Bottom(float4(0.85, 0.010, 1.00, 0.100), wh))) * healthOn;
     where = lerp(where, keepH, healthOn * step(1.5, info.w));
@@ -622,6 +625,16 @@ float4 PSMain(VSOut input) : SV_Target {
     float a = lerp(keyAlpha, maskAlpha, useMask);
     float3 color = lerp(keyColor, maskColor, useMask);
     float keep = where * info.y;
+    // Tight cutouts (xr/HudHealth.h GateShare): on the single quad with game_hud.txt health, each keep
+    // rectangle keeps only its element's own pixels: the text's where the UI's own colour (own3 at the
+    // least alpha) is light in every channel (cut_ink, health.z), the bar's where the UI covers it at
+    // least cut_bar (health.w). A greyer, redder or darker world under the UI pass is neither.
+    float ownMin = min(own3.r, min(own3.g, own3.b));
+    float inkGate = lerp(1.0, smoothstep(health.z, health.z + 0.2, ownMin), step(0.001, health.z));
+    float coverGate = lerp(1.0, smoothstep(health.w, health.w + 0.2, least), step(0.001, health.w));
+    float gated = saturate(max(keepBar * coverGate, keepText * inkGate) / max(keepH, 0.0001));
+    float quadCut = healthOn * step(1.5, info.w) * (1.0 - step(0.5, mask.w)) * step(0.0001, keepH) * useMask;
+    keep = keep * lerp(1.0, gated, quadCut);
     // A notice that never goes (HudLayout.h NoticeHold): its region out of the quads and the eyes.
     // The stuck card (w): only its rows, HudLayout.h NoticeCardPart (v 0.50 to 0.72).
     keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, lerp(0.36, 0.50, input.notice.w), 1.00, 0.72)));

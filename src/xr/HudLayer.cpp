@@ -195,6 +195,9 @@ bool HealthOnly() { return g_gameHud == gamehud::Mode::Health; }
 // the pick-ups. Set with the mode (PollGameHud); read by RecordEyes on the render thread, as the mode.
 hudmoves::Settings g_moveSettings;
 hudmoves::Moves g_moves = hudmoves::Make(hudmoves::Settings{});
+// game_hud.txt cut_ink, cut_bar (xr/HudHealth.h GateShare): the single quad's tight cutouts. Set with
+// the mode (PollGameHud), read by every pass (SetHealth).
+float g_cutInk = hudhealth::kCutInk, g_cutBar = hudhealth::kCutBar;
 // RecordEyes' draws of the moved rectangles since the last 10 s line, and the eyes' draws without
 // them (the quad holds the whole image then, or nothing is moved).
 uint64_t g_moveDraws[hudmoves::kMoves] = {};
@@ -208,15 +211,15 @@ float ImageWidthOverHeight() {
 void SetHealth(float* constants) {
     constants[kHealth] = HealthOnly() ? 1.0f : 0.0f;
     constants[kHealth + 1] = ImageWidthOverHeight();
-    constants[kHealth + 2] = 0.0f;
-    constants[kHealth + 3] = 0.0f;
+    constants[kHealth + 2] = g_cutInk;  // the gates act on the single quad's pass only (shaders/hud.hlsl quadCut)
+    constants[kHealth + 3] = g_cutBar;
 }
 
 // A place's name being shown elsewhere now (game_hud.txt region_to): only while the game has one up,
 // with the health rectangles, whose edge it lies across.
 hudmoves::Move RegionNow() {
     if (!Single() || !HealthOnly() || !hudnotice::RegionNameUp()) return hudmoves::Move{};
-    return hudmoves::RegionMove(g_moveSettings.regionU, g_moveSettings.regionV);
+    return hudmoves::RegionMove(g_moveSettings.regionU, g_moveSettings.regionV, g_moveSettings.titleScale);
 }
 // Left out of this pass, where the game drew it.
 void LeaveRegion(float* constants, const hudmoves::Move& region) {
@@ -260,8 +263,32 @@ void PollGameHud() {
     g_moves = hudmoves::Make(g_moveSettings);
     char moves[400];
     hudmoves::Describe(g_moves, g_moveSettings, moves, sizeof(moves));
-    Log("game hud: in the eyes out of a fight (game_hud.txt top_band_down %.2f, top_right_in %.1f): %s",
-        hudmoves::BandDown(g_moveSettings.topBandDown), hudmoves::RightIn(g_moveSettings.topRightIn), moves);
+    Log("game hud: in the eyes out of a fight (game_hud.txt top_band_down %.2f, top_right_in %.1f, title_scale "
+        "%.2f): %s",
+        hudmoves::BandDown(g_moveSettings.topBandDown), hudmoves::RightIn(g_moveSettings.topRightIn),
+        hudmoves::TitleScale(g_moveSettings.titleScale), moves);
+    const hudmoves::Move region =
+        hudmoves::RegionMove(g_moveSettings.regionU, g_moveSettings.regionV, g_moveSettings.titleScale);
+    if (region.on) {
+        Log("game hud: a place's name (u %.2f-%.2f v %.2f-%.2f where the game draws it) drawn at u %.2f-%.2f v "
+            "%.2f-%.2f, %.2f of its size (game_hud.txt region_to %.2f %.2f, title_scale)",
+            region.src.u0, region.src.u1, region.src.v0, region.src.v1, region.dst.u0, region.dst.u1, region.dst.v0,
+            region.dst.v1, region.scale, g_moveSettings.regionU, g_moveSettings.regionV);
+    } else {
+        Log("game hud: a place's name where the game draws it (game_hud.txt region_to 0 0)");
+    }
+    g_cutInk = config.cutInk;
+    g_cutBar = config.cutBar;
+    char rects[400];
+    int n = 0;
+    for (const hudhealth::Rect& r : hudhealth::kKeep) {
+        if (n < 0 || n >= static_cast<int>(sizeof(rects))) break;
+        n += std::snprintf(rects + n, sizeof(rects) - n, "%s%s u %.2f-%.2f %s %.3f-%.3f (%s)", n ? "; " : "", r.name,
+                           r.u0, r.u1, r.bottom ? "widths up" : "v", r.a, r.b,
+                           r.gate == hudhealth::Gate::Cover ? "cover" : r.gate == hudhealth::Gate::Ink ? "ink" : "all");
+    }
+    Log("game hud: the quad's tight cutouts (game_hud.txt cut_ink %.2f, cut_bar %.2f; 0: none): %s", g_cutInk, g_cutBar,
+        rects);
 }
 
 // The shaders: shaders/hud.hlsl (render/ShaderSet.h), DXIL built with the mod. They used to be
@@ -1082,6 +1109,20 @@ void MapUi(ID3D12GraphicsCommandList* list, const float constants[kConstants]) {
             const hudmoves::Rect* rects[hudmoves::kMoves] = {&g_moveSettings.topBand, &g_moveSettings.topRight};
             hudmoves::MapFit fit[hudmoves::kMoves];
             for (int i = 0; i < hudmoves::kMoves; ++i) fit[i] = hudmoves::MapOver(g_map, *rects[i]);
+            // A title that would not fit: UI on the map just outside a moved rectangle (the part outside
+            // stays where the game drew it, so the title shows cut in two). The map counts any UI at any
+            // time, so a marker passing by counts too: a hint for the rectangle words, not proof. (A place's
+            // name is not looked at: the bar and the pips lie next to its rectangle by design.)
+            for (int i = 0; i < hudmoves::kMoves; ++i) {
+                const hudmoves::MapFit& f = fit[i];
+                if (!f.spill || !f.lit) continue;
+                char sides[80];
+                hudmoves::SpillSides(f, sides, sizeof(sides));
+                Log("hud: a title may not fit its rectangle: %s (u %.2f-%.2f v %.2f-%.2f) has UI in %d of %d map cells "
+                    "just outside it (%s; the part outside is not moved: game_hud.txt %s)",
+                    hudmoves::MoveName(i), rects[i]->u0, rects[i]->u1, rects[i]->v0, rects[i]->v1, f.spill, f.ring,
+                    sides, i == 0 ? "top_band_rect" : "top_right_rect");
+            }
             Log("hud: the moved rectangles on the UI's map: %s (u %.2f-%.2f v %.2f-%.2f) UI in %d of %d cells (u "
                 "%.2f-%.2f v %.2f-%.2f), spill %d of %d cells round it; %s (u %.2f-%.2f v %.2f-%.2f) UI in %d of %d "
                 "cells (u %.2f-%.2f v %.2f-%.2f), spill %d of %d (-1: none)",
