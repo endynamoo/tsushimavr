@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "game/ItemModel.h"
+#include "render/FlameMath.h"
 #include "render/GadgetMeshData.h"
 
 namespace tsv::deadsamurai {
@@ -270,6 +271,40 @@ inline bool BuildBody(const itemmodel::Model& m, const std::vector<uint32_t>& pa
     }
     info->triangles = static_cast<int>(out->size() / 3);
     return true;
+}
+
+// --- The beat after Rise (stage C) -----------------------------------------------------------------------
+
+// The samurai's spirit leaving the body: pale spirit fire (the onryō's "spirit" ramp, as Tsukumo's wisps)
+// rising from along the body for kWakeSeconds after Rise, while the game's spawn-in sound plays at the
+// body (the cue to look there; the blades lying beside it carry the finder's marks).
+inline constexpr float kWakeSeconds = 6.0f;
+inline constexpr int kWakeTongues = 5;
+
+// The wake's tongues `seconds` after it began, along the body (`half`: half its length, along the
+// layout's X): their brightness rises over the first second, holds, and fades over the last 2.5 s;
+// they grow from 30 to 150 cm high. Returns how many (0: over, or before it began).
+inline int WakeTongues(const Layout& l, float half, float seconds, flame::Tongue out[kWakeTongues]) {
+    if (!l.known || !(seconds >= 0.0f) || seconds >= kWakeSeconds) return 0;
+    const float in = std::min(1.0f, seconds / 1.0f);
+    const float outFade = std::min(1.0f, (kWakeSeconds - seconds) / 2.5f);
+    const float envelope = in * outFade;
+    const float grow = std::min(1.0f, seconds / 4.0f);
+    const float reach = std::max(20.0f, std::min(half, 120.0f)) * 0.75f;
+    for (int i = 0; i < kWakeTongues; ++i) {
+        const float along = kWakeTongues > 1 ? static_cast<float>(i) / (kWakeTongues - 1) : 0.5f;
+        const float offset = (along * 2.0f - 1.0f) * reach;
+        flame::Tongue& t = out[i];
+        t = flame::Tongue();
+        for (int k = 0; k < 3; ++k) t.at[k] = l.origin[k] + l.x[k] * offset + l.z[k] * 15.0f;
+        t.height = 30.0f + 120.0f * grow * (0.7f + 0.3f * std::sin(1.7f * i + 0.5f));
+        t.radius = 13.0f + 3.0f * (i % 2);
+        t.bright = 0.8f * envelope;
+        t.seed = 1.37f * static_cast<float>(i + 1);
+        t.along = along;
+        t.ember = 0.3f * envelope;
+    }
+    return kWakeTongues;
 }
 
 }  // namespace tsv::deadsamurai

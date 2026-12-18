@@ -140,16 +140,26 @@ private:
         ID3D12Resource* buffer = nullptr;
     } upload_;
 
-    // The runtime shapes' own vertex buffers (upload heap, as the meshes'), by shape; a replaced one
-    // is kept until Stop (an image in flight may still read it).
+    // The runtime shapes' own vertex buffers (upload heap, as the meshes'), parts and textures, by
+    // shape; a replaced buffer or texture is kept until Stop (an image in flight may still read it).
+    // The textures are copied on a queue of their own (as the file's: not waited for); until the copy
+    // is done each part is drawn in its vertices' colours. Their views: the heap's last
+    // kMostRuntimeTextures slots (one runtime shape: kDeadBody).
     struct Runtime {
         ID3D12Resource* buffer = nullptr;
         D3D12_VERTEX_BUFFER_VIEW view{};
         uint32_t count = 0;
         uint32_t version = 0;
+        std::vector<Part> parts;
+        std::vector<ID3D12Resource*> textures;
+        Upload upload;
+        bool texturesReady = false;
     };
+    bool RuntimeTexturesReady(Runtime& r);
+    void UploadRuntimeTextures(const RuntimeModel& model, Runtime* r);
     Runtime runtime_[kShapes];
     std::vector<ID3D12Resource*> retired_;
+    UINT runtimeBase_ = 0;  // the runtime textures' first view in srvHeap_
     bool headset_ = false;  // the headset's painter: its uploads are what RuntimeShapeOnGpu says
 
     shaders::Kind onlyKind_ = shaders::Kind::Dxil;

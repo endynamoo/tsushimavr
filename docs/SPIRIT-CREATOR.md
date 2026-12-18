@@ -2,7 +2,8 @@
 
 > **Status (2026-12-18):** stage A built behind `spirit_creator.txt`, shipped off (no file), **untested
 > in the headset**. Stage B built the same day behind the same file's words `body` and `weapons` (both
-> left out unless the file says so), **untested in the headset**: section 5.
+> left out unless the file says so), **untested in the headset**: section 5. Stage C (Jin's own
+> model, textured, posed dead; the beat after Rise) the same evening, untested: section 6.
 
 The owner (2026-12-18): "Research how we can do a "Create your samurai" moment in the spirit start so
 users make their user first, and we put their starting weapons with a dead jin nearby (ship this off)
@@ -197,8 +198,8 @@ water (the shore: the landing's water test, as the dropped sword's).
 | A | The creator at the spirit start, the world held, Rise, the wake after it | built, shipped off; the owner turns it on with `spirit_creator.txt` |
 | A2 | Headset test on a throwaway new game (and `test` on any save); then ship on | next build |
 | B | The dead samurai (the game's own lying samurai body, drawn by the mod) and the katana and tanto laid Dropped beside it (section 5) | built 2026-12-18 behind `body` and `weapons`, untested |
-| B2 | Jin's own armour on the body: the hero's armour meshes are in their rest pose (standing): a pose needs the hero's skeleton and weights (2.1 b) | later |
-| B3 | The beat: the camera's first look at the body after Rise, the finder's highlight on the blades | later |
+| C (B2) | Jin's own model in his look, textured, posed dead with his skeleton and weights from the install (section 6) | built 2026-12-18, untested |
+| C (B3) | The beat after Rise: the spirit rising from the body, the spawn-in sound there, the finder's marks on the blades (section 6.5) | built 2026-12-18, untested |
 
 ## 5. Stage B as built (2026-12-18; untested in the headset)
 
@@ -314,6 +315,97 @@ frames rigid and right-handed, between the samurai and the body), the body's ver
 length along X, the normals turned with it, the head's skin); `--install <game>` reads the four poses
 from a real install (4 of 4). Untested: everything in the game (the draw, the light, the place, the
 katana's Dropped from the belt and the game's draw it asks for, the pick-up).
+
+## 6. Stage C as built (2026-12-18, the same evening; untested in the headset)
+
+The owner: "it should be correctly textured we already have Jins addresses". The body is now **Jin's
+own model**, in **the look he has at the moment**, **posed dead and laid on his back**, **textured with
+the game's own colour textures**. `body on` (and the new word `jin`) is this; the lying samurai
+corpses of stage B stay as the words `down`, `up`, `down2`, `up2`. Tags: [install] read from the
+player's install by `hero_body_selftest --install` (counts only), [code], [guess].
+
+### 6.1 What is read, and from where [install]
+
+| What | Where | How the mod finds it |
+|---|---|---|
+| His skeleton (655 joints: rest rotation, place, scale under the parent), every mesh's record (streams, position scale and offset) and its material (textures by name hash) | `/hero.xpps` in `gapack_misc_h.psarc` (23.8 MB, raw) | `HeroBody.h ParsePackage`: the package's asset from its " DIC" chunk |
+| The meshes (indices, positions, normals, UVs, four joints and weights a vertex) | `/meshes/hero_*.xmesh` in `gapack_meshes.psarc` | by the MD5 of the name (311 in `HeroBodyIndex.h`) |
+| The colour textures | `/bitmaps/<name>.sps` in `gapack_bitmaps_*.psarc` ("XTBS": BC1/BC3/BC7 with the whole mip chain) | a material's texture hash is the game's name hash of the texture's own name, which the file name writes with a bar for the kind's dot: `hero_body_torso_mtl.msac.d.0.sps` is `hero_body_torso_mtl.msac|d`, `x.msac.d.<hex>.sps` is `x.msac|d.<hex>` (330 colour textures in `HeroBodyIndex.h`, all found) |
+
+`tools/hero_body/hero_body_index.py <game>` writes `src/game/HeroBodyIndex.h` (names, MD5s, sizes, hashes
+only; nothing of the game's). The layouts were read in the player's files and cross-checked against the
+public description in the MIT "Ghost of Tsushima Toolkit for Blender" (Dave349234: `importer/core.py`,
+`importer/skeleton.py`, `tex_db.py`, `texture_manager.py`): facts only, no code of it is used.
+
+### 6.2 His look [code]
+
+When the moment asks for the Samurai page (before the creator can change anything), the game's thread
+reads Jin's model once (reads only, fresh: `ReadLook`, AppearanceGame.cpp's layout): his model data
+`[pawn+0x28]`, the rig count (655: the grown Jin), the group index `[def+0x90]`/`[def+0x98]` and the
+removed bits `[pawn+0x4F0]`. Every shown group that is one of his meshes (`<mesh>_grp`, or without
+`hero_`) is drawn. If that cannot be read (another model on him, the heroine, the flashback's young Jin)
+or not within 3 s: **the default look** (the samurai clan armour `hero_samurai_armor_base_rank_1_2_3`,
+its footwear and rank 1 ropes, his head, the Sakai rank 1 hair, the beard, his bare arms and hands).
+The textures are the materials' own (the dye a gear look swaps in is not read [guess: a dyed armour
+shows its undyed colours]).
+
+### 6.3 The pose [code, install]
+
+His rest pose (arms straight out) with turns (`HeroBody.h kDeadTurns`, Jin's own joint numbers from
+Appearance.h): the arms down to his sides (72 degrees at each upper arm), the neck and head fallen to
+his right, the legs a little apart. Each vertex is skinned once on the CPU by its four joints (pose
+times the rest's inverse), then the body is laid on its back (his up along the ground away from the
+samurai, his face to the sky), its box centred and its lowest point on the ground. Checked offline: the
+hips at 100.7 cm in the rest pose, the left hand lowered below the hips, lying 182 x 78 x 46 cm.
+**A guess:** a body lying straight with the arms at its sides is a laid-out body, not a sprawled fall.
+
+### 6.4 Drawn [code]
+
+The painter's runtime shape (`render/GadgetMesh.cpp`) now takes parts and textures
+(`SetRuntimeModel`): the textures are uploaded block-compressed as stored (no decoding), with their mip
+chains, on a copy queue of their own (not waited for: until it is done the parts are grey), into the
+heap's last 64 views. Hair and beard parts are cut by their texture's alpha (`Part::cutout`: the shader's
+`paint.x` 2, a `step` on the alpha, no branch or discard: the NVIDIA rule of the shader kept).
+Budget: each mesh's finest detail class within 25 000 triangles; the default look is 31 parts, about
+50 000 triangles, 15 textures (22 MB as stored), read in about 0.2 s on the worker.
+
+### 6.5 The beat after Rise (B3) [code]
+
+- **The wake at the body:** for 6 s after the moment ends, pale spirit fire (the onryō's "spirit" ramp,
+  as Tsukumo's wisps) rises from along the body: five tongues growing from 30 to 150 cm, fading in over
+  1 s and out over 2.5 s (`DeadSamurai.h WakeTongues`, added to the spirit fire's scene in
+  `ProjectOverlays`). The game's own Legends smoke cannot be started there: it is started on an entity
+  and the body is not one; the game's smoke on Jin (stage A's wake) still plays.
+- **The cue to look:** the game's Legends spawn-in sound (`fx_legends_player_spawn_in`) played at the
+  body (chihomura's audio spawn, the spirit wake's own call): heard from where the body lies.
+- **The blades:** laid Dropped (5.3), so the weapon finder marks them and keeps their orange highlight
+  (weapon_finder.txt, on by default).
+- The view is never turned for the player (VR).
+
+### 6.6 Memory safety [code]
+
+No write into the game's memory is added. The look is read on the game's thread from the pawn the hub
+hands that image (`BodyCtx::jin`), under SEH, once; the sound goes through chihomura's existing call.
+
+### 6.7 Logs
+
+```
+dead samurai: Jin's look is wanted (the moment asks): his shown groups read at the next image
+dead samurai: Jin's look read from his model: N shown mesh group(s): hero_head hero_hair_beard ...
+dead samurai: Jin's own model read from the install in N ms (his own look): M of N mesh(es), P part(s), T triangles (X MB), K of K colour texture(s) (Y MB, block-compressed as stored), 655 joints, posed dead (arms down, head fallen) and laid on his back, box 182 x 78 x 46 cm
+dead samurai: drawn in N image(s) in the last 10 s (on the GPU: V vertices), the nearest eye D m away
+dead samurai: the beat after Rise: the samurai's spirit rises from the body for 6 s, the spawn-in sound at it
+dead samurai: the beat's sound (fx_legends_player_spawn_in) played at the body (x, y, z)
+```
+Failures: `Jin's look NOT read (why): the default look`, `FAILED: Jin's model (/hero.xpps) NOT read
+from the install (why)`, `meshes NOT drawn: ...`, `textures NOT read (their parts in flat grey): ...`.
+
+### 6.8 Tests
+
+`hero_body_selftest` (the matrices, the rest pose and the turns, the laying, a texture's header and
+chain, the index); `--install <game>` reads the default look from a real install: 655 joints, 5366
+records, 13 of 13 meshes skinned, 15 of 15 textures. `dead_samurai_selftest` adds the wake's tongues.
+Not tested: anything in the game.
 
 ## Sources
 

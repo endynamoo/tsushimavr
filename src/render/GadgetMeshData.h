@@ -160,11 +160,37 @@ struct Part {
     uint32_t first = 0;
     uint32_t count = 0;         // vertices, three a triangle
     int texture = kNoTexture;   // in Models::textures; kNoTexture: the vertices' colours
+    // A runtime shape's part only (RuntimeModel): its texture's alpha cuts it (hair: below half, the
+    // game's image shows through). The file's parts never.
+    bool cutout = false;
 };
 
 inline constexpr int kMostTextures = 16;  // in a file
 inline constexpr int kMostParts = 16;     // of a shape
 inline constexpr uint32_t kLargestTexture = 4096;
+
+// A runtime shape's texture (the dead samurai's: game/HeroBody.h): block-compressed as the game stores
+// it (`dxgi` a DXGI_FORMAT, BC1/BC3/BC4/BC5/BC7, read as UNORM: drawn as stored, sRGB-encoded as the
+// vertices' colours are), `levels` mip levels, largest first, one after another in `data`.
+struct RuntimeTexture {
+    uint32_t dxgi = 0;
+    uint32_t blockBytes = 0;  // 8 or 16
+    uint32_t width = 0, height = 0, levels = 0;
+    std::vector<uint8_t> data;
+};
+// A runtime shape whole: its vertices (three a triangle), its parts (Part::first and count in them,
+// Part::texture in `textures` or kNoTexture) and their textures.
+struct RuntimeModel {
+    std::vector<Vertex> vertices;
+    std::vector<Part> parts;
+    std::vector<RuntimeTexture> textures;
+};
+inline constexpr int kMostRuntimeTextures = 64;
+// The same as SetRuntimeShape with parts and textures (render/GadgetMesh.cpp). False: not a runtime
+// shape, too many vertices or textures, a part out of range. Any thread.
+bool SetRuntimeModel(int shape, RuntimeModel model);
+// How many of its textures the headset's painter has on the GPU, ready to sample. Any thread.
+uint32_t RuntimeTexturesOnGpu(int shape);
 
 namespace detail {
 

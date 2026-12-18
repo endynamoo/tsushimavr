@@ -4202,6 +4202,11 @@ tsv_selftest(spirit_creator_selftest)
 #   build\bin\dead_samurai_selftest.exe
 tsv_selftest(dead_samurai_selftest)
 target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Jin's own model as the dead samurai (src/game/HeroBody.h, docs/SPIRIT-CREATOR.md stage C): the matrices,
+# the pose, the laying down, a texture's header, the index; --install reads the default look from an install.
+#   build\bin\hero_body_selftest.exe [--install <game dir>]
+tsv_selftest(hero_body_selftest)
+target_compile_definitions(hero_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 tsv_selftest(liberation_selftest)
 # A new item without a stop (src/game/ItemBanner.h): item_banner.txt, the banner's text, and the
 # pairing of a time stop, a reward screen and the HUD's card.

@@ -39,9 +39,10 @@ void TestWords() {
     sc::Config c = sc::Parse("on\n", true);
     Check("words: left out unless the file says so", c.on && !c.body && !c.weapons && c.distanceCm == 260 && c.bad == 0);
     c = sc::Parse("on\ntest\nbody on\nweapons on\n", true);
-    Check("words: the headset test's file", c.on && c.test && c.body && c.weapons && c.pose == 0 && c.bad == 0);
+    Check("words: the headset test's file (Jin's own model)", c.on && c.test && c.body && c.weapons && c.pose == 0 &&
+                                                                 sc::kPoses[0].mesh == nullptr && c.bad == 0);
     c = sc::Parse("body up2 weapons off distance 400", true);
-    Check("words: a pose by name turns the body on", c.body && c.pose == 3 && !c.weapons && c.distanceCm == 400 && c.bad == 0);
+    Check("words: a pose by name turns the body on", c.body && c.pose == 4 && !c.weapons && c.distanceCm == 400 && c.bad == 0);
     c = sc::Parse("body sideways\nweapons maybe\ndistance 90\ndistance 700\n", true);
     Check("words: unknown or out of range keep the defaults",
           !c.body && c.pose == 0 && !c.weapons && c.distanceCm == 260 && c.bad == 4);
@@ -54,6 +55,10 @@ void TestWords() {
     // Every pose's mesh is in the mod's index (read from the install at runtime).
     int indexed = 0;
     for (const sc::PoseName& p : sc::kPoses) {
+        if (!p.mesh) {  // Jin's own model (HeroBody.h: hero_body_selftest)
+            ++indexed;
+            continue;
+        }
         for (int i = 0; i < tsv::itemmodel::index::kMeshCount; ++i) {
             if (std::string(tsv::itemmodel::index::kMeshes[i].name) == p.mesh) {
                 ++indexed;
@@ -133,6 +138,21 @@ void TestLayout() {
     Check("layout: the painter's shape", p.shape == tsv::gadgetmesh::kDeadBody && Near(p.origin[0], l.origin[0]));
     const float nearEye[3] = {feet[0], feet[1], feet[2] + 160.0f};
     const float farEye[3] = {feet[0] + 20000.0f, feet[1], feet[2]};
+    // The wake after Rise: five tongues along the body, rising and fading, none after kWakeSeconds.
+    {
+        tsv::flame::Tongue t[ds::kWakeTongues];
+        const int a = ds::WakeTongues(l, 95.0f, 0.5f, t);
+        const float early = t[0].bright, low = t[0].height;
+        const int b = ds::WakeTongues(l, 95.0f, 3.0f, t);
+        const float mid = t[0].bright, high = t[0].height;
+        const float spread = std::hypot(t[0].at[0] - t[4].at[0], t[0].at[1] - t[4].at[1]);
+        Check("wake: tongues along the body, rising and brightening",
+              a == ds::kWakeTongues && b == ds::kWakeTongues && early < mid && low < high && spread > 100.0f &&
+                  Near(t[2].at[2], l.origin[2] + 15.0f));
+        Check("wake: none after it, none before it, none without a place",
+              ds::WakeTongues(l, 95.0f, ds::kWakeSeconds + 0.1f, t) == 0 && ds::WakeTongues(l, 95.0f, -0.1f, t) == 0 &&
+                  ds::WakeTongues(ds::Layout{}, 95.0f, 1.0f, t) == 0);
+    }
     Check("layout: drawn near, not far", ds::InSight(l, nearEye) && !ds::InSight(l, farEye) &&
                                              !ds::InSight(ds::Layout{}, nearEye));
 }
@@ -230,7 +250,7 @@ void Install(const std::string& dir) {
     for (const sc::PoseName& p : sc::kPoses) {
         const im::index::Mesh* mesh = nullptr;
         for (int i = 0; i < im::index::kMeshCount; ++i) {
-            if (std::string(im::index::kMeshes[i].name) == p.mesh) mesh = &im::index::kMeshes[i];
+            if (p.mesh && std::string(im::index::kMeshes[i].name) == p.mesh) mesh = &im::index::kMeshes[i];
         }
         im::Model model;
         im::Loaded info;
@@ -240,6 +260,7 @@ void Install(const std::string& dir) {
         const char* why = "not indexed";
         const bool read = mesh && im::LoadIndexed(*mesh, &archives, &model, &info, &why, ds::kMostTriangles, &ends) &&
                           ds::BuildBody(model, ends, &v, &body);
+        if (!p.mesh) continue;  // Jin's own model: hero_body_selftest --install
         if (!read) {
             std::printf("  %-6s %-36s NOT read: %s\n", p.word, p.mesh, why);
             continue;
@@ -264,7 +285,7 @@ void Install(const std::string& dir) {
         }
     }
     std::printf("install: %d of %d poses read\n", ok, sc::kPoseCount);
-    Check("install: every pose read", ok == sc::kPoseCount);
+    Check("install: every lying body's pose read", ok == sc::kPoseCount - 1);
 }
 
 }  // namespace

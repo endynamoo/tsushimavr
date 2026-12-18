@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "render/FlameMath.h"
 #include "render/GadgetMeshData.h"
 
 namespace tsv::feature {
@@ -47,6 +48,11 @@ bool Placed(const float eye[3], gadgetmesh::Placed* out);
 // The draw machines (CameraProbe.cpp): a blade to lay, once, with its starting place (16 floats, the
 // world's); then NoteLaid says how it went.
 bool TakeLay(int which, float place[16]);
+
+// The overlays (CameraProbe.cpp, the spirit fire's scene): the wake rising from the body after Rise
+// (stage C: DeadSamurai.h WakeTongues), added to `scene` (its spirit ramp set when it was empty). False:
+// nothing added.
+bool AddToScene(uint64_t now, flame::Scene* scene);
 void NoteLaid(int which, bool ok, const char* why);
 
 }  // namespace tsv::deadsamurai

@@ -26617,6 +26617,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flame::Project(firePair.scene(), firePair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuFire);
         tsukumo::SpiritScene(flameNow, &art);
         shadowdouble::AddToScene(flameNow, &art);  // Bunshin's double, in the same spirit fire
+        deadsamurai::AddToScene(flameNow, &art);   // the dead samurai's wake after Rise (spirit_creator.txt)
         spiritPair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
         flame::Project(spiritPair.scene(), spiritPair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuSpirit);
     }
