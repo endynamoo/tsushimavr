@@ -305,7 +305,8 @@ inline Plan MakePlan(const Book& b, const std::vector<Spell>& casting, const int
 // in kClapSigns / kSealSigns order; written as the art's own. With none free (the seal) it stays as it
 // is and MakePlan leaves it out. `said` gets one line a change. How many chains changed.
 inline int Settle(Book* b, const std::vector<Spell>& equipped, const std::vector<Spell>& incumbents,
-                  Spell replaced = Spell::Count, std::vector<std::string>* said = nullptr) {
+                  Spell replaced = Spell::Count, std::vector<std::string>* said = nullptr,
+                  std::vector<Left>* stuck = nullptr) {
     auto has = [](const std::vector<Spell>& v, Spell s) {
         for (Spell x : v) {
             if (x == s) return true;
@@ -359,6 +360,7 @@ inline int Settle(Book* b, const std::vector<Spell>& equipped, const std::vector
             const char* whose = by == Spell::Guide ? "the Guide's" : by == Spell::Kanashibari ? "reserved" : nullptr;
             const std::string was = whose ? whose : std::string(SpellId(by)) + "'s";
             if (free.empty()) {
+                if (stuck) stuck->push_back(Left{s, way, first, by});
                 if (said) {
                     said->push_back(std::string(SpellId(s)) + "'s " + WayId(way) + " chain starts with " + first + " (" +
                                     was + ") and no first sign is free: none until one is recorded");

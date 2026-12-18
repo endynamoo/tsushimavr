@@ -728,6 +728,58 @@ void TestPage() {
     // The secret's sign is never shown.
     p = Build(OnNode("kanashibari"), Input(&rich, s, found));
     Check("secret: found, its sign not shown", Says(p, "the secret sign you found") && !Says(p, "left forward"));
+
+    // The art's own signs (JutsuSigns.h, docs/JUTSU-SIGNS.md): Signs on the art, its view, Back.
+    {
+        namespace sg = js::signs;
+        Registry(true);  // every art built (Gofu's II among them)
+        PageIn six = Input(&rich, s, lo::Default());
+        PageState at = OnNode("gofu");
+        p = Build(at, six);
+        Check("signs: the art offers Signs", Has(p, "signs:gofu", true));
+        Check("signs: the secret does not", !RowOf(Build(OnNode("kanashibari"), Input(&rich, s, found)), "signs:kanashibari"));
+        Check("signs: Signs opens its view", Go(&at, ParseRow("signs:gofu"), six) && at.view == View::Signs && at.node == "gofu");
+        p = Build(at, six);
+        Check("signs: the chains with their levels", Says(p, "Two hands: I right forward;") && Says(p, "One hand: I back;"));
+        Check("signs: rank II needed said", Says(p, "(rank II needed)"));
+        Check("signs: Clap, Seal, Back; Reset greyed with no own chain", Has(p, "clap:gofu", true) && Has(p, "seal:gofu", true) &&
+                                                                          Has(p, "reset:gofu", false) && Has(p, "back", true));
+        Check("signs: the rows are one word", [&] {
+            for (const ig::PageRow& r : p.rows) {
+                if (!ig::OneWord(r.label)) return false;
+            }
+            return true;
+        }());
+        // An own chain whose first sign is another equipped art's: said; Reset lit; recording said.
+        // (Tsukumo, the last slot, given Gofu's first: Gofu keeps it, Tsukumo's page says so.)
+        six.book.own[static_cast<int>(js::Spell::Tsukumo)][0] = "R+90 L+90";
+        six.recording = js::Spell::Tsukumo;
+        six.recordingWay = sg::Way::Seal;
+        Check("signs: the art that keeps its first sign says nothing", !Says(Build(at, six), "its first is"));
+        PageState tk = at;
+        tk.node = "tsukumo";
+        p = Build(tk, six);
+        Check("signs: a first sign taken is said",
+              Says(p, "its first is Gofu's") || Says(p, std::string("its first is ") + js::ShownOf(js::Arts(), js::Spell::Gofu).name));
+        Check("signs: Reset lit with an own chain", Has(p, "reset:tsukumo", true));
+        Check("signs: the recording said", Says(p, "Recording one hand"));
+        Check("signs: the lines fit", p.lines.size() <= static_cast<size_t>(ig::kMaxLines));
+        Check("signs: Back to the art", Go(&at, ParseRow("back"), six) && at.view == View::Node && at.node == "gofu");
+        // Two hands only: Seal greyed.
+        PageState sh = OnNode("shijima");
+        sh.view = View::Signs;
+        const State all = rich;
+        p = Build(sh, Input(&all, On("all"), lo::Default()));
+        Check("signs: two hands only: Seal greyed", Has(p, "seal:shijima", false) && Says(p, "One hand: no; two hands only."));
+    }
+    // The ranks are bought in order (II needs I, III needs II): Learn offers only the next one.
+    {
+        State st = With(100.0);
+        const Node* n = NodeOf("urami");
+        const int was = RankOf(st, s, *n);
+        const Offer o = NextOf(st, s, *n);
+        Check("ranks in order: the next offered is the one after the rank held", o.rank == was + 1);
+    }
 }
 
 double Loud(const std::vector<float>& b, float from, float to) {

@@ -43,6 +43,7 @@ ki::Calm g_calmClock;
 bool g_calm = true;           // no fight for kRespecCalmMs of play (the menu's time is not counted)
 uint64_t g_lastFightMs = 0;  // the last moment in a fight, or the last kill (CardIsFind)
 std::string g_saidWords[2];
+std::string g_reopenSigns;  // the art whose Signs the page opens on next (ShowSigns), "" none
 
 // --- The files' thread ---------------------------------------------------------------------------
 // The deeds come in the middle of a fight, on the game's and the XR threads: the files are written
@@ -168,13 +169,24 @@ PageIn PageInput(const jutsu::loadout::Snap& snap, const State* st) {
     in.equipped = snap.loadout.equipped;
     in.found = snap.loadout.found;
     in.unit = snap.in.unit;
+    in.book = snap.loadout.book;  // the player's own sign chains (JutsuSigns.h)
+    {
+        jutsu::Spell s = jutsu::Spell::Count;
+        jutsu::signs::Way w = jutsu::signs::Way::Clap;
+        if (jutsu::signs::ArmedNow(GetTickCount64(), &s, &w)) {
+            in.recording = s;
+            in.recordingWay = w;
+        }
+    }
     for (int i = 0; i < jutsu::kSpells; ++i) {
         const jutsu::loadout::SpellNow& now = snap.in.spells[i];
         in.spells[i] = now;
         // The signs as they are now (JutsuArts.h ActiveTips), and the old spell's words while that one
         // stands in for the art (JutsuLoadoutGame.cpp PageInput).
         const char* id = jutsu::SpellId(static_cast<jutsu::Spell>(i));
-        in.tips[i] = snap.in.tips ? jutsu::loadout::TipWords(id, *snap.in.tips) : jutsu::loadout::TipWords(id);
+        in.tips[i] = now.fromBook ? now.seal
+                     : snap.in.tips ? jutsu::loadout::TipWords(id, *snap.in.tips)
+                                    : jutsu::loadout::TipWords(id);
         if (now.name) {
             in.old[i] = Face{now.name, now.kanji ? now.kanji : "", now.button ? now.button : "", now.says ? now.says : ""};
         }
@@ -187,6 +199,11 @@ ingamemenu::PageContent Content() {
     {
         std::lock_guard lock(g_mu);
         if (open) g_page = PageState{};
+        if (open && !g_reopenSigns.empty()) {  // a chain just recorded: back on the art's Signs
+            g_page.view = View::Signs;
+            g_page.node = g_reopenSigns;
+            g_reopenSigns.clear();
+        }
         if (!g_settings.on) {
             if (open) Log("%s: skill_tree.txt off: the Jutsu page as before", kName);
         }
@@ -240,6 +257,25 @@ bool Row(const std::string& id, std::string* status) {
     }
     const RowAsk a = ParseRow(id);
     using W = RowAsk::What;
+    if (a.what == W::Clap || a.what == W::Seal || a.what == W::Reset) {
+        // The art's own signs (JutsuSigns.h, docs/JUTSU-SIGNS.md).
+        const Node* n = NodeOf(a.id);
+        jutsu::Spell spell = jutsu::Spell::Count;
+        if (!n || !SpellFor(*n, &spell) || !jutsu::signs::Editable(spell)) return false;
+        if (a.what == W::Reset) {
+            jutsu::loadout::ResetSigns(spell);
+            *status = std::string(n->name) + ": the shipped signs again.";
+            return true;
+        }
+        const jutsu::signs::Way way = a.what == W::Clap ? jutsu::signs::Way::Clap : jutsu::signs::Way::Seal;
+        if (way == jutsu::signs::Way::Seal && jutsu::signs::TwoHandsOnly(spell)) return false;
+        jutsu::signs::ArmRecord(spell, way, GetTickCount64());
+        Log("jutsu signs: the Skills page asks a recording of %s's %s chain (%.0f s): the menu closes", n->id,
+            jutsu::signs::WayId(way), jutsu::signs::kRecordMs / 1000.0);
+        *status = way == jutsu::signs::Way::Clap ? "Clap, then make up to three signs." : "Seal, then make up to three tips.";
+        ingamemenu::Close("recording a jutsu's signs");
+        return true;
+    }
     if (a.what == W::Equip || a.what == W::Unequip) {
         const Node* n = NodeOf(a.id);
         jutsu::Spell spell = jutsu::Spell::Count;
@@ -492,6 +528,16 @@ bool MayCast(jutsu::Spell spell) {
 }
 
 std::string SneakWords(const std::string& sneakText) { return Words(File::Sneak, sneakText); }
+
+void ShowSigns(jutsu::Spell spell) {
+    const Node* n = NodeOfSpell(spell);
+    if (!n) return;
+    {
+        std::lock_guard lock(g_mu);
+        g_reopenSigns = n->id;
+    }
+    ingamemenu::OpenPage(ingamemenu::kPageSkills, "a jutsu's signs recorded");
+}
 
 std::string KiWords(const std::string& kiText) { return Words(File::Ki, kiText); }
 

@@ -1111,7 +1111,8 @@ inline std::string UnknownIds(const State& st) {
 
 // --- The page (InGameMenu.h, PageContent::side) -----------------------------------------------
 
-enum class View : uint8_t { Home, School, Node, Loadout, Respec, Replace };  // Replace: whose slot `node` takes
+// Replace: whose slot `node` takes; Signs: the art's own sign chains (JutsuSigns.h, docs/JUTSU-SIGNS.md).
+enum class View : uint8_t { Home, School, Node, Loadout, Respec, Replace, Signs };
 
 struct PageState {
     View view = View::Home;
@@ -1144,13 +1145,18 @@ struct PageIn {
     jutsu::loadout::SpellNow spells[jutsu::kSpells];
     std::string tips[jutsu::kSpells];  // the one-hand seal's tips in words ("" none)
     Face old[jutsu::kSpells];
+    jutsu::signs::Book book;                       // the player's own chains (the loadout's record)
+    jutsu::Spell recording = jutsu::Spell::Count;  // a recording asked now: its art and way
+    jutsu::signs::Way recordingWay = jutsu::signs::Way::Clap;
 };
 
 struct RowAsk {
     // Swap: Equip with every slot full (which one to replace?); Replace: the equipped one that gives its
     // slot.
+    // Signs: the art's chains; Clap, Seal: record one (the game side); Reset: both back to the shipped.
     enum class What : uint8_t {
-        None, School, Node, Loadout, Respec, Next, Back, Learn, Equip, Unequip, Confirm, Swap, Replace
+        None, School, Node, Loadout, Respec, Next, Back, Learn, Equip, Unequip, Confirm, Swap, Replace,
+        Signs, Clap, Seal, Reset
     };
     What what = What::None;
     std::string id;  // the school's or the node's
@@ -1176,6 +1182,10 @@ inline RowAsk ParseRow(const std::string& id) {
     if (verb == "unequip" && NodeOf(a.id)) a.what = W::Unequip;
     if (verb == "swap" && NodeOf(a.id)) a.what = W::Swap;
     if (verb == "replace" && NodeOf(a.id)) a.what = W::Replace;
+    if (verb == "signs" && NodeOf(a.id)) a.what = W::Signs;
+    if (verb == "clap" && NodeOf(a.id)) a.what = W::Clap;
+    if (verb == "seal" && NodeOf(a.id)) a.what = W::Seal;
+    if (verb == "reset" && NodeOf(a.id)) a.what = W::Reset;
     if (a.what == W::None) a.id.clear();
     return a;
 }
@@ -1279,8 +1289,15 @@ inline bool Go(PageState* st, const RowAsk& a, const PageIn& in) {
             st->page = 0;
             return true;
         }
+        case W::Signs: {
+            const Node* n = NodeOf(a.id);
+            if (!n || st->view != View::Node) return false;
+            st->view = View::Signs;  // `from` and `fromPage` stay the node's
+            st->node = n->id;
+            return true;
+        }
         case W::Back:
-            if (st->view == View::Replace) {  // back to the art
+            if (st->view == View::Replace || st->view == View::Signs) {  // back to the art
                 st->view = View::Node;
                 st->page = 0;
                 return true;
@@ -1578,6 +1595,58 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             p.rows.push_back(Row("back", "Back"));
             return p;
         }
+        case View::Signs: {
+            namespace sg = jutsu::signs;
+            const Node* n = NodeOf(st.node);
+            jutsu::Spell spell = jutsu::Spell::Count;
+            if (!n || !SpellFor(*n, &spell) || !sg::Editable(spell)) return Build(PageState{}, in);
+            int built = 1;
+            for (int k = 1; k <= n->ranks && k <= sg::kMostLevels; ++k) {
+                if (Built(*n, k)) built = k;
+            }
+            int learned = RankOf(state, s, *n);
+            learned = learned < 1 ? 1 : learned > built ? built : learned;
+            add(NameNow(*n, in) + ": your signs");
+            std::snprintf(b, sizeof(b), "A level a sign made, up to your rank: %s.", Roman(learned));
+            add(b);
+            std::vector<std::string> notes;
+            const sg::Plan plan = sg::MakePlan(in.book, in.equipped, nullptr);
+            for (int w = 0; w < sg::kWays; ++w) {
+                const sg::Way way = static_cast<sg::Way>(w);
+                const char* hands = way == sg::Way::Clap ? "Two hands: " : "One hand: ";
+                const std::string chain = sg::ChainOf(in.book, spell, way);
+                if (chain.empty()) {
+                    add(std::string(hands) + "no; two hands only.");
+                    continue;
+                }
+                addWrapped(hands + sg::ChainSays(way, chain, learned, built), way == sg::Way::Clap ? 3 : 2);
+                for (const sg::Left& l : plan.left) {
+                    if (l.spell != spell || l.way != way) continue;
+                    // The other art as the player knows it now (an old spell's name while it stands in).
+                    const char* by = jutsu::InfoOf(l.by) ? jutsu::ShownOf(jutsu::Arts(), l.by).name : nullptr;
+                    notes.push_back(std::string(way == sg::Way::Clap ? "Two" : "One") + " hand" + (way == sg::Way::Clap ? "s" : "") +
+                                    ": its first is " +
+                                    (l.by == jutsu::Spell::Guide ? std::string("the Guide's")
+                                     : l.by == jutsu::Spell::Kanashibari || !by ? std::string("taken")
+                                                                                 : std::string(by) + "'s") +
+                                    ". Record another.");
+                }
+            }
+            for (const std::string& line : notes) addWrapped(line, 2);
+            if (in.recording == spell) {
+                addWrapped(std::string("Recording ") + (in.recordingWay == sg::Way::Clap ? "two hands" : "one hand") +
+                               ": close the menu and make up to three signs.",
+                           2);
+            } else {
+                addWrapped("Clap or Seal: the menu closes; make up to three signs.", 2);
+            }
+            const bool own = sg::IsOwn(in.book, spell, sg::Way::Clap) || sg::IsOwn(in.book, spell, sg::Way::Seal);
+            p.rows.push_back(Row(std::string("clap:") + n->id, "Clap"));
+            p.rows.push_back(Row(std::string("seal:") + n->id, "Seal", !sg::TwoHandsOnly(spell)));
+            p.rows.push_back(Row(std::string("reset:") + n->id, "Reset", own));
+            p.rows.push_back(Row("back", "Back"));
+            return p;
+        }
         case View::Node: {
             const Node* n = NodeOf(st.node);
             if (!n) return Build(PageState{}, in);
@@ -1679,6 +1748,10 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     // owner, 2026-12-17, could not equip Ghost Host and the page did not say why).
                     p.rows.push_back(Row(std::string(room ? "equip:" : "swap:") + n->id, "Equip"));
                 }
+            }
+            // The art's own signs (JutsuSigns.h): set by doing, on its Signs view.
+            if (hasSpell && casts && n->kind == Kind::Art && jutsu::signs::Editable(spell) && RankOf(state, s, *n) >= 1) {
+                p.rows.push_back(Row(std::string("signs:") + n->id, "Signs"));
             }
             p.rows.push_back(Row("back", "Back"));
             return p;

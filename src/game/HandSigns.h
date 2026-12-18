@@ -76,6 +76,10 @@
 //   jutsu_sounds on|off              the jutsu's synthesized sounds (JutsuSound.h): a tick for
 //                                    each sign, the cast's release, the fizzle, the realm's drone
 //   jutsu_volume <0..1>              their volume (0.6)
+//   table                            the spells cast are this file's table (JutsuArts.h ActiveTable),
+//                                    as before the player's own signs; without it each art casts by
+//                                    its own chain of up to three signs, a level a sign (JutsuSigns.h,
+//                                    docs/JUTSU-SIGNS.md), and the spell lines only seed those once
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
@@ -444,6 +448,7 @@ struct Config {
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
     bool sounds = true;       // jutsu_sounds (JutsuSound.h)
+    bool fixedTable = false;  // `table`: the file's own spell table (no player's chains, no levels)
     float volume = 0.6f;      // jutsu_volume
     int badLines = 0;         // lines not understood (the log says the first)
     std::string firstBad;
@@ -520,6 +525,10 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     }
     if (key == "probe" && w.size() == 1) {
         config->probe = true;
+        return true;
+    }
+    if (key == "table" && w.size() == 1) {
+        config->fixedTable = true;
         return true;
     }
     if (key == "off" && w.size() == 1) {

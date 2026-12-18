@@ -45,6 +45,15 @@ PageState g_page;
 std::wstring g_folder;           // the records' folder ("" until the save folder is known)
 uint32_t g_handledReads = 0, g_handledWrites = 0;
 bool g_feedSeen = false;
+// The player's own signs (JutsuSigns.h): the equipped arts the book was last settled for (a newcomer
+// yields its first sign to these), hand_signs.txt's table (a player's own seeds the book once), and the
+// banners to show once the lock is let go (Tick).
+std::vector<Spell> g_settledFor;
+bool g_settledOnce = false;
+handsigns::Config g_signFile;
+bool g_signFileShipped = true;
+bool g_signFileSeen = false;
+std::vector<std::string> g_signBanners;
 
 std::wstring Wide(const std::string& s) {
     if (s.empty()) return {};
@@ -93,6 +102,55 @@ void SlotsNow() {
     g_settings.slots = slots > kMostSlots ? kMostSlots : slots;
 }
 
+// "two hands" / "one hand" for the player.
+const char* HandsOf(signs::Way w) { return w == signs::Way::Clap ? "two hands" : "one hand"; }
+
+// g_mu held: no two equipped arts share a first sign in a way (JutsuSigns.h Settle): an art that came
+// (`arrived`, or any not in the last settled loadout) yields to the ones there, taking `replaced`'s
+// first sign when it took its slot. Logged; a banner for each chain that changed, and for `arrived` when
+// it has none now in a way.
+void SettleLocked(Spell replaced, Spell arrived, const char* why) {
+    std::vector<Spell> there;
+    if (g_settledOnce) {
+        for (Spell s : g_settledFor) {
+            if (s != arrived) there.push_back(s);
+        }
+    }
+    const signs::Book before = g_loadout.book;
+    std::vector<std::string> said;
+    std::vector<signs::Left> stuck;
+    const int changed = signs::Settle(&g_loadout.book, g_loadout.equipped, there, replaced, &said, &stuck);
+    g_settledFor = g_loadout.equipped;
+    g_settledOnce = true;
+    for (const std::string& line : said) Log("jutsu signs: settled (%s): %s", why, line.c_str());
+    if (changed > 0) g_dirty = true;
+    for (Spell s : g_loadout.equipped) {
+        for (int w = 0; w < signs::kWays; ++w) {
+            const signs::Way way = static_cast<signs::Way>(w);
+            const std::string now = signs::ChainOf(g_loadout.book, s, way);
+            if (now == signs::ChainOf(before, s, way)) continue;
+            g_signBanners.push_back(std::string(ShownOf(Arts(), s).name) + ": " + HandsOf(way) + " now start " +
+                                    signs::SignSays(way, signs::FirstOf(now)));
+        }
+    }
+    for (const signs::Left& l : stuck) {
+        if (l.spell != arrived) continue;  // at a load or a start: the log only (the seal has 3 first tips)
+        g_signBanners.push_back(std::string(ShownOf(Arts(), l.spell).name) + ": no free " + HandsOf(l.way) +
+                                " sign. Skills, Signs");
+    }
+}
+
+// g_mu held: a player's own hand_signs.txt table seeds the book in play, once (JutsuSigns.h Seed).
+void SeedLocked() {
+    if (!g_signFileSeen || g_signFileShipped || g_loadout.book.seeded) return;
+    const int n = signs::Seed(&g_loadout.book, g_signFile);
+    g_dirty = true;
+    Log("jutsu signs: hand_signs.txt has the player's own spell lines: %d art(s) take their two-hand chains from them, "
+        "once (the record says signs_seeded): %s",
+        n, n ? signs::BookLines(g_loadout.book).c_str() : "none of its lines names an art");
+    if (n) SettleLocked(Spell::Count, Spell::Count, "seeded from hand_signs.txt");
+}
+
 // g_mu held. A first-run loadout the player has not changed follows the arts this build has (and the
 // slots).
 bool RefreshLocked(const char* when) {
@@ -130,6 +188,12 @@ void LoadForSlot(const std::string& slot) {
     RefreshLocked("the arts with code now");
     g_played = true;
     g_dirty = true;  // current.jutsu follows the save in play (and an old id is written back new)
+    // Its signs: the slots in order keep their first signs (a record of an older build has none of its own).
+    Log("jutsu signs: %s: the player's own chains: %s", g_from.c_str(),
+        signs::BookLines(g_loadout.book).empty() ? "none (the shipped ones)" : signs::BookLines(g_loadout.book).c_str());
+    g_settledOnce = false;
+    SettleLocked(Spell::Count, Spell::Count, "the record read");
+    SeedLocked();
 }
 
 // --- The page before the skill tree (the Skills page shows it while the tree is off) -------------
@@ -138,10 +202,12 @@ PageIn PageInput() {
     PageIn in;
     Settings settings;
     handsigns::Config signs;
+    signs::Book book;
     {
         std::lock_guard lock(g_mu);
         settings = g_settings;
         signs = g_signs;
+        book = g_loadout.book;
     }
     in.settings = settings;
     in.unit = ki::Unit();
@@ -154,6 +220,12 @@ PageIn PageInput() {
         in.spells[i].smokeFirst = r.smokeFirst;
         in.spells[i].selfPays = r.selfPays;
         in.spells[i].clap = ClapWords(signs, SpellId(s));
+        if (signs::Editable(s)) {  // the player's own chains (JutsuSigns.h), with their levels
+            // The levels' signs (the rank each needs: the Skills page's Signs view).
+            in.spells[i].clap = signs::ChainSays(signs::Way::Clap, signs::ChainOf(book, s, signs::Way::Clap), signs::kMostLevels);
+            in.spells[i].seal = signs::ChainSays(signs::Way::Seal, signs::ChainOf(book, s, signs::Way::Seal), signs::kMostLevels);
+            in.spells[i].fromBook = true;
+        }
         in.spells[i].built = Arts().Of(s) != nullptr;
         if (StandsFor(Arts(), s)) {  // the old spell, until the art's own code is registered
             const Shown shown = ShownOf(Arts(), s);
@@ -173,7 +245,10 @@ static Change ReplaceLocked(Spell out, Spell in, const char* by) {
     const Change c = Arts().Of(in) ? loadout::Replace(&g_loadout, out, in) : Change::NotJutsu;
     Log("%s: %s puts %s in the slot of %s: %s; the loadout now: %s", kName, by && *by ? by : "?", SpellId(in),
         SpellId(out), ChangeName(c), Describe(g_loadout).c_str());
-    if (c == Change::Equipped) g_dirty = true;
+    if (c == Change::Equipped) {
+        g_dirty = true;
+        SettleLocked(out, in, "replaced");
+    }
     return c;
 }
 
@@ -270,6 +345,7 @@ Change Set(Spell spell, bool on, const char* by) {
     Log("%s: %s %s %s: %s; the loadout now: %s", kName, by && *by ? by : "?", on ? "equips" : "takes off",
         SpellId(spell), ChangeName(c), Describe(g_loadout).c_str());
     if (c == Change::Equipped || c == Change::TakenOff) g_dirty = true;
+    if (c == Change::Equipped) SettleLocked(Spell::Count, spell, "equipped");
     return c;
 }
 
@@ -371,7 +447,16 @@ void Tick(const std::wstring& dir) {
         skills::OnSlotWrite(slot);  // the skill tree's record of the same save
         lock.lock();
     }
+    // Any other change of the equipped arts (a found secret, the tree, a first-run refresh): settled.
+    if (!g_settledOnce || g_settledFor != g_loadout.equipped) SettleLocked(Spell::Count, Spell::Count, "the loadout changed");
     if (g_dirty && g_played && !g_folder.empty() && WriteLocked(kCurrent, "current")) g_dirty = false;
+    std::vector<std::string> banners;
+    banners.swap(g_signBanners);
+    lock.unlock();
+    for (const std::string& b : banners) {
+        Log("jutsu signs: banner: %s", b.c_str());
+        itembanner::Show(b, "");
+    }
 }
 
 Gate Ask(Spell spell, const char** says) {
@@ -408,6 +493,63 @@ void Found(Spell spell) {
         }
     }
     if (isNew) itembanner::Show(std::string("Secret jutsu: ") + SpellName(spell));
+}
+
+void SetSignFile(const handsigns::Config& file, bool shipped) {
+    std::lock_guard lock(g_mu);
+    g_signFile = file;
+    g_signFileShipped = shipped;
+    g_signFileSeen = true;
+    SeedLocked();
+}
+
+SignsSnap SignsNow() {
+    SignsSnap s;
+    std::lock_guard lock(g_mu);
+    s.book = g_loadout.book;
+    s.equipped = g_loadout.equipped;
+    s.on = g_settings.on;
+    s.played = g_played;
+    return s;
+}
+
+signs::Took Recorded(Spell spell, signs::Way way, const std::string& made, std::string* say) {
+    std::lock_guard lock(g_mu);
+    const signs::Recorded r = signs::Record(&g_loadout.book, spell, way, made, g_loadout.equipped);
+    const char* hands = HandsOf(way);
+    switch (r.took) {
+        case signs::Took::Kept:
+        case signs::Took::Same:
+            *say = std::string(hands) + ": " + signs::ChainSays(way, r.chain, signs::kMostLevels);
+            break;
+        case signs::Took::Reserved:
+            *say = r.other == Spell::Guide ? "that first sign opens the Guide. Try another"
+                                           : "that first sign is taken. Try another";
+            break;
+        case signs::Took::Taken:
+            *say = std::string(ShownOf(Arts(), r.other).name) + " starts with that sign. Try another";
+            break;
+        case signs::Took::Fixed: *say = std::string("no ") + hands + " signs for it"; break;
+        case signs::Took::Bad: *say = "no sign was read. Try again"; break;
+    }
+    if (r.took == signs::Took::Kept) g_dirty = true;
+    Log("jutsu signs: recorded %s's %s chain \"%s\" (made: %s): %s%s%s; its chains now: clap %s, seal %s", SpellId(spell),
+        signs::WayId(way), r.chain.c_str(), made.c_str(), signs::TookName(r.took), r.other != Spell::Count ? ", " : "",
+        r.other == Spell::Count ? "" : r.took == signs::Took::Reserved ? "reserved" : SpellId(r.other),
+        signs::ChainOf(g_loadout.book, spell, signs::Way::Clap).c_str(),
+        signs::ChainOf(g_loadout.book, spell, signs::Way::Seal).c_str());
+    return r.took;
+}
+
+void ResetSigns(Spell spell) {
+    std::lock_guard lock(g_mu);
+    if (!signs::Editable(spell)) return;
+    for (int w = 0; w < signs::kWays; ++w) g_loadout.book.own[static_cast<int>(spell)][w].clear();
+    g_dirty = true;
+    Log("jutsu signs: %s's chains back to the shipped ones: clap %s, seal %s", SpellId(spell),
+        signs::ChainOf(g_loadout.book, spell, signs::Way::Clap).c_str(),
+        signs::ChainOf(g_loadout.book, spell, signs::Way::Seal).c_str());
+    SettleLocked(Spell::Count, spell, "reset");
 }
 
 }  // namespace tsv::jutsu::loadout

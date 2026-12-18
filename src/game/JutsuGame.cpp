@@ -434,7 +434,7 @@ Config CostsLocked() {
     return costs;
 }
 
-bool Ask(const std::string& effect, bool empowered, int hand) {
+bool Ask(const std::string& effect, bool empowered, int hand, int level) {
     Spell spell = Spell::Count;
     bool old = false;
     if (!SpellOfId(effect, &spell, &old)) {
@@ -526,7 +526,10 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
     cast.ki = d.resolve;
     cast.now = now;
     const uint32_t saidBefore = g_said.load(std::memory_order_relaxed);
+    // The level it plays at (docs/JUTSU-SIGNS.md): the art reads it through RankNow from now on.
+    const int levelWas = CastLevel(spell).exchange(level < 0 ? 0 : level, std::memory_order_relaxed);
     if (!art->cast(cast)) {
+        CastLevel(spell).store(levelWas, std::memory_order_relaxed);
         {
             std::lock_guard lock(g_lock);
             g_book.Refund(spell);

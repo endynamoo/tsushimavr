@@ -400,6 +400,9 @@ struct SpellNow {
     bool smokeFirst = false;  // one smoke bomb pays first
     bool selfPays = false;    // its own file spends (the cost is the gate's check)
     std::string clap;         // the two-hand signs in words ("" none in the table)
+    // The player's own chains (JutsuSigns.h): `seal` the one-hand tips in words, used when `fromBook`.
+    std::string seal;
+    bool fromBook = false;
     bool built = true;        // it can be cast (its code is registered); else the list leaves it out
     // What the player reads of it when it is not the table's (an old spell's, until the art that
     // takes its place is registered: JutsuArts.h ShownOf); nullptr: the table's.
@@ -672,7 +675,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
         if (info->twoHandsOnly) {
             add("One hand, fists: no; two hands only.");
         } else {
-            const std::string tips = in.tips ? TipWords(info->id, *in.tips) : TipWords(info->id);
+            const std::string tips = now.fromBook ? now.seal : in.tips ? TipWords(info->id, *in.tips) : TipWords(info->id);
             add("One hand: " + (tips.empty() ? std::string("none") : tips));
             add("Fists: " + (tips.empty() ? std::string("none") : "both, " + tips));
         }

@@ -139,6 +139,7 @@
 #include "game/PromptStopGame.h"
 #include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
+#include "game/JutsuSigns.h"
 #include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/SumigakureGame.h"
@@ -5997,14 +5998,70 @@ void RefuseBuzz(uint64_t now) {
 // sound or the fizzle (JutsuSound.h); the guide is the VR menu's, opened here.
 // `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf). `hand`: the hand
 // that made the last sign (0 left, 1 right, 2 both), the sound's side.
-void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand) {
-    if (!jutsu::Ask(id, empowered, hand)) {
+// The player's own signs (game/JutsuSigns.h, docs/JUTSU-SIGNS.md): the plan the tables were made of
+// (the arts that cast, their chains and levels), and the arts told once this session that their next
+// level needs the next rank. XR thread only.
+jutsu::signs::Plan g_signsPlan;
+handsigns::Config g_signsFile;  // hand_signs.txt as read (its settings make the tables)
+bool g_saidRank[jutsu::kSpells] = {};
+
+// `level`: the signs made (JutsuSigns.h ParseLevelId; 0: a fixed spell, or the file's own table), `way`
+// how ("the clap", ...), for the log.
+void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand, int level = 0, const char* way = "") {
+    namespace sg = jutsu::signs;
+    jutsu::Spell spell = jutsu::Spell::Count;
+    int learned = 0, chain = 0;
+    if (level > 0 && jutsu::SpellOfId(id, &spell)) {
+        learned = sg::Learned(jutsu::TreeRank(spell).load(std::memory_order_relaxed));
+        const sg::Way w = std::string(way) == "the clap" ? sg::Way::Clap : sg::Way::Seal;
+        for (const sg::Row& r : g_signsPlan.rows[static_cast<int>(w)]) {
+            if (r.spell == spell) chain = sg::CountOf(r.chain);
+        }
+        Log("jutsu signs: CAST %s level %d of %d learned (signs made %d) by %s; its chain has %d sign(s)", id.c_str(),
+            level, learned, level, way, chain);
+    }
+    if (!jutsu::Ask(id, empowered, hand, level)) {
         RefuseBuzz(now);
         return;
     }
     if (id == "guide") {
         g_guideAsk = true;  // UpdateVrMenu opens it next frame
     }
+    // Cast at the rank learned with a longer chain: the next level is the next rank's (said once a
+    // session an art, when that rank is built).
+    if (spell != jutsu::Spell::Count && level == learned && chain > learned && !g_saidRank[static_cast<int>(spell)]) {
+        const skills::Node* n = skills::NodeOfSpell(spell);
+        if (n && learned + 1 <= n->ranks && skills::Built(*n, learned + 1)) {
+            g_saidRank[static_cast<int>(spell)] = true;
+            const std::string next = sg::LevelName(learned + 1);
+            Log("jutsu signs: %s cast at level %d, its rank: level %s needs rank %s (said once)", id.c_str(), level,
+                next.c_str(), next.c_str());
+            jutsu::Say(spell, ("level " + next + " needs rank " + next + ". Skills, in the VR menu").c_str());
+        }
+    }
+}
+
+// A chain made while recording (JutsuSigns.h RecordClapTable, RecordSealTable): kept or refused, said
+// on a banner, and the Skills page opens again on the art's signs.
+void RecordMade(jutsu::signs::Way way, const std::string& made, uint64_t now) {
+    namespace sg = jutsu::signs;
+    jutsu::Spell spell = jutsu::Spell::Count;
+    sg::Way armed = sg::Way::Clap;
+    if (!sg::ArmedNow(now, &spell, &armed) || armed != way) {
+        Log("jutsu signs: a recording's chain (%s) came with no recording asked: dropped", made.c_str());
+        return;
+    }
+    sg::Disarm();
+    std::string say;
+    const sg::Took took = jutsu::loadout::Recorded(spell, way, made, &say);
+    if (took == sg::Took::Kept || took == sg::Took::Same) {
+        jutsusound::Learned();
+    } else {
+        jutsusound::Fizzle();
+        RefuseBuzz(now);
+    }
+    jutsu::Say(spell, say.c_str());
+    skills::ShowSigns(spell);
 }
 
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
@@ -6139,6 +6196,98 @@ void UpdateSignPoses(const handsigns::Output& out, const handsigns::Config& conf
     was = fingers;
 }
 
+// The player's own signs' tables (JutsuSigns.h): the arts that cast now (the equipped; with
+// jutsu_loadout.txt off every art, the equipped first), a spell a level learned, hand_signs.txt's
+// settings; while a recording is asked, that way's recording table. Both recognizers get them.
+void ApplySigns(const char* why) {
+    namespace sg = jutsu::signs;
+    const handsigns::Config& file = g_signsFile;
+    if (!file.on || file.fixedTable) return;
+    const uint64_t now = GetTickCount64();
+    jutsu::Spell recSpell = jutsu::Spell::Count;
+    sg::Way recWay = sg::Way::Clap;
+    const bool rec = sg::ArmedNow(now, &recSpell, &recWay);
+    const jutsu::loadout::SignsSnap snap = jutsu::loadout::SignsNow();
+    std::vector<jutsu::Spell> casting = snap.equipped;
+    if (!snap.on) {
+        for (int i = 0; i < jutsu::kSpells; ++i) {
+            const jutsu::Spell s = static_cast<jutsu::Spell>(i);
+            if (sg::Editable(s) && jutsu::Arts().Of(s) && std::find(casting.begin(), casting.end(), s) == casting.end()) {
+                casting.push_back(s);
+            }
+        }
+    }
+    int learned[jutsu::kSpells];
+    for (int i = 0; i < jutsu::kSpells; ++i) learned[i] = jutsu::TreeRank(static_cast<jutsu::Spell>(i)).load(std::memory_order_relaxed);
+    g_signsPlan = sg::MakePlan(snap.book, casting, learned);
+    std::string bad;
+    const handsigns::Config clap = rec && recWay == sg::Way::Clap ? sg::RecordClapTable(file) : sg::ClapTable(file, g_signsPlan, &bad);
+    const onehandseal::Table seal = rec && recWay == sg::Way::Seal ? sg::RecordSealTable() : sg::SealTable(g_signsPlan);
+    g_handSigns.SetConfig(clap);
+    g_oneHand.SetTable(seal);
+    jutsu::loadout::SetHandSigns(clap);  // the VR menu's pages
+    Log("jutsu signs: the tables (%s; %s): clap: %s; seal: %s; left out (a first sign taken): %s%s%s", why,
+        snap.on ? "the equipped arts" : "jutsu_loadout.txt off: every art, the equipped first",
+        sg::Describe(g_signsPlan, sg::Way::Clap).c_str(), sg::Describe(g_signsPlan, sg::Way::Seal).c_str(),
+        sg::DescribeLeft(g_signsPlan).c_str(), bad.empty() ? "" : "; chains not read in its step: ", bad.c_str());
+    if (rec) {
+        Log("jutsu signs: RECORDING %s's %s chain (%d chains of up to %d signs in the table; %.0f s left): make the %s and "
+            "up to %d signs; it ends at the third, %.1f s after the last, or on letting go",
+            jutsu::SpellId(recSpell), sg::WayId(recWay),
+            recWay == sg::Way::Clap ? static_cast<int>(clap.spells.size()) : seal.count, sg::kMostLevels,
+            static_cast<double>(sg::Armed().until.load(std::memory_order_relaxed) > now
+                                    ? sg::Armed().until.load(std::memory_order_relaxed) - now
+                                    : 0) /
+                1000.0,
+            recWay == sg::Way::Clap ? "seal stance (the clap)" : "one-hand seal", sg::kMostLevels, handsigns::kAloneS);
+    }
+}
+
+// The tables made again when what they are made of changed (the book, the loadout, the ranks: looked at
+// once a second; a recording asked or ended: every frame), once both recognizers are idle.
+void RebuildSigns(uint64_t now) {
+    namespace sg = jutsu::signs;
+    static uint64_t last = 0;
+    static std::string seen;
+    static bool pending = false;
+    static bool wasRecording = false;
+    static int armedWas = -1;
+    if (!g_signsFile.on || g_signsFile.fixedTable) return;
+    {
+        jutsu::Spell s = jutsu::Spell::Count;
+        sg::Way w = sg::Way::Clap;
+        const int armed = sg::ArmedNow(now, &s, &w) ? static_cast<int>(s) * sg::kWays + static_cast<int>(w) : -1;
+        if (armed != armedWas) {
+            armedWas = armed;
+            last = 0;  // the key now
+        }
+    }
+    if (last == 0 || now - last >= 1000) {
+        last = now;
+        const jutsu::loadout::SignsSnap snap = jutsu::loadout::SignsNow();
+        std::string key = sg::BookLines(snap.book) + (snap.on ? "on" : "off");
+        for (jutsu::Spell s : snap.equipped) key += std::string(" ") + jutsu::SpellId(s);
+        for (int i = 0; i < jutsu::kSpells; ++i) {
+            key += static_cast<char>('0' + jutsu::TreeRank(static_cast<jutsu::Spell>(i)).load(std::memory_order_relaxed));
+        }
+        key += std::to_string(jutsu::CastableMask(jutsu::Arts()));
+        jutsu::Spell s = jutsu::Spell::Count;
+        sg::Way w = sg::Way::Clap;
+        const bool rec = sg::ArmedNow(now, &s, &w);
+        if (rec) key += std::string(" rec ") + jutsu::SpellId(s) + sg::WayId(w);
+        if (wasRecording && !rec) Log("jutsu signs: the recording ended (made, or its %.0f s are up)", sg::kRecordMs / 1000.0);
+        wasRecording = rec;
+        if (key != seen) {
+            seen = key;
+            pending = true;
+        }
+    }
+    if (pending && g_handSigns.state() == handsigns::State::Idle && g_oneHand.state() == onehandseal::State::Idle) {
+        pending = false;
+        ApplySigns("the loadout, the book, the ranks or a recording changed");
+    }
+}
+
 void ReadHandSigns() {
     static uint64_t last = 0;
     static bool first = true;
@@ -6160,15 +6309,29 @@ void ReadHandSigns() {
     // The shipped table with each spell's signs as they are now: an old spell keeps its own until the
     // art that takes its place is registered (JutsuArts.h ActiveSigns); a player's own table as it is.
     const handsigns::Config file = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
-    const handsigns::Config config = jutsu::ActiveTable(file, jutsu::Arts());
+    const bool was = g_handSigns.config().on;
+    g_signsFile = file;
     if (migrated) {
         Log("hand signs: hand_signs.txt has a spell table the mod shipped before: read with today's "
             "spells (HandSigns.h kBetaTable), its other settings kept");
     }
-    const bool was = g_handSigns.config().on;
-    g_handSigns.SetConfig(config);
-    g_oneHand.SetTable(jutsu::ActiveTips(jutsu::Arts()));
-    jutsu::loadout::SetHandSigns(config);  // the VR menu's Skills page shows the signs
+    if (!file.fixedTable && file.on) {
+        // The player's own signs (JutsuSigns.h): the tables from the book of the save in play; the file
+        // gives the settings, and a player's own spell lines seed the book once.
+        jutsu::loadout::SetSignFile(file, jutsu::IsShippedTable(file));
+        ApplySigns("hand_signs.txt read");
+    } else {
+        // `table` (the file's own spell table, as before the player's own signs), or no file / off.
+        const handsigns::Config fixed = jutsu::ActiveTable(file, jutsu::Arts());
+        g_handSigns.SetConfig(fixed);
+        g_oneHand.SetTable(jutsu::ActiveTips(jutsu::Arts()));
+        jutsu::loadout::SetHandSigns(fixed);  // the VR menu's Skills page shows the signs
+        if (file.fixedTable && file.on) {
+            Log("hand signs: `table` in hand_signs.txt: its own spell table casts, as before the player's own signs "
+                "(no levels; docs/JUTSU-SIGNS.md)");
+        }
+    }
+    const handsigns::Config& config = g_handSigns.config();
     jutsusound::Configure(config.on && config.sounds, config.volume);  // the jutsu's synthesized sounds
     if (!config.on) {
         if (was) g_handSigns.Reset();
@@ -6219,14 +6382,14 @@ void ReadHandSigns() {
             oneClash ? ", the first: " : "", onePair.c_str(), tips.c_str());
         // The four old spells, until the arts that take their places are registered.
         const jutsu::SignsNow now2 = jutsu::ActiveSigns(jutsu::Arts());
-        if (!now2.old.empty() || !now2.left.empty()) {
+        if (file.fixedTable && (!now2.old.empty() || !now2.left.empty())) {
             Log("hand signs: the arts whose own signs wait: %s; with no sign until then: %s%s",
                 now2.old.empty() ? "none" : now2.old.c_str(), now2.left.empty() ? "none" : now2.left.c_str(),
                 jutsu::IsShippedTable(file) ? "" : " (the clap's table is the player's own: kept as it is)");
         }
         // The onryō's arts (docs/JUTSU-TREE.md 5.2): a table with the replaced Legends copies' ids
         // still casts (each read as the art that took its place); the arts it gives no sign.
-        const jutsu::TableCheck check = jutsu::CheckTable(file);
+        const jutsu::TableCheck check = file.fixedTable ? jutsu::CheckTable(file) : jutsu::TableCheck{};
         if (!check.old.empty()) {
             Log("hand signs: old ids read as the arts that replaced them: %s", check.old.c_str());
         }
@@ -6284,6 +6447,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadArts();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
+    RebuildSigns(GetTickCount64());  // the player's own signs' tables (JutsuSigns.h)
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -6500,7 +6664,14 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "",
             out.alone ? ", no other sign followed" : "");
-        CastSpell(spell.effect, now, true, 2);  // the clap: both hands, empowered; the art's sound
+        if (spell.effect == jutsu::signs::kRecordEffect) {
+            RecordMade(jutsu::signs::Way::Clap, signs, now);  // a recording (JutsuSigns.h), no cast
+        } else {
+            std::string effect;
+            int level = 0;
+            jutsu::signs::ParseLevelId(spell.id, &effect, &level);
+            CastSpell(spell.effect, now, true, 2, level, "the clap");  // both hands, empowered; the art's sound
+        }
     }
     {
         // The let-go grace (kLetGoGraceS): said once each time it starts.
@@ -6681,7 +6852,17 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
         Log("%s: CAST %s%s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
             out.empowered ? " (EMPOWERED: two hands)" : "", out.alone ? ", no other tip followed" : "");
-        CastSpell(out.cast, now, out.empowered, out.fist || out.empowered ? 2 : out.side);
+        const std::string cast = out.cast;
+        const std::string rec = jutsu::signs::kRecordSeal;
+        if (cast.compare(0, rec.size(), rec) == 0) {
+            RecordMade(jutsu::signs::Way::Seal, cast.substr(rec.size()), now);  // a recording (JutsuSigns.h), no cast
+        } else {
+            std::string effect;
+            int level = 0;
+            jutsu::signs::ParseLevelId(cast, &effect, &level);
+            CastSpell(effect, now, out.empowered, out.fist || out.empowered ? 2 : out.side, level,
+                      out.fist ? "the fist seal" : "the one-hand seal");
+        }
     }
     if (out.cancelled != onehandseal::Cancel::None) {
         Log("one-hand seal: ends: %s%s%s", onehandseal::CancelName(out.cancelled),

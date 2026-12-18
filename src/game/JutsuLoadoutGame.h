@@ -51,4 +51,26 @@ Gate Ask(Spell spell, const char** says = nullptr);
 // A secret jutsu's first cast went: it is found (logged, a banner, current.jutsu written).
 void Found(Spell spell);
 
+// --- The player's own signs (JutsuSigns.h, docs/JUTSU-SIGNS.md) -----------------------------------
+
+// The XR thread, when hand_signs.txt is read: its table (`shipped`: one the mod shipped,
+// JutsuArts.h IsShippedTable). A player's own spell lines seed the book of the save in play, once.
+void SetSignFile(const handsigns::Config& file, bool shipped);
+
+// What the tables are made of now: the book, the equipped arts (slot order), jutsu_loadout.txt.
+struct SignsSnap {
+    signs::Book book;
+    std::vector<Spell> equipped;
+    bool on = true;
+    bool played = false;  // a save's loadout is in play (not only the first run's)
+};
+SignsSnap SignsNow();
+
+// A chain made while recording (the XR thread): checked (JutsuSigns.h Record), kept, logged and the
+// record written. `say`: the words for the banner.
+signs::Took Recorded(Spell spell, signs::Way way, const std::string& made, std::string* say);
+
+// The Skills page's Reset: both of the art's chains back to the defaults (then settled).
+void ResetSigns(Spell spell);
+
 }  // namespace tsv::jutsu::loadout
