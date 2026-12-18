@@ -1,5 +1,15 @@
 # Enemy reactions: one answer, one outcome, the soft parry (2026-12-18)
 
+> **Evening rework (2026-12-18, [ENEMY-AI-TRACE.md](ENEMY-AI-TRACE.md)):** the owner, in the headset:
+> "they just want to get hit or dodge like crazy or an archer does an invisible guard". The trace of
+> the game's own reaction update (`+0xA87C00`) and each class's data replaced the coins below: the
+> game's own guard when his window is open; else, within reach (300 cm), a fresh sword, spear or
+> shield man takes the first blow and then defends for 4 s (the game's react mode) with what his
+> class can show, **started at the swing's start** (his own Blocked or Reversed), never a guard or a
+> parry he did not show; archers never guard or parry (their "Reversed" is a shared recoil clip);
+> no "safe" miss in a dodge; dodges 3 s apart; an answer carries to the swing's cut (the next swing
+> number). Sections 3 and 4 below describe the morning's version; the trace doc has the current one.
+
 The owner, beta day: "Enemy hit reactions need work, I hit enemies and hear them guard but reaction
 is dodge, hurt, or disconnected guard. We also need to add the ability for enemies to soft parry
 you, we had it before but it needed some work, let's see how it all works with the new animation

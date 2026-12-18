@@ -42,6 +42,11 @@ bool OnKicked(uintptr_t person, uintptr_t jin, int code);
 // started.
 bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what);
 
+// The game thread: the resource id of his own reaction `code` (his half of that outcome: the lookup
+// +0xB4ED70 the game's Describe uses), without playing it; 0 when he has none or it cannot be read.
+// EnemyAI's React part asks it to tell a parry of his own from the shared recoil clip.
+uint64_t ReactionId(uintptr_t person, uintptr_t jin, int code);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
 

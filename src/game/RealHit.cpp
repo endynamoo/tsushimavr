@@ -1847,10 +1847,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     g_toldThisSwing = true;
     const int told = count < fakeattack::kMostFoes ? count : fakeattack::kMostFoes;
     arbiter::NoteAnnounced(told);
-    // enemy_react.txt (EnemyAIReact.h): the foes whose answer is the mod's sidestep are not told the
-    // swing, so the game's AI starts no guard of its own beside the dodge (the owner, 2026-12-18:
-    // "I hit enemies and hear them guard but reaction is dodge").
-    bool sidestepped[kFoes] = {};
+    // enemy_react.txt (EnemyAIReact.h): the foes whose answer is the mod's (a sidestep, or a guard or
+    // soft parry shown at once by his own reaction) are not told the swing, so the game's AI starts no
+    // guard of its own beside it (the owner, 2026-12-18: "I hit enemies and hear them guard but
+    // reaction is dodge").
+    bool untold[kFoes] = {};
     for (int i = 0; i < count; ++i) {
         const uintptr_t foe = toward[i].foe;
         // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220).
@@ -1871,17 +1872,21 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         if (enemyai::react::On()) {
             // EnemyAI's React part: his one answer for this swing (guard, dodge, soft parry, none);
             // EnemyDodge plays the dodge it chose, with no roll of its own.
-            const enemyai::react::Answer answer =
-                enemyai::react::AtSwing(foe, jin, g_swing.number(), tip, g_tip.velocity, dashedAt || PerfectSlowed());
-            evaded = answer == enemyai::react::Answer::Dodge && enemydodge::On() &&
-                     ReadValue(foe + kHolder, &holder) &&
+            const enemyai::react::Started started =
+                enemyai::react::AtSwing(foe, jin, g_swing.number(), tip, g_tip.velocity, dashedAt || PerfectSlowed(),
+                                        Broken(foe));
+            const bool dodge = started.answer == enemyai::react::Answer::Dodge;
+            evaded = dodge && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                      enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity, true);
-            sidestepped[i] = evaded;
+            if (dodge && !evaded) {
+                enemyai::react::NotPlayed(foe, g_swing.number(), "EnemyDodge did not start the sidestep");
+            }
+            untold[i] = evaded || started.shown;
         } else {
             evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                      enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity);
         }
-        if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
+        if (!evaded && !untold[i] && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
@@ -1890,7 +1895,7 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         uintptr_t coned[fakeattack::kMostFoes] = {};
         int conedCount = 0;
         for (int i = 0; i < count && conedCount < fakeattack::kMostFoes; ++i) {
-            if (!sidestepped[i]) {
+            if (!untold[i]) {
                 coned[conedCount++] = toward[i].foe;
             }
         }
@@ -2845,6 +2850,13 @@ bool MakeAsk(guardstagger::Ask ask, const StaggerAsk& a, uintptr_t jin, uintptr_
     switch (ask) {
         case Ask::Blocked:
         case Ask::BreakAnim: {
+            // enemy_react.txt started his Blocked at the swing's start (his guard, shown before the
+            // blade came): it plays already; starting it again at the contact would restart it.
+            if (ask == Ask::Blocked && enemyai::react::ShownWithin(a.who, enemyai::react::kShownMs)) {
+                std::snprintf(answer, size, "%s TAKEN (his guard plays already: enemy_react.txt started it "
+                              "at the swing's start)", guardstagger::Name(ask));
+                return true;
+            }
             const int code = ask == Ask::Blocked ? enemyreaction::kBlocked : kBreakReaction;
             char what[64];
             std::snprintf(what, sizeof(what), "guard stagger, %s", guardstagger::Name(a.grade));
@@ -4508,7 +4520,10 @@ bool SoftParry(uintptr_t jin, uintptr_t target, const Hit& hit, int point, int t
     g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
     constexpr int kReversed = 10;
     const char* animation = nullptr;
-    if (enemyreaction::OnAsked(target, jin, kReversed, "soft parry")) {
+    if (enemyai::react::ShownFor(target, g_swing.number()) == enemyai::react::Answer::Parry) {
+        // Started at the swing's start (EnemyAIReactGame.cpp AtSwing): seen before the blade came.
+        animation = "his parry, his half of the game's Reversed outcome (10), started at the swing's start";
+    } else if (enemyreaction::OnAsked(target, jin, kReversed, "soft parry")) {
         animation = "his parry, his half of the game's Reversed outcome (10): STARTED";
     } else if (enemyreaction::OnAsked(target, jin, enemyreaction::kBlocked, "soft parry (his block instead)")) {
         animation = "his Blocked reaction (9): his Reversed (10) did not start";

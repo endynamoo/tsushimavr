@@ -1,7 +1,9 @@
-// Offline checks for EnemyAI's React part (src/game/EnemyAIReact.h; docs/ENEMY-REACTIONS.md): the
-// words of enemy_react.txt, the swing's shape, who parries, the answer at a swing's start (guard,
-// dodge, soft parry by chance and out of a chase), the one outcome at the blade's contact (kept for
-// the swing), the stagger's refinement, the tally and the sidestep's reach.
+// Offline checks for EnemyAI's React part (src/game/EnemyAIReact.h; docs/ENEMY-REACTIONS.md,
+// docs/ENEMY-AI-TRACE.md): the words of enemy_react.txt, each class's style and what it can show,
+// the swing's shape, the answer at a swing's start (the game's own guard; the first blow lands; an
+// alerted man's guard, soft parry or sidestep; out of reach; archers never guard or parry; the dodge
+// gap; the chase), the one outcome at the blade's contact (never a guard or a parry that was not
+// shown; no "safe" miss in a dodge), the stagger's refinement, the tally and the sidestep's reach.
 //
 //   build\bin\enemy_react_selftest.exe
 
@@ -36,29 +38,45 @@ Who Melee() {
     return w;
 }
 
+// A swordsman in reach, alerted or not by the caller's memory; every roll says yes unless set.
 StartIn Start(uint32_t swing, uint64_t now) {
     StartIn in;
     in.who = Melee();
+    in.style = Style::Sword;
     in.swing = swing;
     in.now = now;
     in.shape = Shape::LeftToRight;
-    in.distanceCm = 300.0f;
+    in.distanceCm = 200.0f;
     in.dodgeChance = 1.0f;
     in.dodgeCooldownMs = 900;
     in.dodgeRoll = 0.0f;
     in.parryRoll = 0.99f;
+    in.defendRoll = 0.0f;
+    in.pickRoll = 0.0f;
     return in;
+}
+
+// A memory with the blade on him `ago` ms before `now`: alerted.
+Memory Alerted(uint64_t now, uint64_t ago = 1000) {
+    Memory m;
+    m.person = 1;
+    Keep(m, 1, Outcome::Hurt, now - ago);
+    return m;
 }
 
 void Words() {
     const Settings none = Parse("", false);
     Check("no file: on, the defaults", none.on && none.parry == kParryDefault && none.chase == 1 &&
-                                           none.dodgeCm == kDodgeCmDefault && none.front);
+                                           none.dodgeCm == kDodgeCmDefault && none.front &&
+                                           none.reachCm == kReachDefault && none.alertMs == kAlertMsDefault &&
+                                           none.safeMs == 0);
     const Settings empty = Parse("", true);
     Check("empty file: on, the defaults", empty == none);
     Check("off", !Parse("off\n", true).on);
     Check("no", !Parse("no", true).on);
-    const Settings s = Parse("parry 0.3 repeat 0.2 most 0.9 chase 2 dodge_cm 320 safe 500 front no\n", true);
+    const Settings s = Parse("parry 0.3 repeat 0.2 most 0.9 chase 2 dodge_cm 320 safe 500 front no reach 250 "
+                             "alert 6000 defend 0.6 archer 0.2 dodge_gap 4000 first 0.1\n",
+                             true);
     Check("parry", Near(s.parry, 0.3f));
     Check("repeat", Near(s.repeat, 0.2f));
     Check("most", Near(s.most, 0.9f));
@@ -66,30 +84,69 @@ void Words() {
     Check("dodge_cm", Near(s.dodgeCm, 320.0f));
     Check("safe", s.safeMs == 500);
     Check("front no", !s.front && s.on);
+    Check("reach", Near(s.reachCm, 250.0f));
+    Check("alert", s.alertMs == 6000);
+    Check("defend", Near(s.defend, 0.6f));
+    Check("archer", Near(s.archer, 0.2f));
+    Check("dodge_gap", s.dodgeGapMs == 4000);
+    Check("first", Near(s.first, 0.1f));
     Check("front off keeps it on", Parse("front off", true).on && !Parse("front off", true).front);
-    const Settings bad = Parse("parry 2 dodge_cm 50 chase 9 safe -1 most x", true);
+    const Settings bad = Parse("parry 2 dodge_cm 50 chase 9 safe -1 most x reach 90 alert -5 defend 3 dodge_gap 20000", true);
     Check("out of range words are left", bad == none);
     Check("dodge_cm 0: the game's own", Parse("dodge_cm 0", true).dodgeCm == 0.0f);
+    Check("reach 0: no reach gate", Parse("reach 0", true).reachCm == 0.0f);
     Check("a comment", Parse("parry 0.5 # parry 0.9", true).parry == 0.5f);
     Check("PARRY=0.4, case and =", Near(Parse("PARRY=0.4", true).parry, 0.4f));
 }
 
-void Shares() {
-    Who w = Melee();
-    Check("melee 1", ParryShare(w) == 1.0f);
-    w.rank = eliteboss::Rank::Elite;
-    Check("elite 1.5", ParryShare(w) == 1.5f);
-    w.rank = eliteboss::Rank::Boss;
-    Check("boss 2", ParryShare(w) == 2.0f);
-    w = Who{};
-    w.kind = Kind::Archer;
-    Check("archer 0.5", ParryShare(w) == 0.5f);
-    w.kind = Kind::Brute;
-    Check("brute never", ParryShare(w) == 0.0f);
-    w.kind = Kind::Beast;
-    Check("beast never", ParryShare(w) == 0.0f);
-    w.kind = Kind::Villager;
-    Check("villager never", ParryShare(w) == 0.0f);
+Who Of(int32_t archetype) { return Classify(archetype, animal::Class::Step); }
+
+void Styles() {
+    Check("Skirmisher: sword", StyleOf(0, Of(0)) == Style::Sword);
+    Check("EliteSwordman: sword", StyleOf(41, Of(41)) == Style::Sword);
+    Check("DualSword: two swords", StyleOf(25, Of(25)) == Style::Dual);
+    Check("PirateDualSwordman: two swords", StyleOf(78, Of(78)) == Style::Dual);
+    Check("IntroDualSwordman: two swords", StyleOf(67, Of(67)) == Style::Dual);
+    Check("SpikeShieldman: shield", StyleOf(59, Of(59)) == Style::Shield);
+    Check("Shieldman: shield", StyleOf(1, Of(1)) == Style::Shield);
+    Check("Spearman: spear", StyleOf(2, Of(2)) == Style::Spear);
+    Check("Halberdman: spear", StyleOf(27, Of(27)) == Style::Spear);
+    Check("Pikeman: spear", StyleOf(42, Of(42)) == Style::Spear);
+    Check("Eaglemaster: bow", StyleOf(34, Of(34)) == Style::Archer);
+    Check("Archer: bow", StyleOf(3, Of(3)) == Style::Archer);
+    Check("BanditArcher: bow", StyleOf(50, Of(50)) == Style::Archer);
+    Check("Grenadier: bombs", StyleOf(26, Of(26)) == Style::Grenadier);
+    Check("Brute: heavy", StyleOf(10, Of(10)) == Style::Heavy);
+    Check("HeavyShieldman: heavy (his board stops blades)", StyleOf(28, Of(28)) == Style::Heavy);
+    Check("Dog: none", StyleOf(4, Of(4)) == Style::None);
+    Check("PedMale: none", StyleOf(14, Of(14)) == Style::None);
+    // Who parries: swords and spears; never a bow, bombs, a shield, a heavy.
+    Check("sword parries 1", ParryShare(Style::Sword, eliteboss::Rank::Normal) == 1.0f);
+    Check("elite 1.5", ParryShare(Style::Dual, eliteboss::Rank::Elite) == 1.5f);
+    Check("boss 2", ParryShare(Style::Spear, eliteboss::Rank::Boss) == 2.0f);
+    Check("a bow never parries", ParryShare(Style::Archer, eliteboss::Rank::Boss) == 0.0f);
+    Check("bombs never", ParryShare(Style::Grenadier, eliteboss::Rank::Normal) == 0.0f);
+    Check("a shield never parries (it guards)", ParryShare(Style::Shield, eliteboss::Rank::Normal) == 0.0f);
+    Check("a heavy never", ParryShare(Style::Heavy, eliteboss::Rank::Normal) == 0.0f);
+    Check("a bow: no guard", CanOf(Style::Archer).guard == 0.0f && CanOf(Style::Archer).parry == 0.0f);
+    Check("a shield: guard only", CanOf(Style::Shield).guard == 1.0f && CanOf(Style::Shield).dodge == 0.0f);
+    const Settings s;
+    Check("alerted sword: defend", Near(DefendChance(s, Style::Sword, eliteboss::Rank::Normal, true), s.defend));
+    Check("alerted bow: archer", Near(DefendChance(s, Style::Archer, eliteboss::Rank::Normal, true), s.archer));
+    Check("not alerted normal: first (0)", DefendChance(s, Style::Sword, eliteboss::Rank::Normal, false) == 0.0f);
+    Check("not alerted elite: 0.3", Near(DefendChance(s, Style::Sword, eliteboss::Rank::Elite, false), 0.3f));
+    Check("not alerted boss: 0.5", Near(DefendChance(s, Style::Sword, eliteboss::Rank::Boss, false), 0.5f));
+    Check("heavy: 0", DefendChance(s, Style::Heavy, eliteboss::Rank::Boss, true) == 0.0f);
+    // A parry of his own (bouts 366-399: the DualSword's Reversed 7249C15E..., Blocked 3085C082...; the
+    // Eaglemaster's Reversed is the shared recoil 3085C082..., his Blocked D9645ABF...).
+    Check("own parry: the DualSword's", OwnParry(0x7249C15E51E08C35ull, 0x3085C082E91FC119ull));
+    Check("no own parry: the Eaglemaster's shared recoil", !OwnParry(kSharedRecoil, 0xD9645ABF38E7EF61ull));
+    Check("no own parry: his Reversed is his Blocked", !OwnParry(0xBDA9C8B24DF952CFull, 0xBDA9C8B24DF952CFull));
+    Check("no own parry: none", !OwnParry(0, 0xD9645ABF38E7EF61ull));
+    Check("show: the mod's guard is his Blocked", ShowCode(Answer::Guard, Source::Mod) == kShowBlocked);
+    Check("show: the game's guard shows nothing more", ShowCode(Answer::Guard, Source::Game) == -1);
+    Check("show: a parry is his Reversed", ShowCode(Answer::Parry, Source::Mod) == kShowReversed);
+    Check("show: a dodge is EnemyDodge's", ShowCode(Answer::Dodge, Source::Mod) == -1);
 }
 
 void Shapes() {
@@ -113,90 +170,222 @@ void Shapes() {
 
 void Answers() {
     const Settings s;
+    // Not alerted: the game's sword class has no standing reaction: the first blow lands.
     Memory m;
     m.person = 1;
     StartIn in = Start(10, 100000);
     StartOut o = Plan(s, m, in);
-    Check("a free melee man dodges (chance 1)", o.answer == Answer::Dodge && m.plan == Answer::Dodge &&
-                                                    m.planSwing == 10);
-    in = Start(11, 100100);
-    in.attacking = true;
-    Check("attacking: none", Plan(s, m, in).answer == Answer::None);
-    in = Start(12, 100200);
-    in.guardUp = true;
-    o = Plan(s, m, in);
-    Check("his guard up: guard, no sidestep", o.answer == Answer::Guard);
-    in = Start(13, 100300);
-    in.sees = false;
-    Check("from behind: none", Plan(s, m, in).answer == Answer::None);
-    in = Start(14, 100400);
-    in.alive = false;
-    Check("dead: none", Plan(s, m, in).answer == Answer::None);
-    in = Start(15, 100500);
-    in.bound = true;
-    Check("bound: none", Plan(s, m, in).answer == Answer::None);
-    // He guarded the last swing.
+    Check("a fresh swordsman takes the first swing", o.answer == Answer::None && !o.alerted &&
+                                                       std::strstr(o.why, "first blow lands"));
+    // Alerted (the blade on him 1 s ago): he defends, by his style's shares (pick 0: guard first).
+    Memory a = Alerted(200000);
+    in = Start(11, 200000);
+    o = Plan(s, a, in);
+    Check("alerted swordsman: his guard (the mod's)", o.answer == Answer::Guard && o.source == Source::Mod &&
+                                                         o.alerted && a.plan == Answer::Guard);
+    in = Start(12, 200100);
+    in.pickRoll = 0.7f;  // 0.7 * (0.55 + 0.30 + 0.15) = 0.70: past the guard, in the parry
+    o = Plan(s, a, in);
+    Check("alerted swordsman: his soft parry", o.answer == Answer::Parry && o.source == Source::Mod);
+    in = Start(13, 200200);
+    in.pickRoll = 0.95f;
+    o = Plan(s, a, in);
+    Check("alerted swordsman: his sidestep", o.answer == Answer::Dodge);
+    in = Start(14, 200300);
+    in.defendRoll = 0.85f;  // over defend 0.8
+    o = Plan(s, a, in);
+    Check("alerted, the roll says no: none", o.answer == Answer::None && std::strstr(o.why, "roll said no"));
+    Memory late = Alerted(300000, s.alertMs + 1);
+    in = Start(15, 300000);
+    Check("alerted too long ago: the first blow again", Plan(s, late, in).answer == Answer::None);
+    // The game's own guard: his window is open.
     Memory g;
-    Keep(g, 20, Outcome::Guarded, 200000);
-    in = Start(21, 200500);
-    Check("guarded 500 ms ago: guard", Plan(s, g, in).answer == Answer::Guard);
-    in = Start(22, 201000);
-    Check("guarded 1000 ms ago: free again", Plan(s, g, in).answer == Answer::Dodge);
-    // Cooldown.
-    in = Start(23, 300000);
-    in.sinceDodgeMs = 300;
+    in = Start(16, 400000);
+    in.guardUp = true;
     o = Plan(s, g, in);
-    Check("in his cooldown: none", o.answer == Answer::None && std::strstr(o.why, "cooldown"));
-    // Parry by chance: 0.15 for one swing; the roll under it parries.
+    Check("his guard window open: the game's guard", o.answer == Answer::Guard && o.source == Source::Game);
+    // Out of reach: no dodge or parry (bouts 388-399: the median dodge at 380 cm).
+    Memory r = Alerted(500000);
+    in = Start(17, 500000);
+    in.distanceCm = 380.0f;
+    o = Plan(s, r, in);
+    Check("out of reach: none", o.answer == Answer::None && o.outOfReach && std::strstr(o.why, "out of reach"));
+    in.guardUp = true;
+    Check("out of reach, his own guard up: the game's guard still", Plan(s, r, in).answer == Answer::Guard);
+    Settings noReach;
+    noReach.reachCm = 0.0f;
+    in = Start(18, 500100);
+    in.distanceCm = 380.0f;
+    Check("reach 0: no gate", Plan(noReach, r, in).answer == Answer::Guard);
+    // Who cannot answer.
+    in = Start(20, 600000);
+    in.attacking = true;
+    Check("attacking: none", Plan(s, a, in).answer == Answer::None);
+    in = Start(21, 600100);
+    in.sees = false;
+    Check("from behind: none", Plan(s, a, in).answer == Answer::None);
+    in = Start(22, 600200);
+    in.alive = false;
+    Check("dead: none", Plan(s, a, in).answer == Answer::None);
+    in = Start(23, 600300);
+    in.bound = true;
+    Check("bound: none", Plan(s, a, in).answer == Answer::None);
+    in = Start(24, 600400);
+    in.broken = true;
+    Check("his guard broken: open, none", Plan(s, a, in).answer == Answer::None);
+    // His own shown reaction is no attack of his: a swing 300 ms after the mod showed his guard.
+    Memory own = Alerted(700000);
+    Shown(own, 30, Answer::Guard, 699700);
+    in = Start(31, 700000);
+    in.attacking = true;
+    Check("his move is the guard the mod started: he still answers", Plan(s, own, in).answer == Answer::Guard);
+    in = Start(32, 700000 + kShownMs);
+    in.attacking = true;
+    Check("a real attack of his after it: none", Plan(s, own, in).answer == Answer::None);
+    // A shield man: alerted, he guards; never a parry or a sidestep.
+    Memory sh = Alerted(800000);
+    for (uint32_t i = 0; i < 5; ++i) {
+        in = Start(40 + i, 800000 + i * 10);
+        in.style = Style::Shield;
+        in.pickRoll = 0.2f * static_cast<float>(i);
+        sh.guardedAt = 0;
+        o = Plan(s, sh, in);
+        Check("a shield man alerted: guard", o.answer == Answer::Guard);
+    }
+    // He guarded the last swing: his guard stays up (shown again).
+    Memory gg;
+    Keep(gg, 50, Outcome::Guarded, 900000);
+    in = Start(51, 900500);
+    in.defendRoll = 0.99f;
+    o = Plan(s, gg, in);
+    Check("guarded 500 ms ago: guard", o.answer == Answer::Guard && o.source == Source::Mod);
+    // A heavy: nothing of his own (BrutePress).
+    Memory h = Alerted(1000000);
+    in = Start(60, 1000000);
+    in.style = Style::Heavy;
+    in.who.kind = Kind::Brute;
+    in.parryRoll = 0.0f;
+    o = Plan(s, h, in);
+    Check("a heavy: none, even alerted", o.answer == Answer::None && std::strstr(o.why, "heavy"));
+    // The soft parry by its own chance (a sword, not alerted): 0.15, identical swings raise it.
     Memory p;
-    in = Start(30, 400000);
+    in = Start(70, 1100000);
+    in.defendRoll = 0.99f;
     in.parryRoll = 0.1f;
     o = Plan(s, p, in);
     Check("a parry by chance", o.answer == Answer::Parry && !o.chased && Near(o.parryChance, 0.15f));
-    // Identical swings raise it: the third in a row has 0.15 + 2 * 0.15.
-    Memory r;
+    Memory rr;
     for (uint32_t i = 0; i < 3; ++i) {
-        in = Start(40 + i, 500000 + i * 1000);
-        in.parryRoll = 0.99f;
-        in.dodgeChance = 0.0f;
-        o = Plan(s, r, in);
+        in = Start(80 + i, 1200000 + i * 1000);
+        in.defendRoll = 0.99f;
+        o = Plan(s, rr, in);
     }
-    Check("three identical: 0.45", Near(o.parryChance, 0.45f) && r.same == 3);
-    in = Start(50, 500000 + 2500);
+    Check("three identical: 0.45", Near(o.parryChance, 0.45f) && rr.same == 3);
+    in = Start(90, 1200000 + 2500);
     in.shape = Shape::Down;
-    in.dodgeChance = 0.0f;
-    o = Plan(s, r, in);
-    Check("another shape: back to 0.15", Near(o.parryChance, 0.15f) && r.same == 1);
+    in.defendRoll = 0.99f;
+    o = Plan(s, rr, in);
+    Check("another shape: back to 0.15", Near(o.parryChance, 0.15f) && rr.same == 1);
     for (uint32_t i = 0; i < 8; ++i) {
-        in = Start(60 + i, 600000 + i * 1000);
-        in.dodgeChance = 0.0f;
-        o = Plan(s, r, in);
+        in = Start(100 + i, 1300000 + i * 1000);
+        in.defendRoll = 0.99f;
+        o = Plan(s, rr, in);
     }
     Check("capped at most", Near(o.parryChance, s.most));
-    in = Start(70, 600000 + 7000 + kRepeatMs + 1);
-    in.dodgeChance = 0.0f;
-    o = Plan(s, r, in);
-    Check("an identical swing too late is not in a row", r.same == 1);
-    // A brute never parries, even chased.
-    Memory b;
-    NoteDodge(b, 700000);
-    Keep(b, 80, Outcome::Hurt, 700500);
-    in = Start(81, 701000);
-    in.who.kind = Kind::Brute;
+    in = Start(110, 1300000 + 7000 + kRepeatMs + 1);
+    in.defendRoll = 0.99f;
+    o = Plan(s, rr, in);
+    Check("an identical swing too late is not in a row", rr.same == 1);
+    // Elites defend a first swing sometimes; a boss more.
+    Memory e;
+    in = Start(120, 1400000);
+    in.who.rank = eliteboss::Rank::Elite;
+    in.defendRoll = 0.2f;
+    o = Plan(s, e, in);
+    Check("an elite, not alerted, roll 0.2 < 0.3: defends", o.answer == Answer::Guard && !o.alerted);
+    in = Start(121, 1400100);
+    in.who.rank = eliteboss::Rank::Elite;
+    in.defendRoll = 0.4f;
+    Check("an elite, roll 0.4: takes it", Plan(s, e, in).answer == Answer::None);
+}
+
+void Archers() {
+    const Settings s;
+    // The owner: "an archer does an invisible guard". An archer has no guard and no parry of his
+    // own: never a guard or a parry of the mod's, alerted, chased, or by chance.
+    Memory a = Alerted(100000);
+    for (uint32_t i = 0; i < 10; ++i) {
+        StartIn in = Start(10 + i, 100000 + i);
+        in.style = Style::Archer;
+        in.who.kind = Kind::Archer;
+        in.parryRoll = 0.0f;
+        in.pickRoll = 0.1f * static_cast<float>(i);
+        in.sinceDodgeMs = 0;  // his step back is not free: nothing else either
+        const StartOut o = Plan(s, a, in);
+        Check("an archer never guards or parries (the mod's)", o.answer == Answer::None);
+    }
+    // Alerted and his step back free: he steps back (chance `archer`).
+    StartIn in = Start(30, 100500);
+    in.style = Style::Archer;
+    in.who.kind = Kind::Archer;
+    in.defendRoll = 0.3f;
+    StartOut o = Plan(s, a, in);
+    Check("an alerted archer steps back", o.answer == Answer::Dodge && std::strstr(o.why, "step back"));
+    in.defendRoll = 0.5f;  // over archer 0.4
+    Check("an archer, the roll over 0.4: takes it", Plan(s, a, in).answer == Answer::None);
+    // Chased: no parry for him.
+    Memory c;
+    NoteDodge(c, 200000);
+    Keep(c, 40, Outcome::Hurt, 200500);
+    in = Start(41, 201000);
+    in.style = Style::Archer;
+    in.who.kind = Kind::Archer;
+    in.sinceDodgeMs = 1000;  // his gap: no second step back yet
     in.parryRoll = 0.0f;
-    o = Plan(s, b, in);
-    Check("a brute: no parry, even chased", o.answer != Answer::Parry);
+    o = Plan(s, c, in);
+    Check("a chased archer: no parry", o.answer == Answer::None && !o.chased);
+    // His own guard window open (never seen for archers, but it is the game's): the game's guard.
+    in.guardUp = true;
+    Check("an archer's own guard window: the game's", Plan(s, c, in).source == Source::Game);
+    // Not alerted: the first blow lands.
+    Memory f;
+    in = Start(50, 300000);
+    in.style = Style::Archer;
+    in.who.kind = Kind::Archer;
+    Check("a fresh archer takes the first swing", Plan(s, f, in).answer == Answer::None);
+}
+
+void Dodges() {
+    const Settings s;
+    // The gap: no second dodge within dodge_gap (3 s), whatever enemy_dodge.txt's cooldown (900).
+    Memory a = Alerted(100000);
+    StartIn in = Start(10, 100000);
+    in.style = Style::Dual;
+    in.pickRoll = 0.99f;  // the sidestep's share
+    in.sinceDodgeMs = 1500;
+    StartOut o = Plan(s, a, in);
+    Check("in his dodge gap: no sidestep", o.answer != Answer::Dodge);
+    in.sinceDodgeMs = 3000;
+    o = Plan(s, a, in);
+    Check("past the gap: his sidestep", o.answer == Answer::Dodge);
+    in.dodgeChance = 0.0f;
+    o = Plan(s, a, in);
+    Check("enemy_dodge.txt off: no sidestep, his parry or guard", o.answer == Answer::Parry || o.answer == Answer::Guard);
+    // A shield man never sidesteps.
+    in = Start(11, 100100);
+    in.style = Style::Shield;
+    in.pickRoll = 0.99f;
+    a.guardedAt = 0;
+    Check("a shield man: no sidestep", Plan(s, a, in).answer == Answer::Guard);
 }
 
 void Chase() {
     const Settings s;
     // He dodged, the blade caught him after it: his next answer is the soft parry.
     Memory m;
-    StartIn in = Start(100, 1000000);
-    Check("first: a dodge", Plan(s, m, in).answer == Answer::Dodge);
     NoteDodge(m, 1000020);
     Keep(m, 101, Outcome::Hurt, 1001400);  // caught
-    in = Start(102, 1002000);
+    StartIn in = Start(102, 1002000);
     StartOut o = Plan(s, m, in);
     Check("caught after his dodge: chased into a parry", o.answer == Answer::Parry && o.chased &&
                                                              std::strstr(o.why, "caught"));
@@ -208,18 +397,19 @@ void Chase() {
     o = Plan(s, c, in);
     Check("closed in after his dodge: parry", o.answer == Answer::Parry && o.chased &&
                                                   std::strstr(o.why, "closed in"));
-    in = Start(111, 2001600);
-    in.distanceCm = 400.0f;
     Memory far;
     NoteDodge(far, 2000000);
-    Check("far after his dodge: no chase", Plan(s, far, in).answer == Answer::Dodge);
+    in = Start(111, 2001600);
+    in.distanceCm = 250.0f;
+    in.defendRoll = 0.99f;
+    Check("not caught, not close after his dodge: no chase", !Plan(s, far, in).chased);
     // Too long ago: no chase.
     Memory old;
     NoteDodge(old, 3000000);
     Keep(old, 120, Outcome::Hurt, 3000500);
     in = Start(121, 3000000 + kChainMs + 600);
     in.distanceCm = 100.0f;
-    Check("a chase over 5 s ago is no chase", Plan(s, old, in).answer == Answer::Dodge);
+    Check("a chase over 5 s ago is no chase", !Plan(s, old, in).chased);
     // chase 2: two dodges needed.
     Settings two;
     two.chase = 2;
@@ -227,11 +417,12 @@ void Chase() {
     NoteDodge(t, 4000000);
     Keep(t, 130, Outcome::Hurt, 4000500);
     in = Start(131, 4001000);
-    Check("chase 2, one dodge: still a dodge", Plan(two, t, in).answer == Answer::Dodge);
+    in.pickRoll = 0.0f;
+    Check("chase 2, one dodge: no chase", !Plan(two, t, in).chased);
     NoteDodge(t, 4001100);
     Keep(t, 132, Outcome::Hurt, 4001900);
     in = Start(133, 4002500);
-    Check("chase 2, two dodges caught: parry", Plan(two, t, in).answer == Answer::Parry);
+    Check("chase 2, two dodges caught: parry", Plan(two, t, in).chased);
     // chase 0: never out of a chase.
     Settings never;
     never.chase = 0;
@@ -239,7 +430,7 @@ void Chase() {
     NoteDodge(n, 5000000);
     Keep(n, 140, Outcome::Hurt, 5000500);
     in = Start(141, 5001000);
-    Check("chase 0: no chased parry", Plan(never, n, in).answer == Answer::Dodge);
+    Check("chase 0: no chased parry", !Plan(never, n, in).chased);
     // Not twice so soon: just parried, the chase does not parry again.
     Memory q;
     NoteDodge(q, 6000000);
@@ -247,6 +438,7 @@ void Chase() {
     Keep(q, 151, Outcome::Parried, 6001000);
     in = Start(152, 6001500);
     in.distanceCm = 100.0f;
+    in.pickRoll = 0.6f;
     Check("parried 500 ms ago: no second parry", Plan(s, q, in).answer != Answer::Parry);
     // Off.
     Settings off;
@@ -275,7 +467,7 @@ void Outcomes() {
     Check("met his raised guard: guarded", Decide(s, m, c).outcome == Outcome::Guarded);
     c.cutsThrough = true;
     Check("firm: cut through", Decide(s, m, c).outcome == Outcome::CutThrough);
-    // The guard pose covers the front (the "disconnected guard").
+    // The guard pose covers the front (the game's own pose, his window open).
     c = Contact(2, 2000);
     c.windowNow = true;
     ContactOut o = Decide(s, m, c);
@@ -289,38 +481,38 @@ void Outcomes() {
     noFront.front = false;
     c.attacking = false;
     Check("front no: the pose alone does not guard", Decide(noFront, m, c).outcome == Outcome::Hurt);
-    // The dodge.
+    // The dodge: no "safe" miss by default (the blade touched him: it touched him).
     c = Contact(3, 3000);
     c.dodging = true;
     c.dodgeAgeMs = 300;
-    c.met = c.guardUp = true;
-    Check("early in his dodge: dodged, not guarded", Decide(s, m, c).outcome == Outcome::Dodged);
+    o = Decide(s, m, c);
+    Check("in his dodge, the blade reaches him: caught, hurt", o.outcome == Outcome::Hurt && o.caught);
+    Settings safe;
+    safe.safeMs = 700;
+    Check("safe 700: early in his dodge, dodged", Decide(safe, m, c).outcome == Outcome::Dodged);
     c.dodgeAgeMs = 900;
-    o = Decide(s, m, c);
-    Check("late in his dodge: caught, hurt", o.outcome == Outcome::Hurt && o.caught);
+    Check("safe 700, late in his dodge: caught", Decide(safe, m, c).caught);
     c.dodgeAgeMs = 3;
-    o = Decide(s, m, c);
-    Check("the blade there as his dodge starts: caught", o.outcome == Outcome::Hurt && o.caught);
-    Settings noSafe;
-    noSafe.safeMs = 0;
-    c.dodgeAgeMs = 10;
-    Check("safe 0: every dodge is caught", Decide(noSafe, m, c).caught);
-    // His shield's board stops it whatever his guard; early in a dodge the blade still misses.
+    Check("safe 700, the blade there as his dodge starts: caught", Decide(safe, m, c).caught);
+    // His shield's board stops it whatever his guard.
     c = Contact(31, 3100);
     c.board = true;
     Check("his shield's board: guarded", Decide(s, m, c).outcome == Outcome::Guarded);
     c.dodging = true;
     c.dodgeAgeMs = 900;
     o = Decide(s, m, c);
-    Check("his board, late in his dodge: guarded, and the dodge let go", o.outcome == Outcome::Guarded && o.caught);
-    c.dodgeAgeMs = 100;
-    Check("his board, early in his dodge: dodged", Decide(s, m, c).outcome == Outcome::Dodged);
-    // The planned soft parry.
+    Check("his board, in his dodge: guarded, and the dodge let go", o.outcome == Outcome::Guarded && o.caught);
+    // The soft parry: only shown (his Reversed started at the swing's start).
     Memory p;
     p.planSwing = 4;
     p.plan = Answer::Parry;
     c = Contact(4, 4000);
-    Check("planned parry, from in front: parried", Decide(s, p, c).outcome == Outcome::Parried);
+    Check("planned parry, NOT shown: hurt (never an unseen parry)", Decide(s, p, c).outcome == Outcome::Hurt);
+    Shown(p, 4, Answer::Parry, 3900);
+    Check("planned parry, shown, from in front: parried", Decide(s, p, c).outcome == Outcome::Parried);
+    c.attacking = true;
+    Check("shown parry: his shown move is no attack", Decide(s, p, c).outcome == Outcome::Parried);
+    c.attacking = false;
     c.cutsThrough = true;
     Check("a firm swing breaks through his parry", Decide(s, p, c).outcome == Outcome::Hurt);
     c.cutsThrough = false;
@@ -331,6 +523,49 @@ void Outcomes() {
     c = Contact(4, 4000);
     c.mayGuard = false;
     Check("he cannot guard: no parry", Decide(s, p, c).outcome == Outcome::Hurt);
+    // The mod's guard: only shown (his Blocked started at the swing's start).
+    Memory g;
+    g.planSwing = 6;
+    g.plan = Answer::Guard;
+    g.source = Source::Mod;
+    c = Contact(6, 6000);
+    Check("the mod's guard, NOT shown: hurt", Decide(s, g, c).outcome == Outcome::Hurt);
+    Shown(g, 6, Answer::Guard, 5900);
+    o = Decide(s, g, c);
+    Check("the mod's guard, shown: guarded", o.outcome == Outcome::Guarded && o.byPose);
+    c.cutsThrough = true;
+    Check("the mod's guard, a firm swing: cut through", Decide(s, g, c).outcome == Outcome::CutThrough);
+    c.cutsThrough = false;
+    c.front = false;
+    Check("the mod's guard, from behind: hurt", Decide(s, g, c).outcome == Outcome::Hurt);
+    NotShown(g, 6);
+    c.front = true;
+    Check("NotShown takes the plan back", g.plan == Answer::None);
+    // The carry: the told swing (its wind-up) met nobody, its cut is the next swing number.
+    {
+        Memory w = Alerted(20000);
+        StartIn in = Start(20, 20000);
+        in.pickRoll = 0.7f;  // his soft parry
+        Check("carry: planned a parry", Plan(s, w, in).answer == Answer::Parry);
+        Shown(w, 20, Answer::Parry, 20000);
+        ContactIn cut = Contact(21, 20300);
+        Check("carry: the cut (swing 21) 300 ms later gets his parry",
+              PlanApplies(w, 21, 20300) && Decide(s, w, cut).outcome == Outcome::Parried);
+        Keep(w, 21, Outcome::Parried, 20300);
+        Check("carry: spent on swing 21", w.planUsed == 21 && !PlanApplies(w, 22, 20400));
+        Check("carry: swing 21 again (a later image) still his", PlanApplies(w, 21, 20350));
+        Memory late = Alerted(30000);
+        in = Start(30, 30000);
+        in.pickRoll = 0.0f;
+        Plan(s, late, in);
+        Shown(late, 30, Answer::Guard, 30000);
+        Check("carry: too late (900 ms): not his", !PlanApplies(late, 31, 30000 + kCarryMs + 100) &&
+                                                     Decide(s, late, Contact(31, 30000 + kCarryMs + 100)).outcome ==
+                                                         Outcome::Hurt);
+        Check("carry: three numbers on: not his", !PlanApplies(late, 33, 30100));
+        Keep(late, 30, Outcome::Guarded, 30100);
+        Check("carry: the told swing met him itself: the next is not his", !PlanApplies(late, 31, 30200));
+    }
     // Kept: one outcome a swing.
     Memory k;
     Keep(k, 7, Outcome::Hurt, 7000);
@@ -392,12 +627,14 @@ void Tallies() {
     t.Add(Outcome::Hurt);
     t.Ask(Answer::Parry, true);
     t.Ask(Answer::Dodge, false);
+    t.Ask(Answer::Guard, false, Source::Game);
     Check("tally total", t.Total() == 3);
     Check("tally due", !t.Due(9999) && t.Due(10000));
-    char text[400];
+    char text[480];
     t.Format(text, sizeof(text));
     Check("tally text", std::strstr(text, "3 outcome(s): guarded 1, parried 0, dodged 0, hurt 2") != nullptr &&
-                            std::strstr(text, "soft parry 1 (1 of them chased)") != nullptr);
+                            std::strstr(text, "soft parry 1 (1 of them chased)") != nullptr &&
+                            std::strstr(text, "guard 1 (1 of them the game's own)") != nullptr);
 }
 
 void Reach() {
@@ -421,9 +658,11 @@ void Reach() {
 
 int main() {
     Words();
-    Shares();
+    Styles();
     Shapes();
     Answers();
+    Archers();
+    Dodges();
     Chase();
     Outcomes();
     Memories();
