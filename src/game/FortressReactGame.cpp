@@ -866,7 +866,15 @@ void TakeMoves() {
             // A death's abandon fortifies at most once per place per `death_every` min of play.
             if (m.why == kDeathWhy && g_now.fortify && g_now.Real() && !DeathFortifyNow(m.id, NameOf(m.id))) continue;
             FortifyOne(m.id, m.why + " (" + tt::StateName(m.from) + " -> " + tt::StateName(m.to) + ")");
-            if (m.to == State::Lost && g_now.Real()) tt::Global().SetRestore(m.id, 0);
+            if (m.to == State::Lost && g_now.Real()) {
+                tt::Global().SetRestore(m.id, 0);
+                // Retaken (docs/MACRO-LOOP.md 2.1): its stock is the Mongols' now (book v3).
+                Place lost;
+                if (tt::Global().Get(m.id, &lost) && lost.stockMs > 0 && tt::Global().SetStock(m.id, 0)) {
+                    Sayf("%s: %s retaken: its stock (%.1f h of production) is the Mongols' now", kTag,
+                         NameOf(m.id).c_str(), lost.stockMs / 3600000.0);
+                }
+            }
             continue;
         }
         if (m.to == State::Freed && m.from != State::Raided && g_now.Real()) {
