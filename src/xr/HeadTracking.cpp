@@ -11336,6 +11336,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 for (const glow::Glow& marker : shown.markers) {
                     highlight::Draw(g_list, marker);
                 }
+                for (const glow::Glow& mark : shown.kiMarks) {  // Ki sense (ki_levels.txt, game/KiSense.h)
+                    highlight::Draw(g_list, mark);
+                }
                 // The torso gadgets, worn or held, lit by this eye's game image around them and
                 // from the game's own sun or moon (light=game). game_depth.txt
                 // (docs/GADGET-RENDER-PLAN.md): hidden behind the game's own surfaces, with the

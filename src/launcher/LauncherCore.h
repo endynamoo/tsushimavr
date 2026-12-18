@@ -622,6 +622,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
+        L"ki_levels.txt",  // Ki levels (KiLevel.h, docs/KI-LEVELS.md): on (the onryō's and the enemies' levels, the delta's damage, Ki sense on the focused hearing), scale off, sense focus|always|off, the bands and scales; nothing without it
         L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)

@@ -45,6 +45,7 @@ add_library(tsushimavr SHARED
     src/game/FortressReactGame.cpp
     src/game/QuestsGame.cpp
     src/game/GearGame.cpp
+    src/game/KiLevelGame.cpp
     src/game/GameInventoryGame.cpp
     src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
@@ -1804,6 +1805,11 @@ tsv_selftest(shadow_mask_probe_selftest)
 # shadow tile cache's places on the game's exe when it is there (refused with a byte changed). Run:
 #   build\bin\stereo_shared_shadows_selftest.exe
 tsv_selftest(stereo_shared_shadows_selftest)
+# Offline checks for Ki levels (src/game/KiLevel.h, KiSense.h, docs/KI-LEVELS.md; header only):
+# ki_levels.txt, the onryo's level from the gear, an enemy's from his place and class, the
+# delta's scales and the perfect-play exemptions, Ki sense and its marks, the drops. Run:
+#   build\bin\ki_level_selftest.exe
+tsv_selftest(ki_level_selftest)
 # Offline checks for LOD flicker (src/game/LodFlicker.h, docs/LOD-FLICKER.md; header only):
 # lod_hold= and lod_probe=, the lazy origin, the flip table, the sway tally, and the places on a
 # made image and on the game's exe when it is there. Run:

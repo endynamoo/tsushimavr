@@ -76,7 +76,7 @@ bool Say(std::atomic<int>& firstLines, const Settings& s) {
 
 // The lethal guards, a chain (SetLethalGuard): Genjutsu's and the training yard's, in the order
 // they were set; each gets the damage the one before it left. Empty slots are nullptr.
-constexpr int kMostGuards = 4;
+constexpr int kMostGuards = 6;  // ki_levels.txt (KiLevelGame.cpp) takes one more (2026-12-18)
 std::atomic<LethalGuard> g_guards[kMostGuards] = {};
 std::atomic<int> g_guardOrder[kMostGuards] = {};  // SetLethalGuard's `order` (JinBuffs.h GuardOrder)
 std::atomic<bool> g_anyGuard{false};
