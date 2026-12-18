@@ -72,7 +72,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Draw sword | Grip the hilt, pull | `draw-sword.gif` | Right hand to the hilt, grip, pull the katana out and up. |
 | Hold scabbard | Left grip on the scabbard | `hold-scabbard.gif` | Left grip on the scabbard at the left hip, lift it a little. |
 | Thumb push | Left stick in, at scabbard | `thumb-push.gif` | Left hand on the scabbard, click the left stick: the guard pops out. |
-| Mushin | Hold scabbard, push hilt up | `mushin.gif` | Near enemies, left hand on the scabbard, push the left stick up: the hilt pops, the world slows; draw and cut: Jin dashes to the nearest enemy and cuts him down. |
+| Mushin | Weapon held, fists at ribs | `mushin.gif` (to record again: the row has no clip since 2026-12-18) | Near enemies, the katana drawn in the right hand, the left a fist, both chambered at the ribs, thumbs on the rests, held a moment: the world slows; a cut dashes the samurai to the nearest enemy. |
 | Sheathe | Slide the blade in, let go | `sheathe.gif` | Slide the blade back into the scabbard and let go. |
 | Light attack | Swing | `light-attack.gif` | One clean swing into an enemy: the hit lands. |
 | Stab | Thrust the point | `stab.gif` | Thrust the point into an enemy. |

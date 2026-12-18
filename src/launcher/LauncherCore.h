@@ -665,7 +665,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
         L"ki_levels.txt",  // Ki levels (KiLevel.h, docs/KI-LEVELS.md): on (the onryō's and the enemies' levels, the delta's damage, Ki sense on the focused hearing), scale off, sense focus|always|off, the bands and scales; nothing without it
-        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
+        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, koiguchi_regen <x> (in combat, the hilt pushed up: Ki fills x this the regen), cost <ability> <keys>, gain <source> <Ki>; on without it
         L"ghost_host.txt",  // Bunshin, the shadow double (jutsu/ShadowDouble.h): off, echoes <n>, seconds <s>, reach <m>, strikes <x>, rank <1..3>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
@@ -1016,7 +1016,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time). Raise the scabbard or the sword over your head (or rest the thumb), then clap: the war horn calls every enemy within 200 m. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: a weapon in hand, the other hand a fist (or on the handle), both at the ribs, thumbs on the thumb rests, held a moment: the world slowed; the stance again or sheathing ends it", 0, {}, {}, {}, Rule::None, false, true},
         // Raiken (2026-12-11, the owner; docs/RAIKEN.md): Mushin for the fists. On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"raiken.txt", Kind::On, L"Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes you into it, lightning on your body); the stance again ends it", 0, {}, {}, {}, Rule::None, false, true},

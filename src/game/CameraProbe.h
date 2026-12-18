@@ -117,6 +117,14 @@ bool WeaponInHand();
 // Hand `side` (0 left, 1 right) holds nothing now (no weapon, scabbard, gadget, pull, rein), from
 // the fingers' last pose; false when not known. Any thread (the one-hand seal, OneHandSeal.h).
 bool HandFree(int side);
+// Mushin's stance (MushinStance.h), any thread, from the same pose: hand `side` holds a melee
+// weapon as its real grip (the katana, the tanto, an enemy's weapon; never the scabbard, a gadget
+// or a pull on its way), or is the second grip on one's handle (two hands, TwoHand.h).
+bool HandHoldsWeapon(int side);
+bool HandOnSecondGrip(int side);
+// The koiguchi (Koiguchi.h): the thumb holds the katana's hilt up out of the scabbard now (within
+// 150 ms). Any thread (Ki's in-combat boost, KiGame.cpp).
+bool KoiguchiUp();
 // Ikazuchi's aim (game/IkazuchiGame.cpp), any thread: the view's place and forward in the world
 // (cm; a unit vector), the room's heading in the game (radians about +Z: TorsoGadgets.h
 // RoomToGame's `turn`), and each hand's grip in the world: as the gadgets last placed it (within

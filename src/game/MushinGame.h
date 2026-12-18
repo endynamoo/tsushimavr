@@ -12,9 +12,9 @@ class Feature;
 // Mushin, the game's side (docs/MUSHIN.md). The rules are in Mushin.h. mushin.txt turns it on
 // (on in the launcher's tested settings: the owner's rule, every gameplay feature ships on).
 //
-// With the left grip on the scabbard and the sword in it, the kick (L3 or a firm push up of the
-// left stick) pushes the hilt up and slows the world (the focus slot, shared with the
-// standoff's kick) for a few real seconds. The first draw-cut in it is the Mushin strike: the
+// The stance (MushinStance.h: a weapon held, the hands chambered at the ribs, the thumbs on the
+// rests; before 2026-12-18 the left grip on the scabbard and L3) slows the world (the focus
+// slot, shared with the standoff's kick) for a few real seconds. The first draw-cut in it is the Mushin strike: the
 // mod pulls Jin to the nearest enemy in front and makes its own hit as he arrives (realhit;
 // since bout 220 no game move: Mushin.h RouteStrike), always landing, through his guard,
 // `damage` times the weapon's. Every real hit in the focus cuts through guards and does at least
@@ -66,8 +66,18 @@ void Drive(uintptr_t base, const Hands& hands);
 // The pose job, before the draw by hand: Mushin began on the last image, so NativeDraw shows
 // the thumb pushing the hilt up (the koiguchi). Once a focus.
 bool TakeKickPush();
-// The pad's thread, as L3 goes down: L3 is Mushin's kick now (not the test marker).
+// The pad's thread, as L3 goes down: L3 is Mushin's kick now (not the test marker). Only with
+// "kick l3" in mushin.txt (2026-12-18: the stance begins Mushin; L3 is the sprint's).
 bool KickTakesL3();
+// The XR thread, each input frame (HeadTracking.cpp, after Raiken's stance): Mushin's stance
+// (MushinStance.h; the ranges, the scale and `active` are filled here). Logs its taking, each
+// try that is not it (the places, for the owner's real pose), its letting go and its toggle.
+// True while it is held (the gesture guard's Owner::Blade).
+// `heldOff`: the pose is the stance but the gesture guard holds it off now (in.guarded).
+bool UpdateStance(mushinstance::PoseInput in, bool* heldOff);
+// The pose job (Drive): the stance was held its time since the last call (once; older than
+// 0.5 s is dropped).
+bool TakeStance();
 
 // Any thread: the focus runs.
 bool Active();

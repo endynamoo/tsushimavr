@@ -166,8 +166,11 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"hold-scabbard.gif"},
     {Group::Sword, L"Thumb push", L"Left stick in, at scabbard", L"None",
      Hand::Left, Part::StickClick, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"thumb-push.gif"},
-    {Group::Sword, L"Mushin", L"Hold scabbard, push hilt up", L"None",
-     Hand::Left, Part::Stick, Spot::LeftHip, Motion::Push, L"mushin.txt", Status::New, Default::On, L"mushin.gif"},
+    // Mushin (game/MushinStance.h, 2026-12-18): Raiken's chamber with a weapon held; the old
+    // scabbard + L3 kick is gone (L3 is the run's, and with the scabbard held the thumb push's).
+    // Its clip showed the old kick: none until a new one is recorded.
+    {Group::Sword, L"Mushin", L"Weapon held, fists at ribs", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"mushin.txt", Status::New, Default::On, nullptr},
     {Group::Sword, L"Sheathe", L"Slide the blade in, let go", L"D-pad right",
      Hand::Right, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"sheathe.gif"},
     {Group::Sword, L"Light attack", L"Swing", L"X",
@@ -322,7 +325,7 @@ inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof
 
 // --- Controllers without a thumb rest (game/ThumbSense.h, thumb_rest.txt, 2026-12-12) ---------
 //
-// Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, the challenge, the
+// Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, Mushin, the challenge, the
 // map at the quiver) is, on controllers without one (PSVR2 Sense, Valve Index, Pico 4, Quest 1 /
 // Rift S...), the thumb resting on the stick: touched, not pressed, not pushed. The Controls page
 // says so under its tabs, beside the Thumb rest pick (Yes or No), which writes
@@ -331,7 +334,7 @@ inline constexpr const wchar_t* kThumbRestLabel = L"\U0001F9EA Thumb rest";
 inline constexpr const wchar_t* kThumbRestNote =
     L"No thumb rest on your controllers? Pick No and rest your thumb on the stick: touched, not pressed.";
 inline constexpr const wchar_t* kThumbRestTip =
-    L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, start challenge, "
+    L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, Mushin, start challenge, "
     L"the map at the quiver) use the thumb resting on the stick on controllers without one.\n"
     L"Yes: your controllers have a thumb rest (Quest Touch).\n"
     L"No: they don't (PSVR2 Sense, Index, WMR, Vive wands); rest your thumb on the stick (touched, not pressed, "

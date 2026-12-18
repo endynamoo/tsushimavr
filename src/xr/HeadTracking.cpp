@@ -7176,8 +7176,8 @@ void NoteGestureOwners(const float grip[2], const float trigger[2]) {
         for (int k = 0; k < gg::kGestures; ++k) total += counts[k];
         if (total > 0) {
             Log("gesture guard 10 s: held off the horse call %d, the map scroll %d, the focus grip %d, a "
-                "belt gadget %d, the clap and seals %d (vr_input.txt gesture_guard %s)",
-                counts[0], counts[1], counts[2], counts[3], counts[4],
+                "belt gadget %d, the clap and seals %d, Mushin's stance %d (vr_input.txt gesture_guard %s)",
+                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
                 g_gestureGuard.settings().on ? "on" : "off");
         }
     }
@@ -7215,6 +7215,35 @@ void UpdateRaikenStance(bool blocked) {
         in.thumbOn[side] = ThumbOn(side);
     }
     raiken::UpdateStance(in);
+    // Mushin's stance (game/MushinStance.h, 2026-12-18): the same chamber with a weapon held (the
+    // other hand a closed free fist, or on the handle); the L3 kick no longer begins Mushin.
+    {
+        namespace gg = gestureguard;
+        mushinstance::PoseInput m;
+        m.now = in.now;
+        m.headValid = in.headValid;
+        for (int k = 0; k < 3; ++k) m.head[k] = in.head[k];
+        for (int k = 0; k < 4; ++k) m.headQ[k] = in.headQ[k];
+        for (int side = 0; side < 2; ++side) {
+            m.handValid[side] = in.handValid[side];
+            for (int k = 0; k < 3; ++k) m.hand[side][k] = in.hand[side][k];
+            for (int k = 0; k < 4; ++k) m.handQ[side][k] = g_handRawQ[side][k].load(std::memory_order_relaxed);
+            m.grip[side] = in.grip[side];
+            m.trigger[side] = in.trigger[side];
+            m.weapon[side] = !blocked && camera::HandHoldsWeapon(side);
+            m.second[side] = !blocked && camera::HandOnSecondGrip(side);
+            m.free[side] = in.free[side] && camera::HandFree(side);
+            m.rest[side] = in.rest[side];
+        }
+        const gg::Owner by = GuardOwner(gg::Gesture::MushinStance, -1, m.now);
+        m.guarded = by != gg::Owner::Count;
+        bool heldOff = false;
+        const bool held = mushin::UpdateStance(m, &heldOff);
+        if (heldOff) {
+            GuardReport(gg::Gesture::MushinStance, by, -1, m.now, "Mushin's stance does not count");
+        }
+        g_gestureGuard.Note(gg::Owner::Blade, held ? gg::kBoth : 0, m.now);
+    }
     // Ibuki (Ibuki.h): the same rib chamber with the thumbs off the rests fills Ki. Both hands
     // free fists by both tests (the fist gate's FREE FIST above and camera::HandFree): with a
     // weapon, a gadget or anything else in a hand it never fires.

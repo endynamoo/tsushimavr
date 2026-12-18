@@ -228,6 +228,57 @@ void TestRegenAndFloor() {
     Check("configure: kept but under most", Near(p.Have(), 2.0f));
 }
 
+// The koiguchi's boost (2026-12-18): in combat, the hilt pushed up, Ki fills at regen x
+// koiguchi_regen, up to the most; nothing out of combat or with Jin down.
+void TestKoiguchi() {
+    Pool p;
+    Config c;
+    c.start = 1.0f;
+    p.Configure(c, true);
+    Check("koiguchi: x2 by default", Near(c.koiguchiRegen, 2.0f));
+    p.KoiguchiRegen(10000);  // 10 s at 0.1
+    Check("koiguchi: 1 Ki in 10 s", Near(p.Have(), 2.0f));
+    p.KoiguchiRegen(600000);
+    Check("koiguchi: up to the most, past regen_to", Near(p.Have(), 5.0f));
+    Config none;
+    none.koiguchiRegen = 0.0f;
+    none.start = 1.0f;
+    Pool q;
+    q.Configure(none, true);
+    Check("koiguchi: 0 adds nothing", Near(q.KoiguchiRegen(10000), 0.0f) && Near(q.Have(), 1.0f));
+
+    KoiguchiBoost b;
+    BoostOut o = b.Update(1000, true, false, false);
+    Check("boost: out of combat: nothing", !o.on && !o.began);
+    o = b.Update(1100, true, true, false);
+    Check("boost: in combat with the hilt up: begins", o.on && o.began && b.since() == 1100);
+    o = b.Update(1200, true, true, false);
+    Check("boost: goes on, begun once", o.on && !o.began);
+    o = b.Update(2000, false, true, false);
+    Check("boost: the hilt down: 1 s more", o.on);
+    o = b.Update(2201, false, true, false);
+    Check("boost: ... then ends", !o.on && o.ended);
+    o = b.Update(3000, false, true, false);
+    Check("boost: no hilt, no boost", !o.on && !o.ended);
+    b.Update(4000, true, true, false);
+    o = b.Update(4100, true, true, true);
+    Check("boost: Jin down ends it", !o.on && o.ended);
+    b.Update(5000, true, true, false);
+    o = b.Update(5100, true, false, false);
+    Check("boost: combat over ends it", !o.on && o.ended);
+    // A flick: up for one look, then the window.
+    KoiguchiBoost f;
+    o = f.Update(6000, true, true, false);
+    Check("boost: a flick begins it", o.began);
+    o = f.Update(6900, false, true, false);
+    Check("boost: a flick lasts the window", o.on);
+
+    Check("parse: koiguchi_regen", Near(Parse("koiguchi_regen 3").koiguchiRegen, 3.0f) &&
+                                       Near(Parse("koiguchi_regen 0").koiguchiRegen, 0.0f));
+    const Config bad = Parse("koiguchi_regen 50");
+    Check("parse: koiguchi_regen out of range", Near(bad.koiguchiRegen, 2.0f) && bad.badLines == 1);
+}
+
 void TestCalm() {
     Calm calm;
     const uint64_t t = 100000;
@@ -366,6 +417,7 @@ int main() {
     TestFree();
     TestEarn();
     TestRegenAndFloor();
+    TestKoiguchi();
     TestCalm();
     TestParse();
     TestTexts();

@@ -17,7 +17,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Walk | Step in your room | Left stick | None, None | `room_scale.txt` | On | Tested |
 | Turn | Right stick | Right stick | Right, Stick | - | On | Tested |
 | Look | Turn your head | Camera | None, None | - | On | Tested |
-| Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
+| Run | Press left stick in (always the run since 2026-12-18: Mushin no longer takes L3; with the left grip on the scabbard it also pushes the hilt up, the thumb push) | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
 | Crouch | Crouch for real, or tap right stick in (one decision: crouched when you crouch or after a tap, standing when you stand up or tap again; a tap while you are down stands the samurai up until you stand. Not with the katana drawn, in a fight, riding or in a scene: there the game's crouch button is the dodge, so the tap is refused and logged. With the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches the samurai (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
@@ -42,8 +42,8 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 |---|---|---|---|---|---|---|
 | Draw sword | Grip the hilt, pull | LB | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Hold scabbard | Left grip on the scabbard | None | Left, Grip | `no_sword_draw.txt` | On | Tested |
-| Thumb push | Left stick in, at scabbard | None | Left, StickClick | `no_sword_draw.txt` | On | Tested |
-| Mushin | Hold scabbard, push hilt up | None | Left, Stick | `mushin.txt` | On | New |
+| Thumb push | Left stick in, at scabbard (the koiguchi, [KOIGUCHI.md](KOIGUCHI.md); in combat Ki fills while the hilt is up and 1 s after: ki.txt `koiguchi_regen`, x2 the regen) | None | Left, StickClick | `no_sword_draw.txt` | On | Tested (the Ki boost: New) |
+| Mushin | Weapon held, fists at ribs: a weapon in one hand (or two hands on its handle, or a weapon in each), the other hand a closed fist (grip and trigger), both chambered at the sides of the ribs as Raiken's, thumbs on the rests (or on the sticks); held 0.3 s to begin (1 Ki), held 1 s again to end, or sheathe ([MUSHIN.md](MUSHIN.md#the-stance)). The left grip on the scabbard and L3 no longer begin it (`kick l3` in `mushin.txt` brings that back for a test) | None | Both, GripTrigger | `mushin.txt` | On | New |
 | Iai Flash | Draw fast, cutting across: the game's perfect-parry counter slash on the nearest enemy in front within 2 m, at normal speed, no dash; either hand ([IAI-FLASH.md](IAI-FLASH.md)). Not a row of the launcher's table or the VR guide: it is Draw sword done fast, and the guide's Sword page is full | None | Either, Grip | `iai.txt` (a development switch, on without the file; `off` in it turns it off) | On | New |
 | Sheathe | Slide the blade in, let go | D-pad right | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Light attack | Swing | X | Right, Grip | `real_hits.txt` | On | Tested |

@@ -8,6 +8,7 @@
 #include "game/MushinGrip.h"
 #include "game/MushinLoco.h"
 #include "game/MushinSpeed.h"
+#include "game/MushinStance.h"
 #include "game/OwnDash.h"
 
 // Mushin (無心, "no-mind": the samurai's calm, clear focus in combat), Jin's first ability
@@ -19,9 +20,13 @@
 // > the hilt up with the left stick, you get a few seconds of focus."
 // > "Make it the dash strike that we use. And make it always hit. Make it strong."
 //
-// The kick: the left grip on the scabbard, the sword in it, and L3 or a firm push up of the
-// left stick (KickEdge, the same as the standoff's kick: one code path). The hilt comes up
-// (NativeDraw's thumb push), and the world slows to `slow` for `time` real seconds, through the
+// The stance (2026-12-18, MushinStance.h: the owner, "change the button for Mushin to a gesture
+// similar to raiken ... that way sprint gets a dedicated button"): a weapon held, the other hand a
+// fist (or on the handle), both chambered at the ribs, the thumbs on the rests, held 0.3 s; held
+// 1 s again ends it. Until then it was the kick: the left grip on the scabbard, the sword in it,
+// and L3 (KickEdge; `kick l3` in mushin.txt brings it back for a test; L3 is the game's sprint
+// and the koiguchi's otherwise). Begun by the kick the hilt comes up
+// (NativeDraw's thumb push). The world slows to `slow` for `time` real seconds, through the
 // game's clock: one slot, the focus slot, that the standoff's kick shares (SlotOwner). The
 // player's hands and view stay real time. Outside a standoff it needs `resolve` of the game's
 // Resolve (Jin +0x43A4) to begin and then drains it while it runs (ResolveDrain: `drain` s per
@@ -236,6 +241,13 @@ struct Settings {
     // default) keeps the path of 2026-12-07 (the solve on his clock, grip, turn, stop, top,
     // momentum).
     mushinloco::Mode loco = mushinloco::kModeDefault;
+    // The stance that begins and ends it (MushinStance.h): "stance off", "stance hold <s>",
+    // "stance end <s>", "stance upright <deg>".
+    mushinstance::Settings stance;
+    // "kick l3" (2026-12-18): the old kick (the left grip on the scabbard and L3) begins and ends
+    // it again, for a test. Without it a left stick click is the game's sprint (and with the
+    // scabbard held the koiguchi's, Koiguchi.h), never Mushin's.
+    bool l3Kick = false;
 };
 
 inline bool Spacing(char ch) { return ch == ' ' || ch == ',' || ch == '\t' || ch == '\n' || ch == '\r'; }
@@ -278,7 +290,8 @@ inline bool Hex(const std::string& w, uint64_t* out) {
 // "resolve at 1A2C" (hex), "resolve int", "resolve probe", "reach 8" (m), "nodash",
 // "tag 7024FE720265" (hex), "strike own|dive|x", "dive key C35806AF2D079700" (hex), "grip 3",
 // "turn 2", "stop 0.08", "top 900", "hilt escape", "locomotion native|layered", "drain 3",
-// "swing 0.35", "swing_rate 0", "speed 2". A number out of
+// "swing 0.35", "swing_rate 0", "speed 2", "stance off", "stance hold 0.3", "stance end 1",
+// "stance upright 30", "kick l3". A number out of
 // range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
@@ -397,6 +410,25 @@ inline Settings Parse(bool exists, const std::string& text) {
             mushinloco::Mode m;
             if (mushinloco::ParseMode(words[i + 1], &m)) s.loco = m;
             ++i;
+        } else if (w == "kick" && next && (words[i + 1] == "l3" || words[i + 1] == "L3")) {
+            s.l3Kick = true;
+            ++i;
+        } else if (w == "stance" && next && (words[i + 1] == "off" || words[i + 1] == "on")) {
+            s.stance.on = words[i + 1] == "on";
+            ++i;
+        } else if (w == "stance" && next && (words[i + 1] == "hold" || words[i + 1] == "end") &&
+                   i + 2 < count) {
+            if (Number(words[i + 2], &v) && v >= mushinstance::kHoldLeast &&
+                v <= mushinstance::kHoldMost) {
+                (words[i + 1] == "hold" ? s.stance.holdMs : s.stance.endMs) =
+                    static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+            i += 2;
+        } else if (w == "stance" && next && words[i + 1] == "upright" && i + 2 < count) {
+            if (Number(words[i + 2], &v) && v <= mushinstance::kUprightMost) {
+                s.stance.upright = static_cast<float>(v);
+            }
+            i += 2;
         } else if (w == "hilt" && next && words[i + 1] == "escape") {
             s.hiltEscape = true;
             ++i;
@@ -485,6 +517,7 @@ enum class End : uint8_t {
     None, Timer, StrikeOver, Sheathed, Cutscene, Menu, Death, Off, Standoff, Cap, Kicked, Resolve,
     RaikenPose,    // Raiken (Raiken.h): the stance again
     RaikenWeapon,  // Raiken: a weapon in a hand
+    StancePose,    // the stance again (MushinStance.h, the toggle)
 };
 
 inline const char* EndName(End e) {
@@ -503,6 +536,7 @@ inline const char* EndName(End e) {
         case End::Resolve: return "Resolve ran out";
         case End::RaikenPose: return "the Raiken stance again (the toggle)";
         case End::RaikenWeapon: return "a weapon in a hand (Raiken is for the fists)";
+        case End::StancePose: return "the stance again (the toggle)";
     }
     return "?";
 }
@@ -617,6 +651,9 @@ struct FocusInput {
     // drain); `weaponInHand`: a weapon in either hand (Raiken ends, and never begins).
     bool raikenOn = false;
     bool raikenKick = false;
+    // Mushin's stance (MushinStance.h) was held its time this image (Mushin.cpp TakeStance): it
+    // begins Mushin's own focus, and ends it while it runs.
+    bool stance = false;
     float raikenCost = 1.0f;
     bool weaponInHand = false;
 };
@@ -641,6 +678,7 @@ struct FocusOutput {
     bool raiken = false;
     // The stance while Mushin's own (the kick's) focus runs: nothing changes (a light buzz).
     bool raikenBusy = false;
+    bool byStance = false;     // `started` by the stance (MushinStance.h), not the kick
 };
 
 class Focus {
@@ -662,6 +700,7 @@ public:
             else if (in.standoff) end = End::Standoff;
             else if (raiken_ && in.weaponInHand) end = End::RaikenWeapon;
             else if (raiken_ && in.raikenKick && in.now - startAt_ >= kToggleDebounceMs) end = End::RaikenPose;
+            else if (!raiken_ && in.stance && in.now - startAt_ >= kToggleDebounceMs) end = End::StancePose;
             else if (drawnSeen_ && in.stored) end = End::Sheathed;  // the owner, bout 210: sheathing ends it
             // The kick that ends it needs the scabbard held too (the owner, 2026-12-06).
             else if (s.toggle && kick.kicked && in.scabbard && in.now - startAt_ >= kToggleDebounceMs) end = End::Kicked;
@@ -710,13 +749,15 @@ public:
         // Only with the left grip on the scabbard (the owner, 2026-12-06: "it should only
         // activate when your hand is on the scabbard and you have grip being pressed"); L3
         // alone, the sword drawn, used to start it too.
-        } else if (((kick.kicked && in.on && in.scabbard) ||
+        } else if (((kick.kicked && in.on && in.scabbard) || (in.stance && in.on) ||
                     (in.raikenKick && in.raikenOn && !in.weaponInHand)) &&
                    !in.standoff && !in.dead && !in.cutscene && !in.menu) {
             // The stance wins over a kick in the same image: the hands are at the ribs.
             const bool byRaiken = in.raikenKick && in.raikenOn && !in.weaponInHand;
             const float cost = byRaiken ? in.raikenCost : s.resolve;
             out.raiken = byRaiken;
+            // The stance wins over a kick in the same image too (the hands are at the ribs).
+            out.byStance = !byRaiken && in.stance && in.on;
             if (!in.unlocked) {
                 out.refused = Refuse::Locked;
             } else if (in.now < cooldownUntil_) {
