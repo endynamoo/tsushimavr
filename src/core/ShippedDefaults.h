@@ -27,9 +27,6 @@
 // - ki_levels (2026-12-18, game/KiLevel.h, docs/KI-LEVELS.md): the gear's Ki as a level against each
 //   enemy's, the delta's damage and Ki sense; a prototype the owner tunes in the headset first (the
 //   launcher's development switches list it).
-// - spirit_creator (2026-12-18, game/SpiritCreator.h, docs/SPIRIT-CREATOR.md): "Create your samurai"
-//   at the spirit start; untested in the headset, so the owner turns it on first (the launcher's
-//   development switches list it).
 // - unlock_fast_travel (2026-12-15, FastTravelUnlock.h): a development switch for walk-past bouts, never
 //   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
@@ -423,6 +420,10 @@ inline const std::vector<Default>& All() {
         // Equipment page shows each piece as its own game model, read from the player's install at
         // runtime and drawn in the menu's ink look, its icon where it has none. `off` keeps the words.
         {L"item_models.txt", "on\n"},
+        // "Create your samurai" at the spirit start (SpiritCreator.h, docs/SPIRIT-CREATOR.md): the
+        // Samurai page opens once at a new game's spirit start, the world held, Rise to play. Seen
+        // working in the headset 2026-12-18 (bouts 396-398; the owner: "That worked good"), shipped on.
+        {L"spirit_creator.txt", "on\n"},
         // The samurai creator, its page "Samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
         // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
         // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
