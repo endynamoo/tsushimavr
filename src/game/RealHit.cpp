@@ -4576,6 +4576,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool suffering = !isAnimal && Suffering(target);
     if (!(Health(target) > 0.0f) && !suffering) {
         Why("no health", target, vtable);
+        // corpse_hits.txt (CorpseHit.h): the game takes no hit on the dead, the mod makes him heard and felt.
+        if (!isAnimal) ragdoll::NoteDeadHit(target, ray.at, nullptr, 0, g_trackTanto ? "tanto" : "katana");
         return false;
     }
     // The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown, the owner
@@ -9768,6 +9770,8 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
     *before = Health(target);
     if (!(*before > 0.0f)) {
         no = "no health left (dead or downed)";
+        // corpse_hits.txt (CorpseHit.h): a blunt blow on the dead (the ragdoll checks he is dead).
+        if (!beast) ragdoll::NoteDeadHit(target, ray.at, velocity, 1, what);
         return 0;
     }
     // The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown).

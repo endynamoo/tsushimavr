@@ -192,6 +192,9 @@ inline const std::vector<Default>& All() {
         // moment, a harder blow and heavier falls; the dramatic death and the live corpse need no words
         // (RagdollAlive.h: impulse 1.35, lift 0.45, spin 1, push 1, corpse_cut 350, keep 15).
         {L"ragdoll.txt", "on\nlive\nhit 2\ngravity 16\n"},
+        // A hit on a corpse heard and felt (CorpseHit.h; 2026-12-18, the owner: "I slashed at dead
+        // enemys they are missing a slash sound and reaction"). Empty: on, with its defaults.
+        {L"corpse_hits.txt", ""},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
         // on, with its defaults.

@@ -27,6 +27,14 @@ Switch Current();
 
 // RealHit, on the game's thread: a real hit that landed (as given to dismember).
 void NoteHit(const dismember::Blow& blow);
+// From the control thread: corpse_hits.txt's state and text (CorpseHit.h; a change is logged).
+void SetHitsFile(bool exists, const std::string& text);
+// RealHit, on the game's thread: a ray of the player's met a man the game takes no hit on (he has no
+// health), at `atCm` (the world). `kind` 0 a blade (its motion is the ragdoll's track of it), 1 a
+// blunt blow (a fist, a held scabbard or shield) of `velocityCmS` (null: not known). With
+// corpse_hits.txt the next camera update makes it a hit on his corpse if he is dead (CorpseHit.h):
+// heard, felt, pushed (a ragdoll) and bloodied (a blade), one each `gap` with the ragdoll's own touch.
+void NoteDeadHit(uintptr_t person, const float atCm[3], const float* velocityCmS, int kind, const char* what);
 // The camera update (the game's thread): deaths near Jin, the slots' ground and checks, the log.
 // `ignore`: the game's own ground filter's (GroundRay.h).
 void Step(uintptr_t jin, uintptr_t ignore);

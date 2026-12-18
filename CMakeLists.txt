@@ -2572,6 +2572,17 @@ set_target_properties(ragdoll_alive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for a hit on a corpse (header only: corpse_hits.txt, the slash and strike test, the
+# kick, the hand's pulse, the game's cues; src/game/CorpseHit.h). Run: build/bin/corpse_hit_selftest.exe
+add_executable(corpse_hit_selftest tests/corpse_hit_selftest.cpp)
+target_include_directories(corpse_hit_selftest PRIVATE src)
+target_compile_options(corpse_hit_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(corpse_hit_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for hit reactions, stage 1 (header only: hit_react.txt, the strength's soft knee,
 # the spring on the world clock, the head block's turn and guards, the by-name block check, the
 # stacking cap, the write check; docs/HIT-REACTIONS.md). Run: build/bin/hit_react_selftest.exe

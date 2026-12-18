@@ -280,6 +280,7 @@ removes all of these files.
 | `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8; head_push 0.6; head_push_most 1000; head_lift 450; fly_most 350; head_across 15; head_power 0.4` |
 | `ragdoll.txt` | `on; live; hit 2; gravity 16` |
+| `corpse_hits.txt` | empty file |
 | `kage_kubi.txt` | empty file |
 | `iai.txt` | empty file |
 | `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
