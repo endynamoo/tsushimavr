@@ -1,13 +1,13 @@
 > **⛩ Out now: v0.3.6, Stairway to Beta Day 4.** ✅ Perfect parries and dodges end in finishers, ✅ an air dash that assassinates, ✅ blades that stop in bodies, ✅ solid shields, ✅ bamboo that falls where you cut it, ✅ an archer crash fixed. Plus 🧪 a two-handed beheading, 🧪 varied finishers and 🧪 gadgets that run on Ki. [Release notes](docs/release-notes/v0.3.6.md)
 
 <p align="center">
-  <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
-  <img src="assets/mushin-final.gif" width="49%" alt="Mushin: the world slows and each cut chains to the next enemy">
-  <img src="assets/enemy-sword.gif" width="49%" alt="A fallen Mongol's saber force-pulled into the hand and used for the next kill">
-  <img src="assets/onryo-leap-2.gif" width="49%" alt="Onryō's Leap over the treetops, a second leap in mid-air, down to the beach">
+  <img src="assets/legends-gear.gif" width="49%" alt="The Samurai page in single player: the onryō in Legends class armour with a bow and white-and-red hair, trying on one Legends mask after another">
+  <img src="assets/finisher.gif" width="49%" alt="A cut drops a bloodied Mongol shieldman; the view steps back behind the onryō in Legends armour for the finishing blow">
+  <img src="assets/jutsu.gif" width="49%" alt="Jutsu: a hand seal sets off Sumigakure's smoke, then spirit kunai streak at a Mongol and a one-hand seal raises Gofu's paper talismans">
+  <img src="assets/iai-flash.gif" width="49%" alt="Iai Flash: the hand on the hilt, one draw from the scabbard, and the world slows as each fast stroke dashes the onryō to the next Mongol in a flash of light">
 </p>
 
-*One tanto stab, Mushin's slowed time, an enemy's own sword, and Onryō's Leap: all with your own hands, in the headset. More clips [below](#clips).*
+*Legends armour and masks in single player, a finisher, jutsu cast with your hands, and the Iai Flash: all with your own hands, in the headset (2026-12-18, beta day, bouts 388 and 389). More clips [below](#clips).*
 
 # Genkō: Fallen Tsushima
 
