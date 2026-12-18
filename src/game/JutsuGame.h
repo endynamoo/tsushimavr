@@ -30,8 +30,9 @@ void SetSettings(bool exists, const std::string& text);
 // clap, the fist seal): Jutsu.h PowerOf, the cost x1.25. `hand`: the hand that made the last sign
 // (0 left, 1 right, 2 both), for the cast's sound. The sounds are played here (JutsuSound.h): the
 // art's cast sound when it goes, the sign's chime when its sign ends a running art, the fizzle
-// when it is refused.
-bool Ask(const std::string& effect, bool empowered = false, int hand = 2);
+// when it is refused. `level`: the signs made, at most the rank learned (JutsuSigns.h; the art plays
+// at it: JutsuArts.h CastLevel); 0: the rank learned.
+bool Ask(const std::string& effect, bool empowered = false, int hand = 2, int level = 0);
 
 // Any thread: the effect of a cast that went could not start after all (logged with `why`):
 // its cooldown is cleared.

@@ -51,4 +51,8 @@ bool MayCast(jutsu::Spell spell);
 std::string SneakWords(const std::string& sneakText);
 std::string KiWords(const std::string& kiText);
 
+// A chain was recorded for `spell` (JutsuSigns.h): the Skills page opens again on its Signs. Any
+// thread (not with the loadout's lock held).
+void ShowSigns(jutsu::Spell spell);
+
 }  // namespace tsv::skills

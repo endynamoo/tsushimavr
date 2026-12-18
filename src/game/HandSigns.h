@@ -76,6 +76,10 @@
 //   jutsu_sounds on|off              the jutsu's synthesized sounds (JutsuSound.h): a tick for
 //                                    each sign, the cast's release, the fizzle, the realm's drone
 //   jutsu_volume <0..1>              their volume (0.6)
+//   table                            the spells cast are this file's table (JutsuArts.h ActiveTable),
+//                                    as before the player's own signs; without it each art casts by
+//                                    its own chain of up to three signs, a level a sign (JutsuSigns.h,
+//                                    docs/JUTSU-SIGNS.md), and the spell lines only seed those once
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
@@ -149,8 +153,12 @@ inline constexpr float kSameGoesS = 0.08f;
 inline constexpr float kSettleS = 0.1f;   // `settle`'s default (0: off)
 inline constexpr float kMostSettleS = 1.0f;
 // A chain that is a spell and the start of a longer one (a sign the player knows that now also
-// names a school: JutsuArts.h ActiveSigns) casts by itself after this long with no other sign.
-inline constexpr float kAloneS = 1.5f;
+// names a school: JutsuArts.h ActiveSigns, or a level I whose level II is learned: JutsuSigns.h) casts
+// by itself after this long with no other sign (`alone <s>`; it was 1.5 s, the owner asked for about half
+// a second, 2026-12-18).
+inline constexpr float kAloneS = 0.6f;
+inline constexpr float kLeastAloneS = 0.2f;
+inline constexpr float kMostAloneS = 2.0f;
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
@@ -434,6 +442,7 @@ struct Config {
     float hold = 0.19f;       // s (2026-12-15: a third easier, owner)
     float tolerance = 20.0f;  // degrees round each step
     float timeout = 2.7f;     // s between signs
+    float alone = kAloneS;    // s with no other sign before a chain that starts a longer one casts
     float purity = 47.0f;     // degrees off the axis
     float idle = 10.7f;       // s in the stance with no sign
     bool autocast = true;
@@ -444,6 +453,7 @@ struct Config {
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
     bool sounds = true;       // jutsu_sounds (JutsuSound.h)
+    bool fixedTable = false;  // `table`: the file's own spell table (no player's chains, no levels)
     float volume = 0.6f;      // jutsu_volume
     int badLines = 0;         // lines not understood (the log says the first)
     std::string firstBad;
@@ -522,6 +532,10 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
         config->probe = true;
         return true;
     }
+    if (key == "table" && w.size() == 1) {
+        config->fixedTable = true;
+        return true;
+    }
     if (key == "off" && w.size() == 1) {
         *off = true;
         return true;
@@ -530,6 +544,7 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "hold") return Number(w[1], 0.05f, 2.0f, &config->hold);
     if (key == "tolerance") return Number(w[1], 5.0f, 30.0f, &config->tolerance);
     if (key == "timeout") return Number(w[1], 0.5f, 10.0f, &config->timeout);
+    if (key == "alone") return Number(w[1], kLeastAloneS, kMostAloneS, &config->alone);
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
     if (key == "menutap") return Number(w[1], 0.2f, 3.0f, &config->menuTap);
@@ -1129,6 +1144,7 @@ private:
         armed_ = false;  // neutral is never accepted anyway
         sinceSign_ = 0.0f;
         sinceAccept_ = 0.0f;
+        restS_ = 0.0f;
         apartFor_ = 0.0f;
         lastAccepted_ = Sign();
         neutralSince_ = true;
@@ -1374,9 +1390,12 @@ private:
         // The chain's timeout.
         if (!chain_.empty()) {
             sinceAccept_ += dt;
-            // A spell that also starts a longer one: no other sign came (or is on its way) for kAloneS.
-            const bool making = clear && !now.Neutral() && (armed_ || now != stable_);
-            if (sinceAccept_ >= config_.timeout || (sinceAccept_ >= kAloneS && !making)) {
+            // A spell that also starts a longer one: no other sign came for `alone` since the hands came back
+            // to the clasp. A sign still held, or the next on its way, is not "alone" (with 0.6 s, holding the
+            // first sign a moment would cast level I before the second: hand_signs_selftest's chain).
+            const bool making = clear && !now.Neutral();
+            restS_ = making ? 0.0f : restS_ + dt;
+            if (sinceAccept_ >= config_.timeout || restS_ >= config_.alone) {
                 if (CastAlone(out)) return;
             }
             if (sinceAccept_ >= config_.timeout) {
@@ -1498,6 +1517,7 @@ private:
             return;
         }
         sinceAccept_ = 0.0f;
+        restS_ = 0.0f;
         // The hand that moved, from the last sign (or neutral).
         const Sign from = neutralSince_ ? Sign() : lastAccepted_;
         const bool movedL = sign.l != from.l || sign.ly != from.ly || sign.lz != from.lz;
@@ -1547,6 +1567,7 @@ private:
     bool neutralSince_ = true;
     float sinceSign_ = 0.0f;
     float sinceAccept_ = 0.0f;
+    float restS_ = 0.0f;  // s at the clasp since the last sign was made (`alone`)
     float apartFor_ = 0.0f;
     bool triggersWere_ = false;
     float tipFor_ = 0.0f;     // the tip held so long

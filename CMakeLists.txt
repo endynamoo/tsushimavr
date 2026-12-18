@@ -4175,6 +4175,12 @@ tsv_selftest(switch_migrate_selftest)
 # page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
 #   build\bin\jutsu_loadout_selftest.exe
 tsv_selftest(jutsu_loadout_selftest)
+# The player's own sign chains and the jutsu levels (src/game/JutsuSigns.h, docs/JUTSU-SIGNS.md): the
+# defaults, reserved and unique first signs, settling a newcomer, the tables a level a row driven through
+# the clap's recognizer (rank I casts at once, rank II waits), the recording, the record's lines, and
+# hand_signs.txt's migration.
+#   build\bin\jutsu_signs_selftest.exe
+tsv_selftest(jutsu_signs_selftest)
 # The skill tree (src/game/SkillTree.h, SkillTreeSave.h, SkillSynth.h): the nodes, learn and respec,
 # the deeds, the save's files, the VR menu's Skills page walked through. `--preview <dir>` writes its
 # pictures for tools/menu_ink_image.py, `--write-wav <file>` the "learned" chime.

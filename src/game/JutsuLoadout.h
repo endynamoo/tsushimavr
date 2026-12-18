@@ -51,6 +51,7 @@
 #include "game/HandSigns.h"
 #include "game/InGameMenu.h"
 #include "game/Jutsu.h"
+#include "game/JutsuSigns.h"
 #include "game/OneHandSeal.h"
 
 namespace tsv::jutsu::loadout {
@@ -121,6 +122,7 @@ struct Loadout {
     std::vector<Spell> equipped;  // in slot order
     uint32_t found = 0;           // secret spells cast once (a bit a Spell)
     bool firstRun = false;        // the mod's own choice (Default), not changed by the player
+    signs::Book book;             // the player's own sign chains (JutsuSigns.h; docs/JUTSU-SIGNS.md)
 };
 
 inline constexpr uint32_t kEverySpell = 0xFFFFFFFFu;  // every spell has its code (a castable mask)
@@ -261,6 +263,7 @@ inline std::string SaveText(const Loadout& l) {
         if ((l.found >> i) & 1u) out += std::string("found ") + SpellId(static_cast<Spell>(i)) + "\n";
     }
     for (Spell s : l.equipped) out += std::string("equip ") + SpellId(s) + "\n";
+    out += signs::BookLines(l.book);  // `sign <id> clap|seal <signs>`: a build from before them drops them
     return out;
 }
 
@@ -310,6 +313,10 @@ inline bool LoadText(const std::string& text, Loadout* out, int* bad = nullptr, 
             continue;
         }
         if (w.size() == 2 && w[0] == "found" && SpellOfId(w[1], &s) && Secret(s)) continue;
+        if (const int sign = signs::ReadBookLine(w, &l.book)) {
+            if (sign < 0) ++badLines;
+            continue;
+        }
         if (w.size() == 2 && w[0] == "equip" && SpellOfId(w[1], &s, &wasOld) &&
             Equip(&l, s, kMostSlots) == Change::Equipped) {
             if (wasOld) ++oldIds;
@@ -393,6 +400,9 @@ struct SpellNow {
     bool smokeFirst = false;  // one smoke bomb pays first
     bool selfPays = false;    // its own file spends (the cost is the gate's check)
     std::string clap;         // the two-hand signs in words ("" none in the table)
+    // The player's own chains (JutsuSigns.h): `seal` the one-hand tips in words, used when `fromBook`.
+    std::string seal;
+    bool fromBook = false;
     bool built = true;        // it can be cast (its code is registered); else the list leaves it out
     // What the player reads of it when it is not the table's (an old spell's, until the art that
     // takes its place is registered: JutsuArts.h ShownOf); nullptr: the table's.
@@ -665,7 +675,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
         if (info->twoHandsOnly) {
             add("One hand, fists: no; two hands only.");
         } else {
-            const std::string tips = in.tips ? TipWords(info->id, *in.tips) : TipWords(info->id);
+            const std::string tips = now.fromBook ? now.seal : in.tips ? TipWords(info->id, *in.tips) : TipWords(info->id);
             add("One hand: " + (tips.empty() ? std::string("none") : tips));
             add("Fists: " + (tips.empty() ? std::string("none") : "both, " + tips));
         }
