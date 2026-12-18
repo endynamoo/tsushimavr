@@ -36,13 +36,12 @@ uint64_t g_fenceValue = 0;
 constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT;
 menulobby::Settings g_lobby;
 ID3D12RootSignature* g_lobbyRoot = nullptr;
-ID3D12PipelineState* g_lobbyBack = nullptr;   // the realm's backdrop, into the lobby's targets
 ID3D12PipelineState* g_lobbySolid = nullptr;  // the lit meshes (depth written)
 ID3D12PipelineState* g_lobbyGlow = nullptr;   // the pillar and the embers (added, depth tested)
 UINT g_samples = 1;
 ID3D12Resource* g_vertices = nullptr;
 D3D12_VERTEX_BUFFER_VIEW g_vertexView{};
-menulobby::Range g_parts[menulobby::kParts];
+menulobby::Mesh g_parts;  // its parts' ranges (the vertices are in g_vertices)
 uint32_t g_flakes = 0, g_embers = 0;
 std::string g_meshLine;
 bool g_resolvable = true;    // the swapchains take a resolve (TRANSFER_DST)
@@ -52,7 +51,7 @@ ID3D12Resource* g_depth = nullptr;
 ID3D12DescriptorHeap* g_msRtvHeap = nullptr;
 ID3D12DescriptorHeap* g_dsvHeap = nullptr;
 bool g_targets = false;
-// The GPU time, measured once (240 frames in): both eyes, and the left eye's backdrop and 3D.
+// The GPU time, measured once (240 frames in): both eyes, and the left eye's draws and its resolve.
 ID3D12QueryHeap* g_queries = nullptr;
 ID3D12Resource* g_readback = nullptr;
 int g_timing = 0;  // 0 waiting, 1 written (read at the next draw), 2 done
@@ -259,7 +258,8 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     return b;
 }
 
-// The lobby's six draws for one eye (the targets and the backdrop already set).
+// The lobby's draws for one eye (render/MenuLobby.h StepAt: the static scene in one, the torii,
+// the scraps, then the glowing ones); its targets already set.
 void DrawLobby(const XrView& v, float floorY, const menurealm::Anchor& anchor, float time, float glow,
                const LobbyFrame& frame) {
     const float position[3] = {v.pose.position.x, v.pose.position.y, v.pose.position.z};
@@ -276,39 +276,16 @@ void DrawLobby(const XrView& v, float floorY, const menurealm::Anchor& anchor, f
     k.hit0On = frame.hits > 0 ? 1.0f : 0.0f;
     k.hit1On = frame.hits > 1 ? 1.0f : 0.0f;
     g_list->SetGraphicsRootSignature(g_lobbyRoot);
-    g_list->SetPipelineState(g_lobbySolid);
     g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     g_list->IASetVertexBuffers(0, 1, &g_vertexView);
-    auto draw = [&](int part, uint32_t instances) {
-        const menulobby::Range& r = g_parts[part];
-        if (!r.count || !instances) return;
-        g_list->SetGraphicsRoot32BitConstants(0, menulobby::kConstants, &k, 0);
-        g_list->DrawInstanced(r.count, instances, r.first, 0);
-    };
-    draw(menulobby::kGround, 1);
-    // The mask: far up in the sky, lit harder (the pillar is 65 m from it), little haze.
-    k.light = 6.0f;
-    k.fog = 1.0f / 400.0f;
-    draw(menulobby::kMask, 1);
-    k.light = 1.0f;
-    k.fog = 1.0f / menurealm::kHorizon;
-    if (frame.panel) {
-        k.frame = 1.0f;
-        draw(menulobby::kFrame, 1);
-        k.frame = 0.0f;
+    for (int i = 0; i < menulobby::kSteps; ++i) {
+        const menulobby::Step step = menulobby::StepAt(i, g_parts, k, frame.panel, g_flakes, g_embers);
+        const menulobby::Range& r = step.range;
+        if (!r.count || !step.instances) continue;
+        g_list->SetPipelineState(step.additive ? g_lobbyGlow : g_lobbySolid);
+        g_list->SetGraphicsRoot32BitConstants(0, menulobby::kConstants, &step.constants, 0);
+        g_list->DrawInstanced(r.count, step.instances, r.first, 0);
     }
-    k.flake = 1.0f;
-    k.translucent = 1.0f;
-    draw(menulobby::kFlake, g_flakes);
-    k.flake = 0.0f;
-    k.translucent = 0.0f;
-    g_list->SetPipelineState(g_lobbyGlow);
-    k.additive = 1.0f;
-    k.bands = 1.0f;
-    draw(menulobby::kPillar, 1);
-    k.bands = 0.0f;
-    k.ember = 1.0f;
-    draw(menulobby::kEmber, g_embers);
 }
 
 }  // namespace
@@ -407,7 +384,7 @@ bool MakeLobbyPipeline() {
     if (g_samples != static_cast<UINT>(g_lobby.msaa)) {
         Log("menu lobby: MSAA %dx is not offered for format %d: %ux", g_lobby.msaa, static_cast<int>(g_format), g_samples);
     }
-    // One root signature for its three pipelines: its 60 constants (the backdrop reads its 24).
+    // One root signature for its two pipelines: its 60 constants.
     D3D12_ROOT_PARAMETER parameter{};
     parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameter.Constants.ShaderRegister = 0;
@@ -440,17 +417,15 @@ bool MakeLobbyPipeline() {
     pso.RTVFormats[0] = g_format;
     pso.DSVFormat = kDepthFormat;
     pso.SampleDesc = {g_samples, 0};
-    if (SUCCEEDED(hr)) {
-        step = "backdrop pipeline";
-        hr = shaders::CreatePipeline(g_device, pso, "menu_realm", &g_lobbyBack, nullptr, &step);
-    }
     static const D3D12_INPUT_ELEMENT_DESC kLayout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 36, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32B32_FLOAT, 0, 52, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
-    pso.InputLayout = {kLayout, 4};
+    static_assert(sizeof(menulobby::Vertex) == 64);
+    pso.InputLayout = {kLayout, 5};
     pso.DepthStencilState.DepthEnable = TRUE;
     pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
     pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
@@ -501,12 +476,11 @@ bool MakeLobbyPipeline() {
         Log("menu lobby: NOT available, its %s failed (0x%08X): the realm flat", step, static_cast<unsigned>(hr));
         if (g_lobbyGlow) g_lobbyGlow->Release(), g_lobbyGlow = nullptr;
         if (g_lobbySolid) g_lobbySolid->Release(), g_lobbySolid = nullptr;
-        if (g_lobbyBack) g_lobbyBack->Release(), g_lobbyBack = nullptr;
         if (g_lobbyRoot) g_lobbyRoot->Release(), g_lobbyRoot = nullptr;
         if (g_vertices) g_vertices->Release(), g_vertices = nullptr;
         return false;
     }
-    for (int p = 0; p < menulobby::kParts; ++p) g_parts[p] = mesh.part[p];
+    for (int p = 0; p < menulobby::kParts; ++p) g_parts.part[p] = mesh.part[p];
     g_flakes = menulobby::Flakes(g_lobby.density);
     g_embers = menulobby::Embers(g_lobby.density);
     g_meshLine = menulobby::Describe(mesh, g_flakes, g_embers, static_cast<int>(g_samples), g_width, g_height);
@@ -535,8 +509,7 @@ bool Draw(const XrView views[2], XrSpace space, float floorY, const menurealm::A
         if (SUCCEEDED(g_queue->GetTimestampFrequency(&frequency)) && frequency &&
             SUCCEEDED(g_readback->Map(0, &all, reinterpret_cast<void**>(&stamps)))) {
             const double ms = 1000.0 / static_cast<double>(frequency);
-            Log("menu lobby: GPU time %.3f ms for both eyes (%s; the left eye: backdrop %.3f ms, the 3D and its resolve "
-                "%.3f ms)",
+            Log("menu lobby: GPU time %.3f ms for both eyes (%s; the left eye: its draws %.3f ms, its resolve %.3f ms)",
                 static_cast<double>(stamps[3] - stamps[0]) * ms, lobby ? g_meshLine.c_str() : "flat",
                 static_cast<double>(stamps[1] - stamps[0]) * ms, static_cast<double>(stamps[2] - stamps[1]) * ms);
             const D3D12_RANGE nothing{0, 0};
@@ -593,19 +566,16 @@ bool Draw(const XrView views[2], XrSpace space, float floorY, const menurealm::A
             }
             continue;
         }
-        // The lobby: the backdrop (ground lowered, its flat flakes left out), then the meshes,
-        // into the MSAA image (or the eye's own) with the depth; then resolved into the eye's.
-        c.lobby = 1.0f;
+        // The lobby: its meshes (the sky's dome among them: no backdrop under it) into the MSAA
+        // image (or the eye's own) with the depth; then resolved into the eye's.
         const D3D12_CPU_DESCRIPTOR_HANDLE target = g_samples > 1 ? g_msRtvHeap->GetCPUDescriptorHandleForHeapStart() : rtv;
         const D3D12_CPU_DESCRIPTOR_HANDLE dsv = g_dsvHeap->GetCPUDescriptorHandleForHeapStart();
         g_list->OMSetRenderTargets(1, &target, FALSE, &dsv);
+        static constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (g_samples > 1) g_list->ClearRenderTargetView(target, kBlack, 0, nullptr);  // (the dome covers it all anyway)
         g_list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-        g_list->SetGraphicsRootSignature(g_lobbyRoot);
-        g_list->SetPipelineState(g_lobbyBack);
-        g_list->SetGraphicsRoot32BitConstants(0, menurealm::kConstants, &c, 0);
-        g_list->DrawInstanced(3, 1, 0, 0);
-        if (timed && eye == 0) g_list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, 1);
         DrawLobby(v, floorY, anchor, time, glow, frame);
+        if (timed && eye == 0) g_list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, 1);
         if (g_samples > 1) {
             ID3D12Resource* image = g_images[eye][index[eye]].texture;
             D3D12_RESOURCE_BARRIER to[2] = {

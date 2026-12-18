@@ -792,7 +792,7 @@ set_target_properties(capture_recovery_selftest PROPERTIES
 # the laser's hit and the menu's states. Run:
 #   build\bin\vr_main_menu_selftest.exe
 add_executable(vr_main_menu_selftest tests/vr_main_menu_selftest.cpp)
-target_include_directories(vr_main_menu_selftest PRIVATE src)
+target_include_directories(vr_main_menu_selftest PRIVATE src "${TSV_SHADER_GEN}")
 target_compile_options(vr_main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(vr_main_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
