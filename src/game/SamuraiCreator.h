@@ -8,12 +8,13 @@
 //
 // A page of the in-game VR menu ("Samurai") with six rows: hair (20 choices), beard,
 // class look (the Legends classes' armour on the hero's own model, or your own armour), mask,
-// helmet, and class sounds. The look is the hero model's own mesh groups (`<mesh>_grp`, the
+// helmet, and the voice (Sounds). The look is the hero model's own mesh groups (`<mesh>_grp`, the
 // game's AddGroup +0x587700 / RemoveGroup +0x58F150 by name hash), put back whenever the game's
-// own gear refresh (+0x8DC9D0) changes them; the sounds are the game's Wwise switch `hero_outfit`
-// on the hero's sound object (what a Legends session sets for its class, +0x9075F0), forced on
-// the game's own SetSwitch calls. While the page is open the view steps out of the body to look
-// at it (Preview below), and goes back when the page closes. The VR menu's pause would stop the
+// own gear refresh (+0x8DC9D0) changes them; the voice is a Legends class's own (HeroVoice.h: each
+// line the game asks for in the hero's voice is asked again in the class's, or silenced), so the
+// game's hero never speaks (2026-12-18, research section 7). While the page is open the view
+// steps out of the body to look at it (Preview below), and goes back when the page closes. The
+// VR menu's pause would stop the
 // game's camera (2026-12-15 logs: "floating ui: play -> menu, map or loading (camera not posed
 // for a while)" half a second after every opening, and no "creator: preview ON" ever), so the
 // page asks the menu for a near stop instead (preview_time).
@@ -34,10 +35,13 @@
 //   preview_time <scale>      the game's time while the page is shown (0.001..0.25, 0.01): the VR
 //                             menu's pause is this near stop, not 0, so the game keeps posing its
 //                             camera (at 0 it stops, and the headset shows the floating screen)
-//   sounds on|off|test        the class sounds row: `on` (the default) shows it greyed, "Sounds:
-//                             soon" (2026-12-16, bout 354: the switch reached Wwise and nothing
-//                             was heard, SoundsWhy); `test` makes it live for headset tries (the
-//                             hero_outfit switch and the hero_legends_archetype RTPC); `off` none
+//   sounds on|off|test        the Sounds row (the voice): `on` (the default) live; `off` no row
+//                             (no class voice); `test` live, and the old try of 2026-12-16 with it
+//                             (the hero_outfit switch and the hero_legends_archetype RTPC, which
+//                             changed nothing heard in bout 354: research 6.4 and 7)
+//   voice on|barks|off        the game's hero voice: `on` (the default) every line in it goes to
+//                             the Sounds row's class voice, or silence with none; `barks` only his
+//                             98 barks (his mission and tale dialogue stays); `off` the game's own
 //   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, look,
 //                             mask), for trying the sets in the headset without a build
 // '#' starts a comment.
@@ -57,6 +61,7 @@
 
 #include "game/Appearance.h"
 #include "game/CameraMath.h"
+#include "game/HeroVoice.h"
 #include "game/InGameMenu.h"
 #include "launcher/Json.h"
 
@@ -337,11 +342,14 @@ inline constexpr Option kHelmets[] = {
     {"hidden", "hidden", ""},
 };
 
-// The class sounds: the value of the game's Wwise switch `hero_outfit` (FNV-1 of the name), as a
-// Legends session sets it for its class (+0x9075F0 from the table +0x1215418). What it changes
-// (armour foley, swing layers, voice) is decided in the game's sound project: not known yet.
+// The Sounds row: a Legends class's voice for the onryō (HeroVoice.h kClassSpeakers, in this
+// order). Option 0 (key "game" in the save): no class voice, so the game's hero lines are silent
+// (or the game's own hero voice with creator.txt `voice off`).
+// Under `sounds test` also the value of the game's Wwise switch `hero_outfit` (FNV-1 of the name),
+// as a Legends session sets it for its class (+0x9075F0 from the table +0x1215418): the armour
+// foley switch, nothing heard in bout 354.
 inline constexpr Option kSounds[] = {
-    {"game", "game's", ""},
+    {"game", "none", ""},
     {"samurai", "Samurai", ""},
     {"hunter", "Hunter", ""},
     {"ronin", "Ronin", ""},
@@ -354,7 +362,7 @@ inline constexpr uint32_t kSoundValues[] = {0u, 0x12664DD9u /* samurai */, 0x891
 // in the table's order samurai, archer, ronin, ninja), set with the switch under `sounds test`.
 inline constexpr uint32_t kLegendsArchetype = 0xC06D339Eu;  // hero_legends_archetype
 
-// Why the row is greyed "soon" (the log's and the hand-back's), 2026-12-16 bout 354: with
+// Why the row was greyed "soon" from 2026-12-16 to 12-18 (research 7), bout 354: with
 // SetSwitch reaching Wwise (no "did NOT take it"), `hero_outfit` held Hunter's `archer` on the
 // hero's sound object for 2 min 9 s, the game's own sets forced as well, and the owner heard "no
 // change" swinging, hitting and walking. The game's own value for the worn armour was already
@@ -362,9 +370,10 @@ inline constexpr uint32_t kLegendsArchetype = 0xC06D339Eu;  // hero_legends_arch
 // traveler, sakai, kamakura, ...); the Legends class attack and effort sounds are not on it, and
 // the Legends banks are not known to be loaded in story (no bank name in the exe: banks are hashed
 // in the audio archives; no LoadBank path of the Legends mode found yet).
+// What the row is now (the log's).
 inline constexpr const char* kSoundsWhy =
-    "the hero_outfit switch reached Wwise and held the class for minutes with no audible change; it is "
-    "the armour-foley switch, and the Legends class sounds need the Legends banks, not loaded in story";
+    "the class's own voice: each line in the game's hero voice asked again in the class's (shimura, yuna, "
+    "ishikawa, ryuzo), silent where it has none; the hero_outfit switch (the armour foley) is not used";
 
 struct Options {
     const Option* list;
@@ -435,8 +444,9 @@ struct Config {
     float sideDeg = 40.0f;
     float orbitDeg = 35.0f;    // preview_orbit: the 3/4 view, round the body from its front
     float timeScale = 0.01f;   // preview_time: the VR menu's pause while the page is shown
-    bool sounds = true;       // the row is there (greyed "soon" unless soundsTest)
-    bool soundsTest = false;  // `sounds test`: the row live, the switch and the RTPC forced
+    bool sounds = true;       // the row is there, live
+    bool soundsTest = false;  // `sounds test`: also the hero_outfit switch and the RTPC forced
+    herovoice::Scope voice = herovoice::Scope::All;  // `voice`: which hero lines the mod takes
     std::vector<MeshSet> sets;
     int unknown = 0;  // lines not understood
 };
@@ -534,6 +544,17 @@ inline Config ParseConfig(const std::string& text, bool present) {
         } else if (w.size() == 2 && w[0] == "sounds") {
             ok = detail::OnOff(w[1], &c.sounds);
             c.soundsTest = false;
+        } else if (w.size() == 2 && w[0] == "voice") {
+            ok = true;
+            if (w[1] == "on" || w[1] == "all") {
+                c.voice = herovoice::Scope::All;
+            } else if (w[1] == "barks") {
+                c.voice = herovoice::Scope::Barks;
+            } else if (w[1] == "off") {
+                c.voice = herovoice::Scope::Off;
+            } else {
+                ok = false;
+            }
         } else if (w.size() == 2 && w[0] == "preview_distance" && detail::Number(w[1], &v)) {
             c.distanceCm = v < kLeastDistanceCm ? kLeastDistanceCm : v > kMostDistanceCm ? kMostDistanceCm : v;
             ok = true;
@@ -647,6 +668,25 @@ inline int ArchetypeValue(const Look& l, const Config& c) {
     return SoundValue(l, c) ? l.at(Row::Sounds) - 1 : -1;
 }
 
+// The voice: the class voice's option (0 none, 1..4 HeroVoice.h kClassSpeakers) and which hero
+// lines are taken (Off: none, the game's own hero voice).
+inline int VoiceOption(const Look& l, const Config& c) {
+    const int i = l.at(Row::Sounds);
+    return c.on && c.sounds && i > 0 && i < herovoice::kClassCount ? i : 0;
+}
+inline herovoice::Scope VoiceScope(const Config& c) { return c.on ? c.voice : herovoice::Scope::Off; }
+
+// The page's line for the voice (gender-neutral, no name of the game's hero).
+inline std::string VoiceLine(const Look& l, const Config& c) {
+    const int i = VoiceOption(l, c);
+    if (VoiceScope(c) == herovoice::Scope::Off) {
+        return i ? std::string("Voice: the game's own (voice off)") : std::string("Voice: the game's own");
+    }
+    const char* scope = VoiceScope(c) == herovoice::Scope::Barks ? " (barks)" : "";
+    if (!i) return std::string("Voice: none, silent") + scope;
+    return std::string("Voice: the ") + PickedOption(l, Row::Sounds).label + "'s own" + scope;
+}
+
 // --- The page --------------------------------------------------------------------------------------
 
 inline constexpr const char* kResetRow = "reset";
@@ -695,12 +735,11 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear") +
                       (l.at(Row::Look) ? " (a Legends class)" : ""));
     p.lines.push_back(std::string("Hair: ") + (l.at(Row::Hair) ? PickedOption(l, Row::Hair).label : "as the armour has it"));
-    if (c.sounds && !c.soundsTest) {
-        p.lines.push_back("Sounds: soon (not heard in story yet)");
-    } else if (c.sounds) {
-        p.lines.push_back(std::string("Sounds: ") + (l.at(Row::Sounds) ? PickedOption(l, Row::Sounds).label : "the game's own") +
-                          " (a test: the outfit set)");
-        if (l.at(Row::Sounds) && !s.soundSeen) p.lines.push_back("  heard from the next armour change or load");
+    if (c.sounds) {
+        p.lines.push_back(VoiceLine(l, c));
+        if (c.soundsTest && l.at(Row::Sounds) && !s.soundSeen) {
+            p.lines.push_back("  outfit test: from the next armour change");
+        }
     }
     p.lines.push_back("Kept with each save slot. The game's own save");
     p.lines.push_back("is never changed.");
@@ -710,10 +749,6 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         ingamemenu::PageRow row;
         row.id = std::string(kNextPrefix) + RowKey(r);
         row.label = RowLabel(l, r);
-        if (r == Row::Sounds && !c.soundsTest) {
-            row.label = std::string(RowTitle(r)) + ": soon";  // greyed: its word greyed, the value "soon"
-            row.enabled = false;
-        }
         p.rows.push_back(row);
     }
     ingamemenu::PageRow reset;

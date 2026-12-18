@@ -10,8 +10,9 @@ class Feature;
 // creator.txt is read on the control thread (the page added to the in-game VR menu, the look's
 // save tsushimavr_look.json read, kept per save slot as the game saves and loads); each image the
 // game's thread puts the look's groups on the hero (AddGroup +0x587700 / RemoveGroup +0x58F150 by
-// name hash, byte-checked) whenever the game's own refresh changed them, and forces the class
-// sounds on the game's `hero_outfit` switch (gamesound::ForceSwitch). The camera hook asks
+// name hash, byte-checked) whenever the game's own refresh changed them; the Sounds row is the
+// onryō's voice (HeroVoiceGame.h: the game's hero lines to the class voice or silence; `sounds
+// test` also forces the old `hero_outfit` try through gamesound::ForceSwitch). The camera hook asks
 // PreviewView each image of play in VR: while the page is shown the view stands out of the body.
 // The VR menu's pause would stop the game's camera (and with it the preview and the look's
 // groups, both on the camera hook's images), so the page asks the menu for a near stop instead

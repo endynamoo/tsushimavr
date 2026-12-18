@@ -52,9 +52,9 @@ removes all of these files.
 | `physical_sword.txt` | on | The drawn katana stops at solid things | empty file |
 | `blade_wipe.txt` | on | Clean the blade: flick it (the tip snapping down) to fling the blood off; the free hand's trigger, or the spine drawn along the other arm, wipes the blade and the hilt | empty file |
 | `tanto.txt` | on | The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate | empty file |
-| `no_sword_body.txt` | off | The drawn katana stops at Jin's own body | - |
+| `no_sword_body.txt` | off | The drawn katana stops at your own body | - |
 | `no_highlight.txt` | off | Highlight on the scabbard | - |
-| `no_heavy_swing.txt` | off | A big, hard swing is Jin's heavy attack (Y) | - |
+| `no_heavy_swing.txt` | off | A big, hard swing is the game's heavy attack (Y) | - |
 | `no_sword_hold.txt` | off | Keep the sword in the moved hand | - |
 | `no_sword_turn.txt` | off | Turn the sword and scabbard half way | - |
 | `sword_curve.txt` | numbers | Blade curve: radius, and where it is level (cm) (-10000 to 10000, -50 to 100; default 600 16) | - |
@@ -69,8 +69,8 @@ removes all of these files.
 | `game_parry.txt` | on | The blade makes the game's own blocks and parries (it presses LB) | empty file |
 | `damage_by_hit.txt` | on | Damage by how hard and where a swing hits | empty file |
 | `finishers.txt` | on | Killing swings become the game's finishers and executions; with both hands on the blade and the right trigger held, every strike is one, and on the head the beheading (words: two_hand, two_hand_head, two_hand_reach <cm>, two_hand_behead quick\|full) | empty file |
-| `combat_pace.txt` | on | Keep Jin's own pace in a fight | empty file |
-| `lunge.txt` | on | Attack lunge: each sword swing or punch pushes Jin a little toward the enemy you fight (never with the bow) | `on` |
+| `combat_pace.txt` | on | Keep the game's own pace in a fight | empty file |
+| `lunge.txt` | on | Attack lunge: each sword swing or punch pushes you a little toward the enemy you fight (never with the bow) | `on` |
 | `animal_hits.txt` | on | Real cuts and stabs hit animals | empty file |
 | `prop_hits.txt` | on | Real cuts break crates, pots and lanterns | empty file |
 | `arrow_deflect.txt` | on | Swat arrows away with the blade | empty file |
@@ -81,13 +81,13 @@ removes all of these files.
 | `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3 person 0` |
 | `intro_horde.txt` | on | Story battles: more enemies, the allies fall | `10 14 1 72 3 2 8 20 100 1` |
 | `vr_bow.txt` | on | VR archery: draw the bow with the hands, aim along them | empty file |
-| `quiver_mesh.txt` | on | Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken) | empty file |
+| `quiver_mesh.txt` | on | The quiver sits where the right grip takes arrows, and shows as many arrows as you have (none left: none taken) | empty file |
 | `challenge.txt` | on | Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time). Raise the scabbard or the sword over your head (or rest the thumb), then clap: the war horn calls every enemy within 200 m. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near | empty file |
 | `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
-| `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it | empty file |
+| `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes you into it, lightning on your body); the stance again ends it | empty file |
 | `voice_slow.txt` | on | Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world | empty file |
 | `shield_sounds.txt` | on | Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana | empty file |
-| `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
+| `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from your body | empty file |
 | `ikazuchi.txt` | on | 雷 Ikazuchi: after its sign, point a hand at an enemy (a thin line shows who) and pull a trigger: a bolt of lightning strikes them for two strikes' damage and stuns them and any enemy close by. Two hands: twice the damage | empty file |
 | `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
 | `urami.txt` | on | Urami: the jutsu's grudge on your blade. Every cut marks an enemy; the third mark bursts and stuns. Unticked: Chi-Homura's healing fire | empty file |
@@ -105,7 +105,7 @@ removes all of these files.
 | `blade_body.txt` | on | Solid enemies: your blade bites into an enemy and stops there, a stab goes in and has to be drawn out, a slow blade rests on them; a killing cut goes through | empty file |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up (only with ki.txt 'gadgets ammo'; else gadgets cost Ki) | - |
-| `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
+| `fake_attack.txt` | on | Enemies react to VR swings as to the game's own attacks | empty file |
 | `fake_guard.txt` | on | Enemies take VR swings in their paired reactions (guard, stagger) | empty file |
 | `fake_events.txt` | on | Enemies answer the end of each VR swing (they may raise their guard) | empty file |
 | `enemy_dodge.txt` | on | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0) | `1 900 0` |
@@ -119,7 +119,7 @@ removes all of these files.
 | `no_rein_anchors.txt` | off | Hands go onto the reins that a grip holds (with the reins) | - |
 | `no_reins_follow_hands.txt` | off | The reins follow your hands (off: the hands go to the saddle) | - |
 | `hand_touch.txt` | on | Hands stop at solid things | empty file |
-| `self_touch.txt` | on | Empty hands stop at Jin's body, each other and the sword | empty file |
+| `self_touch.txt` | on | Empty hands stop at your body, each other and the sword | empty file |
 | `open_hand.txt` | on | Empty hands are open | empty file |
 | `fingers.txt` | on | Fingers get ready for surfaces | empty file |
 | `thumb_rest.txt` | choice | Thumb rest: Yes (your controllers have one) or No (they don't: every thumb-rest gesture uses your thumb resting on the stick, touched, not pressed). The mod never switches by itself; the launcher warns under Play when your controllers report otherwise. The Controls page's Thumb rest pick writes it. No file: Yes; `no`: No (thumb on the stick) | - |
@@ -128,21 +128,21 @@ removes all of these files.
 | `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
 | `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the small scroll on your right side, above the smoke bomb, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off. No file: Off; `hip`: Scroll on the right side; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
-| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
+| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from your body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
 | `multi_hold.txt` | on | Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan | empty file |
 | `kunai_pose.txt` | on | Fingers close on the kunai: the hand opens to pinch at your forearm, then holds one, two or three between the fingers | empty file |
 | `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a sword and a shield each have their own place; a shield also from behind your left shoulder); grip there to take it again. No file: On; `off`: Off | empty file |
-| `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
+| `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on your body and in your hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
 | `haptics.txt` | choice | Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage). No file: On; `contact 0.5; impact 0.7; damage 0.7`: Gentle; `contact 1.5; impact 1.5; damage 1.5`: Strong; `off`: Off | - |
 | `no_vr_menu.txt` | off | Motion controls guide in game: it opens by itself once, after the prologue (the prayer clap is now the seal stance's) | - |
-| `no_prayer_pose.txt` | off | While the motion controls guide is open, Jin's hands are held together in prayer | - |
+| `no_prayer_pose.txt` | off | While the motion controls guide is open, the samurai's hands are held together in prayer | - |
 
 ## Body
 
 | File | Kind | What it does | Shipped |
 |---|---|---|---|
-| `no_jin_arms.txt` | off | Jin's arms follow yours | - |
+| `no_jin_arms.txt` | off | The samurai's arms follow yours | - |
 | `no_body_follow.txt` | off | His chest and spine follow | - |
 | `no_leg_follow.txt` | off | His legs follow | - |
 | `no_body_turn.txt` | off | His body turns with you | - |
@@ -164,7 +164,7 @@ removes all of these files.
 
 | File | Kind | What it does | Shipped |
 |---|---|---|---|
-| `room_scale.txt` | on | Room scale: Jin follows your real steps | empty file |
+| `room_scale.txt` | on | Room scale: the samurai follows your real steps | empty file |
 | `no_room_steps.txt` | off | His legs step as he follows | - |
 | `no_saddle_lead.txt` | off | Room scale on the horse: your head stays in a box over the saddle | - |
 | `no_mount_lead_zero.txt` | off | Room scale: getting on or off the horse starts from where you are (no slide) | - |
@@ -174,7 +174,7 @@ removes all of these files.
 | `reins.txt` | on | Hold the reins with your hands on the horse | empty file |
 | `no_rein_mount.txt` | off | Grab the reins to get on the horse; Y gets off | - |
 | `auto_mount.txt` | choice | Get on the horse by walking or jumping to it (right after getting off it takes a few seconds). No file: On; `probe`: Probe (logs only); `off`: Off | - |
-| `arm_sprint.txt` | choice | Arm-swing sprint: swing both arms like running to move Jin; past his run, the faster your arms the faster he runs (firm swings 2.5x, all-out 3x; a quick burst is a dash). No file: On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead); `direction stick`: Only with the stick pushed (the arms add speed); `probe`: Probe (logs only); `off`: Off | - |
+| `arm_sprint.txt` | choice | Arm-swing sprint: swing both arms like running to move; past a run, the faster your arms the faster you run (firm swings 2.5x, all-out 3x; a quick burst is a dash). No file: On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead); `direction stick`: Only with the stick pushed (the arms add speed); `probe`: Probe (logs only); `off`: Off | - |
 | `horse_sword.txt` | on | Draw the katana by hand in the saddle | empty file |
 | `dismount_draw.txt` | on | Draw the katana by hand in the air (jumping off the horse) | empty file |
 | `no_climb_release.txt` | off | The game has his arms while climbing | - |
@@ -207,19 +207,19 @@ removes all of these files.
 | `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.22 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word). No file: Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world; `on`: On: the game's whole HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
 | `hud_hide.txt` | choice | The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb). No file: Hidden: the stance and tool wheels, the stance symbol, the tool icons and the hit marker never pop up; `off`: Shown: the game's own pop-ups and corner icons, as before | - |
 | `hud_style.txt` | choice | The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load). No file: The game's own HUD Style and arrow warnings (its Options); `arrow_indicator 0`: No arrow warnings (the game's Projectile Indicator), for the mod's own edge cues; `minimal`: Minimal: the game's Expert HUD (no detection meters, and no text on button prompts) | - |
-| `flat_ui.txt` | choice | The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes). No file: Auto: when the game waits for you (a card, a prompt, a confirm box, a choice); `always`: Always: also whenever a card is on the game's HUD; `never`: Never: Jin's eyes stay, the cards only on the HUD | - |
+| `flat_ui.txt` | choice | The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes). No file: Auto: when the game waits for you (a card, a prompt, a confirm box, a choice); `always`: Always: also whenever a card is on the game's HUD; `never`: Never: your own eyes stay, the cards only on the HUD | - |
 | `vr_ui.txt` | on | The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD on one flat quad sized from the headset (every edge within 35 degrees), a dashboard under the horizon that holds still in a fight, the banners 1.1 m away as ink-wash notices with a seal, a title and a brush rule, sliding and fading in, and the VR menus in the same ink look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the game's prompt line on the HUD; words: follow body\|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style ink\|shared\|old, hud_texture sharp\|old, guide_distance, menu_glide, subtitles own\|row, subtitle_pitch, subtitle_turn, prompts game\|vr, hud_layout single\|parts, hud_distance, hud_width_deg, hud_height_deg, hud_tilt, hud_src, hud_compose auto\|whole, hud_gaps, hud_linger, hud_head_follow, hud_head_follow_fight, hud_head_max | `on; hud_texture old` |
 | `hud.txt` | on | The HUD in front of you even with the floating UI off (numbers in the file) | - |
 | `no_view_fill.txt` | off | Fill the headset's view | - |
-| `no_cutscene_pov.txt` | off | Cutscenes from Jin's eyes when he is in them (else on the screen) | - |
-| `cutscene_arms.txt` | numbers | Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off) (0 to 1; default 0.5) | - |
+| `no_cutscene_pov.txt` | off | Cutscenes through the samurai's eyes when the samurai is in them (else on the screen) | - |
+| `cutscene_arms.txt` | numbers | Your arms in cutscenes through the samurai's eyes (share of its calm arms, 0 is off) (0 to 1; default 0.5) | - |
 | `shadow_distance.txt` | numbers | Sun shadow distance (times the game's own) (0.5 to 4; default 2) | - |
 | `grass_detail.txt` | numbers | Detailed grass distance (times the game's own) (1 to 4; default 4) | - |
 | `upscale.txt` | choice | Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log. No file: Off; `sharpen 0.3`: Sharpen, light; `sharpen 0.6`: Sharpen, medium; `sharpen 1`: Sharpen, strong; `fsr sharpen 0.3`: The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly; `xess per_eye sharpen 0.3`: 🧪 The game's XeSS per eye under native stereo (Intel Arc; any card for a test), sharpened lightly; `dlss per_eye sharpen 0.3`: 🧪 The game's DLSS per eye under native stereo (NVIDIA RTX), sharpened lightly; `fsr per_eye sharpen 0.3`: The game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly: native stereo's default | `sharpen 0.6` |
 | `vr_aa.txt` | choice | VR anti-aliasing and upscaler over the automatic choice (FSR, DLSS, XeSS or SMAA). No file: Automatic (recommended): per eye with native stereo, by the card: FSR 4 on a Radeon RX 9000, 🧪 DLSS on an RTX, 🧪 XeSS on an Arc; `smaa`: SMAA, no upscaler; `fsr`: FSR Quality upscaling (FSR 4, tested per eye): the most frame rate; `dlss`: 🧪 DLSS Quality per eye (NVIDIA RTX; untested); `dlaa`: 🧪 DLAA per eye, no upscaler (NVIDIA RTX; untested): automatic on an RTX card; `xess`: 🧪 XeSS Quality per eye (untested on Intel Arc); `fsr_native`: FSR native AA, no upscaler (FSR 4, tested per eye); `xess_native`: 🧪 XeAA per eye, no upscaler (XeSS; untested on Intel Arc): automatic on an Arc card | - |
 | `resolution.txt` | choice | EXPERIMENTAL: the game drawn in the headset eye's shape, not 16:9 (the game runs in Window); the Graphics page's experimental Headset and Scale write it (Auto: eye or eye <pct>; a headset: size <w> <h>). No file: Off: the Resolution on the Graphics page; `match`: The headset's shape at the same cost (match); `eye`: The eye's own size (2880p on a Quest 3: 2688 x 2880, about 2.1x the cost); `scale 50`: The headset's shape, 50% of its pixels per side; `scale 60`: The headset's shape, 60% per side; `scale 70`: The headset's shape, 70% per side; `scale 85`: The headset's shape, 85% per side; `scale 100`: The headset's shape, 100% (very heavy) | - |
 | `foliage.txt` | choice | Grass and flower distances in the headset. No file: Layered and aligned; `flowers 1; align off; centre off; blend 0`: Detailed grass only, as before 2026-12-07; `off`: The game's own distances | `flowers 6; far 1.5; battle 4; still 20` |
-| `steady_render.txt` | on | Steady performance: gameplay graphics in Jin's eyes during cutscenes | `1 2` |
+| `steady_render.txt` | on | Steady performance: gameplay graphics in the samurai's eyes during cutscenes | `1 2` |
 
 ## Debug
 

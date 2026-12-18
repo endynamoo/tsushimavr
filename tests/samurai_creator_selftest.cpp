@@ -130,6 +130,101 @@ void Sounds() {
     Check("sounds: hero_outfit's id", WwiseIdCheck());
 }
 
+// The onryō's voice (HeroVoice.h): the game's names, the barks, the swaps, the decisions, the words.
+void Voice() {
+    namespace hv = tsv::herovoice;
+    Check("voice: the hero's speaker hash", hv::kHeroSpeaker == 0x672E5CEull);
+    // The game's class voice table +0x1208500 (read from the exe 2026-12-18), archetype order.
+    Check("voice: Samurai is the game's shimura", hv::ClassSpeaker(1) == 0x7007D308578Dull);
+    Check("voice: Hunter is the game's yuna", hv::ClassSpeaker(2) == 0x780A429ull);
+    Check("voice: Ronin is the game's ishikawa", hv::ClassSpeaker(3) == 0x286E9872706B6Dull);
+    Check("voice: Assassin is the game's ryuzo", hv::ClassSpeaker(4) == 0x2CA95EE45ull);
+    Check("voice: none has no speaker", hv::ClassSpeaker(0) == 0 && hv::ClassSpeaker(5) == 0);
+    Check("voice: the row's options are the classes", OptionsOf(Row::Sounds).count == hv::kClassCount);
+    Check("voice: the silent speaker is none of them", hv::kSilentSpeaker != hv::kHeroSpeaker &&
+                                                           hv::kSilentSpeaker != hv::ClassSpeaker(1));
+    // The 98 barks: unique, all b_, the line hash is the game's (b_combat_standoff_initiate's, found in
+    // core_common 2026-12-18).
+    bool unique = true, barks = true;
+    for (int i = 0; i < hv::kHeroBarkCount; ++i) {
+        barks = barks && std::string(hv::kHeroBarks[i]).rfind("b_", 0) == 0;
+        for (int j = i + 1; j < hv::kHeroBarkCount; ++j) unique = unique && std::string(hv::kHeroBarks[i]) != hv::kHeroBarks[j];
+    }
+    Check("voice: 98 barks, unique, all b_", hv::kHeroBarkCount == 98 && unique && barks);
+    Check("voice: the standoff call's hash", hv::NameHash("b_combat_standoff_initiate") == 0xBDE0FBE381468FD1ull);
+    bool swapsFromBarks = true;
+    for (const hv::LineSwap& s : hv::kLineSwaps) swapsFromBarks = swapsFromBarks && hv::IsHeroBark(hv::NameHash(s.from));
+    Check("voice: every swap is from a bark of the hero's", swapsFromBarks);
+    const uint64_t standoff = hv::NameHash("b_combat_standoff_initiate");
+    const uint64_t dialogue = hv::NameHash("m_gp_escape_mongols_a-01");
+    // No class: silence, every line of the hero's.
+    hv::Decision d = hv::Decide(standoff, hv::kHeroSpeaker, 0, hv::Scope::All);
+    Check("voice: no class, a bark silent", d.act == hv::Act::Silence && d.speaker == hv::kSilentSpeaker);
+    d = hv::Decide(dialogue, hv::kHeroSpeaker, 0, hv::Scope::All);
+    Check("voice: no class, dialogue silent", d.act == hv::Act::Silence);
+    // A class: its voice, the standoff call as its taunt.
+    d = hv::Decide(standoff, hv::kHeroSpeaker, 2, hv::Scope::All);
+    Check("voice: Hunter's taunt for the standoff call", d.act == hv::Act::Class && d.speaker == hv::ClassSpeaker(2) &&
+                                                             d.line == hv::NameHash("b_combat_taunt") && d.renamed);
+    d = hv::Decide(hv::NameHash("b_buddy_pet_horse"), hv::kHeroSpeaker, 1, hv::Scope::All);
+    Check("voice: a line the class has by the same name", d.act == hv::Act::Class && !d.renamed &&
+                                                              d.line == hv::NameHash("b_buddy_pet_horse"));
+    d = hv::Decide(dialogue, hv::kHeroSpeaker, 3, hv::Scope::All);
+    Check("voice: dialogue in the class's voice (silent where it has none)", d.act == hv::Act::Class &&
+                                                                                 d.line == dialogue);
+    // `voice barks`: the dialogue stays the game's.
+    d = hv::Decide(dialogue, hv::kHeroSpeaker, 0, hv::Scope::Barks);
+    Check("voice: barks only leaves dialogue", d.act == hv::Act::Keep && d.speaker == hv::kHeroSpeaker);
+    d = hv::Decide(standoff, hv::kHeroSpeaker, 0, hv::Scope::Barks);
+    Check("voice: barks only takes a bark", d.act == hv::Act::Silence);
+    // `voice off`, and other speakers: never touched.
+    d = hv::Decide(standoff, hv::kHeroSpeaker, 2, hv::Scope::Off);
+    Check("voice: off keeps the hero", d.act == hv::Act::Keep && d.line == standoff && d.speaker == hv::kHeroSpeaker);
+    d = hv::Decide(standoff, hv::NameHash("yuna"), 1, hv::Scope::All);
+    Check("voice: another speaker untouched", d.act == hv::Act::Keep && d.speaker == hv::NameHash("yuna"));
+    Check("voice: names known", std::string(hv::LineName(standoff)) == "b_combat_standoff_initiate" &&
+                                    std::string(hv::LineName(hv::NameHash("b_combat_taunt"))) == "b_combat_taunt" &&
+                                    hv::LineName(dialogue) == nullptr);
+    hv::Tally t;
+    Check("voice: an empty tally is quiet", !t.Any());
+    t.asked = 3;
+    t.classPlayed = 1;
+    t.classNone = 2;
+    Check("voice: the tally line", hv::TallyLine(t, 60).find("in 60 s 3 line(s)") == 0);
+    // creator.txt `voice`.
+    Check("voice: on by default", Config{}.voice == hv::Scope::All && ParseConfig("", false).voice == hv::Scope::All);
+    Check("voice: words", ParseConfig("voice barks\n", true).voice == hv::Scope::Barks &&
+                              ParseConfig("voice off\n", true).voice == hv::Scope::Off &&
+                              ParseConfig("voice on\n", true).voice == hv::Scope::All &&
+                              ParseConfig("voice all\n", true).voice == hv::Scope::All &&
+                              ParseConfig("voice loud\n", true).unknown == 1);
+    Config c;
+    Look l;
+    Check("voice: the default look is silent", VoiceOption(l, c) == 0 && VoiceScope(c) == hv::Scope::All);
+    l.pick[static_cast<int>(Row::Sounds)] = OptionIndex(Row::Sounds, "ronin");
+    Check("voice: the Ronin's", VoiceOption(l, c) == 3);
+    Config off = ParseConfig("off\n", true);
+    Check("voice: creator off is the game's own", VoiceScope(off) == hv::Scope::Off && VoiceOption(l, off) == 0);
+    Config noRow = ParseConfig("sounds off\n", true);
+    Check("voice: no row, no class voice (still silent)", VoiceOption(l, noRow) == 0 && VoiceScope(noRow) == hv::Scope::All);
+    // The page's words: gender-neutral, no name of the game's hero, within the column.
+    bool clean = true;
+    for (int i = 0; i < hv::kClassCount; ++i) {
+        for (const char* text : {"", "voice barks\n", "voice off\n"}) {
+            Look k;
+            k.pick[static_cast<int>(Row::Sounds)] = i;
+            const Config cc = ParseConfig(text, *text != 0);
+            for (const std::string& line : Page(k, cc, PageState{}).lines) {
+                clean = clean && line.size() <= 48 && line.find("Jin") == std::string::npos &&
+                        line.find(" he ") == std::string::npos && line.find(" his ") == std::string::npos;
+            }
+        }
+    }
+    Check("voice: the page's lines fit and never name the game's hero", clean);
+    Check("voice: the page says the voice", VoiceLine(l, c) == "Voice: the Ronin's own" &&
+                                                VoiceLine(Look{}, c) == "Voice: none, silent");
+}
+
 void Config_() {
     Config c = ParseConfig("", false);
     Check("config: no file is on, preview on, sounds on", c.on && c.preview && c.sounds && c.unknown == 0);
@@ -226,8 +321,8 @@ void SoundValues() {
     const Config d;
     Check("sound: by default nothing is forced", d.sounds && !d.soundsTest && SoundValue(l, d) == 0 &&
                                                      ArchetypeValue(l, d) == -1);
-    Check("sound: `sounds on` is the greyed row", !ParseConfig("sounds on\n", true).soundsTest &&
-                                                      ParseConfig("sounds on\n", true).sounds);
+    Check("sound: `sounds on` is the live row, no outfit test", !ParseConfig("sounds on\n", true).soundsTest &&
+                                                                    ParseConfig("sounds on\n", true).sounds);
     c.sounds = false;
     Check("sound: sounds off", SoundValue(l, c) == 0);
 }
@@ -246,9 +341,9 @@ void Pages() {
     Check("page: no sounds row with sounds off", Page(l, noSounds, PageState{}).rows.size() == static_cast<size_t>(kRows));
     {
         const im::PageRow& sounds = p.rows[static_cast<size_t>(Row::Sounds)];
-        Check("page: the sounds row greyed, its value soon", sounds.id == "next:sounds" && !sounds.enabled &&
-                                                                 sounds.label == "Sounds: soon" &&
-                                                                 im::OneWord(sounds.label));
+        Check("page: the sounds row live, none by default", sounds.id == "next:sounds" && sounds.enabled &&
+                                                                sounds.label == "Sounds: none" &&
+                                                                im::OneWord(sounds.label));
         const im::PageContent live = Page(l, ParseConfig("sounds test\n", true), PageState{});
         Check("page: `sounds test` the row live", live.rows[static_cast<size_t>(Row::Sounds)].enabled);
         bool every = true;
@@ -575,6 +670,7 @@ int main() {
     Meshes();
     Rows();
     Sounds();
+    Voice();
     Config_();
     Plans();
     SoundValues();

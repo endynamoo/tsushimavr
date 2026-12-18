@@ -1,0 +1,176 @@
+#include "game/HeroVoiceGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+#include "platform/CrashGuard.h"
+
+namespace tsv::herovoice {
+namespace {
+
+constexpr const char* kName = "voice";
+
+// The line resolver +0xAC8290(out, line, speaker, a4, pawn) [static, v1053.9.1110.1020]: the four
+// register arguments spilled, eight pushes, a 0x108 frame. `out`: [out+8] the found file's name
+// (a counted string: its characters at +4, empty when not found), [out+0x10] the found entry (-1
+// when not), [out+0x30] the reason when not found. With a pawn of kind 0xE..0x11 whose
+// [pawn+0x3EA0] is set, that voice replaces `speaker` (+0xAC8430: a Legends session's class voice).
+constexpr uintptr_t kResolve = 0xAC8290;
+constexpr uint8_t kResolveBytes[] = {0x4C, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x48,
+                                     0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x53,
+                                     0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48,
+                                     0x8D, 0x6C, 0x24, 0xF8, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00};
+constexpr uintptr_t kOutName = 0x08, kOutEntry = 0x10;
+constexpr uintptr_t kPawnVoice = 0x3EA0;
+constexpr int kMostLineLogs = 300;  // one line each, then the minute's tally only
+constexpr uint64_t kTallyMs = 60000;
+
+std::atomic<int> g_option{0};
+std::atomic<int> g_scope{static_cast<int>(Scope::Off)};
+std::atomic<int> g_hookState{-1};  // -1 not tried, 0 refused, 1 in
+safetyhook::InlineHook g_hook;
+std::mutex g_installMu;
+
+std::mutex g_tallyMu;
+Tally g_tally;  // g_tallyMu
+std::atomic<int> g_lineLogs{0};
+uint64_t g_tallyFrom = 0;  // Tick's
+
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The found file's name ("<line>~<speaker>+<take>"), printable characters only; "" none.
+void FoundName(uintptr_t out, char* name, size_t size) {
+    name[0] = 0;
+    uintptr_t str = 0;
+    if (!Read(out + kOutName, &str, sizeof(str)) || str < 0x10000) return;
+    char buf[96] = {};
+    if (!Read(str + 4, buf, sizeof(buf) - 1)) return;
+    size_t n = 0;
+    for (; n + 1 < size && n < sizeof(buf) - 1 && buf[n]; ++n) {
+        if (buf[n] < 0x20 || buf[n] > 0x7E) break;
+        name[n] = buf[n];
+    }
+    name[n] = 0;
+}
+
+bool Found(uintptr_t out) {
+    uint64_t entry = ~0ull;
+    return Read(out + kOutEntry, &entry, sizeof(entry)) && entry != ~0ull;
+}
+
+const char* ActName(Act a) {
+    switch (a) {
+        case Act::Class: return "the class's voice";
+        case Act::Silence: return "silence (no class chosen)";
+        default: return "kept (the hero's own)";
+    }
+}
+
+uintptr_t __fastcall OnResolve(uintptr_t out, uint64_t line, uint64_t speaker, uint64_t a4, uintptr_t pawn) {
+    const Scope scope = static_cast<Scope>(g_scope.load(std::memory_order_relaxed));
+    if (speaker != kHeroSpeaker || scope == Scope::Off) return g_hook.call<uintptr_t>(out, line, speaker, a4, pawn);
+    const int option = g_option.load(std::memory_order_relaxed);
+    const Decision d = Decide(line, speaker, option, scope);
+    const uintptr_t r = g_hook.call<uintptr_t>(out, d.line, d.speaker, a4, pawn);
+    const bool found = Found(out);
+    char name[96];
+    FoundName(out, name, sizeof(name));
+    // The pawn's own voice field (a Legends class voice) would replace the speaker in the resolver.
+    uint64_t pawnVoice = ~0ull;
+    if (pawn) Read(pawn + kPawnVoice, &pawnVoice, sizeof(pawnVoice));
+    {
+        std::lock_guard lock(g_tallyMu);
+        ++g_tally.asked;
+        if (d.act == Act::Keep) {
+            ++g_tally.kept;
+        } else if (d.act == Act::Class) {
+            ++(found ? g_tally.classPlayed : g_tally.classNone);
+        } else {
+            ++g_tally.silenced;
+        }
+        // A file of the hero's own found for a line the mod took over: the swap did not hold.
+        if (d.act != Act::Keep && found && std::strstr(name, "~hero")) ++g_tally.heroPlayed;
+    }
+    if (g_lineLogs.fetch_add(1, std::memory_order_relaxed) < kMostLineLogs) {
+        const char* lineName = LineName(line);
+        const char* toName = d.renamed ? LineName(d.line) : nullptr;
+        Log("%s: the hero's line %s%s%016llX%s: %s%s%s -> %s%s%s",
+            kName, lineName ? lineName : "", lineName ? " (" : "", static_cast<unsigned long long>(line),
+            lineName ? ")" : "", ActName(d.act), toName ? ", as " : "", toName ? toName : "",
+            found ? "PLAYS " : d.act == Act::Keep ? "not found " : "SILENT (no such file)",
+            found ? name : "",
+            pawn && pawnVoice != ~0ull ? " [the pawn's own voice field is set: the game may use it]" : "");
+    }
+    return r;
+}
+
+void Install() {
+    std::lock_guard lock(g_installMu);
+    if (g_hookState.load() >= 0) return;
+    if (crash::SafeMode()) {
+        g_hookState.store(0);
+        Log("%s: safe mode: the hero's lines are the game's own", kName);
+        return;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uint8_t bytes[sizeof(kResolveBytes)] = {};
+    if (!Read(base + kResolve, bytes, sizeof(bytes)) || std::memcmp(bytes, kResolveBytes, sizeof(bytes)) != 0) {
+        g_hookState.store(0);
+        Log("%s: the game's line resolver +0x%X is NOT as expected (another game build?): the hero's lines are the "
+            "game's own",
+            kName, static_cast<unsigned>(kResolve));
+        return;
+    }
+    g_hook = safetyhook::create_inline(reinterpret_cast<void*>(base + kResolve), reinterpret_cast<void*>(&OnResolve));
+    g_hookState.store(g_hook ? 1 : 0);
+    Log("%s: the game's line resolver +0x%X %s", kName, static_cast<unsigned>(kResolve),
+        g_hook ? "hooked: each line in the hero's voice goes to the chosen class voice or to silence"
+               : "NOT hooked (the hook could not go in): the hero's lines are the game's own");
+}
+
+}  // namespace
+
+void Set(int option, Scope scope) {
+    const int was = g_option.exchange(option);
+    const int wasScope = g_scope.exchange(static_cast<int>(scope));
+    if (scope != Scope::Off) Install();
+    static std::atomic<bool> s_said{false};
+    if (was != option || wasScope != static_cast<int>(scope) || !s_said.exchange(true)) {
+        const char* speaker = option > 0 && option < kClassCount ? kClassSpeakers[option] : "";
+        Log("%s: the hero's voice: %s; the onryō's voice: %s%s%s (the line resolver %s)", kName, ScopeName(scope),
+            scope == Scope::Off ? "the game's hero" : *speaker ? "the class voice `" : "none: silence",
+            scope != Scope::Off && *speaker ? speaker : "", scope != Scope::Off && *speaker ? "`" : "",
+            g_hookState.load() == 1 ? "hooked" : g_hookState.load() == 0 ? "NOT hooked" : "not needed");
+    }
+}
+
+void Tick(uint64_t nowMs) {
+    if (!g_tallyFrom) g_tallyFrom = nowMs;
+    if (nowMs - g_tallyFrom < kTallyMs) return;
+    Tally t;
+    {
+        std::lock_guard lock(g_tallyMu);
+        t = g_tally;
+        g_tally = Tally{};
+    }
+    const unsigned seconds = static_cast<unsigned>((nowMs - g_tallyFrom) / 1000);
+    g_tallyFrom = nowMs;
+    if (g_hookState.load() != 1 || !t.Any()) return;
+    Log("%s: %s", kName, TallyLine(t, seconds).c_str());
+}
+
+}  // namespace tsv::herovoice
