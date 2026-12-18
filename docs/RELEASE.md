@@ -61,7 +61,7 @@ back, and imports the graphics settings that were kept.
 
 ## What it does not show
 
-- **A different PC.** The prerequisites (ViGEmBus, the Visual C++ runtime, an OpenXR
+- **A different PC.** The prerequisite (an OpenXR
   runtime) are already installed on the development PC. The launcher's Play page shows
   what it finds, but only another PC, or a virtual machine without them, shows a player
   who lacks them.
