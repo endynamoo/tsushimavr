@@ -71,6 +71,7 @@ add_library(tsushimavr SHARED
     src/game/SamuraiCreatorGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
+    src/game/ClassBankGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/ItemGrantsGame.cpp
     src/game/HudNoticesGame.cpp

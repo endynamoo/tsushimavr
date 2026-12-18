@@ -1077,6 +1077,94 @@ items". All of this is untested in the headset; the logic is under selftests.
 - Unknowns (the female-samurai research owns them): her outfits (his armours are not her groups),
   her voice, cutscenes, any story check on the hero's model.
 
+(Round 2, the owner: "make a bridge like we did before so it doesn't matter what mode we are in". The
+pack request above is kept as `classsounds pack`, for comparison only; `classsounds on` is now 11.5-11.9.)
+
+### 11.5 How a bank gets into Wwise [static, high]
+
+- The game never calls a by-name `LoadBank`. Its bank resource handler `+0x5B3A60` (a no-op profiler
+  call `+0x3A3F40` first) calls **`AK::SoundEngine::LoadBankMemoryView(data = [res+0x20], size =
+  [res+0x28], &id)`** at `+0x5B3A7E` and keeps the id at `[res+0x30]`; the unload handler `+0x5B3C30`
+  calls **`UnloadBank([res+0x30], [res+0x20])`** at `+0x5B3CBE`. The bank bytes are the package's own
+  memory (a view: they must stay until the unload). `[res]` is the owning package, `[pack+0xB8]` its
+  category; `[res+0x18]` the resource's name hash.
+- Both are **exports of the exe** (it exports Wwise's API by its C++ names), so the mod resolves them
+  with `GetProcAddress`, no pattern needed: `?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXKAEAK@Z`
+  = `+0xF1FFB0`, `?UnloadBank@SoundEngine@AK@@YA?AW4AKRESULT@@KPEBX@Z` = `+0xF26FA0` (Wwise 2019.2's
+  signatures: `(const void*, AkUInt32, AkBankID&)` and `(AkBankID, const void*)`; `LoadBankMemoryCopy`,
+  the callback overloads and the by-name ones are exported too). `LoadBankMemoryView` reads the bank id
+  from BKHD (`+0xF414F0`), queues the load to the bank manager's thread and waits: a synchronous call,
+  fine from any thread but the sound engine's own.
+- **The engine and an id it already has** (`+0xF43AF0`, the HIRC loader: one case per object type
+  through a jump table at `+0xF43BD8`; the sound case `+0xF43D07`): it reads the object (`+0xF3F510`), looks
+  its id up in the object index with a reference taken (`+0xF3CCD0`); if found, it either keeps it as it
+  is or re-initialises it from the new bank's data (`+0xF96790` with a "reload" flag 1; which of the two
+  depends on bits of the node's flags `[node+0xE4]` & 0x7C / bit 7, not named here); a new id is created
+  (`+0xF960A0`) and initialised (flag 0). Either way the object goes into this bank's list (`[slot+0x50]`,
+  count `+0x58`), which is what the unload releases: an object two banks hold stays until both are gone.
+  **Our bank never takes that path:** none of its 58 object ids and none of its 22 media ids is in any
+  story bank (single_player_sound, common_sound, core_common's banks, init_sound: checked).
+
+### 11.6 Where the bytes are: the archive, the package, the banks [data, high]
+
+| Layer | Layout (traced) |
+|---|---|
+| `cache_pc/psarc/gapack_misc_l.psarc` (1.43 GB) | **DSAR**: `"DSAR"`, u32 version `0x00010003`, u32 chunk count (8382), u32 header size (`0x20 + 0x20 x count`), u64 total; chunks `{u64 out offset, u64 file offset, u32 out size, u32 file size, u8 kind}` (3 = a raw LZ4 block, 0 = stored, 254 = padding); 256 KB out each |
+| inside it | **PSARC** (big-endian): `"PSAR"`, version, `"zlib"`, TOC size, entry size 30, 495 entries, block size 64 KB, flags 14; entries `{MD5 of the name, u32 first block, u40 size, u40 offset}`; then u16 block sizes (0 = a whole raw block) |
+| entry #470 | `/legends_mode_sound.sprig.xpps` (MD5 `f5cd26b2ca454b03fb109e2302d0c33f`): 53 092 236 bytes at 1 286 209 536, **every block stored raw**; 203 LZ4 chunks of the DSAR cover it |
+| the package | **KCAP**: `"KCAP"`, ..., u32 `+0x28` data start (`0x18C`), u32 `+0x2C` data size; at `+0x2A4` the package's own name hash (`0x394B4DE1C683CEA9`, legends_mode_sound.sprig); 0x40-byte resource records from `+0x4A4`: `{u64 resource name hash, u32 offset from the data start, u32 0, u32 size, ...}` (the bank resource's `[res+0x18]`, `[res+0x20]`, `[res+0x28]`) |
+| its 4 banks | media `0xA3A71033` (record `0x0E0B08301C964F87`, at `+0x58C`, 51 636 535 bytes: BKHD 28, DIDX 1277 x 12, DATA), structure `0x6629D485` (record `0x1D32595D6EC522F1`, at `+0x313EF8C`, 383 086: BKHD 24, HIRC 6495 objects), music `0x1E543FE5`, `0x1E543FE4` |
+| a v135 bank | chunks `{tag, u32 size, payload}`; BKHD `{u32 135, u32 bank id, u32 language 0x17705D3E, u32 alignment 16, u32 project 0x51F, padding}`; DIDX `{u32 media id, u32 offset in DATA, u32 size}` sorted by id; HIRC `{u32 count, {u8 type, u32 size, body: u32 id first}}`; a sound's body: id, u32 plugin (`0x00040001` Vorbis), u8 stream type (0 = in a bank), u32 media id, u32 size, ...; its parent at body `+0x19`, a container's at `+0x0B` |
+
+### 11.7 The class effort's own objects [data, high]
+
+Event `0x0F446139` -> action `0x06F35AE9` (Play) -> switch `0x17AC7311` (`hero_player`; bus override
+`0x1C5F5F29` = `exert_npc` in the Init bank's voice tree, no parent; effect `0x22405F10`) -> switches
+`0x16084C21` (local) and `0x30AEDE5D` (remote) on `hero_legends_archetype` -> 8 random containers (4 per
+side, `character_exertion`) -> 44 sounds playing **22 media (284 701 bytes, Vorbis, in-bank)**, local and
+remote sharing them. Their attenuations `0x245E8F80` and `0x024334EC` are common_sound's (always loaded).
+Nothing in it tests the state `legends_mode`. **The whole: 58 objects, 4 810 bytes of HIRC.**
+
+### 11.8 What is built (`classsounds on`; untested in the game)
+
+`src/game/ClassBank.h` (pure; samurai_creator_selftest builds a DSAR > PSARC > KCAP > banks archive in
+memory and reads it back) and `src/game/ClassBankGame.cpp`:
+
+1. A worker thread of its own, once the class is chosen, `classsounds on`, the samurai played once and
+   the mode byte reads story (read, never written): opens the player's `gapack_misc_l.psarc` read-only,
+   decodes only the DSAR chunks it needs (28 of 8382: the package head, the structure bank, the 22 media),
+   finds the entry by its MD5, refuses a compressed entry, finds the two banks by their record hashes and
+   checks their BKHD (v135, the ids) and that their chunks fill them, finds each of the 58 objects (once,
+   of its type) and each sound's media (Vorbis, in-bank, 22 of them), and builds **our bank `0x2BF53ACE`**
+   (FNV of `genko_class_efforts`): the media bank's BKHD with our id, padded so DATA is 16-aligned; DIDX;
+   DATA (16-aligned media); HIRC (the 58 records verbatim, in the Legends bank's order). 289 989 bytes;
+   about 16 ms (measured offline with the same code on this install).
+2. The bank is checked again (`Verify`), copied to 16-aligned memory and handed to
+   `LoadBankMemoryView` (exception-guarded); the result and the id must be `AK_Success` (1) and ours.
+3. Unloaded (`UnloadBank(id, ptr)`; the bytes freed only on success) when the class or the word goes, or
+   the mode byte stops reading story. Any failure: REFUSED, one line, nothing handed to Wwise.
+4. The post of 11.3 (3) is unchanged: it now runs when our bank is loaded (or, under `pack`, the request
+   is held).
+
+**Not known [guess]:** that Wwise accepts a bank whose sounds' media sit in the same bank as built here
+(the generator's own layout for "in-bank" media: expected); that the effect `0x22405F10`'s plugin is
+registered (it is a Wwise built-in id `0x007D0003` used by other banks [guess]); whether
+`exert_npc` is the bus the owner wants (it is the Legends bank's own choice).
+
+### 11.9 The log lines (new)
+
+```
+classsounds: the class efforts' source: on (the class efforts' own bank, built from the install, handed to Wwise) (...)
+classbank: our bank WANTED: the worker builds and loads it
+classbank: Wwise's exports: LoadBankMemoryView +0xF1FFB0 (the game's bank handler's), UnloadBank +0xF26FA0 (the game's unload handler's)
+classbank: built from cache_pc\psarc\gapack_misc_l.psarc: the package entry #470 (53092236 bytes at 1286209536); the media bank 0xA3A71033 (51636535 bytes at +1420, 1277 media listed) and the structure bank 0x6629D485 (383086 bytes at +51638156, 6495 objects); 28 archive chunks decoded; our bank 0x2BF53ACE: 289989 bytes, 58 objects, 22 media (284701 bytes), in N ms
+classbank: LOADED: Wwise took our bank 0x2BF53ACE (289989 bytes; result 1) in N ms: the class effort 0x0F446139 can play ...
+grunts: the class effort 0x0F446139 (hunter (the Hunter), value 0x2809035F) on object N: PLAYED (playing id ...; switches hero_player=local set, hero_legends_archetype set)
+classbank: UNLOADED our bank 0x2BF53ACE (no longer wanted: ...): its 289989 bytes freed
+classbank: REFUSED, nothing handed to Wwise: <the step that failed> (...)
+classbank: Wwise REFUSED our bank: LoadBankMemoryView gave N (...)
+```
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
@@ -1100,3 +1188,5 @@ items". All of this is untested in the headset; the logic is under selftests.
 | Pack resolver; its per-category limit test; the limits (u16[36]); the pool config | `+0x91CE00`; `+0x91D3E2`; `+0x1CF3E82`; `+0x1CF3E80` (read at `+0x9A0B30`) |
 | NewPackReq (priority `+0x58`, all-or-nothing byte `+0x5E`); RegisterReq (sorted, lowest first) | `+0x91DF40`; `+0x91C5D0` |
 | The audio manager's request (priority 3), made at; the mode's sound package chooser; the warp's call | `[+0x20B6AD0 + 0x160]`, `+0x5B94D3`; `+0x5B7480`; `+0x91AC1B` |
+| Wwise exports (by name): LoadBankMemoryView, UnloadBank; the bank id from BKHD | `+0xF1FFB0`, `+0xF26FA0`; `+0xF414F0` |
+| Wwise bank chunk parser; its HIRC loader (jump table); the sound case; index lookup with a reference; node create; node init | `+0xF419D3`; `+0xF43AF0` (`+0xF43BD8`); `+0xF43D07`; `+0xF3CCD0`; `+0xF960A0`; `+0xF96790` |

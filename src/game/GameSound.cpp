@@ -1647,6 +1647,8 @@ bool SetRtpcNow(uint32_t id, float value, uint64_t object) {
     return result == 1;
 }
 
+bool AudioUp() { return AudioReady(); }
+
 uint32_t PostEventNow(uint32_t event, uint64_t object) {
     if (!event || !object || object == kInvalidObject) return 0;
     // Its bytes as checked before the block list's hook went in, or as they are now (no hook).

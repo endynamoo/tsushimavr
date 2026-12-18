@@ -9,6 +9,7 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "game/ClassBankGame.h"
 #include "game/ClassSounds.h"
 #include "game/LegendsBridge.h"
 #include "game/ModSaveGame.h"
@@ -351,7 +352,7 @@ void Install(uintptr_t base) {
             "pieces %s",
             c.limits, hLimit, c.pool, hPool, cs::LimitsAgree(c.limits, c.pool) ? "they agree" : "they DISAGREE",
             c.audioMgr, c.chooser, hWarp, c.chooserOk ? "match (its request at +0x160)" : "DIFFER",
-            c.ok ? "FOUND" : "NOT found: creator.txt `classsounds on` will be refused");
+            c.ok ? "FOUND" : "NOT found: creator.txt `classsounds pack` will be refused");
     }
     g_found = f;
     if (g_hubOn.load(std::memory_order_relaxed)) SetHubProbe(true);  // oni.txt was read before the start
@@ -718,7 +719,7 @@ void LoadTick(const Words& w, bool playing, uint64_t nowMs) {
     if (word.empty() && g_state == LoadState::Off) g_word.clear();
 }
 
-// --- The class sounds (creator.txt `classsounds on`, ClassSounds.h) ---------------------------
+// --- The class sounds (creator.txt `classsounds pack`, ClassSounds.h; `on` is the bank below) ---------------------------
 //
 // `legends_mode_sound.sprig` asked for beside the story's sound package, through a request of our own
 // at priority 8 (after the audio manager's 3), only when the game's runtime limit for category 0x23
@@ -728,7 +729,9 @@ constexpr uint64_t kClassBit = 1ull << classsounds::kSoundCategory;
 constexpr int kMostKept = 8192;  // the resolver's kept-package list, walked at most this far
 constexpr uint64_t kClassAfterDropMs = 30000, kClassAfterDropEveryMs = 5000;
 
-std::atomic<bool> g_classWanted{false};
+std::atomic<int> g_classMode{0};  // classsounds::Mode (creator.txt `classsounds`)
+bool g_bankPlayedOnce = false;    // the bank path asks once the samurai has been played
+bool g_bankRefusedSaid = false;
 std::atomic<bool> g_classHeld{false};
 classsounds::State g_classState = classsounds::State::Off;
 uintptr_t g_classReq = 0;
@@ -878,9 +881,29 @@ void ClassDrop(uint64_t nowMs, const char* why) {
     g_classLastStatus = 0;
 }
 
+// The bank path (creator.txt `classsounds on`, ClassBank.h): our own small bank, wanted in story only
+// (the mode byte read, never written); the worker thread builds, loads and unloads it.
+void BankTick(bool wanted, bool playing) {
+    if (playing) g_bankPlayedOnce = true;
+    const bool modeKnown = g_found.Mode() && g_found.isLegendsReadsMode;
+    if (wanted && !modeKnown) {
+        if (!g_bankRefusedSaid) {
+            g_bankRefusedSaid = true;
+            Log("classsounds: our bank REFUSED: the mode byte was not found by its bytes, so story cannot be told from "
+                "Legends: nothing loaded");
+        }
+        classbank::Want(false);
+        return;
+    }
+    if (!wanted) g_bankRefusedSaid = false;
+    classbank::Want(wanted && g_bankPlayedOnce && ModeNow() == 0);
+}
+
 void ClassTick(bool playing, uint64_t nowMs) {
     namespace cs = classsounds;
-    const bool wanted = g_classWanted.load(std::memory_order_relaxed);
+    const cs::Mode mode = static_cast<cs::Mode>(g_classMode.load(std::memory_order_relaxed));
+    BankTick(mode == cs::Mode::Bank, playing);
+    const bool wanted = mode == cs::Mode::Pack;
     cs::Input in;
     in.wanted = wanted;
     in.playing = playing;
@@ -1128,14 +1151,14 @@ void Tick(const Words& words, bool playing, uint64_t nowMs) {
     ClassTick(playing, nowMs);
 }
 
-void SetClassSounds(bool wanted) {
-    if (g_classWanted.exchange(wanted, std::memory_order_relaxed) != wanted) {
-        Log("classsounds: the Legends sound package %s (creator.txt `classsounds` and the Sounds row's class)",
-            wanted ? "WANTED: asked for on the game's thread once every check passes" : "not wanted");
+void SetClassSounds(int mode) {
+    if (g_classMode.exchange(mode, std::memory_order_relaxed) != mode) {
+        Log("classsounds: the class efforts' source: %s (creator.txt `classsounds` and the Sounds row's class)",
+            mode == 0 ? "none" : classsounds::ModeName(static_cast<classsounds::Mode>(mode)));
     }
 }
 
-bool ClassSoundsHeld() { return g_classHeld.load(std::memory_order_relaxed); }
+bool ClassSoundsHeld() { return g_classHeld.load(std::memory_order_relaxed) || classbank::Loaded(); }
 
 void Remove() {
     // Not the game's thread: the request is not touched here (the game's code is called only from
@@ -1145,6 +1168,7 @@ void Remove() {
             g_plan.name ? g_plan.name : "?");
     }
     if (g_classReq) Log("classsounds: the mod is unloading with legends_mode_sound's request held (left to the game)");
+    classbank::Remove();
 }
 
 bool Watching() { return g_watching.load(std::memory_order_relaxed); }

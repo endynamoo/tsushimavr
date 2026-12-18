@@ -773,7 +773,7 @@ struct Config {
     bool soundsTest = false;  // `sounds test`: also the hero_outfit switch and the RTPC forced
     herovoice::Scope voice = herovoice::Scope::All;  // `voice`: which hero lines the mod takes
     herogrunts::Mode grunts = herogrunts::Mode::Off;  // `grunts`: the game hero's efforts and breaths (HeroGrunts.h)
-    bool classSounds = false;  // `classsounds on`: the class's own efforts (ClassSounds.h; development, shipped off)
+    int classSounds = 0;  // `classsounds`: 0 off, 1 on (our own bank), 2 pack (ClassSounds.h Mode; development, shipped off)
     std::vector<MeshSet> sets;
     // `body heroine`: the Legends heroine's model for the player (stage 3 of research 10.5), from the
     // next load; refused (the hero's stays) unless the VR body can run on her rig. Not by default.
@@ -897,7 +897,16 @@ inline Config ParseConfig(const std::string& text, bool present) {
                 ok = false;
             }
         } else if (w.size() == 2 && w[0] == "classsounds") {
-            ok = detail::OnOff(w[1], &c.classSounds);
+            ok = true;
+            if (w[1] == "on" || w[1] == "bank") {
+                c.classSounds = 1;
+            } else if (w[1] == "pack") {
+                c.classSounds = 2;
+            } else if (w[1] == "off") {
+                c.classSounds = 0;
+            } else {
+                ok = false;
+            }
         } else if (w.size() == 2 && w[0] == "body" && (w[1] == "hero" || w[1] == "heroine")) {
             c.heroine = w[1] == "heroine";
             ok = true;
@@ -1052,8 +1061,10 @@ inline herogrunts::Mode GruntsMode(const Config& c) { return c.on ? c.grunts : h
 // The class's own efforts (ClassSounds.h): `classsounds on` with the creator and its Sounds row on, and
 // the hero's effort dropped (with `grunts on` the game's own effort plays and nothing replaces it).
 inline bool ClassSoundsOn(const Config& c) {
-    return c.on && c.sounds && c.classSounds && c.grunts != herogrunts::Mode::On;
+    return c.on && c.sounds && c.classSounds != 0 && c.grunts != herogrunts::Mode::On;
 }
+// Its source (ClassSounds.h Mode as an int): 0 off, 1 our own bank, 2 the pack request.
+inline int ClassSoundsMode(const Config& c) { return ClassSoundsOn(c) ? c.classSounds : 0; }
 
 // The page's line for the voice (gender-neutral, no name of the game's hero).
 inline std::string VoiceLine(const Look& l, const Config& c) {

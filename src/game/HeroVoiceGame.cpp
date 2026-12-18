@@ -211,6 +211,7 @@ uint64_t g_tallyFrom = 0;  // Tick's
 // The class efforts (ClassSounds.h).
 constexpr int kMostClassLogs = 20;  // the first posts one line each, then the minute's tally
 std::atomic<bool> g_classOn{false};
+std::atomic<int> g_classMode{0};
 std::atomic<int> g_classOption{0};
 std::atomic<uint64_t> g_pendingObject{0};  // the hero's effort's object, asked for (0: none)
 std::atomic<uint64_t> g_pendingAt{0};
@@ -227,12 +228,15 @@ bool ClassActive() {
 
 }  // namespace
 
-void SetClassSounds(bool on, int option) {
+void SetClassSounds(int mode, int option) {
+    const bool on = mode != 0;
     const bool wasOn = g_classOn.exchange(on);
     const int was = g_classOption.exchange(option);
-    legendsbridge::SetClassSounds(on && option > 0);
-    if (wasOn == on && was == option) return;
-    Log("%s: the class efforts (creator.txt `classsounds`): %s%s%s", kName, on ? "ON" : "off",
+    const int wasMode = g_classMode.exchange(mode);
+    legendsbridge::SetClassSounds(option > 0 ? mode : 0);
+    if (wasOn == on && was == option && wasMode == mode) return;
+    Log("%s: the class efforts (creator.txt `classsounds`): %s%s%s", kName,
+        classsounds::ModeName(static_cast<classsounds::Mode>(mode)),
         on ? (option > 0 ? ", the class " : ", no class chosen (nothing asked for)") : "",
         on && option > 0 ? classsounds::ArchetypeName(option) : "");
 }
@@ -277,15 +281,15 @@ bool DropPosted(uint32_t event, uint64_t object) {
         !g_classSaid.exchange(true, std::memory_order_relaxed)) {
         if (classNow) {
             Log("%s: the hero's effort dropped with a class chosen: the class's own effort 0x0F446139 is asked for on "
-                "object %llu (legends_mode_sound is asked for: creator.txt `classsounds on`)",
+                "object %llu (the class efforts are loaded: creator.txt `classsounds`)",
                 kName, static_cast<unsigned long long>(object));
         } else {
             Log("%s: the hero's effort dropped with a class chosen: silence (the class's own effort 0x0F446139 is in "
                 "legends_mode_sound, which story does not load; creator.txt `classsounds on` asks for it: %s)",
                 kName,
                 !g_classOn.load(std::memory_order_relaxed) ? "not on"
-                                                           : "on, but the package's request is not held (see the "
-                                                             "`classsounds:` lines)");
+                                                           : "on, but neither our bank is loaded nor the package's request held (see the "
+                                                             "`classbank:` and `classsounds:` lines)");
         }
     }
     return drop;
@@ -318,7 +322,7 @@ void PostPending(uint64_t nowMs) {
         Log("%s: the class effort 0x0F446139 (%s, value 0x%08X) on object %llu: %s (playing id %u; switches "
             "hero_player=local %s, hero_legends_archetype %s)",
             kName, classsounds::ArchetypeName(option), value, static_cast<unsigned long long>(object),
-            playing ? "PLAYED" : "NOT played (Wwise gave no playing id: the bank not loaded yet?)", playing,
+            playing ? "PLAYED" : "NOT played (Wwise gave no playing id: the event not in Wwise?)", playing,
             player ? "set" : "REFUSED", archetype ? "set" : "REFUSED");
     }
 }

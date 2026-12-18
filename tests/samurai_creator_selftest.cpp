@@ -6,9 +6,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
+#include "game/ClassBank.h"
 #include "game/ClassSounds.h"
 #include "game/GameSoundLogic.h"
 #include "game/InGameMenu.h"
@@ -1212,10 +1214,15 @@ void ClassSounds_() {
     Check("post: the tally line", t.Any() && cs::TallyLine(t, 60).find("in 60 s the class efforts: 3 asked") == 0 &&
                                       cs::TallyLine(t, 60).find("2 PLAYED, 1 not played") != std::string::npos);
     // creator.txt `classsounds`.
-    Check("classsounds: off by default", !Config{}.classSounds && !ParseConfig("on\n", true).classSounds &&
-                                             !ClassSoundsOn(Config{}));
-    Check("classsounds: the words", ParseConfig("classsounds on\n", true).classSounds &&
-                                        !ParseConfig("classsounds off\n", true).classSounds &&
+    Check("classsounds: off by default", Config{}.classSounds == 0 && ParseConfig("on\n", true).classSounds == 0 &&
+                                             !ClassSoundsOn(Config{}) && ClassSoundsMode(Config{}) == 0);
+    Check("classsounds: on is our bank, pack the request", ParseConfig("classsounds on\n", true).classSounds == 1 &&
+                                                               ParseConfig("classsounds bank\n", true).classSounds == 1 &&
+                                                               ParseConfig("classsounds pack\n", true).classSounds == 2 &&
+                                                               ClassSoundsMode(ParseConfig("classsounds pack\n", true)) == 2 &&
+                                                               ClassSoundsMode(ParseConfig("classsounds pack\ngrunts on\n", true)) == 0);
+    Check("classsounds: the words", ParseConfig("classsounds on\n", true).classSounds != 0 &&
+                                        ParseConfig("classsounds off\n", true).classSounds == 0 &&
                                         ParseConfig("classsounds loud\n", true).unknown == 1);
     Check("classsounds: on with the creator, the Sounds row and the effort dropped",
           ClassSoundsOn(ParseConfig("classsounds on\n", true)) &&
@@ -1225,6 +1232,258 @@ void ClassSounds_() {
               !ClassSoundsOn(ParseConfig("classsounds on\noff\n", true)));
 }
 
+// --- The class efforts' own bank (ClassBank.h): a whole archive made in memory, read back ---------------
+
+namespace cbt {
+namespace cb = tsv::classbank;
+void P32(std::vector<uint8_t>* o, uint32_t v) { cb::Put32(o, v); }
+void PBE(std::vector<uint8_t>* o, uint64_t v, int n) {
+    for (int i = n - 1; i >= 0; --i) o->push_back(static_cast<uint8_t>(v >> (8 * i)));
+}
+void Chunk(std::vector<uint8_t>* o, const char* tag, const std::vector<uint8_t>& payload) {
+    cb::PutTag(o, tag, static_cast<uint32_t>(payload.size()));
+    o->insert(o->end(), payload.begin(), payload.end());
+}
+// LZ4: one literal-only sequence (a valid last sequence).
+std::vector<uint8_t> Lz4Literals(const std::vector<uint8_t>& in) {
+    std::vector<uint8_t> o;
+    const size_t n = in.size();
+    o.push_back(static_cast<uint8_t>((n >= 15 ? 15 : n) << 4));
+    if (n >= 15) {
+        size_t rest = n - 15;
+        while (rest >= 255) {
+            o.push_back(255);
+            rest -= 255;
+        }
+        o.push_back(static_cast<uint8_t>(rest));
+    }
+    o.insert(o.end(), in.begin(), in.end());
+    return o;
+}
+struct Archive {
+    std::vector<uint8_t> file;
+    std::vector<uint8_t> mediaBytes[cb::kExpectedMedia];
+};
+// `breakWhat`: 0 none, 1 a wrong MD5, 2 a compressed block, 3 an object missing, 4 an object's type wrong.
+Archive Make(int breakWhat) {
+    Archive a;
+    // The structure bank: every wanted object, plus two of no interest.
+    std::vector<uint8_t> hirc;
+    int count = 0, sound = 0;
+    auto obj = [&](uint8_t type, const std::vector<uint8_t>& body) {
+        hirc.push_back(type);
+        P32(&hirc, static_cast<uint32_t>(body.size()));
+        hirc.insert(hirc.end(), body.begin(), body.end());
+        ++count;
+    };
+    obj(2, {0x11, 0x11, 0x11, 0x11, 1, 0, 4, 0, 0, 0x99, 0x99, 0x99, 0x99, 0, 0, 0, 0});
+    for (int k = 0; k < cb::kObjectCount; ++k) {
+        if (breakWhat == 3 && k == 7) continue;
+        std::vector<uint8_t> body;
+        P32(&body, cb::kObjects[k].id);
+        uint8_t type = cb::kObjects[k].type;
+        if (breakWhat == 4 && k == 9) type = 5;
+        if (cb::kObjects[k].type == 2) {
+            P32(&body, cb::kVorbis);
+            body.push_back(0);
+            P32(&body, 0x5000 + (sound++ % cb::kExpectedMedia));  // 44 sounds over 22 media
+            P32(&body, 100);
+            body.resize(48, 0xAB);
+        } else {
+            body.resize(20, static_cast<uint8_t>(k));
+        }
+        obj(type, body);
+    }
+    obj(4, {0x22, 0x22, 0x22, 0x22, 1, 0x33, 0x33, 0x33, 0x33});
+    std::vector<uint8_t> hp;
+    P32(&hp, static_cast<uint32_t>(count));
+    hp.insert(hp.end(), hirc.begin(), hirc.end());
+    std::vector<uint8_t> sb, bk;
+    P32(&bk, cb::kBankVersion);
+    P32(&bk, cb::kStructBank);
+    P32(&bk, 0x17705D3E);
+    P32(&bk, 16);
+    P32(&bk, 0x51F);
+    P32(&bk, 0);
+    Chunk(&sb, "BKHD", bk);
+    Chunk(&sb, "HIRC", hp);
+    // The media bank: the 22 wanted media and 3 others, 16-aligned in DATA.
+    std::vector<uint8_t> didx, data;
+    for (int k = 0; k < cb::kExpectedMedia + 3; ++k) {
+        while (data.size() % 16) data.push_back(0);
+        std::vector<uint8_t> m(37 + k * 13);
+        for (size_t j = 0; j < m.size(); ++j) m[j] = static_cast<uint8_t>(k * 7 + j);
+        const uint32_t id = k < cb::kExpectedMedia ? 0x5000u + k : 0x7000u + k;
+        if (k < cb::kExpectedMedia) a.mediaBytes[k] = m;
+        P32(&didx, id);
+        P32(&didx, static_cast<uint32_t>(data.size()));
+        P32(&didx, static_cast<uint32_t>(m.size()));
+        data.insert(data.end(), m.begin(), m.end());
+    }
+    std::vector<uint8_t> mb, mk;
+    P32(&mk, cb::kBankVersion);
+    P32(&mk, cb::kMediaBank);
+    P32(&mk, 0x17705D3E);
+    P32(&mk, 16);
+    P32(&mk, 0x51F);
+    P32(&mk, 0);
+    P32(&mk, 0);
+    Chunk(&mb, "BKHD", mk);
+    Chunk(&mb, "DIDX", didx);
+    Chunk(&mb, "DATA", data);
+    // The package: KCAP, the data start 0x18C, two records, the banks.
+    std::vector<uint8_t> pk(0x600, 0);
+    std::memcpy(pk.data(), "KCAP", 4);
+    const uint32_t dataStart = 0x18C, mOff = 0x400, sOff = static_cast<uint32_t>(mOff + mb.size() + 0x40);
+    std::memcpy(pk.data() + 0x28, &dataStart, 4);
+    auto rec = [&](size_t at, uint64_t hash, uint32_t off, uint32_t size) {
+        std::memcpy(pk.data() + at, &hash, 8);
+        std::memcpy(pk.data() + at + 8, &off, 4);
+        std::memcpy(pk.data() + at + 16, &size, 4);
+    };
+    rec(0x4A4, cb::kMediaRecord, mOff, static_cast<uint32_t>(mb.size()));
+    rec(0x4E4, cb::kStructRecord, sOff, static_cast<uint32_t>(sb.size()));
+    pk.resize(dataStart + mOff, 0);
+    pk.insert(pk.end(), mb.begin(), mb.end());
+    pk.resize(dataStart + sOff, 0);
+    pk.insert(pk.end(), sb.begin(), sb.end());
+    // The PSARC: a manifest entry and the package's, 64 KB blocks stored raw.
+    const uint32_t bs = 65536, entries = 2;
+    const uint64_t blocks = (pk.size() + bs - 1) / bs;
+    std::vector<uint8_t> toc;
+    for (int k = 0; k < 16; ++k) toc.push_back(0);
+    PBE(&toc, 0, 4);
+    PBE(&toc, 0, 5);
+    PBE(&toc, 0, 5);
+    uint8_t md5[16];
+    std::memcpy(md5, cb::kEntryMd5, 16);
+    if (breakWhat == 1) md5[3] ^= 1;
+    toc.insert(toc.end(), md5, md5 + 16);
+    PBE(&toc, 1, 4);
+    PBE(&toc, pk.size(), 5);
+    const size_t offsetField = toc.size();
+    PBE(&toc, 0, 5);
+    PBE(&toc, 0, 2);  // the manifest's block
+    for (uint64_t b = 0; b < blocks; ++b) {
+        const uint64_t raw = b + 1 < blocks ? bs : pk.size() - b * bs;
+        PBE(&toc, breakWhat == 2 && b == 0 ? raw - 1 : (raw == bs ? 0 : raw), 2);
+    }
+    const uint32_t tocSize = static_cast<uint32_t>(32 + toc.size());
+    std::vector<uint8_t> ps;
+    ps.insert(ps.end(), {'P', 'S', 'A', 'R'});
+    PBE(&ps, 0x00010004, 4);
+    ps.insert(ps.end(), {'z', 'l', 'i', 'b'});
+    PBE(&ps, tocSize, 4);
+    PBE(&ps, 30, 4);
+    PBE(&ps, entries, 4);
+    PBE(&ps, bs, 4);
+    PBE(&ps, 14, 4);
+    const uint64_t pkAt = tocSize + 32;  // after a little gap
+    for (int i = 4; i >= 0; --i) toc[offsetField + (4 - i)] = static_cast<uint8_t>(pkAt >> (8 * i));
+    ps.insert(ps.end(), toc.begin(), toc.end());
+    ps.resize(pkAt, 0);
+    ps.insert(ps.end(), pk.begin(), pk.end());
+    // The DSAR: the PSARC cut in two; the first chunk LZ4, the second stored.
+    const size_t cut = ps.size() / 2;
+    std::vector<uint8_t> c0(ps.begin(), ps.begin() + cut), c1(ps.begin() + cut, ps.end());
+    const std::vector<uint8_t> z0 = Lz4Literals(c0);
+    std::vector<uint8_t>& f = a.file;
+    f.insert(f.end(), {'D', 'S', 'A', 'R'});
+    P32(&f, 0x00010003);
+    P32(&f, 2);
+    P32(&f, 0x20 + 2 * 0x20);
+    const uint64_t total = ps.size();
+    f.resize(f.size() + 8);
+    std::memcpy(f.data() + 16, &total, 8);
+    f.resize(0x20, 0);
+    const uint64_t z0At = 0x60, c1At = 0x60 + z0.size();
+    auto entry = [&](uint64_t out, uint64_t in, uint32_t us, uint32_t cs, uint8_t kind) {
+        const size_t at = f.size();
+        f.resize(at + 0x20, 0);
+        std::memcpy(f.data() + at, &out, 8);
+        std::memcpy(f.data() + at + 8, &in, 8);
+        std::memcpy(f.data() + at + 16, &us, 4);
+        std::memcpy(f.data() + at + 20, &cs, 4);
+        f[at + 24] = kind;
+    };
+    entry(0, z0At, static_cast<uint32_t>(c0.size()), static_cast<uint32_t>(z0.size()), 3);
+    entry(cut, c1At, static_cast<uint32_t>(c1.size()), static_cast<uint32_t>(c1.size()), 0);
+    f.insert(f.end(), z0.begin(), z0.end());
+    f.insert(f.end(), c1.begin(), c1.end());
+    return a;
+}
+cb::FileRead Reader(const std::vector<uint8_t>& file) {
+    return [&file](uint64_t off, void* dst, size_t n) {
+        if (off > file.size() || n > file.size() - off) return false;
+        std::memcpy(dst, file.data() + off, n);
+        return true;
+    };
+}
+}  // namespace cbt
+
+void ClassBank_() {
+    namespace cb = tsv::classbank;
+    // LZ4: a match that overlaps itself ("abc" then 9 more from 3 back).
+    const uint8_t z[] = {0x35, 'a', 'b', 'c', 0x03, 0x00};
+    uint8_t out[12] = {};
+    Check("classbank: lz4 overlapping match", cb::Lz4Block(z, sizeof(z), out, 12) && std::memcmp(out, "abcabcabcabc", 12) == 0);
+    const uint8_t bad[] = {0x35, 'a', 'b', 'c', 0x09, 0x00};
+    Check("classbank: lz4 refuses an offset before the start", !cb::Lz4Block(bad, sizeof(bad), out, 12));
+    Check("classbank: lz4 refuses a wrong size", !cb::Lz4Block(z, sizeof(z), out, 11));
+    const uint8_t lit[] = {0x30, 'x', 'y'};
+    Check("classbank: lz4 refuses a short literal run", !cb::Lz4Block(lit, sizeof(lit), out, 3));
+    // The list: 58 objects, each once; 44 sounds, 1 event.
+    int sounds = 0, events = 0;
+    bool unique = true;
+    for (int i = 0; i < cb::kObjectCount; ++i) {
+        sounds += cb::kObjects[i].type == 2;
+        events += cb::kObjects[i].type == 4;
+        for (int j = i + 1; j < cb::kObjectCount; ++j) unique = unique && cb::kObjects[i].id != cb::kObjects[j].id;
+    }
+    Check("classbank: 58 objects, 44 sounds, the one event, each once",
+          cb::kObjectCount == 58 && sounds == 44 && events == 1 && unique &&
+              cb::kObjects[cb::kObjectCount - 1].id == tsv::classsounds::kClassEffort);
+    Check("classbank: our bank's id", cb::kOurBank == tsv::gamesound::WwiseId("genko_class_efforts") &&
+                                          cb::kOurBank != cb::kMediaBank && cb::kOurBank != cb::kStructBank);
+    // The whole path on an archive made in memory.
+    const cbt::Archive a = cbt::Make(0);
+    const cb::Report r = cb::Make(cbt::Reader(a.file));
+    Check("classbank: built from a DSAR > PSARC > KCAP > banks made in memory", r.ok);
+    const char* why = "";
+    Check("classbank: the built bank checks", r.ok && cb::Verify(r.bank.bytes, 58, 22, &why) && r.bank.objects == 58 &&
+                                                  r.bank.media == 22 && r.entryIndex == 1);
+    bool mediaSame = r.ok;
+    if (r.ok) {
+        std::vector<cb::Chunk> ch;
+        uint32_t ver = 0, id = 0;
+        mediaSame = cb::Chunks(r.bank.bytes.data(), r.bank.bytes.size(), &ch, &ver, &id) && ch.size() == 4;
+        for (int k = 0; mediaSame && k < cb::kExpectedMedia; ++k) {
+            const uint8_t* m = r.bank.bytes.data() + ch[1].at + k * 12;
+            const uint32_t idk = cb::U32(m), off = cb::U32(m + 4), size = cb::U32(m + 8);
+            const int which = static_cast<int>(idk - 0x5000);
+            mediaSame = which >= 0 && which < cb::kExpectedMedia && size == a.mediaBytes[which].size() &&
+                        std::memcmp(r.bank.bytes.data() + ch[2].at + off, a.mediaBytes[which].data(), size) == 0;
+        }
+        std::vector<cb::Object> objs;
+        mediaSame = mediaSame && cb::Hirc(r.bank.bytes.data(), ch[3].at, ch[3].size, &objs) && objs.size() == 58;
+        for (int k = 0; mediaSame && k < 58; ++k) mediaSame = objs[k].id == cb::kObjects[k].id && objs[k].type == cb::kObjects[k].type;
+    }
+    Check("classbank: every media byte for byte, every object in the list's order", mediaSame);
+    const char* reasons[] = {"", "no legends_mode_sound", "stored compressed", "missing or not of its type",
+                             "missing or not of its type"};
+    bool refused = true;
+    for (int b = 1; b <= 4; ++b) {
+        const cbt::Archive x = cbt::Make(b);
+        const cb::Report rx = cb::Make(cbt::Reader(x.file));
+        refused = refused && !rx.ok && std::string(rx.why).find(reasons[b]) != std::string::npos;
+    }
+    Check("classbank: refused on a wrong entry, a compressed block, a missing object, a wrong type", refused);
+    std::vector<uint8_t> junk(64, 0);
+    Check("classbank: refused on a file that is not DSAR", !cb::Make(cbt::Reader(junk)).ok);
+    Check("classsounds: the modes", static_cast<int>(tsv::classsounds::Mode::Bank) == 1 &&
+                                        static_cast<int>(tsv::classsounds::Mode::Pack) == 2);
+}
+
 int main() {
     Meshes();
     Rows();
@@ -1232,6 +1491,7 @@ int main() {
     Voice();
     Grunts();
     ClassSounds_();
+    ClassBank_();
     Config_();
     Plans();
     SoundValues();

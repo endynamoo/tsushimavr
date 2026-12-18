@@ -37,11 +37,12 @@ bool DropPosted(uint32_t event, uint64_t object);
 // Once a second or so (the creator's control thread): the 60 s tally line.
 void Tick(uint64_t nowMs);
 
-// The class efforts (game/ClassSounds.h; creator.txt `classsounds on`, development, shipped off): with
+// The class efforts (game/ClassSounds.h; creator.txt `classsounds on|pack`, development, shipped off): with
 // `on` and a class (option 1..4), each dropped hero effort asks for the class effort 0x0F446139 on the
 // same object, once legendsbridge::ClassSoundsHeld() says the Legends sound package is asked for. Any
 // thread.
-void SetClassSounds(bool on, int option);
+// `mode`: classsounds::Mode as an int (0 off, 1 our bank, 2 the pack request).
+void SetClassSounds(int mode, int option);
 // The game's thread, each image (gamesound::Tick): the asked class effort posted (the switches
 // hero_player = local and hero_legends_archetype = the class set on the object first).
 void PostPending(uint64_t nowMs);
