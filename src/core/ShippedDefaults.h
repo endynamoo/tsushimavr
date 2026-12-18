@@ -422,6 +422,11 @@ inline const std::vector<Default>& All() {
         // Equipment page shows each piece as its own game model, read from the player's install at
         // runtime and drawn in the menu's ink look, its icon where it has none. `off` keeps the words.
         {L"item_models.txt", "on\n"},
+        // Equipment v2 (GearGame.h PerksOn, GearForge.h, docs/MACRO-LOOP.md 4; the owner, 2026-12-18: "a way
+        // for a player to reroll requipment or upgrade it ... perk systems and stats"): drops roll 1 to 3 perks
+        // by rarity, and the item pages offer the smith's work (upgrade, reroll, salvage), paid from the
+        // mod's own stock of materials in the gear save. `off` keeps one perk a drop and no smith's work.
+        {L"perks.txt", "on\n"},
         // "Create your samurai" at the spirit start (SpiritCreator.h, docs/SPIRIT-CREATOR.md): the
         // Samurai page opens once at a new game's spirit start, the world held, Rise to play. Seen
         // working in the headset 2026-12-18 (bouts 396-398; the owner: "That worked good"), shipped on.

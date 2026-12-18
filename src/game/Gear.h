@@ -139,6 +139,24 @@ inline Config Parse(const std::string& text, bool present) {
     return c;
 }
 
+// perks.txt (equipment v2, docs/MACRO-LOOP.md 4): on with no file or any text but the word "off".
+inline bool PerksSwitchOn(const std::string& text) {
+    std::string word;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',' || ch == '#') {
+            if (word == "off") return false;
+            word.clear();
+            if (ch == '#') {  // a comment to the line's end
+                while (i < text.size() && text[i] != '\n') ++i;
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------
 // The item.
 
@@ -166,9 +184,25 @@ enum class Stat : uint8_t {
     ResolveGain,         // his Resolve gains x(1 + sum)
     TakenHit,            // a taken weapon's share of the katana's hit x(1 + sum)
     TakenLight,          // a taken weapon's weight x(1 - sum)
+    // Equipment v2 (perks.txt; docs/MACRO-LOOP.md 4.3): the new stats, only ever a secondary perk
+    // (perks[1..]), so an older build that reads perks[0] alone never meets one. Each names the
+    // lever it moves (kPerkTable's `active`: wired now, or rolled, saved and shown for a later part).
+    Quiet,        // the enemies' noticing x(1 - sum) (Sneak.h NoticeScaleFor)
+    Muffled,      // the heat a fight makes x(1 - sum) (Heat.h, later)
+    Opening,      // + s of the opening after a perfect parry or dodge (KiLevel, later)
+    Healing,      // the game's HealingBonusScale (0x55) + sum (Jin's buffs)
+    ParryWindow,  // the game's PerfectParryWindowMod (0x87) x(1 + sum)
+    DodgeWindow,  // the game's PerfectDodgeWindowMod (0x8D) x(1 + sum)
+    Swift,        // + s before a relief wave arrives (Reinforce.h, later)
+    Command,      // +1 follower (Followers.h, later; at most +2 from gear)
+    Rally,        // the party's heat x(1 - sum) (later)
+    Plunder,      // village stock and caches x(1 + sum) (Economy.h, later)
     Count
 };
 inline constexpr int kStats = static_cast<int>(Stat::Count);
+// The stats an older build knows (None .. TakenLight): a primary perk (perks[0]) is always one.
+inline constexpr int kV1Stats = static_cast<int>(Stat::TakenLight) + 1;
+inline bool V1Stat(Stat s) { return static_cast<int>(s) < kV1Stats; }
 
 // The equipped slots (Legends' katana, Ghost Weapon 1 and 2), and the armour's: the game's own
 // GEARSLOTK ArmorHead (helmets, hats, headbands), ArmorMaskHalf, ArmorMaskFull, ArmorChest.
@@ -231,6 +265,17 @@ inline const char* StatName(Stat s) {  // the game's own (+0x17C57A0)
         case Stat::ResolveGain: return "ResolveGain";
         case Stat::TakenHit: return "TakenWeaponHit";
         case Stat::TakenLight: return "TakenWeaponLight";
+        // Equipment v2 (ours: no hero stat of these names).
+        case Stat::Quiet: return "Quiet";
+        case Stat::Muffled: return "Muffled";
+        case Stat::Opening: return "Opening";
+        case Stat::Healing: return "Healing";
+        case Stat::ParryWindow: return "ParryWindow";
+        case Stat::DodgeWindow: return "DodgeWindow";
+        case Stat::Swift: return "Swift";
+        case Stat::Command: return "Command";
+        case Stat::Rally: return "Rally";
+        case Stat::Plunder: return "Plunder";
         default: return "None";
     }
 }
@@ -336,6 +381,15 @@ inline void RarityTint(Rarity r, float out[3]) {
 inline constexpr int kLeastTier = 1, kMostTier = 3;
 inline constexpr int kMostDye = 63;
 
+// Equipment v2 (docs/MACRO-LOOP.md 4.2): a perk is a stat and its value. An item has one to three:
+// perks[0] is `Item::stat`/`value` (the save's first, a v1 stat), perks[1..] are `extra`.
+struct Perk {
+    Stat stat = Stat::None;
+    float value = 0.0f;
+};
+inline constexpr int kMostItemPerks = 3;  // a Legendary's (Legends: one major, two minor)
+inline constexpr int kMostRerolls = 1000;  // the save's ceiling (the cost doubles: never reached)
+
 struct Item {
     uint32_t id = 0;  // 0: none (the slot keeps the game's own)
     Kind kind = Kind::KunaiPouch;
@@ -360,8 +414,51 @@ struct Item {
     // ki levels (ki_levels.txt, KiLevel.h; docs/KI-LEVELS.md 6): a second perk, one more Ki slot
     // while worn (0 or 1; only on an Epic or Legendary charm or chest piece, KiSlotFits).
     uint8_t kiSlots = 0;
+    // Equipment v2 (perks.txt; docs/MACRO-LOOP.md 4.2 to 4.6): the secondary perks (perks[1..],
+    // `extras` of them, never a stat the item already has), and the smith's marks: the Ki it
+    // dropped at (0: `level`, never upgraded), how often it was upgraded and rerolled.
+    Perk extra[kMostItemPerks - 1];
+    uint8_t extras = 0;
+    int baseLevel = 0;
+    uint8_t upgrades = 0;
+    uint16_t rerolls = 0;
     bool Valid() const { return id != 0; }
 };
+
+// Equipment v2: an item's perks by place (0 the primary), how many it has, and its drop Ki.
+inline int PerkCount(const Item& item) {
+    if (item.stat == Stat::None) return 0;
+    const int extras = item.extras < kMostItemPerks - 1 ? item.extras : kMostItemPerks - 1;
+    return 1 + extras;
+}
+inline Perk PerkAt(const Item& item, int i) {
+    if (i < 0 || i >= PerkCount(item)) return {};
+    return i == 0 ? Perk{item.stat, item.value} : item.extra[i - 1];
+}
+inline void SetPerkAt(Item& item, int i, const Perk& p) {
+    if (i == 0) {
+        item.stat = p.stat;
+        item.value = p.value;
+    } else if (i > 0 && i < kMostItemPerks) {
+        item.extra[i - 1] = p;
+    }
+}
+inline bool HasStat(const Item& item, Stat s) {
+    for (int i = 0; i < PerkCount(item); ++i) {
+        if (PerkAt(item, i).stat == s) return true;
+    }
+    return false;
+}
+// The value of stat `s` on the item (0 when it has none; never twice, the rolls see to that).
+inline float StatOn(const Item& item, Stat s) {
+    float v = 0.0f;
+    for (int i = 0; i < PerkCount(item); ++i) {
+        const Perk p = PerkAt(item, i);
+        if (p.stat == s && std::isfinite(p.value)) v += p.value;
+    }
+    return v;
+}
+inline int BaseLevelOf(const Item& item) { return item.baseLevel > 0 ? item.baseLevel : item.level; }
 
 // equip-loot: where an item came from.
 enum class Source : uint8_t { Dropped, Taken, Found, Crafted, Own, Count };
@@ -421,47 +518,114 @@ struct Range {
     float high = 0.0f;
 };
 
-inline bool WholePerk(Stat s) { return s == Stat::KunaiClipSize || s == Stat::SmokeBombClipSize; }
-inline constexpr int kMostPerks = 6;  // the most perks a kind may roll from (a charm's)
+inline constexpr int kMostPerks = 6;  // the most PRIMARY perks a kind may roll from (a charm's)
 
-// The value range of `stat` at rarity `r`. Values from docs/LEGENDS-GEAR.md section 5 (+5..15%
-// melee, +10..25% against Oni, 5..20% double damage: Masamune's Edge's 20% at Legendary; a
-// clip +0..+3), spread over the five tiers so that a better tier is never worse.
-inline Range PerkRange(Stat stat, Rarity r) {
-    const int i = static_cast<int>(r) < kRarities ? static_cast<int>(r) : 0;
-    static constexpr Range kMelee[kRarities] = {{0.03f, 0.05f}, {0.05f, 0.08f}, {0.08f, 0.11f},
-                                                {0.11f, 0.13f}, {0.13f, 0.15f}};
-    static constexpr Range kOni[kRarities] = {{0.05f, 0.10f}, {0.10f, 0.14f}, {0.14f, 0.18f},
-                                              {0.18f, 0.22f}, {0.22f, 0.25f}};
-    static constexpr Range kDouble[kRarities] = {{0.02f, 0.05f}, {0.05f, 0.08f}, {0.08f, 0.12f},
-                                                 {0.12f, 0.16f}, {0.20f, 0.20f}};
-    static constexpr Range kClip[kRarities] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f},
-                                               {2.0f, 2.0f}, {3.0f, 3.0f}};
+// --- The perk table (equipment v2, docs/MACRO-LOOP.md 4.3) ------------------------------------
+// One row per stat, in Stat's order: its unit, its range per rarity (Common .. Legendary), where it
+// may roll as a SECONDARY perk (a bit per Kind; for armour also a bit per game slot), the least
+// rarity it rolls at, and whether its effect is wired now (`active`; else it is rolled, saved and
+// shown, and a later part reads it from Totals). A new perk is a new Stat and a new row here (the
+// jutsu classes may add theirs the same way): the rolls, the save, the reroll and the pages all
+// read the table. Values from docs/LEGENDS-GEAR.md section 5 for the v1 stats (+5..15% melee,
+// +10..25% against Oni, 5..20% double damage: Masamune's Edge's 20% at Legendary; a clip +0..+3);
+// the new ones are docs/MACRO-LOOP.md 4.3's [guess], to be tuned in the headset.
+enum class PerkUnit : uint8_t { Share, Count, Seconds };
+
+inline constexpr uint32_t KindBit(Kind k) { return 1u << static_cast<int>(k); }
+inline constexpr uint32_t kPouches = KindBit(Kind::KunaiPouch) | KindBit(Kind::SmokePouch);
+// Armour's game slots (GameSlotOf) as bits: a helmet 1, a half mask 2, a full mask 4, chest 8.
+inline constexpr uint8_t kArmHead = 1, kArmHalf = 2, kArmFull = 4, kArmChest = 8, kArmAll = 15;
+
+struct PerkInfo {
+    Stat stat;
+    PerkUnit unit;
+    Range range[kRarities];
+    uint32_t kinds;  // KindBit: the kinds it may roll on as a secondary perk
+    uint8_t armour;  // for Kind::Armour: the game slots (kArm*) it may roll on
+    Rarity least;    // it rolls at this rarity and better only
+    bool active;     // its effect is wired in this build
+};
+
+inline constexpr PerkInfo kPerkTable[kStats] = {
+    {Stat::None, PerkUnit::Share, {}, 0, 0, Rarity::Common, false},
+    {Stat::MeleeDamageScale, PerkUnit::Share,
+     {{0.03f, 0.05f}, {0.05f, 0.08f}, {0.08f, 0.11f}, {0.11f, 0.13f}, {0.13f, 0.15f}},
+     KindBit(Kind::Katana) | KindBit(Kind::Charm), 0, Rarity::Common, true},
+    {Stat::DamageVsOniScale, PerkUnit::Share,
+     {{0.05f, 0.10f}, {0.10f, 0.14f}, {0.14f, 0.18f}, {0.18f, 0.22f}, {0.22f, 0.25f}},
+     KindBit(Kind::Katana) | KindBit(Kind::Charm), 0, Rarity::Common, true},
+    {Stat::DoubleDamageChance, PerkUnit::Share,
+     {{0.02f, 0.05f}, {0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.16f}, {0.20f, 0.20f}},
+     KindBit(Kind::Katana), 0, Rarity::Common, true},
+    // A pouch's clip is its primary only (one of each pouch).
+    {Stat::KunaiClipSize, PerkUnit::Count, {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f}, {2.0f, 2.0f}, {3.0f, 3.0f}}, 0,
+     0, Rarity::Common, true},
+    {Stat::SmokeBombClipSize, PerkUnit::Count, {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f}, {2.0f, 2.0f}, {3.0f, 3.0f}},
+     0, 0, Rarity::Common, true},
     // equip-loot (ours): defence 2..20%, Resolve 5..30%, a taken weapon's hit 3..25%, its weight
     // 5..30% lighter.
-    static constexpr Range kDefence[kRarities] = {{0.02f, 0.04f}, {0.04f, 0.07f}, {0.07f, 0.11f},
-                                                  {0.11f, 0.15f}, {0.15f, 0.20f}};
-    static constexpr Range kResolve[kRarities] = {{0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.18f},
-                                                  {0.18f, 0.24f}, {0.24f, 0.30f}};
-    static constexpr Range kTakenHit[kRarities] = {{0.03f, 0.06f}, {0.06f, 0.10f}, {0.10f, 0.15f},
-                                                   {0.15f, 0.20f}, {0.20f, 0.25f}};
-    static constexpr Range kTakenLight[kRarities] = {{0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.18f},
-                                                     {0.18f, 0.24f}, {0.24f, 0.30f}};
-    switch (stat) {
-        case Stat::MeleeDamageScale: return kMelee[i];
-        case Stat::DamageVsOniScale: return kOni[i];
-        case Stat::DoubleDamageChance: return kDouble[i];
-        case Stat::KunaiClipSize:
-        case Stat::SmokeBombClipSize: return kClip[i];
-        case Stat::Defence: return kDefence[i];
-        case Stat::ResolveGain: return kResolve[i];
-        case Stat::TakenHit: return kTakenHit[i];
-        case Stat::TakenLight: return kTakenLight[i];
-        default: return {};
+    {Stat::Defence, PerkUnit::Share,
+     {{0.02f, 0.04f}, {0.04f, 0.07f}, {0.07f, 0.11f}, {0.11f, 0.15f}, {0.15f, 0.20f}},
+     KindBit(Kind::Armour) | KindBit(Kind::Charm), kArmAll, Rarity::Common, true},
+    {Stat::ResolveGain, PerkUnit::Share,
+     {{0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.18f}, {0.18f, 0.24f}, {0.24f, 0.30f}}, KindBit(Kind::Charm), 0,
+     Rarity::Common, true},
+    {Stat::TakenHit, PerkUnit::Share,
+     {{0.03f, 0.06f}, {0.06f, 0.10f}, {0.10f, 0.15f}, {0.15f, 0.20f}, {0.20f, 0.25f}},
+     KindBit(Kind::Taken) | KindBit(Kind::Charm), 0, Rarity::Common, true},
+    {Stat::TakenLight, PerkUnit::Share,
+     {{0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.18f}, {0.18f, 0.24f}, {0.24f, 0.30f}},
+     KindBit(Kind::Taken) | KindBit(Kind::Charm), 0, Rarity::Common, true},
+    // Equipment v2's new stats.
+    {Stat::Quiet, PerkUnit::Share, {{0.04f, 0.06f}, {0.06f, 0.09f}, {0.09f, 0.12f}, {0.12f, 0.16f}, {0.16f, 0.20f}},
+     KindBit(Kind::Armour) | KindBit(Kind::Charm), kArmAll, Rarity::Common, true},
+    {Stat::Muffled, PerkUnit::Share, {{0.05f, 0.10f}, {0.10f, 0.15f}, {0.15f, 0.20f}, {0.20f, 0.25f}, {0.25f, 0.30f}},
+     KindBit(Kind::Charm) | kPouches, 0, Rarity::Common, false},
+    {Stat::Opening, PerkUnit::Seconds, {{0.2f, 0.2f}, {0.4f, 0.4f}, {0.6f, 0.6f}, {0.8f, 0.8f}, {1.0f, 1.0f}},
+     KindBit(Kind::Katana) | KindBit(Kind::Charm), 0, Rarity::Common, false},
+    {Stat::Healing, PerkUnit::Share, {{0.05f, 0.05f}, {0.08f, 0.08f}, {0.12f, 0.12f}, {0.16f, 0.16f}, {0.20f, 0.20f}},
+     KindBit(Kind::Charm) | KindBit(Kind::Armour), kArmChest, Rarity::Common, true},
+    {Stat::ParryWindow, PerkUnit::Share,
+     {{0.03f, 0.03f}, {0.05f, 0.05f}, {0.08f, 0.08f}, {0.11f, 0.11f}, {0.15f, 0.15f}}, KindBit(Kind::Katana), 0,
+     Rarity::Common, true},
+    {Stat::DodgeWindow, PerkUnit::Share,
+     {{0.03f, 0.03f}, {0.05f, 0.05f}, {0.08f, 0.08f}, {0.11f, 0.11f}, {0.15f, 0.15f}}, KindBit(Kind::Armour),
+     kArmAll, Rarity::Common, true},
+    {Stat::Swift, PerkUnit::Seconds, {{3.0f, 3.0f}, {5.0f, 5.0f}, {8.0f, 8.0f}, {11.0f, 11.0f}, {15.0f, 15.0f}},
+     KindBit(Kind::Charm), 0, Rarity::Common, false},
+    // A slot perk like the Ki slot: +1 follower, on an Epic or Legendary chest piece or charm.
+    {Stat::Command, PerkUnit::Count, {{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 1.0f}, {1.0f, 1.0f}},
+     KindBit(Kind::Charm) | KindBit(Kind::Armour), kArmChest, Rarity::Epic, false},
+    {Stat::Rally, PerkUnit::Share, {{0.10f, 0.10f}, {0.15f, 0.15f}, {0.20f, 0.20f}, {0.25f, 0.25f}, {0.30f, 0.30f}},
+     KindBit(Kind::Charm) | KindBit(Kind::Armour), kArmHead, Rarity::Common, false},
+    {Stat::Plunder, PerkUnit::Share, {{0.05f, 0.05f}, {0.10f, 0.10f}, {0.15f, 0.15f}, {0.20f, 0.20f}, {0.25f, 0.25f}},
+     KindBit(Kind::Charm), 0, Rarity::Common, false},
+};
+
+inline const PerkInfo& InfoOf(Stat s) {
+    const int i = static_cast<int>(s);
+    return kPerkTable[i >= 0 && i < kStats ? i : 0];
+}
+// The table is in Stat's order (a row added in the wrong place fails the build).
+inline constexpr bool PerkTableInOrder() {
+    for (int i = 0; i < kStats; ++i) {
+        if (static_cast<int>(kPerkTable[i].stat) != i) return false;
     }
+    return true;
+}
+static_assert(PerkTableInOrder(), "kPerkTable must list every Stat in order");
+
+inline bool WholePerk(Stat s) { return InfoOf(s).unit == PerkUnit::Count; }
+inline bool PerkActive(Stat s) { return InfoOf(s).active; }
+
+// The value range of `stat` at rarity `r` (a better tier is never worse).
+inline Range PerkRange(Stat stat, Rarity r) {
+    const int i = static_cast<int>(r) < kRarities ? static_cast<int>(r) : 0;
+    return InfoOf(stat).range[i];
 }
 
-// The perks a kind may roll (`out` holds kMostPerks).
+// The PRIMARY perks a kind may roll (`out` holds kMostPerks): v1 stats only, so perks[0] is always
+// one an older build reads (docs/MACRO-LOOP.md 4.2).
 inline int PerksOf(Kind k, Stat out[kMostPerks]) {
     switch (k) {
         case Kind::Katana:
@@ -489,6 +653,7 @@ inline int PerksOf(Kind k, Stat out[kMostPerks]) {
     }
 }
 
+// Whether `s` may be a kind's primary perk.
 inline bool PerkFits(Kind k, Stat s) {
     Stat perks[kMostPerks];
     const int n = PerksOf(k, perks);
@@ -504,6 +669,13 @@ inline float ClampPerk(Stat s, Rarity r, float v) {
     if (!std::isfinite(v)) v = range.low;
     v = v < range.low ? range.low : v > range.high ? range.high : v;
     return WholePerk(s) ? std::round(v) : v;
+}
+
+// Equipment v2: how many perks an item of rarity `r` has (docs/MACRO-LOOP.md 4.2: 1/1/2/2/3).
+inline int PerksFor(Rarity r) {
+    static constexpr int kCount[kRarities] = {1, 1, 2, 2, 3};
+    const int i = static_cast<int>(r);
+    return i >= 0 && i < kRarities ? kCount[i] : 1;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -700,6 +872,60 @@ inline float RollPerkValue(Rng& rng, Stat stat, Rarity rarity) {
     return range.low + (range.high - range.low) * rng.Unit();
 }
 
+// --- Equipment v2: the secondary perks (docs/MACRO-LOOP.md 4.2 and 4.3) -----------------------
+
+// Whether stat `s` may be a secondary perk of `item` (by kPerkTable: its kind, an armour piece's
+// game slot, its rarity). Whether the item already has it is not asked here.
+inline bool SecondaryFits(const Item& item, Stat s) {
+    if (s == Stat::None || static_cast<int>(s) >= kStats) return false;
+    const PerkInfo& info = InfoOf(s);
+    if (!(info.kinds & KindBit(item.kind)) || item.rarity < info.least) return false;
+    if (item.kind == Kind::Armour) {
+        const int slot = GameSlotOf(item.gearKind);
+        if (slot < 0 || !(info.armour & (1u << slot))) return false;
+    }
+    return true;
+}
+
+// The stats a new secondary perk of `item` may be (not one it has), in Stat's order; how many.
+// `except`: a perk place whose own stat counts as free (a reroll's), -1 none.
+inline int SecondaryPool(const Item& item, Stat out[kStats], int except = -1) {
+    int n = 0;
+    for (int i = 1; i < kStats; ++i) {
+        const Stat s = static_cast<Stat>(i);
+        if (!SecondaryFits(item, s)) continue;
+        bool has = false;
+        for (int k = 0; k < PerkCount(item); ++k) has = has || (k != except && PerkAt(item, k).stat == s);
+        if (!has) out[n++] = s;
+    }
+    return n;
+}
+
+// Legends' legendary: a named piece's major perk (Masamune's Edge's DoubleDamageChance) is fixed;
+// the smith never rerolls it.
+inline bool MajorLocked(const Item& item, int perk) {
+    return perk == 0 && item.kind == Kind::Katana && item.rarity == Rarity::Legendary &&
+           item.augment == kLegendaryKatana;
+}
+
+// Rolls the secondary perks `item` lacks for its rarity (PerksFor - 1), each a stat it does not
+// have (fewer when its kind has no more: a pouch's one). Needs its primary perk. How many it added.
+inline int RollExtraPerks(Rng& rng, Item* item) {
+    if (item->stat == Stat::None) return 0;
+    int added = 0;
+    while (PerkCount(*item) < PerksFor(item->rarity) && item->extras < kMostItemPerks - 1) {
+        Stat pool[kStats];
+        const int n = SecondaryPool(*item, pool);
+        if (n <= 0) break;
+        Perk p;
+        p.stat = pool[rng.Below(n)];
+        p.value = RollPerkValue(rng, p.stat, item->rarity);
+        item->extra[item->extras++] = p;
+        ++added;
+    }
+    return added;
+}
+
 // The item of kind `kind` (a legacy kind: pouch, katana, armour) at `rarity` an enemy of class
 // `k` drops; equip-loot's Loot.h rolls the taken weapons and the charms. `from`: the enemy's
 // source for armour (SourceOf).
@@ -754,7 +980,33 @@ inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0
     return RollKind(rng, k, kind, rarity, id, from);
 }
 
-// "#12 Rare armour \"Sakai Clan Armor\" (ChestSakai, dye 5, tier 2), Ki 52"
+// Equipment v2: one perk for the log ("MeleeDamageScale +9.4%", "KunaiClipSize +2", "Opening +0.6 s").
+inline std::string PerkLog(const Perk& p) {
+    char b[64];
+    switch (InfoOf(p.stat).unit) {
+        case PerkUnit::Count: std::snprintf(b, sizeof(b), "%s +%d", StatName(p.stat), static_cast<int>(p.value)); break;
+        case PerkUnit::Seconds: std::snprintf(b, sizeof(b), "%s +%.1f s", StatName(p.stat), p.value); break;
+        default: std::snprintf(b, sizeof(b), "%s +%.1f%%", StatName(p.stat), p.value * 100.0f); break;
+    }
+    return b;
+}
+// Every perk of an item, joined ("MeleeDamageScale +9.4%, Opening +0.6 s"); "" for none.
+inline std::string PerksLog(const Item& item) {
+    std::string out;
+    for (int i = 0; i < PerkCount(item); ++i) out += (i ? ", " : "") + PerkLog(PerkAt(item, i));
+    return out;
+}
+// The smith's marks for the log (", upgraded 2x from Ki 47, rerolled 1x"); "" for none.
+inline std::string ForgeMarks(const Item& item) {
+    std::string out;
+    if (item.upgrades) {
+        out += ", upgraded " + std::to_string(item.upgrades) + "x from Ki " + std::to_string(BaseLevelOf(item));
+    }
+    if (item.rerolls) out += ", rerolled " + std::to_string(item.rerolls) + "x";
+    return out;
+}
+
+// "#12 Rare armour \"Sakai Clan Armor\" (ChestSakai, dye 5, tier 2), Ki 52: Defence +8.1%, Quiet +10.2%"
 inline std::string DescribeArmour(const Item& item) {
     char look[96];
     if (!item.skin.empty()) {
@@ -768,36 +1020,28 @@ inline std::string DescribeArmour(const Item& item) {
         std::snprintf(look, sizeof(look), "default dye, tier %d", item.tier);
     }
     char text[300];
-    char perk[48] = "";
-    if (item.stat != Stat::None) {  // equip-loot: its Defence
-        std::snprintf(perk, sizeof(perk), ": %s +%.1f%%", StatName(item.stat), item.value * 100.0f);
-    }
-    std::snprintf(text, sizeof(text), "#%u %s armour \"%s\"%s (%s %d, %s; %s), Ki %d%s", item.id, RarityName(item.rarity),
+    std::snprintf(text, sizeof(text), "#%u %s armour \"%s\"%s (%s %d, %s; %s), Ki %d", item.id, RarityName(item.rarity),
                   item.name.c_str(), item.own ? " (Jin's own)" : "", item.augment.c_str(), item.gearKind, look,
-                  ThemeName(item.theme), item.level, perk);
+                  ThemeName(item.theme), item.level);
     std::string out = text;
+    if (item.stat != Stat::None) out += ": " + PerksLog(item);  // equip-loot: its Defence (v2: and more)
     if (item.kiSlots) out += ", +1 Ki slot";  // ki levels
-    return out;
+    return out + ForgeMarks(item);
 }
 
-// "Rare katana (MeleeStone), Ki 52: MeleeDamageScale +9.6%"
+// "Rare katana (MeleeStone), Ki 52: MeleeDamageScale +9.6%, Opening +0.6 s"
 inline std::string Describe(const Item& item) {
     if (item.kind == Kind::Armour) return DescribeArmour(item);
-    char perk[64];
-    if (WholePerk(item.stat)) {
-        std::snprintf(perk, sizeof(perk), "%s +%d", StatName(item.stat), static_cast<int>(item.value));
-    } else {
-        std::snprintf(perk, sizeof(perk), "%s +%.1f%%", StatName(item.stat), item.value * 100.0f);
-    }
     char text[240];
-    std::snprintf(text, sizeof(text), "#%u %s %s%s%s (%s), Ki %d: %s", item.id,
+    std::snprintf(text, sizeof(text), "#%u %s %s%s%s (%s), Ki %d: ", item.id,
                   RarityName(item.rarity), KindName(item.kind), item.name.empty() ? "" : " \"",
                   item.name.empty() ? "" : (item.name + "\"").c_str(), item.augment.c_str(),
-                  item.level, perk);
+                  item.level);
     std::string out = text;
+    out += item.stat == Stat::None ? PerkLog(Perk{}) : PerksLog(item);
     if (item.kind == Kind::Taken) out += ", weapon type " + std::to_string(item.type);  // equip-loot
     if (item.kiSlots) out += ", +1 Ki slot";  // ki levels
-    return out;
+    return out + ForgeMarks(item);
 }
 
 // equip-loot: the player-facing name ("Legendary katana, Masamune's Edge", "Rare enemy's spear",
@@ -814,10 +1058,58 @@ inline std::string DisplayName(const Item& item) {
 // The inventory: what is worn and what is in the satchel (things on the ground are not kept:
 // they are the world's).
 
+// Equipment v2: the materials the smith's work costs (docs/MACRO-LOOP.md 5.1), named and numbered
+// as the game's own craft kinds (GameInventory.h CraftName) so the pages and a later craft bank
+// share them. Until the game's own counts can be paid from (WP0-A's craft-bank probe), the mod keeps
+// its own stock of them in the gear save (the ledger: `Inventory::stock`, the key "stock").
+enum class Material : uint8_t { Supplies, Bamboo, Ore, Steel, Cloth, Linen, Leather, Silk, Silver, Gold, Yew, WaxTree, Count };
+inline constexpr int kMaterials = static_cast<int>(Material::Count);
+inline constexpr int kMostStock = 999999;
+inline int CraftKindOf(Material m) {
+    static constexpr int kKinds[kMaterials] = {42, 19, 22, 31, 27, 37, 38, 39, 34, 30, 40, 41};
+    const int i = static_cast<int>(m);
+    return i >= 0 && i < kMaterials ? kKinds[i] : -1;
+}
+inline const char* MaterialName(Material m) {  // the game's own words (CraftName)
+    switch (m) {
+        case Material::Supplies: return "Supplies";
+        case Material::Bamboo: return "Bamboo";
+        case Material::Ore: return "Ore";
+        case Material::Steel: return "Steel";
+        case Material::Cloth: return "Cloth";
+        case Material::Linen: return "Linen";
+        case Material::Leather: return "Leather";
+        case Material::Silk: return "Silk";
+        case Material::Silver: return "Silver";
+        case Material::Gold: return "Gold";
+        case Material::Yew: return "Yew wood";
+        case Material::WaxTree: return "Wax tree wood";
+        default: return "?";
+    }
+}
+inline const char* MaterialKey(Material m) {  // the save's
+    switch (m) {
+        case Material::Supplies: return "supplies";
+        case Material::Bamboo: return "bamboo";
+        case Material::Ore: return "ore";
+        case Material::Steel: return "steel";
+        case Material::Cloth: return "cloth";
+        case Material::Linen: return "linen";
+        case Material::Leather: return "leather";
+        case Material::Silk: return "silk";
+        case Material::Silver: return "silver";
+        case Material::Gold: return "gold";
+        case Material::Yew: return "yew";
+        case Material::WaxTree: return "wax_tree";
+        default: return "?";
+    }
+}
+
 struct Inventory {
     uint32_t nextId = 1;
     Item equipped[kSlots];
     std::vector<Item> satchel;  // the last is on top
+    int stock[kMaterials] = {};  // equipment v2: the ledger's materials (0 to kMostStock each)
 
     uint32_t NewId() {
         if (nextId == 0) nextId = 1;
@@ -1046,53 +1338,89 @@ inline int ClampCount(int was, int wanted, int gameMost, int capacity) {
     return wanted;
 }
 
-// The katana's perk on the hits-to-kill floor (HitsToKill.h Floor): 1 + MeleeDamageScale;
-// against the Oni tribe (oni, oni_brute) 1 + DamageVsOniScale; DoubleDamageChance: twice the
-// floor when `unit` (0 to 1) is under the chance (`*doubled` says so). 1 with no katana of ours.
+// The katana's perks on the hits-to-kill floor (HitsToKill.h Floor): x(1 + MeleeDamageScale);
+// against the Oni tribe (oni, oni_brute) x(1 + DamageVsOniScale); DoubleDamageChance: twice the
+// floor when `unit` (0 to 1) is under the chance (`*doubled` says so). Equipment v2: a katana may
+// carry more than one of them (each once); they multiply. 1 with no katana of ours.
 inline float FloorScale(const Item& katana, hitskill::Kind kind, float unit, bool* doubled = nullptr) {
     if (doubled) *doubled = false;
-    if (!katana.Valid() || katana.kind != Kind::Katana || !std::isfinite(katana.value)) return 1.0f;
-    switch (katana.stat) {
-        case Stat::MeleeDamageScale: return 1.0f + katana.value;
-        case Stat::DamageVsOniScale:
-            return kind == hitskill::Kind::Oni || kind == hitskill::Kind::OniBrute ? 1.0f + katana.value : 1.0f;
-        case Stat::DoubleDamageChance:
-            if (unit < katana.value) {
-                if (doubled) *doubled = true;
-                return 2.0f;
-            }
-            return 1.0f;
-        default: return 1.0f;
+    if (!katana.Valid() || katana.kind != Kind::Katana) return 1.0f;
+    float scale = 1.0f;
+    for (int i = 0; i < PerkCount(katana); ++i) {
+        const Perk p = PerkAt(katana, i);
+        if (!std::isfinite(p.value)) continue;
+        switch (p.stat) {
+            case Stat::MeleeDamageScale: scale *= 1.0f + p.value; break;
+            case Stat::DamageVsOniScale:
+                if (kind == hitskill::Kind::Oni || kind == hitskill::Kind::OniBrute) scale *= 1.0f + p.value;
+                break;
+            case Stat::DoubleDamageChance:
+                if (unit < p.value) {
+                    if (doubled) *doubled = true;
+                    scale *= 2.0f;
+                }
+                break;
+            default: break;
+        }
     }
+    return scale;
 }
 
-// equip-loot (docs/EQUIPMENT-LOOT.md 1): what the worn pieces add up to, the katana's own perk
-// left out (it acts per hit, FloorScale) and the Back slot's (it acts on its weapon type only,
-// TakenScales).
+// equip-loot (docs/EQUIPMENT-LOOT.md 1): what the worn pieces add up to, the katana's own hit
+// perks left out (they act per hit, FloorScale) and the Back slot's (it acts on its weapon type
+// only, TakenScales). Equipment v2: every perk of every worn piece, the new stats too.
 struct Totals {
     float melee = 0.0f, oni = 0.0f, defence = 0.0f, resolve = 0.0f, takenHit = 0.0f, takenLight = 0.0f;
+    // Equipment v2 (docs/MACRO-LOOP.md 4.3): summed as they are; their readers clamp them.
+    float quiet = 0.0f, muffled = 0.0f, opening = 0.0f, healing = 0.0f, parry = 0.0f, dodge = 0.0f;
+    float swift = 0.0f, command = 0.0f, rally = 0.0f, plunder = 0.0f;
     bool operator==(const Totals& o) const {
         return melee == o.melee && oni == o.oni && defence == o.defence && resolve == o.resolve &&
-               takenHit == o.takenHit && takenLight == o.takenLight;
+               takenHit == o.takenHit && takenLight == o.takenLight && quiet == o.quiet && muffled == o.muffled &&
+               opening == o.opening && healing == o.healing && parry == o.parry && dodge == o.dodge &&
+               swift == o.swift && command == o.command && rally == o.rally && plunder == o.plunder;
     }
     bool operator!=(const Totals& o) const { return !(*this == o); }
 };
 inline constexpr float kLeastTakenScale = 0.5f;  // damage taken, and a taken weapon's weight, at least x0.5
+
+inline void AddPerk(Totals& t, const Perk& p) {
+    if (!std::isfinite(p.value)) return;
+    switch (p.stat) {
+        case Stat::MeleeDamageScale: t.melee += p.value; break;
+        case Stat::DamageVsOniScale: t.oni += p.value; break;
+        case Stat::Defence: t.defence += p.value; break;
+        case Stat::ResolveGain: t.resolve += p.value; break;
+        case Stat::TakenHit: t.takenHit += p.value; break;
+        case Stat::TakenLight: t.takenLight += p.value; break;
+        case Stat::Quiet: t.quiet += p.value; break;
+        case Stat::Muffled: t.muffled += p.value; break;
+        case Stat::Opening: t.opening += p.value; break;
+        case Stat::Healing: t.healing += p.value; break;
+        case Stat::ParryWindow: t.parry += p.value; break;
+        case Stat::DodgeWindow: t.dodge += p.value; break;
+        case Stat::Swift: t.swift += p.value; break;
+        case Stat::Command: t.command += p.value; break;
+        case Stat::Rally: t.rally += p.value; break;
+        case Stat::Plunder: t.plunder += p.value; break;
+        default: break;
+    }
+}
 
 inline Totals TotalsOf(const Inventory& inv) {
     Totals t;
     for (int s = 0; s < kSlots; ++s) {
         const Slot slot = static_cast<Slot>(s);
         const Item& i = inv.equipped[s];
-        if (!i.Valid() || slot == Slot::Katana || slot == Slot::Back || !std::isfinite(i.value)) continue;
-        switch (i.stat) {
-            case Stat::MeleeDamageScale: t.melee += i.value; break;
-            case Stat::DamageVsOniScale: t.oni += i.value; break;
-            case Stat::Defence: t.defence += i.value; break;
-            case Stat::ResolveGain: t.resolve += i.value; break;
-            case Stat::TakenHit: t.takenHit += i.value; break;
-            case Stat::TakenLight: t.takenLight += i.value; break;
-            default: break;
+        if (!i.Valid() || slot == Slot::Back) continue;
+        for (int k = 0; k < PerkCount(i); ++k) {
+            const Perk p = PerkAt(i, k);
+            // The katana's hit perks are its strike's (FloorScale), not the charms' sum.
+            if (slot == Slot::Katana && (p.stat == Stat::MeleeDamageScale || p.stat == Stat::DamageVsOniScale ||
+                                         p.stat == Stat::DoubleDamageChance)) {
+                continue;
+            }
+            AddPerk(t, p);
         }
     }
     return t;
@@ -1105,6 +1433,39 @@ inline float DamageTakenScale(const Totals& t) {
 }
 inline float ResolveScale(const Totals& t) { return 1.0f + t.resolve; }
 
+// Equipment v2's levers from the totals, each within its ceiling [guess, tuned in the headset]:
+// the noticing x(1 - Quiet) at least x0.5 (Sneak.h NoticeScaleFor keeps its own 0.05 floor);
+// HealingBonusScale +Healing at most +0.6; the perfect parry and dodge windows x(1 + sum) at most
+// x1.5; Command +1 a piece, at most +2 followers from gear (docs/MACRO-LOOP.md 7.1).
+inline constexpr float kMostQuiet = 0.5f, kMostHealing = 0.6f, kMostWindow = 0.5f;
+inline constexpr int kMostCommand = 2;
+inline float QuietScale(const Totals& t) {
+    const float q = t.quiet > 0.0f ? (t.quiet < kMostQuiet ? t.quiet : kMostQuiet) : 0.0f;
+    return 1.0f - q;
+}
+inline int CommandOf(const Totals& t) {
+    const int c = static_cast<int>(std::round(t.command));
+    return c < 0 ? 0 : c > kMostCommand ? kMostCommand : c;
+}
+
+// The hero stats the worn gear sets through Jin's buffs (JinBuffs.h StatRule: the stat getter's
+// ids, the war table's own: HealingBonusScale 0x55 plus, PerfectParryWindowMod 0x87 and
+// PerfectDodgeWindowMod 0x8D times). How many went into `out` (3 at most).
+struct StatPush {
+    int id;
+    char op;  // '+' or 'x'
+    float value;
+};
+inline constexpr int kHealingStat = 0x55, kParryWindowStat = 0x87, kDodgeWindowStat = 0x8D;
+inline int GearStatRules(const Totals& t, StatPush out[3]) {
+    int n = 0;
+    const auto clamp = [](float v, float hi) { return v < 0.0f ? 0.0f : v > hi ? hi : v; };
+    if (t.healing > 0.0f) out[n++] = {kHealingStat, '+', clamp(t.healing, kMostHealing)};
+    if (t.parry > 0.0f) out[n++] = {kParryWindowStat, 'x', 1.0f + clamp(t.parry, kMostWindow)};
+    if (t.dodge > 0.0f) out[n++] = {kDodgeWindowStat, 'x', 1.0f + clamp(t.dodge, kMostWindow)};
+    return n;
+}
+
 // The floor multiplier the charms add on top of the katana's (FloorScale): 1 + melee, and the
 // Oni perk against the Oni tribe.
 inline float CharmFloorScale(const Totals& t, hitskill::Kind kind) {
@@ -1113,14 +1474,14 @@ inline float CharmFloorScale(const Totals& t, hitskill::Kind kind) {
 }
 
 // A taken weapon of game type `type` in the hand: its hit share x`*hit`, its weight x`*mass`
-// (the charms', and the Back slot's kept weapon when it is of that type).
+// (the charms', and the Back slot's kept weapon when it is of that type: every perk of it).
 inline void TakenScales(const Inventory& inv, int32_t type, float* hit, float* mass) {
     const Totals t = TotalsOf(inv);
     float h = t.takenHit, l = t.takenLight;
     const Item& back = inv.In(Slot::Back);
-    if (back.Valid() && back.kind == Kind::Taken && back.type == type && type > 0 && std::isfinite(back.value)) {
-        if (back.stat == Stat::TakenHit) h += back.value;
-        if (back.stat == Stat::TakenLight) l += back.value;
+    if (back.Valid() && back.kind == Kind::Taken && back.type == type && type > 0) {
+        h += StatOn(back, Stat::TakenHit);
+        l += StatOn(back, Stat::TakenLight);
     }
     *hit = 1.0f + h;
     const float m = 1.0f - l;
@@ -1269,6 +1630,30 @@ inline void WriteExtra(std::string& out, const Item& item) {
     out += extra;
     if (item.kind == Kind::Taken) out += " \"type\": " + std::to_string(item.type) + ",";
     if (item.kiSlots) out += " \"ki_slots\": 1,";  // ki levels: only when it has one (older saves unchanged)
+    // Equipment v2: the smith's marks, only when there are any (older saves unchanged).
+    if (item.upgrades) {
+        out += " \"base_level\": " + std::to_string(BaseLevelOf(item)) + ", \"upgrades\": " +
+               std::to_string(item.upgrades) + ",";
+    }
+    if (item.rerolls) out += " \"rerolls\": " + std::to_string(item.rerolls) + ",";
+}
+
+// Equipment v2: the perks array, every perk in place order (perks[0] the primary, a v1 stat).
+inline void WritePerks(std::string& out, const Item& item) {
+    const int n = PerkCount(item);
+    if (n == 0) {
+        out += " \"perks\": [] }";
+        return;
+    }
+    out += " \"perks\": [";
+    for (int i = 0; i < n; ++i) {
+        const Perk p = PerkAt(item, i);
+        char perk[96];
+        std::snprintf(perk, sizeof(perk), "%s { \"stat\": \"%s\", \"value\": %.4f }", i ? "," : "", StatName(p.stat),
+                      p.value);
+        out += perk;
+    }
+    out += " ] }";
 }
 
 inline void WriteArmour(std::string& out, const Item& item) {
@@ -1288,14 +1673,7 @@ inline void WriteArmour(std::string& out, const Item& item) {
     out += Escape(item.skin);
     out += "\",";
     WriteExtra(out, item);
-    if (item.stat != Stat::None) {  // equip-loot: its Defence
-        char perk[96];
-        std::snprintf(perk, sizeof(perk), " \"perks\": [ { \"stat\": \"%s\", \"value\": %.4f } ] }", StatName(item.stat),
-                      item.value);
-        out += perk;
-    } else {
-        out += " \"perks\": [] }";
-    }
+    WritePerks(out, item);  // equip-loot: its Defence (v2: and its secondaries)
 }
 
 inline void WriteItem(std::string& out, const Item& item) {
@@ -1314,10 +1692,7 @@ inline void WriteItem(std::string& out, const Item& item) {
     std::snprintf(mid, sizeof(mid), "\", \"rarity\": \"%s\", \"level\": %d,\n     ", RarityName(item.rarity), item.level);
     out += mid;
     WriteExtra(out, item);
-    char tail[120];
-    std::snprintf(tail, sizeof(tail), " \"perks\": [ { \"stat\": \"%s\", \"value\": %.4f } ] }", StatName(item.stat),
-                  item.value);
-    out += tail;
+    WritePerks(out, item);  // (an item with no perk is never made: read back, it is left out, as before)
 }
 
 inline std::string ToJson(const Inventory& inv) {
@@ -1344,7 +1719,16 @@ inline std::string ToJson(const Inventory& inv) {
     };
     for (const Item& item : inv.equipped) add(item);
     for (const Item& item : inv.satchel) add(item);
-    out += "\n  ] }\n";
+    out += "\n  ]";
+    // Equipment v2: the ledger's materials, only when there are any (an older build ignores the key).
+    std::string stock;
+    for (int m = 0; m < kMaterials; ++m) {
+        if (inv.stock[m] <= 0) continue;
+        stock += std::string(stock.empty() ? " " : ", ") + "\"" + MaterialKey(static_cast<Material>(m)) +
+                 "\": " + std::to_string(inv.stock[m]);
+    }
+    if (!stock.empty()) out += ",\n  \"stock\": {" + stock + " }";
+    out += " }\n";
     return out;
 }
 
@@ -1376,14 +1760,40 @@ bool Named(const json::Value& v, const char* (*name)(E), E* out) {
 }
 }  // namespace detail
 
+// Equipment v2: the secondary perks of `item` from its perks array (perks[1..]): each one its
+// kind, slot and rarity may have (SecondaryFits), not a stat it already has, at most PerksFor - 1
+// of them, its value put back in its range. A perk that breaks a rule is dropped ALONE (counted in
+// `*dropped`), never the item. Needs the item's primary perk.
+inline void ReadExtraPerks(const json::Value& perks, Item* item, int* dropped) {
+    item->extras = 0;
+    if (item->stat == Stat::None || !perks.IsArray()) return;
+    for (size_t i = 1; i < perks.items.size(); ++i) {
+        const json::Value& p = perks.items[i];
+        Perk perk;
+        double value = 0.0;
+        const bool ok = detail::Named<Stat, kStats>(p["stat"], StatName, &perk.stat) && SecondaryFits(*item, perk.stat) &&
+                        !HasStat(*item, perk.stat) && detail::Number(p["value"], &value) &&
+                        PerkCount(*item) < PerksFor(item->rarity) && item->extras < kMostItemPerks - 1;
+        if (!ok) {
+            if (dropped) ++*dropped;
+            continue;
+        }
+        perk.value = ClampPerk(perk.stat, item->rarity, static_cast<float>(value));
+        item->extra[item->extras++] = perk;
+    }
+}
+
 // Reads a save. False (with `*error`) for a file that is not the save at all: not JSON, not an
 // object, or another version. Within a good file, an item that makes no sense (an unknown kind
-// or rarity, a perk its kind cannot have, a repeated id) is left out and counted in `*skipped`;
-// values are put back in their ranges; equipped ids must name an item of the right slot; the
-// satchel keeps its first 6. `*inv` is vanilla (empty) on false.
-inline bool FromJson(const std::string& text, Inventory* inv, std::string* error, int* skipped = nullptr) {
+// or rarity, a primary perk its kind cannot have, a repeated id) is left out and counted in
+// `*skipped`; a secondary perk that makes no sense is dropped alone (`*droppedPerks`, equipment
+// v2); values are put back in their ranges; equipped ids must name an item of the right slot; the
+// satchel keeps its first 24. `*inv` is vanilla (empty) on false.
+inline bool FromJson(const std::string& text, Inventory* inv, std::string* error, int* skipped = nullptr,
+                     int* droppedPerks = nullptr) {
     *inv = Inventory{};
     if (skipped) *skipped = 0;
+    if (droppedPerks) *droppedPerks = 0;
     json::Value root;
     std::string why;
     if (!json::Parse(text, &root, &why)) {
@@ -1461,6 +1871,22 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
             const int l = static_cast<int>(level);
             item.level = l < kLeastLevel ? kLeastLevel : l > kMostLevel ? kMostLevel : l;
         }
+        // Equipment v2: the secondary perks (each dropped alone when it makes no sense) and the
+        // smith's marks (a drop Ki at most the level; missing words: never upgraded or rerolled).
+        if (ok) {
+            ReadExtraPerks(perks, &item, droppedPerks);
+            double base = 0.0, upgrades = 0.0, rerolls = 0.0;
+            if (detail::Number(v["upgrades"], &upgrades) && upgrades >= 1.0) {
+                item.upgrades = static_cast<uint8_t>(upgrades > 255.0 ? 255 : static_cast<int>(upgrades));
+                if (detail::Number(v["base_level"], &base)) {
+                    const int b = static_cast<int>(base);
+                    item.baseLevel = b < kLeastLevel ? kLeastLevel : b > item.level ? item.level : b;
+                }
+            }
+            if (detail::Number(v["rerolls"], &rerolls) && rerolls >= 1.0) {
+                item.rerolls = static_cast<uint16_t>(rerolls > kMostRerolls ? kMostRerolls : static_cast<int>(rerolls));
+            }
+        }
         // equip-loot: the source, the "new" marker, a kept weapon's game type (it must have one).
         if (ok) {
             Source src = Source::Dropped;
@@ -1525,6 +1951,15 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
     uint32_t next = 0;
     detail::Id(root["next_id"], &next);
     inv->nextId = next > most ? next : most + 1;
+    // Equipment v2: the ledger's materials (a missing key or word: none; each 0 to kMostStock).
+    const json::Value& stock = root["stock"];
+    if (stock.IsObject()) {
+        for (int m = 0; m < kMaterials; ++m) {
+            double n = 0.0;
+            if (!detail::Number(stock[MaterialKey(static_cast<Material>(m))], &n)) continue;
+            inv->stock[m] = n < 0.0 ? 0 : n > kMostStock ? kMostStock : static_cast<int>(n);
+        }
+    }
     if (skipped) *skipped = bad;
     return true;
 }

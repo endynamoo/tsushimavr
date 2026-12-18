@@ -8,6 +8,7 @@
 // classes and their names are ForeignWeapon.h's. No game or Windows code (loot_selftest); the
 // game's side is GearGame.cpp (OnDeath, and the first take or sling of a weapon type).
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -165,11 +166,43 @@ inline gear::Item MakeCharm(gear::Rng& rng, hitskill::Kind k, gear::Rarity rarit
 
 // --- The roll ------------------------------------------------------------------------------------
 
+// --- The place's fortress level (equipment v2, docs/MACRO-LOOP.md 4.4) -------------------------
+// The territory book's places the Mongols hold (camps and fortresses not freed), their dig-in level
+// (Territory.h Place::fort, 0..3): a death within kFortRadiusCm of one rolls its loot at that level
+// (the nearest when several). The same reach as ki levels' fort_radius (KiLevel.h, 150 m).
+struct HeldPlace {
+    float x = 0.0f, y = 0.0f;  // cm, the game's world
+    int fort = 0;
+};
+inline constexpr float kFortRadiusCm = 15000.0f;
+
+// The fortress level of the held place nearest (`x`, `y`) within `radiusCm`, 0 when none is.
+// `*which`: its index (-1 none).
+inline int FortAt(const HeldPlace* held, int count, float x, float y, float radiusCm = kFortRadiusCm,
+                  int* which = nullptr) {
+    if (which) *which = -1;
+    if (!held || count <= 0 || !std::isfinite(x) || !std::isfinite(y)) return 0;
+    float best = radiusCm * radiusCm;
+    int at = -1;
+    for (int i = 0; i < count; ++i) {
+        const float dx = held[i].x - x, dy = held[i].y - y;
+        const float d = dx * dx + dy * dy;
+        if (std::isfinite(d) && d <= best) {
+            best = d;
+            at = i;
+        }
+    }
+    if (which) *which = at;
+    return at < 0 ? 0 : ClampFort(held[at].fort);
+}
+
 // What an enemy of class `k` drops when he dies, or an invalid item (no drop). `from`: his source
 // for armour (gear::SourceOf); `ownType`: his weapon's game type when the mod follows it (0: not
 // known); `fort`: the place's fortress level (0..3). A drop is "new" (fresh) and "dropped".
+// Equipment v2 (`perks`, perks.txt): its secondary perks rolled for its rarity (1/1/2/2/3 in all);
+// false: one perk, as before (and the rolls after it as before).
 inline gear::Item RollLoot(gear::Rng& rng, hitskill::Kind k, uint32_t id, uint8_t from = gear::kFromMongol,
-                           int32_t ownType = 0, int fort = 0) {
+                           int32_t ownType = 0, int fort = 0, bool perks = true) {
     if (!(rng.Unit() < Chance(k, fort))) return gear::Item{};
     float w[gear::kKinds];
     KindWeights(k, w);
@@ -186,6 +219,7 @@ inline gear::Item RollLoot(gear::Rng& rng, hitskill::Kind k, uint32_t id, uint8_
     if (item.Valid()) {
         item.source = static_cast<uint8_t>(gear::Source::Dropped);
         item.fresh = true;
+        if (perks) gear::RollExtraPerks(rng, &item);
     }
     return item;
 }

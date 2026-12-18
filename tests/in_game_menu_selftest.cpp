@@ -494,6 +494,154 @@ void TestEquipmentLoot() {
     NoJin(p, "ki levels doll: gender-neutral");
 }
 
+void OneWordRows(const char* where, const ig::PageContent& p);
+
+// Equipment v2 (perks.txt; InGameMenuEquipment.h Smith and Reroll, docs/MACRO-LOOP.md 4.6): every
+// perk on the item's page, the Smith row, its costs and the purse, Salvage asking twice, the reroll
+// rows, the forge's ids on both pages.
+void TestSmith() {
+    namespace eq = ig::equip;
+    namespace ip = ig::invpage;
+    namespace gr = tsv::gear;
+    namespace gi = tsv::gameinv;
+    gr::Inventory inv;
+    gr::Item k;
+    k.id = inv.NewId();
+    k.kind = gr::Kind::Katana;
+    k.rarity = gr::Rarity::Rare;
+    k.level = 52;
+    k.augment = "MeleeStone";
+    k.stat = gr::Stat::MeleeDamageScale;
+    k.value = 0.094f;
+    k.extra[0] = {gr::Stat::Opening, 0.6f};
+    k.extras = 1;
+    gr::Stash(inv, k);
+    gr::Item worn = k;
+    worn.id = inv.NewId();
+    worn.extras = 0;
+    gr::Item old;
+    gr::Equip(inv, worn, &old);
+    eq::In in;
+    in.inv = &inv;
+    in.gearOn = true;
+    in.mode = gi::Mode::On;
+    in.forge = true;
+    in.purseKnown = true;
+    eq::State st;
+    eq::Navigate(&st, eq::ParseRow("open:" + std::to_string(k.id)));
+    ig::PageContent p = eq::Build(st, in);
+    Check("smith item: both perks, a line each", Has(p, "Perk: 1. +9.4% hit") &&
+                                                    Has(p, "Perk: 2. +0.6 s opening after a perfect parry or dodge (coming)"));
+    Check("smith item: the Smith row", RowNamed(p, "smith:" + std::to_string(k.id)) &&
+                                          RowNamed(p, "smith:" + std::to_string(k.id))->label == "Smith" &&
+                                          RowNamed(p, "smith:" + std::to_string(k.id))->enabled);
+    Fits(p, "smith item: fits");
+    OneWordRows("Equipment, an item with perks", p);
+    in.models = true;
+    p = eq::Build(st, in);
+    Check("smith item v2: the perks on one line under the model", Has(p, "Perk: +9.4% hit; +0.6 s opening"));
+    Fits(p, "smith item v2: fits");
+    in.models = false;
+    eq::Navigate(&st, eq::ParseRow("smith:" + std::to_string(k.id)));
+    Check("smith: the view", st.view == eq::View::Smith && st.id == k.id);
+    p = eq::Build(st, in);
+    Check("smith: the upgrade's cost", Has(p, "Upgrade: Ki 52 -> 57 for 36 Supplies, 2 Steel."));
+    Check("smith: the reroll's cost", Has(p, "Reroll: 120 Supplies a perk, 60 Supplies its value only."));
+    Check("smith: salvage's yield", Has(p, "Salvage: gives 15 Supplies and 1 to 3 Steel."));
+    Check("smith: an empty stock says how to fill it", Has(p, "Your stock (the ledger): none yet"));
+    Check("smith: short: Upgrade greyed", RowNamed(p, "upgrade:" + std::to_string(k.id)) &&
+                                             !RowNamed(p, "upgrade:" + std::to_string(k.id))->enabled);
+    Check("smith: Reroll and Salvage", RowNamed(p, "rerolls:" + std::to_string(k.id)) &&
+                                           RowNamed(p, "salvage:" + std::to_string(k.id)) &&
+                                           RowNamed(p, "salvage:" + std::to_string(k.id))->enabled);
+    Check("smith: Back to the piece", RowNamed(p, "open:" + std::to_string(k.id)));
+    Fits(p, "smith: fits");
+    OneWordRows("Equipment, the smith", p);
+    NoJin(p, "smith: gender-neutral");
+    in.purse.have[static_cast<int>(gr::Material::Supplies)] = 200;
+    in.purse.have[static_cast<int>(gr::Material::Steel)] = 5;
+    p = eq::Build(st, in);
+    Check("smith: enough: Upgrade lit, the stock said", RowNamed(p, "upgrade:" + std::to_string(k.id))->enabled &&
+                                                           Has(p, "Your stock (the ledger): 200 Supplies, 5 Steel."));
+    in.gearCap = 52;
+    p = eq::Build(st, in);
+    Check("smith: at the chapter's cap: greyed, said", !RowNamed(p, "upgrade:" + std::to_string(k.id))->enabled &&
+                                                          Has(p, "Upgrade: not now, it is at this chapter's gear cap"));
+    in.gearCap = gr::kMostLevel;
+    // Salvage asks twice.
+    eq::Navigate(&st, eq::ParseRow("salvage:" + std::to_string(k.id)));
+    Check("smith: Salvage once: Confirm", st.confirm == k.id && st.view == eq::View::Smith);
+    p = eq::Build(st, in);
+    Check("smith: the Confirm row and its question", RowNamed(p, "scrap:" + std::to_string(k.id)) &&
+                                                        RowNamed(p, "scrap:" + std::to_string(k.id))->label == "Confirm" &&
+                                                        !RowNamed(p, "salvage:" + std::to_string(k.id)) &&
+                                                        Has(p, "Break Rare katana down? Press Confirm."));
+    OneWordRows("Equipment, the smith's Confirm", p);
+    const eq::RowAsk scrap = eq::ParseRow("scrap:" + std::to_string(k.id));
+    Check("smith: Confirm asks the salvage", scrap.what == eq::RowAsk::What::Scrap && scrap.id == k.id);
+    eq::Navigate(&st, eq::ParseRow("rerolls:" + std::to_string(k.id)));
+    Check("smith: anything else forgets the Confirm", st.confirm == 0 && st.view == eq::View::Reroll);
+    p = eq::Build(st, in);
+    Check("reroll: a row a perk, and its value", RowNamed(p, "reroll:" + std::to_string(k.id) + ":0") &&
+                                                    RowNamed(p, "reroll:" + std::to_string(k.id) + ":1") &&
+                                                    RowNamed(p, "revalue:" + std::to_string(k.id) + ":0") &&
+                                                    RowNamed(p, "reroll:" + std::to_string(k.id) + ":0")->label == "Reroll 1" &&
+                                                    RowNamed(p, "revalue:" + std::to_string(k.id) + ":1")->label == "Value 2");
+    Check("reroll: Opening's value is fixed: greyed", !RowNamed(p, "revalue:" + std::to_string(k.id) + ":1")->enabled &&
+                                                         RowNamed(p, "revalue:" + std::to_string(k.id) + ":0")->enabled);
+    Check("reroll: the cost said", Has(p, "Cost: 120 Supplies a new perk, 60 Supplies its value"));
+    Check("reroll: Back to the smith", RowNamed(p, "smith:" + std::to_string(k.id)));
+    Fits(p, "reroll: fits");
+    OneWordRows("Equipment, the reroll", p);
+    const eq::RowAsk rr = eq::ParseRow("reroll:" + std::to_string(k.id) + ":1");
+    Check("reroll: its id parsed", rr.what == eq::RowAsk::What::Reroll && rr.id == k.id && rr.perk == 1);
+    Check("reroll: bad ids", eq::ParseRow("reroll:5").what == eq::RowAsk::What::None &&
+                                 eq::ParseRow("reroll:5:7").what == eq::RowAsk::What::None &&
+                                 eq::ParseRow("upgrade:x").what == eq::RowAsk::What::None);
+    // A worn piece: no salvage.
+    eq::State ws;
+    eq::Navigate(&ws, eq::ParseRow("smith:" + std::to_string(worn.id)));
+    p = eq::Build(ws, in);
+    Check("smith worn: salvage greyed, said", !RowNamed(p, "salvage:" + std::to_string(worn.id))->enabled &&
+                                                 Has(p, "Salvage: not now, take it off first."));
+    // perks.txt off: the row greyed, and the view says why.
+    in.forge = false;
+    p = eq::Build(st, in);
+    eq::State item;
+    eq::Navigate(&item, eq::ParseRow("open:" + std::to_string(k.id)));
+    Check("smith off: the Smith row greyed", !RowNamed(eq::Build(item, in), "smith:" + std::to_string(k.id))->enabled);
+    Check("smith off: rows greyed", !RowNamed(p, "reroll:" + std::to_string(k.id) + ":0")->enabled);
+    in.forge = true;
+    // The Materials view: the forge's own stock beside the game's.
+    eq::State mats;
+    eq::Navigate(&mats, eq::ParseRow("view:materials"));
+    Check("materials: the forge's stock", Has(eq::Build(mats, in), "Your stock (the ledger): 200 Supplies, 5 Steel."));
+    // The Inventory page: the same rows.
+    ip::State is;
+    ip::Navigate(&is, ip::ParseRow("open:" + std::to_string(k.id)));
+    p = ip::Build(is, in);
+    Check("inv smith: the Smith row", RowNamed(p, "smith:" + std::to_string(k.id)) != nullptr);
+    OneWordRows("Inventory, an item with perks", p);
+    ip::Navigate(&is, ip::ParseRow("smith:" + std::to_string(k.id)));
+    Check("inv smith: the view", is.view == ip::View::Smith);
+    p = ip::Build(is, in);
+    Check("inv smith: the costs", Has(p, "Upgrade: Ki 52 -> 57"));
+    OneWordRows("Inventory, the smith", p);
+    ip::Navigate(&is, ip::ParseRow("salvage:" + std::to_string(k.id)));
+    Check("inv smith: Salvage once: Confirm", is.confirm == k.id && RowNamed(ip::Build(is, in), "scrap:" + std::to_string(k.id)));
+    const ip::RowAsk iu = ip::ParseRow("upgrade:" + std::to_string(k.id));
+    const ip::RowAsk iv = ip::ParseRow("revalue:" + std::to_string(k.id) + ":0");
+    Check("inv smith: the asks parsed", iu.what == ip::RowAsk::What::Upgrade && iu.id == k.id &&
+                                            iv.what == ip::RowAsk::What::Revalue && iv.perk == 0);
+    ip::Navigate(&is, ip::ParseRow("rerolls:" + std::to_string(k.id)));
+    p = ip::Build(is, in);
+    Check("inv reroll: the view", is.view == ip::View::Reroll && RowNamed(p, "reroll:" + std::to_string(k.id) + ":0"));
+    OneWordRows("Inventory, the reroll", p);
+    Fits(p, "inv reroll: fits");
+    ip::AfterAction(&is);
+    Check("inv smith: after a salvage, the group", is.view == ip::View::Group && is.confirm == 0);
+}
+
 // The Inventory page (InGameMenuInventory.h, 2026-12-15): its groups, counts, rows and actions.
 void TestInventoryPage() {
     namespace ip = ig::invpage;
@@ -1204,6 +1352,7 @@ int main(int argc, char** argv) {
     TestMachine();
     TestEquipment();
     TestInventoryPage();
+    TestSmith();
     TestPagesAndAsks();
     TestDraw();
     TestOneWord(root);

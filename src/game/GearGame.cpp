@@ -27,7 +27,9 @@
 #include "game/JinBuffsGame.h"
 #include "game/KiLevelGame.h"
 #include "game/Loot.h"
+#include "game/Sneak.h"
 #include "game/SpawnSystem.h"
+#include "game/Territory.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::gear {
@@ -60,6 +62,8 @@ uintptr_t g_base = 0;
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_probe{false};
 std::atomic<bool> g_armourProbe{false};  // gear.txt armour_probe (docs/ARMOUR.md)
+std::atomic<bool> g_perks{true};         // perks.txt (equipment v2): on with no file
+std::atomic<int (*)()> g_capSource{nullptr};  // the chapter's gear cap (SetGearCapSource)
 std::atomic<int> g_gameMost[2] = {-1, -1};  // kunai, smoke
 std::atomic<int> g_capacity[2] = {-1, -1};
 CountAccess g_counts;
@@ -140,7 +144,10 @@ std::vector<Foe> g_foes;
 struct MenuAsk {
     MenuAction what = MenuAction::Wear;
     uint32_t id = 0;
+    int perk = 0;  // equipment v2: Reroll and Revalue's perk place
 };
+// Equipment v2: the forge's bank (GearGame.h ForgeBank), the ledger while `read` is nullptr (g_mutex).
+ForgeBank g_bank;
 constexpr size_t kMostMenuAsks = 8;
 std::vector<MenuAsk> g_menuAsks;
 std::string g_menuResult;  // g_mutex
@@ -495,19 +502,20 @@ bool Done(uintptr_t who) {
     return false;
 }
 
-void OnDeath(const Foe& foe) {  // g_mutex held
+void OnDeath(const Foe& foe, int fort, const char* fortWhere) {  // g_mutex held
     g_done[g_doneNext] = foe.who;
     g_doneNext = (g_doneNext + 1) % 64;
     const hitskill::Kind kind = ClassOf(foe.archetype);
-    // equip-loot: the loot table v1 (Loot.h): his own weapon's type when the mod follows it; the
-    // fortress level is not wired yet (0).
+    // equip-loot: the loot table v1 (Loot.h): his own weapon's type when the mod follows it.
+    // Equipment v2: the fortress level of the held place he died at (the territory book's, PollDeaths),
+    // and his piece's secondary perks (perks.txt).
     int32_t own = 0;
     for (const BladeSeen& b : g_blades) {
         if (b.owner == foe.who && b.type > 0) own = b.type;
     }
-    constexpr int kFort = 0;
+    const int kFort = loot::ClampFort(fort);
     Item item = loot::RollLoot(g_rng, kind, g_inv.nextId ? g_inv.nextId : 1, SourceOf(FlagsOf(foe.archetype), kind),
-                               own, kFort);
+                               own, kFort, g_perks.load(std::memory_order_relaxed));
     if (!item.Valid()) {
         Log("gear: %llX died (%s, %s): no drop (a %.0f%% chance)", static_cast<unsigned long long>(foe.who),
             hitskill::Name(kind), animal::Name(foe.archetype), loot::Chance(kind, kFort) * 100.0f);
@@ -522,9 +530,9 @@ void OnDeath(const Foe& foe) {  // g_mutex held
     }
     item.id = g_inv.NewId();
     char why[160];
-    std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance; his weapon type %d)",
+    std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance; his weapon type %d; fort %d%s)",
                   static_cast<unsigned long long>(foe.who), hitskill::Name(kind), animal::Name(foe.archetype),
-                  loot::Chance(kind, kFort) * 100.0f, static_cast<int>(own));
+                  loot::Chance(kind, kFort) * 100.0f, static_cast<int>(own), kFort, fortWhere);
     AddGround(item, foe.at, why, foe.who);
 }
 
@@ -559,6 +567,18 @@ void PollDeaths(const float jin[3], uint64_t now) {  // g_mutex NOT held (the wo
         }
         g_foes = std::move(living);
     }
+    // Equipment v2 (docs/MACRO-LOOP.md 4.4): the held places' dig-in levels, read outside g_mutex
+    // (the book has its own lock), only when someone died.
+    std::vector<loot::HeldPlace> held;
+    std::vector<std::string> heldNames;
+    if (!died.empty()) {
+        for (const territory::Place& p : territory::Global().Snapshot()) {
+            if (p.kind != territory::Kind::Camp && p.kind != territory::Kind::Fortress) continue;
+            if (p.state == territory::State::Freed) continue;
+            held.push_back({p.x, p.y, p.fort});
+            heldNames.push_back(p.name);
+        }
+    }
     for (const Foe& f : died) {
         float health = 1.0f;
         int32_t life = -1;
@@ -567,8 +587,15 @@ void PollDeaths(const float jin[3], uint64_t now) {  // g_mutex NOT held (the wo
         const bool dead = life == kDead || (healthRead && !(health > 0.0f));
         const bool inWorld = !count.hooked || debugtools::InWorld(f.who);
         if (dead && inWorld) {
+            int which = -1;
+            const int fort = loot::FortAt(held.data(), static_cast<int>(held.size()), f.at[0], f.at[1],
+                                          loot::kFortRadiusCm, &which);
+            char where[96] = "";
+            if (which >= 0) {
+                std::snprintf(where, sizeof(where), " at %s", heldNames[static_cast<size_t>(which)].substr(0, 60).c_str());
+            }
             std::lock_guard lock(g_mutex);
-            if (!Done(f.who)) OnDeath(f);
+            if (!Done(f.who)) OnDeath(f, fort, where);
         }
     }
 }
@@ -1240,6 +1267,148 @@ void PouchOff(const Item& item, std::vector<CountSet>* sets) {
     if (most >= 0 && now > most) sets->push_back({craft, most, MenuName(item) + " taken off"});
 }
 
+// --- Equipment v2: the smith's work (GearForge.h), on the game's thread (g_mutex held) ----------
+
+// The forge's purse now (the bank's, else the ledger's stock).
+forge::Purse PurseNow() {
+    forge::Purse p;
+    if (g_bank.read) {
+        if (!g_bank.read(&p)) p = forge::Purse{};
+        return p;
+    }
+    for (int m = 0; m < kMaterials; ++m) p.have[m] = g_inv.stock[m];
+    return p;
+}
+const char* BankName() { return g_bank.read && g_bank.name ? g_bank.name : "the ledger"; }
+bool Pay(const forge::Cost& c) {
+    if (g_bank.read) return g_bank.pay && g_bank.pay(c);
+    return forge::PayFrom(g_inv.stock, c);
+}
+bool Give(const forge::Cost& c) {
+    if (g_bank.read) return g_bank.give && g_bank.give(c);
+    forge::GiveTo(g_inv.stock, c);
+    return true;
+}
+std::string StockText() {
+    const forge::Purse p = PurseNow();
+    forge::Cost all;
+    for (int m = 0; m < kMaterials; ++m) all.n[m] = p.have[m];
+    return forge::CostText(all);
+}
+
+// Where piece `id` is (worn or in the satchel); nullptr when it is not there.
+Item* FindPiece(uint32_t id, bool* worn) {
+    const Slot s = WornSlot(g_inv, id);
+    if (s != Slot::Count) {
+        *worn = true;
+        return &g_inv.equipped[static_cast<int>(s)];
+    }
+    const int i = SatchelIndex(g_inv, id);
+    *worn = false;
+    return i < 0 ? nullptr : &g_inv.satchel[static_cast<size_t>(i)];
+}
+
+// One forge ask (Upgrade, Reroll, Revalue, Salvage). Paid first, all or nothing; the piece changes
+// only once it is paid. A worn piece's stats are pushed again at the next image (PushStats sees the
+// change); a worn pouch's count follows its new clip.
+void RunForge(const MenuAsk& a, std::vector<CountSet>* sets) {
+    const char* what = MenuActionName(a.what);
+    if (!g_perks.load(std::memory_order_relaxed)) {
+        g_menuResult = "The smith's work is off (perks.txt).";
+        Log("forge: the VR menu's %s of #%u REFUSED: perks.txt is off", what, a.id);
+        Pulse(1, 1.0f);
+        return;
+    }
+    bool worn = false;
+    Item* piece = FindPiece(a.id, &worn);
+    if (!piece) {
+        g_menuResult = "That piece is no longer there.";
+        Log("forge: the VR menu's %s of #%u: not in the inventory (nothing done)", what, a.id);
+        return;
+    }
+    const Item before = *piece;
+    const std::string stockBefore = StockText();
+    const auto refuse = [&](const char* why, const forge::Cost* cost) {
+        const std::string lack = cost ? forge::ShortText(PurseNow(), *cost) : std::string();
+        g_menuResult = std::string("Not done: ") + why + (lack.empty() ? "" : " (short of " + lack + ")") + ".";
+        Log("forge: %s of %s REFUSED: %s%s%s (the purse, %s: %s)", what, Describe(before).c_str(), why,
+            lack.empty() ? "" : "; short of ", lack.c_str(), BankName(), stockBefore.c_str());
+        Pulse(1, 1.0f);
+    };
+    if (a.what == MenuAction::Salvage) {
+        if (const char* why = forge::SalvageRefusal(before, worn)) {
+            refuse(why, nullptr);
+            return;
+        }
+        const forge::Cost yield = forge::SalvageYield(before, g_rng.Unit());
+        if (!Give(yield)) {
+            refuse("the purse would not take the materials", nullptr);
+            return;
+        }
+        const int i = SatchelIndex(g_inv, a.id);
+        if (i >= 0) g_inv.satchel.erase(g_inv.satchel.begin() + i);
+        g_dirty = true;
+        g_menuResult = MenuName(before) + " broken down: " + forge::CostText(yield) + ".";
+        Log("forge: SALVAGED %s for %s (%s: %s -> %s)", Describe(before).c_str(), forge::CostText(yield).c_str(),
+            BankName(), stockBefore.c_str(), StockText().c_str());
+        itembanner::Show(forge::CostText(yield), "Salvaged: ");
+        Pulse(1, 0.5f);
+        return;
+    }
+    const bool upgrade = a.what == MenuAction::Upgrade;
+    const bool valueOnly = a.what == MenuAction::Revalue;
+    const int cap = GearCap();
+    const char* why = upgrade ? forge::UpgradeRefusal(before, cap) : forge::RerollRefusal(before, a.perk, valueOnly);
+    if (why) {
+        refuse(why, nullptr);
+        return;
+    }
+    const forge::Cost cost = upgrade ? forge::UpgradeCost(before) : forge::RerollCost(before, valueOnly);
+    if (!PurseNow().Covers(cost)) {
+        refuse("not enough materials", &cost);
+        return;
+    }
+    if (!Pay(cost)) {
+        refuse("the purse refused the payment", &cost);
+        return;
+    }
+    Item after = before;
+    const bool done = upgrade ? forge::Upgrade(&after, cap) : forge::Reroll(g_rng, &after, a.perk, valueOnly);
+    if (!done) {  // (refused above: never here) the payment goes back
+        Give(cost);
+        refuse("the smith could not", nullptr);
+        return;
+    }
+    if (after.kind == Kind::Charm && !upgrade && a.perk == 0) after.name = loot::CharmName(after.stat);
+    *piece = after;
+    g_dirty = true;
+    if (worn) {
+        UpdateCapacities();
+        const int craft = CraftOf(after.kind);
+        const int most = craft == kCraftKunai ? g_gameMost[0].load() : craft == kCraftSmoke ? g_gameMost[1].load() : -1;
+        const int capacity = craft >= 0 ? Capacity(g_inv, craft, most) : -1;
+        if (capacity >= 0) sets->push_back({craft, capacity, Describe(after)});
+    }
+    if (upgrade) {
+        g_menuResult = MenuName(after) + ": Ki " + std::to_string(before.level) + " -> " + std::to_string(after.level) +
+                       " for " + forge::CostText(cost) + ".";
+        Log("forge: %s #%u Ki %d -> %d for %s (the cap %d, its drop Ki %d; %s: %s -> %s): %s", KindName(after.kind),
+            after.id, before.level, after.level, forge::CostText(cost).c_str(), cap, BaseLevelOf(after), BankName(),
+            stockBefore.c_str(), StockText().c_str(), Describe(after).c_str());
+        itembanner::Show(MenuName(after) + ", Ki " + std::to_string(after.level), "Upgraded: ");
+    } else {
+        const Perk was = PerkAt(before, a.perk), now = PerkAt(after, a.perk);
+        g_menuResult = "Perk " + std::to_string(a.perk + 1) + ": " + PerkLog(now) + " (was " + PerkLog(was) + ") for " +
+                       forge::CostText(cost) + ".";
+        Log("forge: %s #%u perk %d %s: %s -> %s for %s (reroll %d; %s: %s -> %s): %s", KindName(after.kind), after.id,
+            a.perk + 1, valueOnly ? "value rerolled" : "rerolled", PerkLog(was).c_str(), PerkLog(now).c_str(),
+            forge::CostText(cost).c_str(), static_cast<int>(after.rerolls), BankName(), stockBefore.c_str(),
+            StockText().c_str(), Describe(after).c_str());
+        itembanner::Show(PerkLog(now), "Rerolled: ");
+    }
+    Pulse(1, 0.5f);
+}
+
 // The VR menu's asks, on the game's thread (g_mutex held). The same rules as the hands: a pouch
 // for a gadget not unlocked is refused; armour into a slot of the game's own gives back the own
 // piece (into the satchel, else in front of the player); a pouch's count follows its capacity. A
@@ -1256,6 +1425,11 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
                 g_dirty = true;
                 Log("gear: #%u opened on the Equipment page: no longer new", a.id);
             }
+            continue;
+        }
+        if (a.what == MenuAction::Upgrade || a.what == MenuAction::Reroll || a.what == MenuAction::Revalue ||
+            a.what == MenuAction::Salvage) {
+            RunForge(a, sets);  // equipment v2: the smith's work needs no place in the world
             continue;
         }
         if (!f.dead && !f.jin && a.what == MenuAction::Drop) {
@@ -1421,16 +1595,30 @@ void PushStats() {
     static Totals last;
     const bool pushed = g_statsPushed.exchange(true);
     if (pushed && t == last) return;
-    const bool wasOn = pushed && (last.defence > 0.0f || last.resolve > 0.0f);
+    // Equipment v2: Healing and the perfect parry and dodge windows as hero stats (the war table's
+    // way, Jin's buffs' stat getter), Quiet as the noticing's multiplier (Sneak.h GearQuiet).
+    StatPush rules[3];
+    const int ruleCount = GearStatRules(t, rules);
+    StatPush lastRules[3];
+    const bool wasOn = pushed && (last.defence > 0.0f || last.resolve > 0.0f || GearStatRules(last, lastRules) > 0);
     last = t;
     jinbuffs::Settings s;
-    s.on = t.defence > 0.0f || t.resolve > 0.0f;
+    s.on = t.defence > 0.0f || t.resolve > 0.0f || ruleCount > 0;
     s.damageTaken = DamageTakenScale(t);
     s.resolveGain = ResolveScale(t);
+    for (int i = 0; i < ruleCount && s.statCount < jinbuffs::kMostStats; ++i) {
+        s.stats[s.statCount++] = {rules[i].id, rules[i].op, rules[i].value};
+    }
     if (s.on || wasOn) jinbuffs::SetExtra(s, "your gear");
+    sneak::GearQuiet().store(QuietScale(t), std::memory_order_relaxed);
     Log("gear: your gear's stats: hit +%.1f%% (+%.1f%% on the Oni) over the katana's, damage taken x%.2f, Resolve "
         "gains x%.2f, a taken weapon's hit +%.1f%% and weight -%.1f%%",
         t.melee * 100.0f, t.oni * 100.0f, s.damageTaken, s.resolveGain, t.takenHit * 100.0f, t.takenLight * 100.0f);
+    Log("gear: your gear's v2 stats: quiet %.0f%% (noticing x%.2f), healing +%.0f%%, parry window +%.0f%%, dodge "
+        "window +%.0f%%; rolled and shown only until their parts read them: muffled %.0f%%, opening +%.1f s, swift "
+        "+%.0f s, command +%d, rally %.0f%%, plunder %.0f%%",
+        t.quiet * 100.0f, QuietScale(t), t.healing * 100.0f, t.parry * 100.0f, t.dodge * 100.0f, t.muffled * 100.0f,
+        t.opening, t.swift, CommandOf(t), t.rally * 100.0f, t.plunder * 100.0f);
 }
 
 void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[3], std::vector<CountSet>* sets) {
@@ -1626,6 +1814,22 @@ void ReadSwitch(const std::wstring& dir) {
         }
         lastText = text;
         lastPresent = present;
+    }
+    // Equipment v2 (perks.txt, docs/MACRO-LOOP.md 4): on with no file; the word "off" turns it off.
+    {
+        bool perksThere = false;
+        const std::string perksText = ReadText(dir + L"perks.txt", &perksThere);
+        static std::string lastPerks = "?";
+        static bool lastPerksThere = false;
+        if (perksText != lastPerks || perksThere != lastPerksThere) {
+            const bool on = PerksSwitchOn(perksText);
+            g_perks.store(on, std::memory_order_relaxed);
+            Log("gear: perks.txt %s: %s", perksThere ? "read" : "not there",
+                on ? "ON (drops roll 1 to 3 perks by rarity; upgrade, reroll and salvage on the item pages)"
+                   : "off (one perk a drop; no smith's work; the perks on your pieces stay)");
+            lastPerks = perksText;
+            lastPerksThere = perksThere;
+        }
     }
     if (!g_on.load(std::memory_order_relaxed)) return;
     const std::wstring path = dir + L"tsushimavr_gear.json";
@@ -1864,6 +2068,10 @@ const char* MenuActionName(MenuAction a) {
         case MenuAction::Stash: return "stash";
         case MenuAction::Drop: return "drop";
         case MenuAction::Seen: return "open";
+        case MenuAction::Upgrade: return "upgrade";
+        case MenuAction::Reroll: return "reroll";
+        case MenuAction::Revalue: return "reroll the value of";
+        case MenuAction::Salvage: return "salvage";
     }
     return "?";
 }
@@ -1885,13 +2093,43 @@ bool MenuInventory(Inventory* out) {
     return true;
 }
 
-bool RequestFromMenu(MenuAction what, uint32_t id) {
+bool RequestFromMenu(MenuAction what, uint32_t id, int perk) {
     if (!g_on.load(std::memory_order_relaxed) || !id) return false;
     std::lock_guard lock(g_mutex);
     if (!g_loaded || g_menuAsks.size() >= kMostMenuAsks) return false;
-    g_menuAsks.push_back({what, id});
-    Log("gear: the VR menu asks to %s #%u (run on the game's thread)", MenuActionName(what), id);
+    g_menuAsks.push_back({what, id, perk});
+    Log("gear: the VR menu asks to %s #%u%s (run on the game's thread)", MenuActionName(what), id,
+        what == MenuAction::Reroll || what == MenuAction::Revalue ? (" perk " + std::to_string(perk + 1)).c_str() : "");
     return true;
+}
+
+bool PerksOn() { return g_perks.load(std::memory_order_relaxed); }
+
+void SetForgeBank(const ForgeBank& bank) {
+    std::lock_guard lock(g_mutex);
+    g_bank = bank.read ? bank : ForgeBank{};
+    Log("forge: the smith's work pays through %s", g_bank.read && g_bank.name ? g_bank.name : "the ledger (the gear save)");
+}
+
+bool MenuPurse(forge::Purse* out, std::string* bank) {
+    if (!g_on.load(std::memory_order_relaxed)) return false;
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded) return false;
+    if (bank) *bank = g_bank.read && g_bank.name ? g_bank.name : "the ledger";
+    if (g_bank.read) return g_bank.read(out);
+    for (int m = 0; m < kMaterials; ++m) out->have[m] = g_inv.stock[m];
+    return true;
+}
+
+void SetGearCapSource(int (*cap)()) {
+    g_capSource.store(cap, std::memory_order_relaxed);
+    Log("forge: the chapter's gear cap %s", cap ? "comes from its part now" : "is 120 again (no source)");
+}
+
+int GearCap() {
+    int (*source)() = g_capSource.load(std::memory_order_relaxed);
+    const int cap = source ? source() : kMostLevel;
+    return cap < kLeastLevel ? kLeastLevel : cap > kMostLevel ? kMostLevel : cap;
 }
 
 void MenuOnYou(std::vector<int32_t>* present, std::string* onBack) {
@@ -1989,7 +2227,7 @@ float FloorScale(hitskill::Kind kind) {
     const float scale = FloorScale(katana, kind, unit, &doubled) * charms;
     if (scale != 1.0f) {
         Log("gear: the katana's %s and the charms (x%.2f): the hits-to-kill floor x%.2f on a %s%s",
-            katana.Valid() ? StatName(katana.stat) : "none", charms, scale, hitskill::Name(kind),
+            katana.Valid() ? PerksLog(katana).c_str() : "none", charms, scale, hitskill::Name(kind),
             doubled ? " (double damage)" : "");
     }
     return scale;

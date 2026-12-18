@@ -863,6 +863,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // game models, read from this install at runtime (nothing copied), in the menu's ink look; `off`
         // keeps the words. The mod ships it present.
         L"item_models.txt",
+        // Equipment v2 (docs/MACRO-LOOP.md 4, GearForge.h): drops with 1 to 3 perks by rarity, and the
+        // smith's work on the item pages (upgrade, reroll, salvage into materials); `off` keeps one perk
+        // a drop and no smith's work. The mod ships it present.
+        L"perks.txt",
         // The samurai creator (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
         // menu's Samurai page (Head: hair, beard, band; class look, mask, helmet, the voice: Sounds), the view out
         // of the body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
