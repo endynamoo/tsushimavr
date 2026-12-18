@@ -105,6 +105,7 @@
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/KiLevelGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
@@ -22927,6 +22928,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float* elbow, const float* neck, const float* forearmTop) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
+    kilevel::Update(GetTickCount64());  // ki_levels.txt: the levels met and Ki sense's marks (off without it)
     const tg::Config config = xr::GadgetConfig();
     static std::mutex mutex;
     std::lock_guard lock(mutex);
@@ -26307,6 +26309,17 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
             finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
                                   tangents[0], tangents[1], &rendered.markers[i]);
             rendered.markers[i].hue = markHue[i];  // a gear item's rarity (GearLook.h)
+        }
+    }
+    {
+        // Ki sense's marks over the enemies near (ki_levels.txt, KiSense.h): none without its word.
+        static_assert(sizeof(rendered.kiMarks) / sizeof(rendered.kiMarks[0]) == kisense::kMostMarks,
+                      "FrameCapture.h's kiMarks has a place for each of Ki sense's marks");
+        kisense::Mark kiMarks[kisense::kMostMarks];
+        const int kiCount = kilevel::Marks(kiMarks, kisense::kMostMarks);
+        for (int i = 0; i < kisense::kMostMarks; ++i) {
+            rendered.kiMarks[i] = glow::Glow();
+            if (i < kiCount) kisense::Project(kiMarks[i], t_pose, tangents[0], tangents[1], &rendered.kiMarks[i]);
         }
     }
     glow::Line mount;

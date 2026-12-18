@@ -25,6 +25,7 @@
 #include "game/GroundRay.h"
 #include "game/ItemBannerGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/KiLevelGame.h"
 #include "game/Loot.h"
 #include "game/SpawnSystem.h"
 #include "xr/HeadTracking.h"
@@ -1589,6 +1590,7 @@ bool On() { return g_on.load(std::memory_order_relaxed); }
 void SetCountAccess(const CountAccess& access) { g_counts = access; }
 
 void ReadSwitch(const std::wstring& dir) {
+    kilevel::ReadSwitch(dir);  // ki_levels.txt (KiLevelGame.h): the pieces' Ki as a level; off without it
     bool present = false;
     const std::string text = ReadText(dir + L"gear.txt", &present);
     static std::string lastText = "?";

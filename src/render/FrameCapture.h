@@ -42,6 +42,9 @@ struct RenderedView {
     // them (weapon_finder.txt, game/WeaponFinder.h).
     glow::Glow dropped[finder::kMost];
     glow::Glow markers[finder::kMost];
+    // Ki sense's marks over the enemies near (ki_levels.txt, game/KiSense.h): up, down or even.
+    // 8: KiSense.h kMostMarks (CameraProbe.cpp checks it; this header stays light).
+    glow::Glow kiMarks[8];
     glow::Glow mount;     // his horse's reins at the saddle, on foot: grab there to get on
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image

@@ -94,6 +94,7 @@
 #include "game/KnockDownGame.h"
 #include "game/HitRefusals.h"
 #include "game/HitsToKillGame.h"
+#include "game/KiLevelGame.h"
 #include "game/Suffering.h"
 #include "game/SufferingGame.h"
 #include "game/GearGame.h"
@@ -935,8 +936,16 @@ void StrikeFloorOwn(uintptr_t target, uint32_t id, float* amount) {
         return;
     }
     const float was = *amount;
-    const float least = hitskill::Least(floor, factor, c.bonus, c.least);
+    float least = hitskill::Least(floor, factor, c.bonus, c.least);
     *amount = hitskill::Strike(was, floor, factor, c.bonus, c.least);
+    // ki_levels.txt (KiLevelGame.h, docs/KI-LEVELS.md): a plain strike by the delta of his Ki and
+    // yours (1 without its word `on`; the sure kills, the spells and the game's own kills never
+    // come here). Its least with it, so the game's damage step lands the scaled amount.
+    const float ki = kilevel::StrikeScale(target, archetype, flags, kind);
+    if (ki != 1.0f && ki > 0.0f && std::isfinite(ki)) {
+        least *= ki;
+        *amount *= ki;
+    }
     g_leastTarget = target;
     g_leastId = id;
     g_least = least;
