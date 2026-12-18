@@ -187,6 +187,8 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"sharpen", L"no_sharpen_pipeline.txt"},
     // the VR main menu's realm (render/MenuRealm.h); without it, the boot's black behind the menu
     {"menu_realm", L"no_menu_realm_pipeline.txt"},
+    // the VR main menu's 3D lobby (render/MenuLobby.h); without it, the realm flat
+    {"menu_lobby", L"no_menu_lobby_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

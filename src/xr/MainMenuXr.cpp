@@ -1,12 +1,15 @@
 #include "xr/MainMenuXr.h"
 
 #include <cmath>
+#include <fstream>
+#include <sstream>
 
 #include "common/Log.h"
 #include "game/InGameMenuGame.h"
 #include "game/SeamlessBootGame.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuGame.h"
+#include "render/MenuLobby.h"
 #include "render/MenuRealm.h"
 #include "xr/MenuPanelLayer.h"
 #include "xr/MenuRealmLayer.h"
@@ -52,7 +55,19 @@ void Head(const XrView views[2], float head[3], float forward[2]) {
 
 void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DXGI_FORMAT format,
           uint32_t eyeWidth, uint32_t eyeHeight, const std::wstring& dir) {
-    (void)dir;
+    // The 3D lobby's words in main_menu.txt (render/MenuLobby.h): read once.
+    static bool read = false;
+    if (!read) {
+        read = true;
+        std::ifstream file(dir + L"main_menu.txt", std::ios::binary);
+        std::stringstream text;
+        if (file) text << file.rdbuf();
+        const menulobby::Settings lobby = menulobby::FromText(text.str());
+        menurealmlayer::Configure(lobby);
+        Log("menu lobby: main_menu.txt %s: lobby %s, density %.2f (%u scraps, %u embers), MSAA %dx asked",
+            file ? "read" : "not there", lobby.on ? "3d" : "flat", lobby.density, menulobby::Flakes(lobby.density),
+            menulobby::Embers(lobby.density), lobby.msaa);
+    }
     menurealmlayer::Init(device, queue, session, format, eyeWidth, eyeHeight);
     menupanellayer::Init(device, queue, session, format);
 }
@@ -60,6 +75,10 @@ void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DX
 bool RealmWanted() { return seamless::FadeWanted(); }
 
 bool MakeRealm() { return menurealmlayer::MakePipeline(); }
+
+bool LobbyWanted() { return menurealmlayer::LobbyWanted(); }
+
+bool MakeLobby() { return menurealmlayer::MakeLobbyPipeline(); }
 
 uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const XrCompositionLayerBaseHeader* black,
                 const XrCompositionLayerBaseHeader** out, uint32_t room) {
@@ -81,17 +100,32 @@ uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const X
     g_time += dt;
     // The real floor; not known: 1.65 m under the eyes.
     const float floorY = std::isfinite(floorHeight) ? -floorHeight : head[1] - 1.65f;
+    // The menu's panel and lasers this frame: their quads over the realm, and the torii round
+    // the panel in the realm (lit where a laser meets the panel).
+    bool changed = false;
+    const uint32_t* pixels = vrmainmenu::Pixels(&changed);
+    menurealmlayer::LobbyFrame lobby;
+    float lp[2][3], lq[2][4], ls[2][2];
+    int lasers = 0;
+    if (pixels) {
+        lobby.panel = vrmainmenu::PanelPose(lobby.panelPosition, lobby.panelOrientation, lobby.panelSize);
+        lasers = vrmainmenu::Lasers(lp, lq, ls);
+        for (int i = 0; i < lasers && lobby.panel; ++i) {
+            if (menulobby::LaserHit(lobby.panelPosition, lobby.panelOrientation, lobby.panelSize, lp[i], lq[i], ls[i],
+                                    lobby.hit[lobby.hits])) {
+                ++lobby.hits;
+            }
+        }
+    }
     uint32_t count = 0;
     if (menurealmlayer::Ready() &&
         menurealmlayer::Draw(views, space, floorY, g_anchor, static_cast<float>(std::fmod(g_time, 3600.0)), 1.0f,
-                             &g_realm, g_realmViews)) {
+                             lobby, &g_realm, g_realmViews)) {
         out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_realm);
     } else if (black) {
         out[count++] = black;  // the realm is not made (yet, or at all): the menu over the black
     }
     // The menu's panel and lasers over it, while the menu is up.
-    bool changed = false;
-    const uint32_t* pixels = vrmainmenu::Pixels(&changed);
     if (pixels && room > count) {
         if (!menupanellayer::Make()) {
             vrmainmenu::PanelFailed();
@@ -100,13 +134,10 @@ uint32_t Layers(const XrView views[2], XrSpace space, float floorHeight, const X
         if (changed && menupanellayer::Upload(pixels, vrmainmenu::kWidth, vrmainmenu::kHeight)) {
             vrmainmenu::PixelsSent();
         }
-        float position[3], orientation[4], size[2];
-        if (vrmainmenu::PanelPose(position, orientation, size) &&
-            menupanellayer::PanelQuad(space, position, orientation, size, &g_panelQuad)) {
+        if (lobby.panel && menupanellayer::PanelQuad(space, lobby.panelPosition, lobby.panelOrientation, lobby.panelSize,
+                                                     &g_panelQuad)) {
             out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_panelQuad);
         }
-        float lp[2][3], lq[2][4], ls[2][2];
-        const int lasers = vrmainmenu::Lasers(lp, lq, ls);
         for (int i = 0; i < lasers && room > count; ++i) {
             if (menupanellayer::LaserQuad(space, lp[i], lq[i], ls[i], &g_laserQuads[i])) {
                 out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_laserQuads[i]);
