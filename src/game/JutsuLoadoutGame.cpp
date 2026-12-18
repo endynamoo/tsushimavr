@@ -129,7 +129,8 @@ void SettleLocked(Spell replaced, Spell arrived, const char* why) {
             const signs::Way way = static_cast<signs::Way>(w);
             const std::string now = signs::ChainOf(g_loadout.book, s, way);
             if (now == signs::ChainOf(before, s, way)) continue;
-            g_signBanners.push_back(std::string(ShownOf(Arts(), s).name) + ": " + HandsOf(way) + " now start " +
+            g_signBanners.push_back(std::string(ShownOf(Arts(), s).name) + ": its " +
+                                    (way == signs::Way::Clap ? "clap" : "one-hand seal") + " now starts " +
                                     signs::SignSays(way, signs::FirstOf(now)));
         }
     }

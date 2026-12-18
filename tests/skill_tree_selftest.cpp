@@ -635,13 +635,13 @@ void TestPage() {
     p = Build(OnNode("urami"), in);
     Check("equip: Unequip, its slot, its signs",
           Has(p, "unequip:urami", true) && Says(p, "slot 2 of 6") &&
-              Says(p, "Two hands: both back; then both forward") && Says(p, "One hand: "));
+              Says(p, "Clap (both hands): ") && Says(p, "Seal (one fist): "));
     Check("equip: the stand-in said", Says(p, "For now: Chi-Homura's fire blade."));
     // With the old spells' names and signs given: the player reads what is cast, and what it becomes.
     PageIn olds = in;
     OldFaces(&olds);
     p = Build(OnNode("urami"), olds);
-    Check("old: named as the player knows it", Says(p, "Chi-Homura") && Says(p, "Two hands: left forward") &&
+    Check("old: named as the player knows it", Says(p, "Chi-Homura") && Says(p, "Clap (both hands): left forward") &&
                                                    Says(p, "It becomes Urami") && Has(p, "unequip:urami", true));
     PageState olds1;
     olds1.view = View::Loadout;
@@ -740,8 +740,8 @@ void TestPage() {
         Check("signs: the secret does not", !RowOf(Build(OnNode("kanashibari"), Input(&rich, s, found)), "signs:kanashibari"));
         Check("signs: Signs opens its view", Go(&at, ParseRow("signs:gofu"), six) && at.view == View::Signs && at.node == "gofu");
         p = Build(at, six);
-        Check("signs: the chains with their levels", Says(p, "Two hands: I right forward;") && Says(p, "One hand: I back;"));
-        Check("signs: rank II needed said", Says(p, "(rank II needed)"));
+        Check("signs: the chains with their levels", Says(p, "Clap: I right forward,") && Says(p, "Seal: I back,") && Says(p, "Clap: palms together") && Says(p, "Seal: one fist"));
+        Check("signs: rank II needed said", Says(p, "(rank II)"));
         Check("signs: Clap, Seal, Back; Reset greyed with no own chain", Has(p, "clap:gofu", true) && Has(p, "seal:gofu", true) &&
                                                                           Has(p, "reset:gofu", false) && Has(p, "back", true));
         Check("signs: the rows are one word", [&] {
@@ -760,9 +760,9 @@ void TestPage() {
         tk.node = "tsukumo";
         p = Build(tk, six);
         Check("signs: a first sign taken is said",
-              Says(p, "its first is Gofu's") || Says(p, std::string("its first is ") + js::ShownOf(js::Arts(), js::Spell::Gofu).name));
+              Says(p, "its first sign is Gofu's") || Says(p, std::string("its first sign is ") + js::ShownOf(js::Arts(), js::Spell::Gofu).name));
         Check("signs: Reset lit with an own chain", Has(p, "reset:tsukumo", true));
-        Check("signs: the recording said", Says(p, "Recording one hand"));
+        Check("signs: the recording said", Says(p, "Recording the seal"));
         Check("signs: the lines fit", p.lines.size() <= static_cast<size_t>(ig::kMaxLines));
         Check("signs: Back to the art", Go(&at, ParseRow("back"), six) && at.view == View::Node && at.node == "gofu");
         // Two hands only: Seal greyed.
@@ -770,7 +770,7 @@ void TestPage() {
         sh.view = View::Signs;
         const State all = rich;
         p = Build(sh, Input(&all, On("all"), lo::Default()));
-        Check("signs: two hands only: Seal greyed", Has(p, "seal:shijima", false) && Says(p, "One hand: no; two hands only."));
+        Check("signs: two hands only: Seal greyed", Has(p, "seal:shijima", false) && Says(p, "Seal: none; this one needs both hands."));
     }
     // The ranks are bought in order (II needs I, III needs II): Learn offers only the next one.
     {

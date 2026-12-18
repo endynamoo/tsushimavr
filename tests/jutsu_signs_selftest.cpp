@@ -527,11 +527,11 @@ void TestMigration() {
 }
 
 void TestWords() {
-    Check("words: a sign", sg::SignSays(sg::Way::Clap, "L-90R+90") == "left back, right forward" &&
+    Check("words: a sign", sg::SignSays(sg::Way::Clap, "L-90R+90") == "left back + right forward" &&
                                sg::SignSays(sg::Way::Clap, "L+90R+90") == "both forward");
     Check("words: the levels and the rank", sg::ChainSays(sg::Way::Clap, "R+90 L+90 R-90", 1, 3) ==
-                                                "I right forward; II left forward (rank II needed); III right back (rank III needed)");
-    Check("words: a rank not in the art", sg::ChainSays(sg::Way::Seal, "forward back", 1, 1) == "I forward; II back (no rank II yet)");
+                                                "I right forward, II left forward (rank II), III right back (rank III)");
+    Check("words: a rank not in the art", sg::ChainSays(sg::Way::Seal, "forward back", 1, 1) == "I forward, II back (later)");
 }
 
 }  // namespace

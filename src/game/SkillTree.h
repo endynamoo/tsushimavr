@@ -1606,39 +1606,41 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             }
             int learned = RankOf(state, s, *n);
             learned = learned < 1 ? 1 : learned > built ? built : learned;
-            add(NameNow(*n, in) + ": your signs");
-            std::snprintf(b, sizeof(b), "A level a sign made, up to your rank: %s.", Roman(learned));
-            add(b);
+            // What the two ways are, and what a level is (the owner, 2026-12-18: "I don't understand the
+            // difference behind it so it needs to be more specific"). Ten lines in all: the chains two each.
+            std::snprintf(b, sizeof(b), ": a level a sign (yours up to %s)", Roman(learned));
+            add(NameNow(*n, in) + b);
+            add("Clap: palms together at the chest, tip them.");
+            add("Seal: one fist at the chest, tip it. Weaker.");
             std::vector<std::string> notes;
             const sg::Plan plan = sg::MakePlan(in.book, in.equipped, nullptr);
             for (int w = 0; w < sg::kWays; ++w) {
                 const sg::Way way = static_cast<sg::Way>(w);
-                const char* hands = way == sg::Way::Clap ? "Two hands: " : "One hand: ";
+                const char* hands = way == sg::Way::Clap ? "Clap: " : "Seal: ";
                 const std::string chain = sg::ChainOf(in.book, spell, way);
                 if (chain.empty()) {
-                    add(std::string(hands) + "no; two hands only.");
+                    add(std::string(hands) + "none; this one needs both hands.");
                     continue;
                 }
-                addWrapped(hands + sg::ChainSays(way, chain, learned, built), way == sg::Way::Clap ? 3 : 2);
+                addWrapped(hands + sg::ChainSays(way, chain, learned, built), 2);
                 for (const sg::Left& l : plan.left) {
                     if (l.spell != spell || l.way != way) continue;
                     // The other art as the player knows it now (an old spell's name while it stands in).
                     const char* by = jutsu::InfoOf(l.by) ? jutsu::ShownOf(jutsu::Arts(), l.by).name : nullptr;
-                    notes.push_back(std::string(way == sg::Way::Clap ? "Two" : "One") + " hand" + (way == sg::Way::Clap ? "s" : "") +
-                                    ": its first is " +
+                    notes.push_back(std::string(way == sg::Way::Clap ? "Clap" : "Seal") + ": its first sign is " +
                                     (l.by == jutsu::Spell::Guide ? std::string("the Guide's")
                                      : l.by == jutsu::Spell::Kanashibari || !by ? std::string("taken")
                                                                                  : std::string(by) + "'s") +
                                     ". Record another.");
                 }
             }
-            for (const std::string& line : notes) addWrapped(line, 2);
+            for (const std::string& line : notes) addWrapped(line, 1);
             if (in.recording == spell) {
-                addWrapped(std::string("Recording ") + (in.recordingWay == sg::Way::Clap ? "two hands" : "one hand") +
-                               ": close the menu and make up to three signs.",
-                           2);
+                addWrapped(std::string("Recording the ") + (in.recordingWay == sg::Way::Clap ? "clap" : "seal") +
+                               ": make up to three signs; rest your hands to finish.",
+                           1);
             } else {
-                addWrapped("Clap or Seal: the menu closes; make up to three signs.", 2);
+                addWrapped("Clap or Seal to record new signs: the menu closes, then make them.", 1);
             }
             const bool own = sg::IsOwn(in.book, spell, sg::Way::Clap) || sg::IsOwn(in.book, spell, sg::Way::Seal);
             p.rows.push_back(Row(std::string("clap:") + n->id, "Clap"));
@@ -1723,11 +1725,11 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     const jutsu::loadout::SpellNow& now = in.spells[static_cast<int>(spell)];
                     const jutsu::SpellInfo* info = jutsu::InfoOf(spell);
                     const bool twoOnly = info && info->twoHandsOnly;
-                    put("Cost: " + jutsu::loadout::CostWords(now, in.unit, false) + (twoOnly ? "" : ", x1.25 with two hands"));
+                    put("Cost: " + jutsu::loadout::CostWords(now, in.unit, false) + (twoOnly ? "" : ", x1.25 by clap (stronger)"));
                     if (art->interim && !old) put(std::string("For now: ") + art->what + ".");
-                    putWrapped("Two hands: " + (now.clap.empty() ? std::string("none in hand_signs.txt") : now.clap), 2);
+                    putWrapped("Clap (both hands): " + (now.clap.empty() ? std::string("none in hand_signs.txt") : now.clap), 2);
                     const std::string& tips = in.tips[static_cast<int>(spell)];
-                    put("One hand: " + (twoOnly ? std::string("no; two hands only") : tips.empty() ? std::string("none") : tips));
+                    put("Seal (one fist): " + (twoOnly ? std::string("none; needs both hands") : tips.empty() ? std::string("none yet: Signs") : tips));
                 }
                 // What it is in two lines when they fit, else one; the rest as many as fit.
                 const size_t room = static_cast<size_t>(ingamemenu::kMaxLines) - p.lines.size();

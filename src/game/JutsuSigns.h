@@ -634,7 +634,10 @@ inline int Seed(Book* b, const handsigns::Config& file) {
 
 // --- Words ----------------------------------------------------------------------------------------
 
-// One sign as the player says it: "right forward", "both back", "left back, right forward"; "back".
+// One sign as the player says it (the owner, 2026-12-18: "I don't understand the difference behind it so it
+// needs to be more specific"). The clap: which hand tips which way, the fingertips "forward" (away from the
+// chest) or "back" (toward it): "right forward", "both back", "left back + right forward". The seal: the
+// fist's tip, "forward", "back", "in" (toward the body's middle) or "out".
 inline std::string SignSays(Way w, const std::string& word) {
     if (w == Way::Seal) return word;
     handsigns::Sign s;
@@ -643,23 +646,24 @@ inline std::string SignSays(Way w, const std::string& word) {
     if (s.l != 0 && s.r != 0 && (s.l > 0) == (s.r > 0)) return std::string("both ") + way(s.l);
     std::string out;
     if (s.l != 0) out += std::string("left ") + way(s.l);
-    if (s.r != 0) out += (out.empty() ? "" : ", ") + std::string("right ") + way(s.r);
+    if (s.r != 0) out += (out.empty() ? "" : " + ") + std::string("right ") + way(s.r);
     return out;
 }
 
 inline const char* LevelName(int level) { return level == 1 ? "I" : level == 2 ? "II" : level == 3 ? "III" : "?"; }
 
-// "I right forward; II left forward; III right back (rank III needed)".
+// "I right forward, II left forward, III right back (rank III)": a level a sign, each made after the one
+// before it.
 inline std::string ChainSays(Way w, const std::string& chain, int learned, int ranks = kMostLevels) {
     std::string out;
     int level = 0;
     for (const std::string& word : handsigns::Words(chain)) {
         ++level;
-        out += std::string(out.empty() ? "" : "; ") + LevelName(level) + " " + SignSays(w, word);
+        out += std::string(out.empty() ? "" : ", ") + LevelName(level) + " " + SignSays(w, word);
         if (level > ranks) {
-            out += " (no rank " + std::string(LevelName(level)) + " yet)";
+            out += " (later)";
         } else if (level > learned) {
-            out += " (rank " + std::string(LevelName(level)) + " needed)";
+            out += " (rank " + std::string(LevelName(level)) + ")";
         }
     }
     return out;
