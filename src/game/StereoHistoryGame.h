@@ -56,7 +56,8 @@ void NotePresent();
 void KeyedView(capture::RenderedView* view, bool pairsPerTick);
 
 // The fps cap (HeadTracking.cpp PaceGamePresent): true when this present must not wait
-// (pace=pair: a pair's second present).
-bool PaceSkipsThisPresent(bool pairsPerTick);
+// (pace=pair: a pair's second present). `secondRender`: the wait is asked while a pair's second
+// render runs (the cap waiting on the game's thread, at its frame-generation call).
+bool PaceSkipsThisPresent(bool pairsPerTick, bool secondRender = false);
 
 }  // namespace tsv::stereohistory
