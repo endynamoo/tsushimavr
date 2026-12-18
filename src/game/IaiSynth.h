@@ -2,19 +2,16 @@
 
 // The Iai Flash's own sounds (the owner, 2026-12-18: "Iai flash needs some audio and visual
 // feedback to show it's different"), synthesized as the jutsu's are (JutsuSynth.h's tools): no
-// recorded audio, nothing of another game or mod. Two sounds, each its own, unlike any katana
-// sound of the game's:
-//   the draw  as the blade leaves the scabbard: a short bright scrape (noise swept up 3 -> 8 kHz in
-//             40 ms), then the steel's ring: four inharmonic partials of a thin blade (1.48 kHz up
-//             to 8.3 kHz), each a pair a few Hz apart so it shimmers, ringing out over about 0.8 s,
-//             and a high glint on top
-//   the cut   at the hit (2026-12-18 second round, the owner: "a synthesized close lightning sound,
-//             like an electromagnetic zap hitting mixed with unsheathing sound"): a close ZAP, a
-//             broadband snap (white noise and a click, most of it in 4 ms), then the arc's buzz (a
-//             110 Hz sawtooth and its band of noise, flickering: its level jumps every 5 to 14 ms)
-//             with sparse crackles, and a sizzle (high-passed noise, fluttering) dying over 0.6 s;
-//             under it the deep thump (a sine falling 95 -> 42 Hz) and, mixed in, the steel's
-//             "shing" (the draw's ring, higher: 2.35 kHz and up)
+// recorded audio, nothing of another game or mod. Second voice (the owner, 2026-12-18 bout 389:
+// "Iai Flash needs a smoother sound not a ting noise"): no metal ring or glint any more, only
+// air and weight:
+//   the draw  a soft breath of air as the blade leaves: band-passed noise rising 450 -> 2.2 kHz
+//             with a rounded swell (in over 35 ms, out over 0.35 s), on a warm low tone (a sine
+//             at 180 Hz with its octave, rising a little, fading over 0.45 s)
+//   the cut   the zap, rounded off: a soft snap (low-passed noise, no click), the arc's 110 Hz
+//             hum (sine and a little 2nd and 3rd harmonic, gently flickering) through a 1.2 kHz
+//             band, few soft crackles, a sizzle kept between 2.5 and 6 kHz and quieter; under it
+//             the deep thump (95 -> 40 Hz) and a breathy swish falling 1.6 kHz -> 600 Hz
 // Played by JutsuSound.cpp (PostIai), at iai.txt's `sound_volume`, panned to the drawing hand.
 // Pure: tests/iai_fx_selftest.cpp (`--write-wavs <dir>`: iai_draw.wav, iai_cut.wav).
 
@@ -29,7 +26,7 @@ namespace tsv::iaisynth {
 enum class Sound : int { Draw, Cut, Count };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
 
-inline const char* Name(Sound s) { return s == Sound::Draw ? "the draw's ring" : s == Sound::Cut ? "the cut's zap" : "?"; }
+inline const char* Name(Sound s) { return s == Sound::Draw ? "the draw's breath" : s == Sound::Cut ? "the cut's zap" : "?"; }
 
 inline constexpr float kDrawS = 0.95f;
 inline constexpr float kCutS = 0.95f;
@@ -38,23 +35,8 @@ inline constexpr float kCutPeak = 0.88f;
 
 inline float LengthS(Sound s) { return s == Sound::Draw ? kDrawS : kCutS; }
 
-// The blade's ring: partials at `hz` times kRingRatio, each a pair `kRingBeat` apart.
-inline constexpr double kRingRatio[4] = {1.0, 2.32, 3.86, 5.61};
-inline constexpr double kRingAmp[4] = {1.0, 0.55, 0.32, 0.18};
-inline constexpr double kRingBeat[4] = {2.3, 3.1, 4.4, 5.9};
-inline double Ring(double u, double hz, const double decay[4]) {
-    if (u < 0.0) return 0.0;
-    double sum = 0.0;
-    for (int k = 0; k < 4; ++k) {
-        const double f = hz * kRingRatio[k];
-        sum += kRingAmp[k] * std::exp(-u / decay[k]) * 0.5 *
-               (std::sin(jutsusynth::kTwoPi * f * u) + std::sin(jutsusynth::kTwoPi * (f + kRingBeat[k]) * u));
-    }
-    return std::fmin(1.0, u / 0.002) * sum;
-}
-
-inline constexpr double kDrawHz = 1480.0;
-inline constexpr double kCutHz = 2350.0;
+inline constexpr double kDrawHz = 180.0;   // the draw's warm tone
+inline constexpr double kCutHz = 1000.0;   // the cut's swish, about its middle
 
 inline std::vector<float> DrawRing() {
     using jutsusynth::kRate;
@@ -62,19 +44,23 @@ inline std::vector<float> DrawRing() {
     std::vector<float> b(static_cast<size_t>(jutsusynth::Samples(kDrawS)));
     jutsusynth::Noise noise;
     noise.s = 0x1A1D4A3u;
-    jutsusynth::BandPass scrape;
-    const double decay[4] = {0.42, 0.26, 0.15, 0.08};
+    jutsusynth::BandPass air, air2;
+    jutsusynth::LowPass soften;
+    double phase = 0.0;
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
-        // The scrape: up 3 -> 8 kHz over 40 ms, in at once and out by about 60 ms.
-        const double sweep = 3000.0 * std::pow(8000.0 / 3000.0, std::fmin(1.0, t / 0.04));
-        const double scrapeEnv = std::fmin(1.0, t / 0.002) * std::exp(-t / 0.022);
-        const double s = 2.2 * scrape.Step(noise.Next(), static_cast<float>(sweep), 0.5f) * scrapeEnv;
-        // The ring, from 18 ms (the blade clear of the mouth), and a glint on top.
-        const double u = t - 0.018;
-        const double ring = 0.55 * Ring(u, kDrawHz, decay);
-        const double glint = u > 0.0 ? 0.18 * std::sin(kTwoPi * 6200.0 * u) * std::exp(-u / 0.05) : 0.0;
-        b[i] = static_cast<float>(s + ring + glint);
+        // The breath of air: noise through two band-passes rising 450 -> 2200 Hz over 0.25 s.
+        const double rise = std::fmin(1.0, t / 0.25);
+        const double hz = 450.0 * std::pow(2200.0 / 450.0, rise * (2.0 - rise));
+        const double swell = std::sin(1.5707963 * std::fmin(1.0, t / 0.035)) * std::exp(-std::fmax(0.0, t - 0.035) / 0.35);
+        const float n = noise.Next();
+        const double breath = swell * (1.3 * air.Step(n, static_cast<float>(hz), 0.9f) +
+                                       0.6 * air2.Step(n, static_cast<float>(hz * 1.6), 1.1f));
+        // The warm tone under it: 180 Hz and its octave, rising 6% as the blade clears.
+        phase += kTwoPi * kDrawHz * (1.0 + 0.06 * rise) / kRate;
+        const double toneEnv = std::sin(1.5707963 * std::fmin(1.0, t / 0.05)) * std::exp(-t / 0.45);
+        const double tone = toneEnv * (0.5 * std::sin(phase) + 0.14 * std::sin(2.0 * phase));
+        b[i] = soften.Step(static_cast<float>(breath + tone), 7000.0f);
     }
     jutsusynth::Finish(&b, kDrawPeak, 0.12f);
     return b;
@@ -106,49 +92,53 @@ inline std::vector<float> CutShing() {
     crackNoise.s = 0x2A9C3u;
     Flicker flicker;
     flicker.pick.s = 0x5EEDu;
-    jutsusynth::BandPass buzzBand, crackBand;
-    jutsusynth::HighPass sizzle;
-    jutsusynth::LowPass thudLow;
-    const double decay[4] = {0.30, 0.18, 0.10, 0.06};
-    double phase = 0.0, sawPhase = 0.0, crackAt = -1.0;
+    jutsusynth::BandPass humBand, crackBand, sizzleBand, swishBand;
+    jutsusynth::LowPass snapLow, thudLow, soften;
+    double phase = 0.0, humPhase = 0.0, crackAt = -1.0, level = 1.0;
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         const float n = noise.Next();
-        // The snap: everything at once, gone in a few ms, and a click.
-        const double snap = (t < kZapS ? 3.2 * n * std::exp(-t / 0.0015) : 0.0) + (i < 24 ? 0.9 * (i % 2 ? -1.0 : 1.0) : 0.0);
-        // The arc's buzz: a sawtooth and its band of noise, flickering, from 3 ms.
-        double buzz = 0.0;
+        // The snap: low-passed noise, in over 1 ms, gone in about 10 ms: weight, no click.
+        const double snap = 2.6 * snapLow.Step(n, 2500.0f) * std::fmin(1.0, t / 0.001) * std::exp(-t / 0.004);
+        // The arc's hum: 110 Hz, rounded (a sine, a little 2nd and 3rd), its flicker eased.
+        double hum = 0.0;
         if (t >= 0.003) {
             const double u = t - 0.003;
-            sawPhase += kZapHz / kRate;
-            sawPhase -= std::floor(sawPhase);
-            const double saw = 2.0 * sawPhase - 1.0;
-            const double env = std::fmin(1.0, u / 0.002) * std::exp(-u / 0.14);
-            buzz = env * flicker.At(u) * (0.55 * saw + 1.6 * buzzBand.Step(n, 1900.0f, 0.6f));
+            humPhase += kTwoPi * kZapHz / kRate;
+            level += (flicker.At(u) - level) * 0.004;  // the flicker's jumps smoothed
+            const double env = std::sin(1.5707963 * std::fmin(1.0, u / 0.006)) * std::exp(-u / 0.16);
+            const double tone = std::sin(humPhase) + 0.35 * std::sin(2.0 * humPhase) + 0.12 * std::sin(3.0 * humPhase);
+            hum = env * (0.35 + 0.65 * level) * (0.55 * tone + 0.9 * humBand.Step(n, 1200.0f, 0.8f));
         }
-        // Crackles: short band-passed pops, about 60 a second, thinning out.
-        if (t > 0.01 && t < 0.5 && crackAt < t) {
+        // A few soft crackles, about 20 a second, thinning out.
+        if (t > 0.01 && t < 0.4 && crackAt < t) {
             const double r = 0.5 + 0.5 * crackNoise.Next();
-            if (r < 60.0 / kRate * std::exp(-t / 0.25)) crackAt = t + 0.003;
+            if (r < 20.0 / kRate * std::exp(-t / 0.2)) crackAt = t + 0.004;
         }
-        const double crack = crackAt >= t ? 2.0 * crackBand.Step(n, 3200.0f, 0.4f) : 0.0;
-        // The sizzle: high-passed noise, fluttering, from 20 ms over 0.6 s.
+        const double crack = crackAt >= t ? 0.8 * crackBand.Step(n, 2400.0f, 0.7f) : 0.0;
+        // The sizzle: a band between 2.5 and 6 kHz, quiet, from 20 ms over about 0.5 s.
         double hiss = 0.0;
         if (t >= 0.02) {
             const double u = t - 0.02;
-            hiss = 0.55 * sizzle.Step(n, 5000.0f) * std::exp(-u / 0.22) * (0.7 + 0.3 * std::sin(kTwoPi * 37.0 * u));
+            hiss = 0.3 * sizzleBand.Step(n, 3900.0f, 1.2f) * std::exp(-u / 0.18) * (0.8 + 0.2 * std::sin(kTwoPi * 23.0 * u));
         }
-        // The thump at 10 ms: deep, short.
+        // The thump at 8 ms: deep, round.
         double thump = 0.0;
-        if (t >= 0.01) {
-            const double u = t - 0.01;
-            phase += kTwoPi * (42.0 + 53.0 * std::exp(-u / 0.035)) / kRate;
-            thump = 0.85 * std::sin(phase) * std::fmin(1.0, u / 0.002) * std::exp(-u / 0.12) +
-                    1.8 * thudLow.Step(thudNoise.Next(), 260.0f) * std::exp(-u / 0.015);
+        if (t >= 0.008) {
+            const double u = t - 0.008;
+            phase += kTwoPi * (40.0 + 55.0 * std::exp(-u / 0.04)) / kRate;
+            thump = 0.95 * std::sin(phase) * std::sin(1.5707963 * std::fmin(1.0, u / 0.004)) * std::exp(-u / 0.14) +
+                    1.2 * thudLow.Step(thudNoise.Next(), 220.0f) * std::exp(-u / 0.02);
         }
-        // The steel's shing, mixed in from 25 ms.
-        const double shing = 0.35 * Ring(t - 0.025, kCutHz, decay);
-        b[i] = static_cast<float>(snap + buzz + crack + hiss + thump + shing);
+        // The swish: a breath through a band falling 1.6 kHz -> 600 Hz, from 15 ms.
+        double swish = 0.0;
+        if (t >= 0.015) {
+            const double u = t - 0.015;
+            const double hz = 600.0 + 1000.0 * std::exp(-u / 0.12);
+            const double env = std::sin(1.5707963 * std::fmin(1.0, u / 0.03)) * std::exp(-u / 0.22);
+            swish = 1.1 * env * swishBand.Step(n, static_cast<float>(hz), 0.9f);
+        }
+        b[i] = soften.Step(static_cast<float>(snap + hum + crack + hiss + thump + swish), 9000.0f);
     }
     jutsusynth::Finish(&b, kCutPeak, 0.12f);
     return b;

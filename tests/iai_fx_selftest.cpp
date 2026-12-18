@@ -265,9 +265,13 @@ void TestSounds() {
     for (float v : draw) finite = finite && std::isfinite(v);
     for (float v : cut) finite = finite && std::isfinite(v);
     Check("sounds: every sample a number", finite);
-    Check("draw: rings at its steel's pitch", Energy(draw, syn::kDrawHz) > 20.0 * Energy(draw, 60.0));
+    Check("draw: its warm tone", Energy(draw, syn::kDrawHz) > 20.0 * Energy(draw, 60.0));
+    // The owner, 2026-12-18: "a smoother sound not a ting noise": no steel ring, no glint.
+    Check("draw: no ting (the old ring's 1.48 kHz and glint's 6.2 kHz quiet)",
+          Energy(draw, 1480.0) < 0.5 * Energy(draw, syn::kDrawHz) && Energy(draw, 6200.0) < 0.1 * Energy(draw, syn::kDrawHz));
     Check("cut: a deep thump under it", Energy(cut, 60.0) > 4.0 * Energy(draw, 60.0));
-    Check("cut: its own higher shing", Energy(cut, syn::kCutHz) > 4.0 * Energy(draw, syn::kCutHz));
+    Check("cut: its swish over its sizzle", Energy(cut, syn::kCutHz) > 2.0 * Energy(cut, 6000.0));
+    Check("cut: no ting (the old shing's 2.35 kHz quiet)", Energy(cut, 2350.0) < Energy(cut, syn::kCutHz));
     Check("sounds: the same every time", draw == syn::Render(syn::Sound::Draw));
     Check("sounds: names", std::string(syn::Name(syn::Sound::Draw)) != syn::Name(syn::Sound::Cut));
 }

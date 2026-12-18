@@ -367,31 +367,37 @@ inline std::vector<float> Drone() {
 }
 
 // The seal's clap, the palms meeting as the seal stance forms (owner 2026-12-16: "We need to
-// synthesize a jutsu clap noise"; then "more like a clap and less like a snare drum"): no tonal
-// body and no rattle tail (those made it a snare). A hand clap is the air trapped between cupped
-// palms bursting out: three or four very short noise bursts a few ms apart, each through a
-// resonant band around 1.1 kHz (the cupped hands' pocket) with a little air above it, gone within
-// about 60 ms. No asset: made here, the same on every machine.
+// synthesize a jutsu clap noise"; then "more like a clap and less like a snare drum"; 2026-12-18:
+// "I don't really hear it ... it doesn't sound like an actual clap"). Third voice: a real clap is
+// one sharp crack, the air between the palms bursting out in well under a millisecond. Here: two
+// broadband cracks 1.6 ms apart (the fingers, then the palms), high-passed so they snap, each gone
+// in about 5 ms; the cupped hands' body around 1 kHz (and 2.2 kHz) under them, gone in 15 ms;
+// the palms' thump (low-passed noise and a 190 Hz knock) for weight; then a little room. At full
+// level (it was at 0.6). No asset: made here, the same on every machine.
 inline std::vector<float> Clap() {
     std::vector<float> b(static_cast<size_t>(Samples(kClapS)));
-    Noise noise;
+    Noise noise, thumpNoise;
     noise.s = 0xC1A9u;
-    BandPass pocket, air;
-    const double bursts[4] = {0.0, 0.0045, 0.0105, 0.0175};
-    const double weights[4] = {0.85, 1.0, 0.6, 0.35};
+    thumpNoise.s = 0x7A1Bu;
+    BandPass body, body2;
+    LowPass snapLow;  // the crack high-passed: the noise less its lows
+    LowPass thumpLow;
+    const double cracks[2] = {0.0, 0.0016};
+    const double weights[2] = {0.7, 1.0};
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         const float n = noise.Next();
-        const float body = pocket.Step(n, 1100.0f, 0.55f);  // the palms' pocket: the clap's colour
-        const float hiss = air.Step(n, 2600.0f, 1.2f);      // the air rushing out, a little above
-        double env = 0.0;
-        for (int k = 0; k < 4; ++k) {
-            const double d = t - bursts[k];
-            if (d >= 0.0) env += weights[k] * std::exp(-d / 0.0045);  // each burst ~5 ms
+        double crackEnv = 0.0;
+        for (int k = 0; k < 2; ++k) {
+            const double d = t - cracks[k];
+            if (d >= 0.0) crackEnv += weights[k] * std::fmin(1.0, d / 0.0002) * std::exp(-d / 0.0022);
         }
-        env += 0.12 * std::exp(-t / 0.018);  // the short smear after them
-        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0004));  // no click at the start
-        b[i] = attack * static_cast<float>(env) * (body * 1.0f + hiss * 0.35f);
+        const double crack = 1.6 * crackEnv * (n - snapLow.Step(n, 900.0f));
+        const double bodyEnv = std::fmin(1.0, t / 0.0004) * std::exp(-t / 0.0065);
+        const double cupped = bodyEnv * (1.4 * body.Step(n, 1050.0f, 0.5f) + 0.7 * body2.Step(n, 2200.0f, 0.7f));
+        const double thump = std::fmin(1.0, t / 0.0006) * std::exp(-t / 0.006) *
+                             (1.1 * thumpLow.Step(thumpNoise.Next(), 350.0f) + 0.35 * std::sin(kTwoPi * 190.0 * t));
+        b[i] = static_cast<float>(crack + cupped + thump);
     }
     // A little reverb (the owner: "add a little bit of reverb to it"): three damped feedback
     // combs (a small wooden room's 23, 31 and 41 ms) and an all-pass to smear them, mixed in at
@@ -418,9 +424,9 @@ inline std::vector<float> Clap() {
         const float apOut = -0.5f * wet + delayed;
         apBuf[apPos] = wet + 0.5f * apOut;
         apPos = (apPos + 1) % apBuf.size();
-        b[i] += 0.25f * apOut;
+        b[i] += 0.18f * apOut;
     }
-    Finish(&b, 0.6f, 0.06f);
+    Finish(&b, kMostPeak, 0.06f);
     return b;
 }
 

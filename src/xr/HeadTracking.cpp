@@ -6700,7 +6700,11 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         const float gap = std::sqrt(d2);
         if (gap > 0.16f) apart = true;
         const float closing = lastGap >= 0.0f && dt > 0.0f ? (lastGap - gap) / dt : 0.0f;
-        if (apart && gap < 0.10f && lastGap >= 0.10f && closing > 0.6f && !in.busy.weapon && !in.busy.menu && !in.busy.down && !in.busy.cutscene) {
+        // 2026-12-18 ("sometimes it can trigger too many times"): only as the stance forms (no sign
+        // under way), and at most once in 0.7 s.
+        const bool signing = g_handSigns.state() != handsigns::State::Idle;
+        if (apart && gap < 0.10f && lastGap >= 0.10f && closing > 0.6f && !signing && now - lastClapTick > 700 &&
+            !in.busy.weapon && !in.busy.menu && !in.busy.down && !in.busy.cutscene) {
             apart = false;
             lastClapTick = now;
             jutsusound::Clap();
