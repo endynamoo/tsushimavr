@@ -15,7 +15,11 @@
 // (black with a red heart: the owner's pick of 2026-12-10) are Urami's now; its life steal is not
 // (that is Hitodama II, another agent's), nor its aura round the body.
 //
-//   While lit, every cut that lands marks the enemy it lands on. At `marks` marks (3; 2 with two
+//   While lit, every cut that lands marks the enemy it lands on. SPREAD (the default since 2026-12-18; the
+//   owner: "If urami is meant to burst when three enemies are marked it doesn't"): once `marks` ENEMIES carry
+//   the mark (3; 2 with two hands) the grudge bursts on all of them at once: each takes `burst_strikes` of
+//   his hits-to-kill floor (RealHit.h SpellHit), each is stunned, and the burst costs `burst_ki` once.
+//   `burst each` keeps the first rule: at `marks` marks on ONE enemy (3; 2 with two
 //   hands) the grudge bursts on him: that strike does one strike more (`burst_strikes`), he is
 //   stunned (the game's own Stun reaction) and the burst costs `burst_ki` Ki (0.1). And while it
 //   is lit every enemy falls one strike sooner (damage.txt's N less `less`: normal 5 -> 4; elites
@@ -31,7 +35,8 @@
 // urami.txt (shipped empty: Urami; no file: the old Chi-Homura, its fire healing as before). One
 // word a line, a number after it where it takes one:
 //   off                 the old Chi-Homura (as with no file)
-//   marks <n>           marks for a burst, 2 to 6 (3)
+//   marks <n>           marked enemies for a burst (marks on one with `burst each`), 2 to 6 (3)
+//   burst spread|each   the burst when that many enemies are marked (spread), or on one enemy (each)
 //   burst_ki <x>        Ki a burst, 0 to 2 (0.1)
 //   burst_strikes <x>   a burst's strike does this many strikes more, 0 to 3 (1)
 //   less <n>            strikes fewer to fall while lit, 0 to 3 (1)
@@ -62,6 +67,7 @@ inline constexpr float kTatariDefaultCm = 300.0f, kTatariLeastCm = 50.0f, kTatar
 struct Settings {
     bool on = false;  // urami.txt there and no `off`
     int marks = kMarksDefault;
+    bool spread = true;  // `burst spread`: the marked enemies burst together (`burst each`: one at a time)
     float burstKi = kBurstKiDefault;
     float burstStrikes = kBurstStrikesDefault;
     int less = kLessDefault;
@@ -77,7 +83,7 @@ struct Settings {
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
-    return a.on == b.on && a.marks == b.marks && a.burstKi == b.burstKi && a.burstStrikes == b.burstStrikes &&
+    return a.on == b.on && a.marks == b.marks && a.spread == b.spread && a.burstKi == b.burstKi && a.burstStrikes == b.burstStrikes &&
            a.less == b.less && a.toughLeast == b.toughLeast && a.stun == b.stun && a.markLifeS == b.markLifeS &&
            a.aura == b.aura && a.hum == b.hum && a.rank == b.rank && a.tatariCm == b.tatariCm &&
            a.badLines == b.badLines;
@@ -139,6 +145,10 @@ inline Settings Parse(bool exists, const std::string& text) {
             ok = true;
         } else if (n == 2) {
             if (!std::strcmp(word, "marks")) ok = detail::Whole(value, kMarksLeast, kMarksMost, &s.marks);
+            if (!std::strcmp(word, "burst") && (!std::strcmp(value, "spread") || !std::strcmp(value, "each"))) {
+                s.spread = !std::strcmp(value, "spread");
+                ok = true;
+            }
             if (!std::strcmp(word, "burst_ki")) ok = detail::Number(value, 0.0f, kBurstKiMost, &s.burstKi);
             if (!std::strcmp(word, "burst_strikes")) ok = detail::Number(value, 0.0f, kBurstStrikesMost, &s.burstStrikes);
             if (!std::strcmp(word, "less")) ok = detail::Whole(value, 0, kLessMost, &s.less);

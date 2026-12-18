@@ -168,7 +168,7 @@ struct Node {
 inline constexpr Node kNodes[] = {
     // Combat 武. Also learned from the start, shown only: Mushin, Iai, Raiken, Kage-Kubi.
     {"urami", "Urami", "Urami", "\xE6\x80\xA8", School::Combat, Kind::Art,
-     "The blade carries the grudge: every enemy takes one strike fewer, and three marks burst.", 3,
+     "Every enemy your blade cuts is marked. Mark three, and the grudge bursts on all of them at once. While it burns, enemies fall one strike sooner.", 3,
      {R(0, true, "", "A toggle: the blade burns with the onry\xC5\x8D's grudge."),
       R(2, true, "Tatari", "A burst passes one mark to the nearest enemy within 3 m."),
       R(3, true, "Onry\xC5\x8D-giri", "An Iai Flash or a Mushin cut on a marked enemy kills outright.")}},

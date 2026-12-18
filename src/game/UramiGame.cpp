@@ -17,6 +17,7 @@
 #include "game/JutsuGame.h"
 #include "game/JutsuSound.h"
 #include "game/KiGame.h"
+#include "game/RealHit.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::urami {
@@ -69,7 +70,8 @@ struct Note {
 // A burst for the camera update: its Ki, the stun, II's passed mark.
 struct Burst {
     uintptr_t target = 0;
-    float ki = 0.0f;  // 0: free
+    float ki = 0.0f;     // 0: free
+    bool group = false;  // a spread burst: its strike is the camera update's (SpellHit), not the cut's
 };
 constexpr int kMostNotes = 8, kMostBursts = 8;
 
@@ -197,8 +199,15 @@ void FinishBursts(uintptr_t jin, const Settings& s, uint64_t now) {
                        ? "STUNNED"
                        : "the game's stun did NOT start (the `reaction:` line says why)";
         }
-        Log("%s: the burst on %llX: paid %s; %s", kName, static_cast<unsigned long long>(b.target), paid, stun);
-        if (s.rank >= 2) PassMark(jin, b.target, s, now);
+        char struck[160] = "";
+        if (b.group && there && !down && s.burstStrikes > 0.0f) {
+            realhit::SpellStrike r;
+            realhit::SpellHit(jin, realhit::RayIgnore(), b.target, s.burstStrikes, "Urami's burst", &r);
+            std::snprintf(struck, sizeof(struck), "; its strike %s%s",
+                          r.made ? (r.killed ? "KILLS" : "lands") : "NOT made: ", r.made ? "" : (r.why ? r.why : "?"));
+        }
+        Log("%s: the burst on %llX: paid %s; %s%s", kName, static_cast<unsigned long long>(b.target), paid, stun, struck);
+        if (s.rank >= 2 && (!b.group || i == 0)) PassMark(jin, b.target, s, now);  // a spread passes one
     }
 }
 
@@ -210,6 +219,9 @@ void PlaceFires(uintptr_t jin, const Settings& s, uint64_t now) {
     uintptr_t who[kMostMarked] = {};
     int marks[kMostMarked] = {};
     int n = g_marks.List(now, LifeMs(s), who, marks, kMostMarked);
+    if (s.spread) {
+        for (int i = 0; i < n; ++i) marks[i] = n;  // the fires grow together as more are marked
+    }
     for (Fire& f : g_fires) {
         if (!f.who) continue;
         f.marks = 0;
@@ -271,9 +283,9 @@ void Step(uintptr_t jin, bool, uint64_t now) {
         g_markCount.store(0, std::memory_order_relaxed);
         g_burstTotal.store(0, std::memory_order_relaxed);
         lastLog = now;
-        Log("%s: LIT x%.1f: every cut marks, %d marks burst (%.0f more strike(s), %.2f %s each); every enemy falls %d "
+        Log("%s: LIT x%.1f: every cut marks, %d %s burst (%.0f more strike(s), %.2f %s each); every enemy falls %d "
             "strike(s) sooner (elites and bosses not under %d); rank %d%s%s",
-            kName, chihomura::BurnPower(), BurstNow(s), s.burstStrikes, s.burstKi, ki::Unit(), s.less, s.toughLeast,
+            kName, chihomura::BurnPower(), BurstNow(s), s.spread ? "marked enemies all" : "marks on one enemy", s.burstStrikes, s.burstKi, ki::Unit(), s.less, s.toughLeast,
             s.rank, s.rank >= 2 ? ", II Tatari" : "", s.rank >= 3 ? ", III Onryo-giri" : "");
     }
     if (jin) FinishBursts(jin, s, now);
@@ -403,6 +415,10 @@ int Hits(int n, hitskill::Kind kind) {
 float StrikeTimes(uintptr_t target) {
     if (!target || !Lit()) return 1.0f;
     const Settings s = Current();
+    if (s.spread) {
+        PutNote(target, false);  // the cut marks; a spread burst strikes on its own (FinishBursts)
+        return 1.0f;
+    }
     int marks = 0;
     {
         std::lock_guard lock(g_lock);
@@ -418,10 +434,69 @@ bool SpecialReady(uintptr_t target) {
     const Settings s = Current();
     if (s.rank < 3) return false;
     std::lock_guard lock(g_lock);
-    return OnryogiriReady(g_marks.CountOf(target, GetTickCount64(), LifeMs(s)), BurstNow(s));
+    const uint64_t now = GetTickCount64();
+    if (s.spread) {  // marked, and one more marked enemy would burst them all
+        return g_marks.CountOf(target, now, LifeMs(s)) > 0 && g_marks.Carrying(now, LifeMs(s)) >= BurstNow(s) - 1;
+    }
+    return OnryogiriReady(g_marks.CountOf(target, now, LifeMs(s)), BurstNow(s));
 }
 
 void NoteSpecial(uintptr_t target) { PutNote(target, true); }
+
+namespace {
+// SPREAD: the cut marks `target` (once: more cuts on him only keep his mark fresh); once `burstAt` enemies
+// carry the mark, they all burst at once, the Ki paid once (FinishBursts strikes and stuns each).
+void SpreadCut(uintptr_t target, uint64_t now, const Settings& s, int burstAt, float cut, float health) {
+    int carrying = 0;
+    bool fresh = false;
+    {
+        std::lock_guard lock(g_lock);
+        fresh = g_marks.CountOf(target, now, LifeMs(s)) == 0;
+        g_marks.Land(target, now, kMarksMost + 100, LifeMs(s));  // never its own burst
+        carrying = g_marks.Carrying(now, LifeMs(s));
+    }
+    g_markCount.fetch_add(1, std::memory_order_relaxed);
+    if (carrying < burstAt) {
+        if (fresh) {
+            g_markFlareAt.store(now, std::memory_order_relaxed);
+            jutsusound::Post(Sound::UramiMark, 0.85f);
+            xr::TickPulse(0.45f);
+        }
+        Log("%s: %llX %s: %d of %d enemies marked (a cut of %.1f into %.1f health)", kName,
+            static_cast<unsigned long long>(target), fresh ? "MARKED" : "marked again", carrying, burstAt, cut, health);
+        return;
+    }
+    const BurstPay pay = PayNow(s);
+    if (!pay.burst) {
+        Log("%s: %d enemies marked would burst, but there is no %s for it (%.2f): it goes out", kName, carrying,
+            ki::Unit(), s.burstKi);
+        chihomura::Douse("no Ki left for a burst");
+        return;
+    }
+    uintptr_t who[kMostMarked] = {};
+    int count[kMostMarked] = {};
+    int n = 0;
+    {
+        std::lock_guard lock(g_lock);
+        n = g_marks.List(now, LifeMs(s), who, count, kMostMarked);
+        const float cost = pay.pay ? s.burstKi : 0.0f;
+        for (int i = 0; i < n && g_burstCount < kMostBursts; ++i) {
+            g_bursts[g_burstCount++] = Burst{who[i], i == 0 ? cost : 0.0f, true};
+            for (Fire& f : g_fires) {
+                if (f.who == who[i]) f.burstAt = now;
+            }
+        }
+        g_owed += cost;
+        g_marks.Clear();  // spent: the next three start again
+    }
+    g_burstTotal.fetch_add(1, std::memory_order_relaxed);
+    g_burstFlareAt.store(now, std::memory_order_relaxed);
+    jutsusound::Post(Sound::UramiBurst, 1.0f);
+    xr::CuePulse(0.8f, 140);
+    Log("%s: BURST: %d marked enemies at once (the cut on %llX made it %d of %d); each takes %.1f strike(s) and the "
+        "stun", kName, n, static_cast<unsigned long long>(target), carrying, burstAt, s.burstStrikes);
+}
+}  // namespace
 
 void OnDamage(uintptr_t target, uintptr_t hit) {
     if (!target || !Lit()) return;
@@ -442,6 +517,10 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
     }
     const Settings s = Current();
     const int burstAt = BurstNow(s);
+    if (s.spread) {
+        SpreadCut(target, now, s, burstAt, -amount, health);
+        return;
+    }
     CutOut cut;
     {
         std::lock_guard lock(g_lock);

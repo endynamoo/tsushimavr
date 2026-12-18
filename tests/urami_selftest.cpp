@@ -226,7 +226,25 @@ void TestFires() {
 
 }  // namespace
 
+// The burst when THREE ENEMIES are marked (the owner, 2026-12-18), one word from the first rule.
+void TestSpread() {
+    using namespace tsv::urami;
+    Check("spread: the default", Parse(true, "").spread);
+    Check("spread: burst each is the first rule", !Parse(true, "burst each\n").spread && Parse(true, "burst spread\n").spread);
+    Check("spread: a bad word is said", Parse(true, "burst sometimes\n").badLines == 1);
+    Marks m;
+    const uint64_t life = 30000;
+    m.Land(1, 1000, kMarksMost + 100, life);
+    m.Land(1, 1100, kMarksMost + 100, life);  // the same one again: still one enemy
+    Check("spread: one enemy cut twice is one marked", m.Carrying(1200, life) == 1);
+    m.Land(2, 1300, kMarksMost + 100, life);
+    m.Land(3, 1400, kMarksMost + 100, life);
+    Check("spread: three enemies marked", m.Carrying(1500, life) == 3);
+    Check("spread: and none of them burst on his own", m.CountOf(1, 1500, life) == 2 && m.CountOf(3, 1500, life) == 1);
+}
+
 int main() {
+    TestSpread();
     TestSettings();
     TestChiHomura();
     TestMarks();

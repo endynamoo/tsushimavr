@@ -136,7 +136,7 @@ inline constexpr SpellInfo kSpellTable[] = {
      .rule = {1.0f}, .power = 1.5f, .sound = Sound::CastSpirit},
     // Combat 武: both back, then both forward (the old Hachiman chain).
     {.spell = Spell::Urami, .id = "urami", .name = "Urami", .kanji = "\xE6\x80\xA8",
-     .says = "A toggle: the blade carries the onry\xC5\x8D's grudge. Every cut marks; three marks, and it bursts.",
+     .says = "A toggle: the blade carries the onry\xC5\x8D's grudge. Every enemy it cuts is marked; mark three and they all burst.",
      .button = "Urami", .school = School::Combat, .signs2h = "L-90R-90 L+90R+90", .signs1h = "out back forward",
      .ability = Ability::Urami, .rule = {0.0f, 0.0f, false, true}, .power = 1.5f, .sound = Sound::CastCombat,
      .replaces = "chi_homura"},
