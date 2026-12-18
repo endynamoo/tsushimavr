@@ -32,6 +32,7 @@ inline constexpr Past kPast[] = {
     {L"controller_profiles.txt", ""},
     {L"corpse_hits.txt", ""},
     {L"creator.txt", "on\n"},
+    {L"creator.txt", "on\nclasssounds on\n"},
     {L"cutscene_skip.txt", "off\n"},
     {L"damage_by_hit.txt", ""},
     {L"debug_panel.txt", "on\n"},

@@ -217,7 +217,9 @@ inline const std::vector<Default>& All() {
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.
-        {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},  // person 0: the spawner off for the release (2026-12-10, crashes being fixed)
+        // `person` on again (the owner, 2026-12-18, the macro loop's gate G0: "Yes"): the mod's added
+        // members get bodies (relief waves need them; docs/MACRO-LOOP.md). Off since 2026-12-10 for crashes.
+        {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
         // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
         // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
         // Empty: the code's defaults, among them the start gesture's (2026-12-15: `rest 0.4`,
@@ -429,7 +431,9 @@ inline const std::vector<Default>& All() {
         // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
         // while it is shown, the look kept per save slot in tsushimavr_look.json. Never the
         // game's save.
-        {L"creator.txt", "on\n"},
+        // `classsounds on` (the owner, 2026-12-18: "Class attack sounds goes on"): the class's own
+        // efforts from the bank the mod builds from the install (ClassBank.h).
+        {L"creator.txt", "on\nclasssounds on\n"},
         // Jin's appearance probe (Appearance.h), read only and logging only, shipped for the beta
         // (2026-12-14) so the testers' logs say whether the Legends heroine's model is loaded in
         // story and what the pawn's three group sets hold: the woman option's question.

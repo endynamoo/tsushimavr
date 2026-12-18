@@ -79,7 +79,7 @@ removes all of these files.
 | `sparks.txt` | on | Sparks where the blade meets something solid. Words for their look: glow, bright, flash, embers, size | empty file |
 | `recoil.txt` | on | Blocks push the blade and hand back by the enemy's weapon | empty file |
 | `more_attackers.txt` | on | More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers; the archers shoot in the melee waves too) | `11 8 0 1 11 3 8 4; archers join` |
-| `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3 person 0` |
+| `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3` |
 | `intro_horde.txt` | on | Story battles: more enemies, the allies fall | `10 14 1 72 3 2 8 20 100 1` |
 | `vr_bow.txt` | on | VR archery: draw the bow with the hands, aim along them | empty file |
 | `quiver_mesh.txt` | on | The quiver sits where the right grip takes arrows, and shows as many arrows as you have (none left: none taken) | empty file |
@@ -319,7 +319,7 @@ removes all of these files.
 | `inventory.txt` | `on` |
 | `item_models.txt` | `on` |
 | `spirit_creator.txt` | `on` |
-| `creator.txt` | `on` |
+| `creator.txt` | `on; classsounds on` |
 | `appearance.txt` | `probe` |
 | `auto_continue.txt` | empty file |
 | `seamless_boot.txt` | `arrival probe` |
