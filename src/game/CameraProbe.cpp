@@ -7686,6 +7686,22 @@ int ListThings(CarriedThing* out, int most) {
     return n;
 }
 
+// Whether `item` is one of the hero's carried things NOW (the game's own list, read again): a
+// thing the mod remembers may have been freed since (a death, a load) and its memory given to
+// something else. 2026-12-18 (bout 394, crash 14:40:31 at +0xC007AC writing 0x4780000025A): the
+// tanto's "back on its own joint 594" was written into a remembered tanto after a death had
+// freed it; the 4 bytes of 594 landed in another object's pointer, which the game used later.
+// Never write into a remembered thing without asking this first.
+bool StillCarried(uintptr_t item) {
+    if (!item) return false;
+    CarriedThing things[64];
+    const int n = ListThings(things, 64);
+    for (int i = 0; i < n; ++i) {
+        if (things[i].item == item) return things[i].vtable == kCarriedThingVtable;
+    }
+    return false;
+}
+
 // The katana's thing is on 637 for the thumb's koiguchi (RaiseKatana), not the game's draw.
 std::atomic<bool> g_katanaRaised{false};
 
@@ -9450,8 +9466,14 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     if (attachedItem && (out.state == State::Stored || !cfg.on || !thing ||
                          thing->item != attachedItem)) {
-        WriteBytesSafe(attachedItem + 0xF0, &attachedFrom, 4);
-        Log("tanto: back on its own joint %u", attachedFrom);
+        // Only into the very thing, still his: else it may be freed (bout 394's crash, StillCarried).
+        if (StillCarried(attachedItem)) {
+            WriteBytesSafe(attachedItem + 0xF0, &attachedFrom, 4);
+            Log("tanto: back on its own joint %u", attachedFrom);
+        } else {
+            Log("tanto: its thing is no longer his (a death, a load, a drop): its joint NOT written back "
+                "(the memory may be another object's now)");
+        }
         attachedItem = 0;
     }
 
