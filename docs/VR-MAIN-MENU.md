@@ -207,7 +207,7 @@ launcher Play ──> headset: THE REALM (was: black) ──┬── Auto load 
 - **Grounded:** the floor sits at the player's real floor (the stage space). Head tracking is
   6DoF with no game camera, so standing in it is comfortable.
 
-### 3.2.1 The 3D lobby (2026-12-18, prototype, not yet seen in the headset)
+### 3.2.1 The 3D lobby, first pass (2026-12-18; seen in the headset, superseded by 3.2.2)
 
 The owner, 2026-12-18: "Increase the fidelty of the vr main menu lobby, make 2d Assests 3d".
 The realm's flat pieces get real geometry, drawn after the realm's backdrop into the same
@@ -229,14 +229,95 @@ fixed hashes (no game files, no Blender needed to build).
   faint red hemisphere; the realm's haze over distance, toward its own sky colour.
 - **Budget:** about 15k triangles an eye at density 1 (32k at the most, held by the selftest),
   6 draws an eye, one 1.3 MB vertex buffer. The layer is 80% of the eye's size with the lobby
-  (60% flat), MSAA 4x resolved into it. The log gives the counts once (`menu lobby: ready`) and
+  (60% flat), MSAA 4x resolved into it (2x since 3.2.2). The log gives the counts once (`menu lobby: ready`) and
   the GPU time once, 240 frames in (`menu lobby: GPU time`).
 - **Switch:** words in `main_menu.txt`: `lobby 3d|flat` (3d with no line), `lobby_density 0..3`
-  (the scraps and embers; 1), `lobby_msaa 1|2|4|8` (4). Its pipeline is `menu_lobby` in the
+  (the scraps and embers; 1), `lobby_msaa 1|2|4|8` (4; 2 since 3.2.2). Its pipeline is `menu_lobby` in the
   progress file: `no_menu_lobby_pipeline.txt` and safe mode draw the realm flat, as before.
 - **Not done:** the panel's text stays on its quad (the compositor draws quads over the
   projection layer, so a glow at the laser's hit would be hidden under the panel: the hit
   lights the frame instead); the flakes do not yet speed toward the pillar after a pick.
+
+### 3.2.2 The art pass, and made cheap (2026-12-18, NOT yet seen in the headset)
+
+The owner, after the first pass in the headset: "The lobby ran but needs work still but you are
+headed in the right direction it just needs actual pass and polish"; and while it was made:
+"Optimize the scene as well if we can fake and bake let's do that. No reason to tax anyones
+system on this." Same files (`render/MenuLobby.h`, `shaders/menu_lobby.hlsl`,
+`xr/MenuRealmLayer.cpp`), plus the modelled props (`tools/lobby_assets/lobby_assets.py` writes
+`render/MenuLobbyAssets.h`) and a preview tool (`tools/lobby_preview`: the very mesh and shader
+drawn on the software device into PNGs).
+
+**Composition** (from the dais, eyes 1.65 m up):
+
+- **Ahead:** the panel in its torii; over the lintel (25.6 degrees up) the mask (27 to 48
+  degrees up, 11 degrees each side), before a red eclipse (a ring 15.5 degrees in radius). Nothing
+  crosses the mask's face.
+- **Right, 38 degrees:** the pillar of light, 28 m away (it stood straight ahead, across the
+  mask), stepping stones and two pairs of lit stone lanterns leading to its plinth and its ring
+  of standing stones.
+- **Left, 38 degrees:** six torii in a row going off into the haze, each a little larger, a
+  pair of lanterns before the first.
+- **All round:** boulders, ink pools, written sheets, low swells far out, two ridges at the
+  horizon (the nearer one darker).
+- Nothing bright is behind the panel: no lantern within 22 degrees of ahead (a selftest).
+
+**Colour and value:** black overhead; a deep red glow only low over the horizon, with slow mist
+in it; bright accents: the pillar's white-hot core, the eclipse's rim, the lanterns' amber, the
+mask's ivory, a cold blue rim on the edges turned from the light. The haze takes far things
+into the sky's own colour.
+
+| Piece | First pass | Now |
+| --- | --- | --- |
+| Sky | the realm's full-screen pass | a dome (the realm's pass is not drawn with the lobby); the eclipse and the pillar's halo are meshes added to the image |
+| Mask | brown clay: lit red, flat, the pillar across it, a zigzag crack | ivory under its own whiter light from one side and below (a lit side, a dark one with the cold rim); heavier brow, deeper eyes, a nose, creases, a grimace with teeth and fangs, ridged horns; its hollows darkened; the crack a sharp glowing seam with a branch (signed distances at the vertices: sharp at any distance) |
+| Torii round the panel | boxes | round posts on stone feet with black sleeves and caps, gold corners on the frame, wedges, a gold tablet, two swept lintels, a shimenawa rope (three twisted strands) with tassels and shide; the menu's own pale glow lights its near side |
+| Ground | a flat shaded plane, faceted rocks | earth (dark, red patches, wet places that mirror the pillar), a two-step dais with the ensō, stepping stones, smooth weathered boulders and standing stones, six lit lanterns, the gates, ink pools; every standing thing throws a soft shadow away from the pillar |
+| Paper | speckle | sheets with brush writing and red seals (strokes of mesh), strips among them |
+| Motion | scraps rising | scraps in gusts, swaying, their tumbling speeding up and slowing; lanterns flicker; the pillar's bands in two rhythms; the light breathes slowly (5%, 11 s) |
+
+**Made cheap** (what "fake and bake" came to):
+
+- **The light is worked out once a vertex** (the shader's `VSMain`): the pillar's line light and
+  the shadows, the six lanterns, the sky's glow, the rim, the menu's glow, what glossy things
+  mirror, the lasers' lights on the frame, the haze, the sky's colours, a glow's soft edge. A
+  pixel takes that colour and adds a grain (stone, earth), the mask's seam and a cylinder of
+  light's bands: no light, no texture, no trigonometry but the bands' two sines. The meshes are
+  fine where the light changes (the ground 40 cm apart out past the lanterns).
+- **Baked into the mesh:** the props' ambient occlusion (rays in Blender, into each vertex);
+  the mask's hollows; the shadows (strips of the ground's own surface, darker); the writing.
+- **Faked:** the eclipse, the halos and the pillar are flat or hollow meshes added to the
+  image; the scraps and embers are two instanced meshes placed by the vertex shader.
+- **Five draws an eye** (the static scene: ground, mask and sky in one; the torii; the scraps;
+  the glowing pieces; the embers), MSAA 2x by default (`lobby_msaa`), no full-screen pass.
+- **Numbers:** about 137k triangles an eye at density 1 (165k the selftest's budget at the
+  most), one 23 MB vertex buffer. On this PC's graphics card, with the game running beside it
+  (so only as a comparison between versions, each one eye's size in the headset, 2150x2304,
+  times two): the art pass lit a pixel 1.40 ms; lit a vertex, the writing as mesh 0.62 ms; a
+  pixel shader that only returns a colour (the floor for this many pixels) 0.44 ms. The first
+  pass logged 0.56 ms in the headset. The headset's own number is the log's
+  `menu lobby: GPU time` line, 240 frames in.
+- **Not measured:** the headset. **Not done:** the scraps still do not speed toward the pillar
+  after a pick; every flying scrap has the same signs (turned and mirrored).
+
+### 3.2.3 Surface relief, and the cost measured (2026-12-18, the orchestrator after the art pass)
+
+The owner, on the art pass's previews: "The textures looks flat and need detail noise", then "like
+a fancy bump map". The pixel shader's fine noise is now two octaves (the second turned 37 degrees
+and doubled, so value noise's square cells no longer show), read a second time a step along: the
+difference shades it as relief (an emboss), so stone, earth, lacquer, ivory and paper look raised
+and pitted rather than painted. Pits are softer (no hard cut of the noise's cells). Three more
+value-noise reads a pixel, only where a material has a grain.
+
+Measured with `tools/lobby_preview` (`--hw --bench 60`) on the owner's PC at one eye's headset size
+(2150x2304), MSAA 2x: **0.541 ms an eye, 1.082 ms for both** (137,125 triangles an eye in 5 draws,
+375,189 vertices, 23.4 MB). The first pass logged 0.56 ms for both eyes with 14,472 triangles at
+MSAA 4x. If a slower card needs it: `lobby_msaa 1`, `lobby_density 0`, or a coarser ground mesh
+(91,340 of the triangles; its light is worked out per vertex) are the levers.
+
+The props' script moved from `tools/blender/` (git-ignored since the repo housekeeping, PR #7: one
+computer's local scripts) to `tools/lobby_assets/lobby_assets.py`, tracked; run again with Blender
+5.3.1 it writes `src/render/MenuLobbyAssets.h` byte for byte as shipped (checked).
 
 ### 3.3 The panel
 
