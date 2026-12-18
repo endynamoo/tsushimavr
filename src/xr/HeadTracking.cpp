@@ -100,6 +100,7 @@
 #include "game/ThreatCues.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/GestureGuard.h"
 #include "game/ThumbSense.h"
 #include "game/SenseControls.h"
 #include "game/ControlsCard.h"
@@ -2176,6 +2177,41 @@ std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword le
 // (thumb sense, game/ThumbSense.h).
 bool ThumbOnRest(int side) { return ThumbDown(side) == 1; }
 
+// The gesture guard (game/GestureGuard.h, docs/GESTURES.md; vr_input.txt gesture_guard): the
+// stances that hold the hands are noted each input frame (NoteGestureOwners; the whistle in
+// PlayHorseCall), and the horse call, the map scroll, the focus grip, the belt gadgets and the
+// jutsu clap and seals ask it before they fire. The input thread only.
+gestureguard::Guard g_gestureGuard;
+
+// The owner that holds `g` off for `side` (-1 either hand) now, or Owner::Count.
+gestureguard::Owner GuardOwner(gestureguard::Gesture g, int side, uint64_t now) {
+    return g_gestureGuard.HeldOff(g, side, now);
+}
+
+// A hold-off happened (`what`: what it kept from firing): counted, and logged at most every 2 s
+// a gesture.
+void GuardReport(gestureguard::Gesture g, gestureguard::Owner by, int side, uint64_t now, const char* what) {
+    namespace gg = gestureguard;
+    if (by == gg::Owner::Count || !g_gestureGuard.Report(g, by, now)) return;
+    const uint8_t mask = side < 0 ? gg::kBoth : gg::HandBit(side);
+    Log("gesture guard: %s held off by %s%s: %s (vr_input.txt gesture_guard off lets it through)",
+        gg::GestureName(g), gg::OwnerName(by),
+        (g_gestureGuard.Hands(by) & mask) != 0 ? "" : " (just after it ended)", what);
+}
+
+// With the guard off (a test): `g` fired now while `by` would have held it off.
+void GuardLetThrough(gestureguard::Gesture g, int side, uint64_t now) {
+    namespace gg = gestureguard;
+    if (g_gestureGuard.settings().on) return;
+    gg::Guard probe = g_gestureGuard;
+    probe.Set(gg::Settings{});
+    const gg::Owner by = probe.HeldOff(g, side, now);
+    if (by == gg::Owner::Count) return;
+    Log("gesture guard: OFF (vr_input.txt gesture_guard off): %s fired during %s; on, it would have "
+        "been held off",
+        gg::GestureName(g), gg::OwnerName(by));
+}
+
 // The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
 // at the mouth, as a whistle, presses the game's call.
 // Kage-Kubi's smoke (KageKubi.h SmokeDrop): once the cut killed him, the game's own smoke bomb
@@ -2248,6 +2284,20 @@ void ReadDirectAsks(uint64_t now) {
     }
     const da::Config next = da::Parse(text);
     da::SetConfig(next);
+    {
+        // The gesture guard's word (GestureGuard.h): gesture_guard on|off.
+        static bool guardLogged = false;
+        const gestureguard::Settings guard = gestureguard::Parse(text);
+        if (!guardLogged || guard != g_gestureGuard.settings()) {
+            guardLogged = true;
+            Log("gesture guard: vr_input.txt gesture_guard %s (%s)", guard.on ? "on" : "off",
+                guard.on ? "the jutsu clap, the seals and both free fists hold off the horse call, the map "
+                           "scroll, the focus grip and the belt gadgets (and 0.5 s after); the horse call's "
+                           "whistle holds off the clap and the seals"
+                         : "nothing is held off; a gesture that fires during a stance is logged");
+        }
+        g_gestureGuard.Set(guard);
+    }
     {
         // The intent layer's words (xr/Intents.h): intents, input_edges, crouch_putaway.
         static intents::Settings saidIntents;
@@ -2332,9 +2382,10 @@ void PlayHorseCall(input::GamepadState* pad) {
             next.button != config.button) {
             logged = true;
             Log("horse: the call is %s: a thumb on either thumb rest (or on the stick, without one), "
-                "that hand within %.0f cm of the mouth and no grip held, presses %s",
+                "that hand within %.0f cm of the mouth for %llu ms, no grip held and that hand no fist, "
+                "presses %s",
                 next.on ? "ON" : "off (horse_call.txt 0)", next.mouth,
-                hc::ButtonName(next.button));
+                static_cast<unsigned long long>(next.dwellMs), hc::ButtonName(next.button));
         }
         config = next;
     }
@@ -2347,6 +2398,10 @@ void PlayHorseCall(input::GamepadState* pad) {
     for (int side = 0; side < 2; ++side) {
         hands[side].rest = ThumbOnRest(side);
         hands[side].grip = GripHeld(side);
+        // The player's own grip and trigger (GripHeld is the pad's: the clap, the seals and the fist
+        // gate keep a fist's grip from it): a fist is never a whistle (docs/GESTURES.md).
+        hands[side].fist = GripValue(side) >= gestureguard::kFist &&
+                           g_triggerValue[side].load(std::memory_order_relaxed) >= gestureguard::kFist;
         float at[3], q[4];
         if (headKnown && g_handPoseValid[side].load(std::memory_order_relaxed) &&
             HandPose(side, at, q)) {
@@ -2355,12 +2410,21 @@ void PlayHorseCall(input::GamepadState* pad) {
         }
     }
     const bool direct = da::On(da::Action::HorseCall);
-    if (caller.Update(config, hands, now)) {
-        Log("horse: %s thumb on %s at the mouth (%.0f cm): the call, %s",
+    // The gesture guard (GestureGuard.h): a jutsu stance or both free fists hold the call off.
+    const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::HorseCall, -1, now);
+    const bool called = caller.Update(config, hands, now, by != gestureguard::Owner::Count);
+    if (caller.refused()) {
+        GuardReport(gestureguard::Gesture::HorseCall, by, -1, now,
+                    "a thumb on its rest at the mouth: no call until that pose is left");
+    }
+    if (called) {
+        Log("horse: %s thumb on %s at the mouth (%.0f cm), held %llu ms: the call, %s",
             caller.side() == 0 ? "left" : "right",
             ThumbOnStick(caller.side()) ? "the stick (no thumb rest)" : "the rest", hands[caller.side()].mouth,
+            static_cast<unsigned long long>(config.dwellMs),
             direct ? "asked of the game by key (vr_input.txt horse_call_direct)"
                    : hc::ButtonName(config.button));
+        GuardLetThrough(gestureguard::Gesture::HorseCall, -1, now);
         PulseHand(caller.side(), 0.4f, 60000000);
         if (direct && flow.Start(true, now, hc::kPressMs)) {
             number = da::Box().Post(da::Action::HorseCall);
@@ -2376,6 +2440,11 @@ void PlayHorseCall(input::GamepadState* pad) {
             case hc::Button::Right: pad->dpadRight = true; break;
         }
     }
+    // The whistle has the hands while it counts, is pressed or is still held after its call: the
+    // clap and the seals wait (GestureGuard.h).
+    uint8_t whistle = caller.whistling();
+    if (caller.Pressed(now)) whistle |= gestureguard::HandBit(caller.side());
+    g_gestureGuard.Note(gestureguard::Owner::Whistle, whistle, now);
 }
 
 // The way to the game's map (MapScroll.h MapOpener): START, then LB to the game menu's Map tab.
@@ -2488,16 +2557,42 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         in.busy = (side == 0 && sword.known && sword.scabbard) || (bowTick != 0 && now - bowTick <= 200) ||
                   g_gadgetHeld[side].load(std::memory_order_relaxed) !=
                       static_cast<int>(torsogadgets::Item::None);
+        // The take waits kTakeDwellMs with the grip held, and the gesture guard (GestureGuard.h)
+        // holds it off during a jutsu stance or both free fists (Ibuki's chamber at the ribs took
+        // it in bout 380): docs/GESTURES.md.
+        in.now = now;
+        in.dwellMs = ms::kTakeDwellMs;
+        const gestureguard::Owner by = grab.held() ? gestureguard::Owner::Count
+                                                   : GuardOwner(gestureguard::Gesture::MapScroll, side, now);
+        in.heldOff = by != gestureguard::Owner::Count;
         static bool wasNear = false;
+        static bool wasPending = false;
         const ms::GrabOutput out = grab.Update(in);
         if (out.nearby && !wasNear) {
             PulseHand(side, 0.15f, 12000000);
         }
         wasNear = out.nearby;
+        if (out.refused) {
+            if (in.heldOff) {
+                GuardReport(gestureguard::Gesture::MapScroll, by, side, now,
+                            side == 0 ? "the left grip closed on the scroll: no map until it opens"
+                                      : "the right grip closed on the scroll: no map until it opens");
+            } else {
+                Log("map scroll: the take refused within its %llu ms wait: the hand became busy (a "
+                    "weapon, the bow or a gadget)",
+                    static_cast<unsigned long long>(ms::kTakeDwellMs));
+            }
+        } else if (wasPending && !out.pending && !out.took) {
+            Log("map scroll: the grip opened within the take's %llu ms wait: no map (a fist's grip kept "
+                "from the game, or a tap)",
+                static_cast<unsigned long long>(ms::kTakeDwellMs));
+        }
+        wasPending = out.pending;
         if (out.took) {
             PulseHand(side, 0.55f, 35000000);
             up = GameScreensUp();
             press(ms::OnTake(up), side == 0 ? "the left grip took the scroll" : "the right grip took the scroll");
+            GuardLetThrough(gestureguard::Gesture::MapScroll, side, now);
         }
         if (out.letGo) {
             PulseHand(side, 0.3f, 20000000);
@@ -2514,10 +2609,11 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
             }
         }
         g_mapScrollHeld.store(out.held, std::memory_order_relaxed);
-        if (out.held || out.letGo) {
-            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;  // the scroll's grip, not LB or RB
+        if (out.held || out.letGo || out.kept) {
+            // The scroll's grip (or one waiting on it, or refused until it opens), not LB or RB.
+            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;
         }
-        return out.held || out.letGo;
+        return out.held || out.letGo || out.kept;
     }
     g_mapScrollHeld.store(false, std::memory_order_relaxed);
     if (mode == ms::Mode::Quiver) {
@@ -2584,6 +2680,7 @@ void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordSta
     }
     in.inPlay = inPlay && fresh;
     const char* busyWhy[2] = {nullptr, nullptr};
+    gestureguard::Owner guardBy[2] = {gestureguard::Owner::Count, gestureguard::Owner::Count};
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bowTook = bowTick != 0 && now - bowTick <= 200;
     const bool swordOut = sword.known && !sword.stored;
@@ -2603,10 +2700,17 @@ void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordSta
             busyWhy[side] = "it holds something (a weapon, a scabbard, the bow, a gadget or the reins)";
         } else if (side == 0 && swordOut) {
             busyWhy[side] = "the sword is out: the left grip is its guard";
+        } else if ((guardBy[side] = GuardOwner(gestureguard::Gesture::FocusGrip, side, now)) !=
+                   gestureguard::Owner::Count) {
+            busyWhy[side] = "the gesture guard: a jutsu stance or both free fists hold the hands (or just did)";
         }
         in.busy[side] = busyWhy[side] != nullptr;
     }
     const fg::Output out = machine.Update(in);
+    if (out.refused >= 0 && out.why == fg::Refusal::Busy && guardBy[out.refused] != gestureguard::Owner::Count) {
+        GuardReport(gestureguard::Gesture::FocusGrip, guardBy[out.refused], out.refused, now,
+                    "a grip closed at the ear: no focus");
+    }
     const char* const kHand[2] = {"left", "right"};
     const char* const kEar[2] = {"left", "right"};
     const auto where = [&](int side, char* text, size_t size) {
@@ -6445,6 +6549,15 @@ handsigns::Busy HandSignsBusy(bool any) {
     busy.down = realhit::JinIsDead() || realhit::JinIsDowned();
     busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
     busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
+    // The gesture guard (GestureGuard.h): the horse call's whistle has the hands. Only before the
+    // clap forms: a stance that began first is never ended by it (the whistle waits for it).
+    if (g_handSigns.state() == handsigns::State::Idle) {
+        const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::Signs, -1, now);
+        busy.guard = by != gestureguard::Owner::Count;
+        if (busy.guard && any) {
+            GuardReport(gestureguard::Gesture::Signs, by, -1, now, "the jutsu clap does not form");
+        }
+    }
     return busy;
 }
 
@@ -6805,6 +6918,15 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         in.busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
         in.busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
         in.busy.clap = clapBusy;
+        // The gesture guard (GestureGuard.h): the horse call's whistle has the hands; only before
+        // a seal forms (one that began first is never ended by it).
+        if (g_oneHand.state() == onehandseal::State::Idle) {
+            const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::Signs, -1, now);
+            in.busy.guard = by != gestureguard::Owner::Count;
+            if (in.busy.guard) {
+                GuardReport(gestureguard::Gesture::Signs, by, -1, now, "a seal does not form");
+            }
+        }
     }
     const onehandseal::State before = g_oneHand.state();
     const onehandseal::Output out = g_oneHand.Update(in);
@@ -6964,6 +7086,35 @@ void DrawVrMenu(const XrView& view) {
         float rayCorners[4][4];
         prompt::Corners(strip, eye, rayCorners);
         vrmenupanel::DrawRay(g_list, rayCorners, alpha);
+    }
+}
+
+// The gesture guard's stances (GestureGuard.h), each input frame after the clap and the seals:
+// the clap (forming, held or let go: HandSigns.h's state), a one-hand seal (its hand) or the fist
+// seal (both), and both hands closed into free fists (the player's own grips and triggers:
+// Ibuki's or Raiken's chamber, the fist seal forming). The whistle is noted by PlayHorseCall.
+// A 10 s line with the hold-offs counted, when there were any.
+void NoteGestureOwners(const float grip[2], const float trigger[2]) {
+    namespace gg = gestureguard;
+    const uint64_t now = GetTickCount64();
+    g_gestureGuard.Note(gg::Owner::Clap, g_handSigns.state() != handsigns::State::Idle ? gg::kBoth : 0, now);
+    uint8_t seal = 0;
+    if (g_oneHand.state() != onehandseal::State::Idle) {
+        seal = g_oneHand.fist() ? gg::kBoth : gg::HandBit(g_oneHand.side());
+    }
+    g_gestureGuard.Note(gg::Owner::Seal, seal, now);
+    const bool free[2] = {camera::HandFree(0), camera::HandFree(1)};
+    g_gestureGuard.Note(gg::Owner::Fists, gg::BothFreeFists(grip, trigger, free) ? gg::kBoth : 0, now);
+    int counts[gg::kGestures] = {};
+    if (g_gestureGuard.Summary(now, counts)) {
+        int total = 0;
+        for (int k = 0; k < gg::kGestures; ++k) total += counts[k];
+        if (total > 0) {
+            Log("gesture guard 10 s: held off the horse call %d, the map scroll %d, the focus grip %d, a "
+                "belt gadget %d, the clap and seals %d (vr_input.txt gesture_guard %s)",
+                counts[0], counts[1], counts[2], counts[3], counts[4],
+                g_gestureGuard.settings().on ? "on" : "off");
+        }
     }
 }
 
@@ -7281,6 +7432,7 @@ void PollActions(XrTime time) {
             pad.rightShoulder = false;
             pad.rightTrigger = 0.0f;
         }
+        NoteGestureOwners(grip, trigger);  // the gesture guard's stances (GestureGuard.h)
         if (menu.blockHands || menu.blockPad) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
@@ -7953,8 +8105,36 @@ void PollActions(XrTime time) {
         PlayFocusGrip(&pad, focusGrips, sword, focusInPlay, focusKeep);
     }
     sources.Note("the focus grip", pad);
-    const bool gadgetGrips[2] = {grips[0] && scrollSide != 0 && !focusKeep[0],
-                                 grips[1] && scrollSide != 1 && !focusKeep[1]};
+    bool gadgetGrips[2] = {grips[0] && scrollSide != 0 && !focusKeep[0],
+                           grips[1] && scrollSide != 1 && !focusKeep[1]};
+    {
+        // The gesture guard (GestureGuard.h): a grip that closes during the clap or a seal (or just
+        // after), or with both hands free fists, takes no belt gadget until it opens. A gadget
+        // already in the hand is never let go by it.
+        static bool latched[2] = {};
+        const uint64_t guardNow = GetTickCount64();
+        for (int side = 0; side < 2; ++side) {
+            if (!gadgetGrips[side]) {
+                latched[side] = false;
+                continue;
+            }
+            if (latched[side]) {
+                gadgetGrips[side] = false;
+                continue;
+            }
+            if (g_gadgetHeld[side].load(std::memory_order_relaxed) != static_cast<int>(torsogadgets::Item::None)) {
+                continue;
+            }
+            const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::Gadget, side, guardNow);
+            if (by != gestureguard::Owner::Count) {
+                latched[side] = true;
+                gadgetGrips[side] = false;
+                GuardReport(gestureguard::Gesture::Gadget, by, side, guardNow,
+                            side == 0 ? "the left grip takes no belt gadget until it opens"
+                                      : "the right grip takes no belt gadget until it opens");
+            }
+        }
+    }
     PlayGadgets(&pad, gadgetGrips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
     DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws

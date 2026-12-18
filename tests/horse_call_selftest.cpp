@@ -23,6 +23,7 @@ void TestAfterFiveMinutes() {
         ts::Hand thumb;
         Caller c;
         Config config;
+        config.dwellMs = 0;  // the pose's rules here; the dwell is TestDwell's
         Hand hands[2];
         bool early = false;
         uint64_t t = 0;
@@ -44,10 +45,68 @@ void TestAfterFiveMinutes() {
     }
 }
 
+// 2026-12-18 (docs/GESTURES.md): the whistle held kDwellMs, never a fist, and never while the
+// gesture guard holds it off (the jutsu clap tipped at the mouth called the horse, bouts 380, 382).
+void TestDwell() {
+    using namespace tsv::horsecall;
+    Config config;  // the shipped dwell
+    {
+        Caller c;
+        Hand hands[2];
+        hands[1].rest = true;
+        hands[1].mouth = 8.0f;
+        Check("dwell: not on the first image at the mouth", !c.Update(config, hands, 1000));
+        Check("dwell: not before kDwellMs", !c.Update(config, hands, 1000 + kDwellMs - 1));
+        Check("dwell: the call at kDwellMs", c.Update(config, hands, 1000 + kDwellMs) && c.side() == 1);
+        Check("dwell: once per pose", !c.Update(config, hands, 3000));
+    }
+    {
+        Caller c;
+        Hand hands[2];
+        hands[0].rest = true;
+        hands[0].mouth = 8.0f;
+        hands[0].fist = true;
+        Check("fist: a fist with the thumb on the rest at the mouth: nothing",
+              !c.Update(config, hands, 1000) && !c.Update(config, hands, 1500) && c.whistling() == 0);
+        hands[0].fist = false;
+        c.Update(config, hands, 1600);
+        Check("fist: opened, still there: a call after the dwell", c.Update(config, hands, 1600 + kDwellMs));
+    }
+    {
+        Caller c;
+        Hand hands[2];
+        hands[1].rest = true;
+        hands[1].mouth = 8.0f;
+        Check("held off: counting stops", !c.Update(config, hands, 1000, true) && c.refused() && c.whistling() == 0);
+        Check("held off: no late call when the hold-off ends with the pose kept",
+              !c.Update(config, hands, 1200, false) && !c.Update(config, hands, 2000, false));
+        hands[1].rest = false;
+        c.Update(config, hands, 2100, false);
+        hands[1].rest = true;
+        c.Update(config, hands, 2200, false);
+        Check("held off: the pose made again: a call", c.Update(config, hands, 2200 + kDwellMs, false));
+        Check("held off: a stance after the call leaves it be", c.Pressed(2200 + kDwellMs + 10) &&
+                                                               !c.Update(config, hands, 2400, true) &&
+                                                               c.whistling() == 2);
+    }
+    {
+        // Counting, then held off before the dwell ends: no call.
+        Caller c;
+        Hand hands[2];
+        hands[0].rest = true;
+        hands[0].mouth = 9.0f;
+        c.Update(config, hands, 1000);
+        Check("held off mid-count: no call", !c.Update(config, hands, 1050, true) &&
+                                             !c.Update(config, hands, 1200, false));
+    }
+}
+
 int main() {
     TestAfterFiveMinutes();
+    TestDwell();
     using namespace tsv::horsecall;
     Config config;
+    config.dwellMs = 0;  // the pose's rules below, as before 2026-12-18; the dwell is TestDwell's
     Caller c;
     Hand hands[2];
     hands[1].mouth = 40.0f;

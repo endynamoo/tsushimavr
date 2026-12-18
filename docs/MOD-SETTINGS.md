@@ -303,7 +303,7 @@ removes all of these files.
 | `cutscene_skip.txt` | `off` |
 | `story.txt` | `stamp` |
 | `spirit.txt` | `on; spawn_fx legends; sound legends; final_death on; hard off` |
-| `vr_input.txt` | `vigem off; horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on; crouch_direct on` |
+| `vr_input.txt` | `vigem off; horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on; crouch_direct on; gesture_guard on` |
 | `game_depth.txt` | empty file |
 | `stereo_profile.txt` | `grass 1; flowers 1; far 1; bushes 1.5; shadows 1; near 1; lod 3` |
 | `sunshine.txt` | `hour 12; weather clear; probe` |

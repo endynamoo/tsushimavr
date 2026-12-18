@@ -3184,6 +3184,18 @@ set_target_properties(horse_call_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the gesture guard: the jutsu stances that hold off the horse call, the map
+# scroll, the focus grip and the belt gadgets, and the whistle that holds off the clap (header only). Run:
+#   build\bin\gesture_guard_selftest.exe
+add_executable(gesture_guard_selftest tests/gesture_guard_selftest.cpp)
+target_include_directories(gesture_guard_selftest PRIVATE src)
+target_compile_options(gesture_guard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gesture_guard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the reins you grab to ride: taking them, who wins a grip, and the hands
 # to the steer, the brake and the stick (header only). Run:
 #   build\bin\reins_selftest.exe

@@ -321,10 +321,11 @@ struct Busy {
     bool bow = false;       // both hands on the bow
     bool clap = false;      // the clap's stance forms or runs (HandSigns.h)
     bool standoff = false;
+    bool guard = false;     // the gesture guard: the horse call's whistle has the hands (GestureGuard.h)
 };
 
 inline bool AnyBusy(const Busy& b) {
-    return b.riding || b.down || b.cutscene || b.menu || b.bow || b.clap || b.standoff;
+    return b.riding || b.down || b.cutscene || b.menu || b.bow || b.clap || b.standoff || b.guard;
 }
 
 inline const char* BusyName(const Busy& b) {
@@ -335,6 +336,7 @@ inline const char* BusyName(const Busy& b) {
     if (b.bow) return "bow up";
     if (b.clap) return "the clap's stance";
     if (b.standoff) return "standoff";
+    if (b.guard) return "the horse call's whistle (the gesture guard)";
     return "";
 }
 
