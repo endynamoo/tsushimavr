@@ -900,11 +900,72 @@ creator: pieces of the look ... oni_mask_01 ...                   # when Oni 1 i
 (Expected values from the data, untested. Live on 12-17: `1454 part(s) of 130 ... (5 not on it)` and
 `5 option(s) not on the hero's model ...: mask oni_1, ... oni_5`.)
 
+## 11. The Head view, the role map, the heroine body (2026-12-18, `feat/head-row`)
+
+The owner (2026-12-18): "I just looked at samurai and expected a head menu" and "Build outstanding
+items". All of this is untested in the headset; the logic is under selftests.
+
+### 11.1 The Head view [code]
+
+- The Samurai page's first view: **Head** (a link), Look, Mask, Helmet, Sounds, Reset. **Head** opens
+  the Head view: **Hair** (20), **Beard** (On, Off, three beard masks), **Band** (game's, none and the
+  10 headbands), **Back**. Every opening starts at the first view.
+- What the hero's model has for a head (the census, 10.2): one face (`hero_head`), the hairs, the one
+  beard, the headbands, the masks and the hats. **No scar, tattoo or second face is a group of his
+  model**, so the Head view says "one face on this body". The bands were Helmet row options; they
+  are the Band row's now, so a band goes with any hair and with a hat. An old save's band in the
+  Helmet row comes back as the Band row's, with the helmet hidden (as it was).
+- On the heroine's model (11.3) the Head view shows her **Hair** (10 styles) and **Brow** (6 sets,
+  numbered: their meshes are named after people) and Band; her one face is never touched.
+- The head hide gets her face, brows and hairs' draw keys too (`PublishHeadKeys` reads both lists).
+- The save: rows `band`, `brow`, `her_hair` added to each look in `tsushimavr_look.json`; version 1
+  stays (an older build ignores the new keys).
+
+### 11.2 The role map (`RigMap.h`, `RigMapGame.cpp`, the pose hook) [code]
+
+- Instead of changing every fixed joint number (~44 files), the pose hook runs the whole VR body on
+  a **copy of the worn rig in the hero's order**: `Gather` puts each joint at his number by its
+  name's hash (590 of her 658 are his names), `PoseHero` (the old body of `OnModelPoseDone`) edits
+  the copy, `Scatter` writes each shared joint back at her number; her own 68 joints (her face, her
+  forearm twist chains, her shoulder helpers, her last joint 657) move as the role joint of the
+  innermost subtree block holding them moved (`kHeroineBlocks`, from docs/FEMALE-SAMURAI.md 1.4: her
+  face her head, 657 her chest, the twist chains her upper arm or forearm); his 65 own joints are
+  stood in by the nearest shared joint and never written. The mod's own ranges ("10..590") stay
+  his: they run on the copy, in his order, so her blocks never have to be one range.
+- `RigFilter` takes a job of the mapped rig's count as the body's (`Use::Mapped`), only while a map
+  is armed. A map is armed only with `body heroine` set, the hero's own rig names read earlier in
+  the run, and every needed role found at his number (`Usable`); else REFUSED with the reason.
+- **Not covered** (they read the hero's palette by his numbers outside the pose hook, so on her rig
+  they read her joints at his numbers): `GrassTouchGame.cpp` (his feet), and the readers of the
+  hero's `[pawn+0x278]` in `BloodGame.cpp`, `GashGame.cpp`, `MoveSolveGame.cpp`, `RescueGame.cpp`,
+  `KanashibariGame.cpp`, `DeathProbeGame.cpp` (to check one by one: most read enemies). Fixed 655
+  checks outside the hook: `CameraProbe.cpp` (airborne, riding, rope, the right-eye hold: fine, the
+  copy is 655), `DecapGame.cpp`, `Dismember*.cpp/.h`, `HitReact*.cpp/.h`, `DeathProbe*`,
+  `RagdollRig.h`, `ReinAttachProbe.h`, `SpiritStart.h`, `StoryStampGame.cpp`, `ForearmTwist.h`
+  (comments), `Appearance.h`.
+- What it does not give the female body: her own proportions (the solvers use his lengths; both
+  rigs share the body's rest places, JIN-APPEARANCE 2.3), any motion of her face joints but the
+  head's, his arm and leg helper joints' motion on her (she has none of those names).
+
+### 11.3 The heroine body (`body heroine` in creator.txt, not by default) [code + static]
+
+- `+0x79C140()` (no argument) returns the hero model's package hash; its only callers are the
+  hero's spawn `+0x7072BD`, the respawn path `+0xA6C46F` and the hero refresh state `+0x91A8C0`
+  [static]. The hook returns `heroine` (`0x656200C58322`) when the game picks `hero`, `body heroine`
+  is set, her model is registered (`appearance::ModelRegistered`, the +0x79C280 list read, nothing
+  called) and `rigmap::SwapReady` (his rig read, no refusal of hers in this run). So she shows at
+  the next load or respawn, never on the first spawn of a run; young_hero is never changed.
+- If her rig does not map at her first pose, the refusal is logged, her jobs are ignored (the
+  headset falls back to the game's camera for that life) and the next spawn is the hero's again.
+- Unknowns (the female-samurai research owns them): her outfits (his armours are not her groups),
+  her voice, cutscenes, any story check on the hero's model.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
 |---|---|
 | Hero model package pick / Legends gender | `+0x79C140`, `+0x8EF910`, `+0x522CF0` |
+| The model pick's callers (spawn, respawn, refresh state) | `+0x7072BD`, `+0xA6C46F`, `+0x91A8C0` |
 | AddGroup / RemoveGroup / FindGroup | `+0x587700`, `+0x58F150`, `+0x58D4E0` |
 | Display gear in slot / gear refresh | `+0x8DD9F0`, `+0x8DC9D0` |
 | Pawn group sets by state (apply / fill / native) | `+0x68C400`, `+0x6A10A0`, `+0xCFE770` |

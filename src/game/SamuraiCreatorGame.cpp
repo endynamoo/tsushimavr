@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include <safetyhook.hpp>
+
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
@@ -22,6 +24,8 @@
 #include "game/HeadwearGame.h"
 #include "game/HeroVoiceGame.h"
 #include "game/InGameMenuGame.h"
+#include "game/AppearanceGame.h"
+#include "game/RigMapGame.h"
 #include "game/SamuraiCreator.h"
 #include "xr/HeadTracking.h"
 
@@ -77,6 +81,7 @@ std::atomic<bool> g_faulted{false};
 std::atomic<bool> g_previewOn{false};
 bool g_headView = false;                 // g_mu: the page's Head view is shown
 std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
+std::atomic<bool> g_heroineWanted{false};  // creator.txt `body heroine`
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream file(path, std::ios::binary);
@@ -824,6 +829,8 @@ void OnImageGame(uintptr_t pawn, uint64_t now) {
     if (!pawn || !CodeReady()) return;
     const uintptr_t def = Get<uintptr_t>(pawn + kDefAt, 0);
     if (!def) return;
+    // The worn model's rig: his names kept, another's mapped for the VR body (RigMapGame.h).
+    if (!Get<uintptr_t>(pawn + kOtherModel, 0)) rigmap::NoteWorn(def, g_heroineWanted.load(std::memory_order_relaxed));
     const uint32_t version = g_planVersion.load(std::memory_order_relaxed);
     if (pawn != g_pawn || def != g_def || version != g_version) {
         Resolve(pawn, def, version);
@@ -907,6 +914,77 @@ void KeepTime(uint64_t now) {
     }
 }
 
+// --- The body (creator.txt `body heroine`; research 10.4 (a), 10.5 step 2) ---------------------------
+// [static, v1053.9.1110.1020] +0x79C140() returns the hero model's package hash; its three callers
+// (the hero's spawn +0x7072BD, the respawn path +0xA6C46F and the hero refresh state +0x91A8C0) take
+// the registered model of it (+0x79C280). The hook returns the heroine's package instead of the
+// hero's while `body heroine` is set, her model is registered in this session, and the VR body can
+// run on her rig (RigMapGame.h SwapReady: the hero's own rig read first, no refusal of hers in this
+// run). So she appears at the next load or respawn, never live; the flashback's young_hero and
+// anything else the game picks are never changed. Nothing is written to the game's save.
+constexpr uint32_t kPickModel = 0x79C140;
+// push rbx; sub rsp,20h; lea rcx,[rip+..]; call +0x59A960; test al,al; je ..
+constexpr uint8_t kPickCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x0D};
+constexpr uint8_t kPickCode2[] = {0x84, 0xC0, 0x74, 0x2C, 0x48, 0x8D, 0x0D};  // at +0x12
+safetyhook::InlineHook g_pickHook;
+std::atomic<int> g_pickState{-1};  // -1 not tried, 0 refused, 1 in
+std::atomic<int> g_pickSaid{-1};   // the last decision logged (a Pick value)
+enum Pick : int { kGameOwn = 0, kSwapped, kNoRig, kNotRegistered, kNotHero };
+
+uint64_t OnPickModel() {
+    const uint64_t game = g_pickHook.call<uint64_t>();
+    if (!g_heroineWanted.load(std::memory_order_relaxed)) return game;
+    Pick pick = kSwapped;
+    const char* why = "";
+    if (game != appearance::kHeroPackage) {
+        pick = kNotHero;  // young_hero (the flashback), her own already, or another
+    } else if (!rigmap::SwapReady(&why)) {
+        pick = kNoRig;
+    } else if (!appearance::ModelRegistered(appearance::kHeroinePackage)) {
+        pick = kNotRegistered;
+    }
+    if (g_pickSaid.exchange(pick) != pick) {
+        switch (pick) {
+            case kSwapped:
+                Log("%s: BODY: the game asked for the hero's model: the Legends heroine's given instead (creator.txt "
+                    "body heroine); the VR body runs on her rig by name (rigmap lines)",
+                    kName);
+                break;
+            case kNoRig:
+                Log("%s: BODY REFUSED: the heroine's model NOT given (%s): the hero's own model", kName, why);
+                break;
+            case kNotRegistered:
+                Log("%s: BODY REFUSED: the heroine's model is not loaded in this session: the hero's own model", kName);
+                break;
+            default:
+                Log("%s: BODY: the game picks a model that is not the hero's (%llX): left as it is", kName,
+                    static_cast<unsigned long long>(game));
+                break;
+        }
+    }
+    return pick == kSwapped ? appearance::kHeroinePackage : game;
+}
+
+// The control thread, once `body heroine` is first read.
+void HookPick() {
+    if (g_pickState.load() >= 0) return;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uint8_t a[sizeof(kPickCode)] = {}, b[sizeof(kPickCode2)] = {};
+    if (!Read(base + kPickModel, a, sizeof(a)) || !Read(base + kPickModel + 0x12, b, sizeof(b)) ||
+        std::memcmp(a, kPickCode, sizeof(a)) != 0 || std::memcmp(b, kPickCode2, sizeof(b)) != 0) {
+        g_pickState.store(0);
+        Log("%s: BODY: the game's model pick (+0x%X) is NOT as expected (another game build?): body heroine "
+            "refused, the hero's own model",
+            kName, kPickModel);
+        return;
+    }
+    g_pickHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kPickModel), reinterpret_cast<void*>(&OnPickModel));
+    g_pickState.store(g_pickHook ? 1 : 0);
+    Log("%s: BODY: the game's model pick (+0x%X) %s", kName, kPickModel,
+        g_pickHook ? "hooked: the heroine's model from the next load or respawn, if her rig maps (body heroine)"
+                   : "NOT hooked: body heroine refused, the hero's own model");
+}
+
 // creator.txt (the control thread): the config, the page, the save, the slots, the sound hook.
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
@@ -940,12 +1018,14 @@ void ReadSwitch(const std::wstring& dir) {
             ingamemenu::AddPage(kPageName, Content, Row, 500);
         }
         hook = g_config.on && g_config.sounds && g_config.soundsTest && !g_soundHooked.load();
+        g_heroineWanted.store(g_config.on && g_config.heroine);
         if (g_config.on) FollowSlotsLocked();
         g_previewEnabled.store(g_config.on && g_config.preview);
         g_previewDistance.store(g_config.distanceCm);
         g_previewSide.store(g_config.sideDeg);
         g_previewOrbit.store(g_config.orbitDeg);
     }
+    if (g_heroineWanted.load()) HookPick();
     KeepTime(GetTickCount64());
     ApplyVoice();
     herovoice::Tick(GetTickCount64());
