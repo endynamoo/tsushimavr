@@ -441,12 +441,17 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         wrist = WristSpeed();  // another hand: its own speed
         lastSide = feed.side;
     }
-    // The draw's time: from the blade starting to slide out to it coming free.
-    const bool sliding = feed.known && feed.sliding;
-    if (sliding && !wasSliding) slideAt = now;
-    wasSliding = sliding;
     float v[3] = {};
     const bool moving = wrist.Add(feed.wrist, feed.dt, feed.known && feed.wristValid, v);
+    // The draw's time: from the blade starting to slide out to it coming free. 2026-12-18 (bout
+    // 390: draws at 492 and 344 cm/s refused, "out in" 4016 and 1312 ms, the hand resting on the
+    // hilt first): the clock starts again while the hand rests (under kRestCmS), so only the
+    // pull itself is timed.
+    constexpr float kRestCmS = 80.0f;
+    const bool sliding = feed.known && feed.sliding;
+    const float handSpeed = moving ? std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) : 0.0f;
+    if (sliding && (!wasSliding || handSpeed < kRestCmS)) slideAt = now;
+    wasSliding = sliding;
     ExitInput in;
     in.now = now;
     in.freed = feed.known && feed.freed;
