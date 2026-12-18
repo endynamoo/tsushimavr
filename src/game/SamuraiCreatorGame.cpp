@@ -198,6 +198,7 @@ ingamemenu::PageContent Content() {
     s.missing = g_missing.load(std::memory_order_relaxed);
     s.faulted = g_faulted.load(std::memory_order_relaxed);
     s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
+    s.headHidden = headwear::SkipsReady();  // the head left out of the player's own view
     if (!g_config.on) {
         ingamemenu::PageContent off;
         off.title = kPageName;
@@ -454,6 +455,92 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
 
 void PublishMissing(uintptr_t pawn, uintptr_t def);  // below, with the sounds
 
+// A list of names in as many lines as it takes (a log line holds 2048 characters).
+constexpr size_t kLogPiece = 1700;
+void LogList(const char* head, const std::vector<std::string>& names) {
+    const std::vector<std::string> pieces = JoinChunks(names, kLogPiece);
+    if (pieces.empty()) {
+        Log("%s: %s: none", kName, head);
+        return;
+    }
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        char part[32] = "";
+        if (pieces.size() > 1) std::snprintf(part, sizeof(part), " (%zu of %zu)", i + 1, pieces.size());
+        Log("%s: %s%s: %s", kName, head, part, pieces[i].c_str());
+    }
+}
+
+// Every group of the look by name, as it is put on (the owner, 2026-12-18: "look at the looks and
+// wire the missing looks"): shown, hidden that the game showed, already removed (a count), and
+// not on this model. Before the first Put, so "that were shown" is the state the look found.
+uint64_t g_ownSig = 0;  // the game's thread: the game's own pieces last logged (WatchOwn)
+void LogPlanGroups(uintptr_t pawn) {
+    if (g_entries.empty()) return;
+    std::vector<std::string> shows, hidesNow, missing;
+    int alreadyRemoved = 0;
+    for (const Entry& e : g_entries) {
+        const std::string name = ShortName(e.want.mesh);
+        const bool show = e.want.want == Want::Show;
+        if (!e.record) {
+            missing.push_back(name + (show ? " (to show)" : ""));
+            continue;
+        }
+        if (show) {
+            shows.push_back(name);
+            continue;
+        }
+        if (Removed(pawn, e.record) == 0) {
+            hidesNow.push_back(name);
+        } else {
+            ++alreadyRemoved;
+        }
+    }
+    Log("%s: the look's groups: %zu shown, %zu hidden that were shown, %d hidden already removed, %zu not on this "
+        "model (lists follow)",
+        kName, shows.size(), hidesNow.size(), alreadyRemoved, missing.size());
+    LogList("  shown by the look", shows);
+    LogList("  hidden by the look (they were shown)", hidesNow);
+    LogList("  NOT on this model", missing);
+}
+
+// The game's own pieces (every group no row of the look decides), logged when they change, at most
+// every 2 s: with the Look row on "Current armour" this is the game's own set for the worn armour
+// and rank, so wearing each armour once in the game's menu names its true set (research 8.4).
+constexpr uint64_t kOwnEveryMs = 2000;
+uint64_t g_ownAt = 0;
+void WatchOwn(uintptr_t pawn, uintptr_t def, uint64_t now) {
+    if (now - g_ownAt < kOwnEveryMs) return;
+    g_ownAt = now;
+    std::vector<std::string> outfit, head, body;
+    uint64_t sig = 1469598103934665603ull;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        const creator::Part part = PartOf(kHeroMeshes[i]);
+        if (part == creator::Part::Prop) continue;
+        const uint64_t hash = GroupHash(kHeroMeshes[i]);
+        bool planned = false;
+        for (const Entry& e : g_entries) planned = planned || e.want.hash == hash;
+        if (planned) continue;
+        const intptr_t record = GroupOf(pawn, def, hash);
+        if (record <= 0) continue;
+        const int removed = Removed(pawn, static_cast<uintptr_t>(record));
+        if (removed < 0) continue;
+        sig = (sig ^ (hash + static_cast<uint64_t>(removed))) * 1099511628211ull;
+        if (part == creator::Part::Body) {
+            if (removed == 1) body.push_back(ShortName(kHeroMeshes[i]));
+        } else if (removed == 0) {
+            (part == creator::Part::Outfit ? outfit : head).push_back(ShortName(kHeroMeshes[i]));
+        }
+    }
+    if (sig == g_ownSig) return;
+    g_ownSig = sig;
+    Log("%s: the game's own pieces now (no row of the look decides them): %zu outfit group(s) shown, %zu hair, "
+        "beard, mask and head piece(s) shown, %zu body group(s) removed",
+        kName, outfit.size(), head.size(), body.size());
+    LogList("  the outfit the game shows", outfit);
+    LogList("  the hair, beard, mask and head pieces the game shows", head);
+    LogList("  the body's groups the game removed", body);
+}
+
 void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     std::vector<GroupWant> plan;
     {
@@ -466,6 +553,7 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     if (!samePawn) old.clear();  // another body (a load, a model swap): nothing of the old to give back
     int shown = 0, hidden = 0, missing = 0;
     std::string missed;
+    if (!samePawn) g_ownSig = 0;  // another body: the game's own pieces said again
     for (const GroupWant& w : plan) {
         Entry e;
         e.want = w;
@@ -515,6 +603,7 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
         "%d joints (%s)",
         kName, static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
         missed.c_str(), joints, RigVerdict(joints));
+    LogPlanGroups(pawn);
 }
 
 uint64_t g_soundObject = 0;  // the game's thread: the object the last apply went to
@@ -555,7 +644,8 @@ void ApplySound() {
         archetype >= 0 ? std::to_string(archetype).c_str() : "the default again", rtpc ? "" : " (NOT reached)");
 }
 
-// The rows' options none of whose meshes is a group of this model (Click skips them), once a model.
+// The rows' options none of whose meshes is a group of this model (Click skips them), and those
+// only part of whose meshes are, once a model; with which of the hero's 311 meshes are on it.
 void PublishMissing(uintptr_t pawn, uintptr_t def) {
     static uintptr_t s_pawn = 0, s_def = 0;
     if (pawn == s_pawn && def == s_def) return;
@@ -566,28 +656,45 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
         std::lock_guard lock(g_mu);
         c = g_config;
     }
+    const auto onModel = [&](const std::string& mesh) { return GroupOf(pawn, def, GroupHash(mesh)) > 0; };
+    int on = 0;
+    std::vector<std::string> notOn;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        if (onModel(kHeroMeshes[i])) {
+            ++on;
+        } else {
+            notOn.push_back(ShortName(kHeroMeshes[i]));
+        }
+    }
+    Log("%s: the hero's meshes on his model: %d of %d (the model has %d group(s); the others are groups the mod has "
+        "no name for)",
+        kName, on, kHeroMeshCount, Get<int32_t>(def + kGroupCount, -1));
+    LogList("  the hero's meshes NOT on his model", notOn);
     Missing m;
-    std::string names;
-    int count = 0;
-    for (const creator::Row r : {creator::Row::Hair, creator::Row::Look, creator::Row::Mask}) {
+    std::vector<std::string> none, partly;
+    for (const creator::Row r : kMeshRows) {
         const Options o = OptionsOf(r);
         for (int i = 1; i < o.count && i < 64; ++i) {
-            const std::vector<std::string> meshes = detail::Words(MeshesOf(r, i, c));
-            if (meshes.empty()) continue;  // shows nothing of its own (a "none"): never skipped
-            bool any = false;
-            for (const std::string& mesh : meshes) any = any || GroupOf(pawn, def, GroupHash(mesh)) > 0;
-            if (any) continue;
-            m.bits[static_cast<int>(r)] |= 1ull << i;
-            ++count;
-            if (names.size() < 200) names += std::string(names.empty() ? "" : ", ") + RowKey(r) + " " + o.list[i].key;
+            const Coverage cov = CoverageOf(MeshesOf(r, i, c), onModel);
+            if (!cov.meshes) continue;  // shows nothing of its own (a "none"): never skipped
+            if (cov.None()) {
+                m.bits[static_cast<int>(r)] |= 1ull << i;
+                none.push_back(std::string(RowKey(r)) + " " + o.list[i].key);
+            } else if (cov.Partly()) {
+                std::string what = std::string(RowKey(r)) + " " + o.list[i].key + " (";
+                for (size_t k = 0; k < cov.missing.size(); ++k) what += (k ? " " : "") + ShortName(cov.missing[k]);
+                partly.push_back(what + ")");
+            }
         }
     }
     {
         std::lock_guard lock(g_missingMu);
         g_missingOptions = m;
     }
-    Log("%s: %d option(s) not on the hero's model, skipped by their rows%s%s", kName, count, count ? ": " : "",
-        names.c_str());
+    Log("%s: %zu option(s) not on the hero's model, skipped by their rows; %zu shown in part (pieces not on it)", kName,
+        none.size(), partly.size());
+    LogList("  options skipped (none of their pieces on the model)", none);
+    LogList("  options shown in part (the pieces not on the model)", partly);
 }
 
 // --- Each shown piece, a second after a look is put on (the owner, 2026-12-16 11:00: "We need that
@@ -692,6 +799,7 @@ void OnImageGame(uintptr_t pawn, uint64_t now) {
         g_checkAt = 0;
         CheckPieces(pawn);
     }
+    if (g_def == def && !Get<uintptr_t>(pawn + kOtherModel, 0)) WatchOwn(pawn, def, now);
     for (Entry& e : g_entries) {
         const bool wasTouched = e.touched;
         bool changed = false;
