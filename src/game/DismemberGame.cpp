@@ -725,7 +725,8 @@ void Prepare(const Blow& blow, const Rows& rows, bool read, Pending* out, Struck
         // is the neck whatever the height; a height of the head away from it is the body.
         const NeckJoints n = st->rig ? FindNeck(st->hashes, joints) : NeckJoints{};
         float head[3], neck[3];
-        if (n.head >= 0 && JointPlace(blow.target, joints, n.head, head)) {
+        const bool neckTold = n.head >= 0 && JointPlace(blow.target, joints, n.head, head);
+        if (neckTold) {
             const bool base = n.neck >= 0 && JointPlace(blow.target, joints, n.neck, neck);
             float d = NAN, neckAxis[3];
             if (AtNeck(blow.at, base ? neck : nullptr, head, &d, neckAxis)) {
@@ -739,6 +740,21 @@ void Prepare(const Blow& blow, const Rows& rows, bool read, Pending* out, Struck
                 p.by = "by his neck joints: not the neck";
             }
             p.neckDistance = d;
+        }
+        // A corpse lies: his height tells nothing. The ragdoll's body the blade entered names the
+        // part (RagdollAlive.h), unless his neck joints told the neck already.
+        const bool named = blow.corpse && (blow.part == Part::Arm || (blow.part == Part::Head && !neckTold));
+        if (named && p.part != Part::Head) {
+            p.part = blow.part;
+            p.side = blow.side;
+            p.by = blow.part == Part::Arm ? "the ragdoll's arm the blade entered (a corpse)"
+                                          : "the ragdoll's neck the blade entered (a corpse)";
+            if (blow.axis[0] != 0.0f || blow.axis[1] != 0.0f || blow.axis[2] != 0.0f) {
+                for (int k = 0; k < 3; ++k) axis[k] = blow.axis[k];
+            }
+        } else if (blow.corpse && p.part != Part::Head) {
+            p.part = Part::Body;  // not by his height: he lies
+            p.by = "a corpse's body (not the neck or an arm)";
         }
     }
     p.across = AcrossDegrees(axis, blow.blade, blow.move, &p.acrossKnown);
@@ -757,6 +773,8 @@ void Queue(const Pending& p) {
 }
 
 uintptr_t g_cut[32] = {};  // targets cut already
+Part g_cutPart[32] = {};   // and what came off (2026-12-18: a corpse may lose another part)
+Side g_cutSide[32] = {};
 int g_cutNext = 0;
 uint64_t g_pieces[32] = {};  // when each piece was made
 int g_piecesNext = 0;
@@ -766,6 +784,20 @@ bool WasCut(uintptr_t target) {
         if (t == target) return true;
     }
     return false;
+}
+// That part of him was cut off already (an arm by its side; a side not known is either).
+bool WasCutPart(uintptr_t target, Part part, Side side) {
+    for (int i = 0; i < 32; ++i) {
+        if (g_cut[i] != target || g_cutPart[i] != part) continue;
+        if (part != Part::Arm || side == Side::Any || g_cutSide[i] == Side::Any || g_cutSide[i] == side) return true;
+    }
+    return false;
+}
+void MarkCut(uintptr_t target, Part part, Side side) {
+    g_cut[g_cutNext] = target;
+    g_cutPart[g_cutNext] = part;
+    g_cutSide[g_cutNext] = side;
+    g_cutNext = (g_cutNext + 1) % 32;
 }
 
 int PiecesAlive(uint64_t now) {
@@ -1365,8 +1397,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
         g_outcome.why = Why::Faulted;
         return;
     }
-    g_cut[g_cutNext] = b.target;
-    g_cutNext = (g_cutNext + 1) % 32;
+    MarkCut(b.target, Part::Head, Side::Any);
     KeepHead(b.target, flying ? 1 : 2, now);  // what is stuck in his head follows it (StuckFollow.h)
     const OwnHead after = PlanOwnHead(b.target, rows);
     char blood[160];
@@ -1729,6 +1760,12 @@ void CutPart(Pending& p, uint64_t now) {
     ArmedRow(b, rows, pick, &v, &sp);
     v.noSlot = pick.own;
     v.mushin = p.mushin;  // mushin-dismember (the aim was taken at the hit)
+    // A corpse (RagdollAlive.h): refused only for a part already off him, so a headless one may
+    // still lose an arm.
+    if (b.corpse) {
+        const Part part = pick.part != Part::None && pick.part != Part::Body ? pick.part : p.part;
+        v.alreadyCut = WasCutPart(b.target, part, part == Part::Arm ? pick.side : Side::Any);
+    }
     if (const Why why = JudgeVictim(c, v); why != Why::Cut) {
         NotCut(p, why);
         return;
@@ -1798,15 +1835,19 @@ void CutPart(Pending& p, uint64_t now) {
     g_outcome.what = part == Part::Head ? "the head off by the game's head row (it flies)"
                      : part == Part::Arm ? "the arm off by the game's own row (its arm cut)"
                                          : "a part off by the game's row";
-    g_cut[g_cutNext] = b.target;
-    g_cutNext = (g_cutNext + 1) % 32;
+    MarkCut(b.target, part, pick.side);
     g_pieces[g_piecesNext] = now;
     g_piecesNext = (g_piecesNext + 1) % 32;
     KeepPiece(b.target, piece, row.pieceKind, now);  // what is stuck in it follows it (StuckFollow.h)
     // The push: along the blade.
     char pushed[200];
     alignas(16) float velocity[4] = {};
-    const float speed = Push(c, b.move, velocity);
+    float speed = Push(c, b.move, velocity);
+    // A corpse's piece goes on with his ragdoll's motion there (RagdollAlive.h).
+    if (b.corpse) {
+        for (int k = 0; k < 3; ++k) velocity[k] += std::isfinite(b.carry[k]) ? b.carry[k] : 0.0f;
+        speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]);
+    }
     uintptr_t vt = 0;
     const uintptr_t setter = piece ? PieceSetter(piece, &vt) : 0;
     if (!piece) {

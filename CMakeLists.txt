@@ -2516,6 +2516,18 @@ set_target_properties(ragdoll_drive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the ragdoll after death (header only: the dramatic death's kick, the live corpses'
+# budget and waits, the touches, the wake rule, the corpse's cut; docs/RAGDOLL.md "Alive after death").
+# Run: build/bin/ragdoll_alive_selftest.exe
+add_executable(ragdoll_alive_selftest tests/ragdoll_alive_selftest.cpp)
+target_include_directories(ragdoll_alive_selftest PRIVATE src)
+target_compile_options(ragdoll_alive_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ragdoll_alive_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for hit reactions, stage 1 (header only: hit_react.txt, the strength's soft knee,
 # the spring on the world clock, the head block's turn and guards, the by-name block check, the
 # stacking cap, the write check; docs/HIT-REACTIONS.md). Run: build/bin/hit_react_selftest.exe

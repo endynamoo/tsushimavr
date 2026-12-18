@@ -175,7 +175,10 @@ inline const std::vector<Default>& All() {
         // flies at the pace the first headset looks settled on. No `row ... head`: that was an arm.
         {L"dismember.txt",
          "power 0.8\nhead_push 0.6\nhead_push_most 1000\nhead_lift 450\nfly_most 350\nhead_across 15\nhead_power 0.4\n"},
-        {L"ragdoll.txt", "probe live\n"},
+        // The owner's setup (2026-12-18): the ragdoll writes the corpse's pose, the head punch's live
+        // moment, a harder blow and heavier falls; the dramatic death and the live corpse need no words
+        // (RagdollAlive.h: impulse 1.35, lift 0.45, spin 1, push 1, corpse_cut 350, keep 15).
+        {L"ragdoll.txt", "on\nlive\nhit 2\ngravity 16\n"},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
         // on, with its defaults.
