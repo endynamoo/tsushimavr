@@ -290,7 +290,7 @@ removes all of these files.
 | `overrun.txt` | `camps towns no_friendlies` |
 | `liberation.txt` | `on` |
 | `fortress_react.txt` | `on` |
-| `quests.txt` | `on no_banner pin` |
+| `quests.txt` | `on no_banner pin tales_follow` |
 | `battlefield.txt` | `dead_spacing 30; dead_cap 16` |
 | `zones.txt` | `# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's "Mark a zone here" adds a line.; auto on; live 3; near 60; far 150; dead_proxies on; # The open world (docs/WORLD-SPAWNS.md): nothing appears within 100 degrees of the gaze; Mongols on the; # roads; up to 3 animal groups; a third of the spacing between the Mongols' groups.; view 100; view_los on; view_near 10; roads 75; road_steer on; animals 3; mongols 3` |
 | `gear.txt` | `on` |

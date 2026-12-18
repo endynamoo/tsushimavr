@@ -61,7 +61,29 @@ void TestWords() {
     s = Parse("off tales tales_follow", true);
     Check("words: off drops both", !s.on && !s.tales && !s.talesFollow);
     s = Parse("", false);
-    Check("words: no file: nothing", !s.tales && !s.talesFollow);
+    Check("words: no file: nothing", !s.tales && !s.talesFollow && !s.hideGameTales);
+    s = Parse("on no_banner pin tales_follow", true);
+    Check("words: the shipped text (2026-12-18): tales_follow and hide_game_tales",
+          s.tales && s.talesFollow && s.hideGameTales && !s.unknown &&
+              Describe(s) == "on: alert journal no_banner pin tales_follow");
+    s = Parse("on show_game_tales", true);
+    Check("words: show_game_tales", !s.hideGameTales && !s.unknown && Describe(s) == "on: alert journal banner pin show_game_tales");
+    s = Parse("show_game_tales hide_game_tales", true);
+    Check("words: hide_game_tales", s.hideGameTales && !s.unknown);
+    s = Parse("off hide_game_tales", true);
+    Check("words: off drops the hide", !s.hideGameTales);
+}
+
+void TestHide() {
+    Check("hide: off hides nothing", !tb::HideFromJournal(false, 8) && !tb::HideFromJournal(false, 0));
+    Check("hide: main, side, mythic and memory tales", tb::HideFromJournal(true, 0) && tb::HideFromJournal(true, 3) &&
+                                                          tb::HideFromJournal(true, 8) && tb::HideFromJournal(true, 15) &&
+                                                          tb::HideFromJournal(true, 19) && tb::HideFromJournal(true, 33));
+    Check("hide: the camps (our tales) stay", !tb::HideFromJournal(true, 20) && !tb::HideFromJournal(true, 21) &&
+                                                 !tb::HideFromJournal(true, 22));
+    Check("hide: activities and Legends stay", !tb::HideFromJournal(true, 16) && !tb::HideFromJournal(true, 17) &&
+                                                  !tb::HideFromJournal(true, 18) && !tb::HideFromJournal(true, 23) &&
+                                                  !tb::HideFromJournal(true, 32) && !tb::HideFromJournal(true, -1));
 }
 
 void TestGroups() {
@@ -239,6 +261,7 @@ void TestNames() {
 int main() {
     TestWords();
     TestGroups();
+    TestHide();
     TestJournal();
     TestCensus();
     TestMoves();

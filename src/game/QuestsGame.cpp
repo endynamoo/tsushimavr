@@ -1475,10 +1475,78 @@ void PinLocked(const Settings& s) {
     g_pinOrdered.store(true, std::memory_order_release);
 }
 
+// --- hide_game_tales: the journal's CanShowInJournal answered (display only) -----------------------
+//
+// CanShowInJournal(graph, node) +0x6C3CC0, a leaf with two callers: the journal script's
+// CAN_SHOW_IN_JOURNAL (+0xBF73CB, a jmp) and +0x98314B (a mission's journal mark for the map). Its
+// own answer first; then "no" for the game's main, side and mythic tales (TalesBridge.h
+// HideFromJournal) while the word is on. Nothing in the graph or its nodes is written (the story
+// hide owns the nodes' display flags, StoryHideGame.cpp): turning the word off is the game's own
+// journal at once. Its 16 first bytes are checked: test rdx, rdx; je; test byte [rdx+60h], 8; jne;
+// cmp dword [rdx+40h], 13h; je.
+constexpr uintptr_t kCanShowInJournal = 0x6C3CC0;
+constexpr uint8_t kCanShowInJournalCode[] = {0x48, 0x85, 0xD2, 0x74, 0x36, 0xF6, 0x42, 0x60,
+                                             0x08, 0x75, 0x30, 0x83, 0x7A, 0x40, 0x13, 0x74};
+safetyhook::InlineHook g_journalHook;
+std::atomic<bool> g_hideGameTales{false};
+std::atomic<uint64_t> g_journalAsked{0}, g_journalHidden{0};
+
+bool __fastcall CanShowInJournalDetour(uintptr_t graph, uintptr_t node) {
+    const bool shown = g_journalHook.call<bool>(graph, node);
+    if (!shown || !node || !g_hideGameTales.load(std::memory_order_relaxed)) return shown;
+    g_journalAsked.fetch_add(1, std::memory_order_relaxed);
+    int32_t kind = -1;
+    if (!Rd(node + tales::kNodeKind, &kind, sizeof(kind)) || !tales::HideFromJournal(true, kind)) return shown;
+    g_journalHidden.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
+
+// The detour once, when the word first wants it; logged. Control thread.
+void JournalHookFor(bool want) {
+    g_hideGameTales.store(want, std::memory_order_relaxed);
+    static int tried = 0;  // 0 not yet, 1 in, -1 refused
+    static int said = -1;
+    if (want && !tried) {
+        const uintptr_t base = Base();
+        if (!Same(base + kCanShowInJournal, kCanShowInJournalCode, sizeof(kCanShowInJournalCode))) {
+            tried = -1;
+            Log("%s: tales: the journal's CanShowInJournal (+0x%llX) is NOT this build's: the game's own tales stay in "
+                "its journal",
+                kTag, static_cast<unsigned long long>(kCanShowInJournal));
+        } else {
+            g_journalHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kCanShowInJournal),
+                                                      reinterpret_cast<void*>(&CanShowInJournalDetour));
+            tried = g_journalHook ? 1 : -1;
+            Log("%s: tales: the journal's CanShowInJournal (+0x%llX) checked and %s", kTag,
+                static_cast<unsigned long long>(kCanShowInJournal),
+                g_journalHook ? "hooked (display only: nothing in the graph written)" : "the hook FAILED: nothing hidden");
+        }
+    }
+    const int now = want && tried > 0 ? 1 : 0;
+    if (now != said && (said >= 0 || now)) {
+        Log("%s: tales: %s", kTag,
+            now ? "hide_game_tales: the game's own main, side and mythic tales are kept off its journal (the camps, "
+                  "our fortress tales, stay)"
+                : "show_game_tales: the game's journal lists its own tales as it has them");
+    }
+    said = now;
+    // How many of the game's tales the journal asked about were kept off, a line when it moves.
+    static uint64_t lastHidden = 0;
+    const uint64_t hidden = g_journalHidden.load(std::memory_order_relaxed);
+    if (hidden != lastHidden) {
+        Log("%s: tales: the journal asked about %llu listed tales so far, %llu of them the game's own kept off "
+            "(hide_game_tales)",
+            kTag, static_cast<unsigned long long>(g_journalAsked.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(hidden));
+        lastHidden = hidden;
+    }
+}
+
 // tales: the camp tale tales_follow should follow (the war table's pick), and the game's own
 // track of a camp adopted as our pick (the journal's or the map's "track": the pin follows it
 // too). g_mu held.
 void TalesLocked(const Settings& s) {
+    JournalHookFor(s.on && s.hideGameTales);
     const uint64_t want = tales::FollowTarget(s, g_book, g_saved.tracked);
     g_followWant.store(want, std::memory_order_release);
     if (want != g_talesSaidWant) {
