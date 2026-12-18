@@ -18,14 +18,18 @@
 #include "feature/Feature.h"
 #include "game/AnimalKind.h"  // kArchetype, Name (a corpse's cut)
 #include "game/BlockHit.h"  // GameTimeScale
+#include "game/ChiHomuraGame.h"  // SoundPlayOnce (a hit on a corpse, CorpseHit.h)
+#include "game/CorpseHit.h"
 #include "game/DamagePowerGame.h"  // a corpse's cut: the blade's power
 #include "game/DeathProbe.h"
+#include "game/GashGame.h"  // a slash on a corpse: the game's blood along it
 #include "game/GroundRay.h"
 #include "game/LiveRagdoll.h"
 #include "game/RagdollAlive.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
 #include "game/Suffering.h"
 #include "game/SufferingGame.h"
+#include "xr/HeadTracking.h"  // PunchPulse (a hit on a corpse)
 
 namespace tsv::ragdoll {
 namespace {
@@ -53,6 +57,9 @@ std::atomic<bool> g_installed{false};
 std::mutex g_lock;
 Switch g_switch;  // g_lock
 bool g_said = false;
+// corpse_hits.txt (CorpseHit.h): the control thread sets it, the camera update reads it.
+corpsehit::Settings g_hitsSet;  // g_lock
+bool g_hitsSaid = false;
 
 // No C++ objects here: they must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -230,6 +237,12 @@ struct alignas(64) Slot {
     // Touches waiting for the next job (the camera's, RagdollAlive.h): world m and N s, per body.
     Vec3 touchJ[kBodies], touchAt[kBodies];
     bool touched = false;
+    // A hit on the corpse (CorpseHit.h KickOf), for the next job: world N s at a world m point on
+    // body `kickBody`, `kickSpread` of it shared by the whole man.
+    Vec3 kickJ, kickAt;
+    int kickBody = -1;
+    float kickSpread = 0.0f;
+    bool kicked = false;
     // Published every job for the camera's touches: each body's capsule in the world (m), its ends'
     // velocities (m/s) and its mass.
     alive::Shape shape[kBodies];
@@ -276,6 +289,8 @@ struct Census {
     uint32_t frames = 0;
     double touchSeconds = 0.0, touchMost = 0.0;
     uint32_t back = 0, backNear = 0, touches = 0, woken = 0, bodyTouches = 0, cuts = 0, late = 0, waited = 0;
+    // corpse_hits.txt (CorpseHit.h): slashes (firm ones), strikes, sounds played and not, blood given.
+    uint32_t slashes = 0, firm = 0, strikes = 0, sounds = 0, silent = 0, bled = 0;
     char lastBack[96] = "";
 };
 Census g_census;
@@ -295,6 +310,7 @@ struct Track {
     uint16_t inside[8] = {};
     double lastCut = -1e9;
     double lastWakeSaid = -1e9;
+    double lastHit = -1e9;  // corpse_hits.txt: his last hit (CorpseHit.h Judge's gap)
 };
 Track g_tracks[kMostLive];
 
@@ -387,6 +403,7 @@ void Release(int i, const char* why) {
     s.leaving = false;
     s.shaped = false;
     s.touched = false;
+    s.kicked = false;
 }
 
 // Ground rays (the camera update, where the game casts).
@@ -667,6 +684,9 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.leaving = false;
         s.kick = alive::Kick{};
         s.touched = false;
+        s.kicked = false;
+        s.kickJ = s.kickAt = Vec3{};
+        s.kickBody = -1;
         s.shaped = false;
         for (int b = 0; b < kBodies; ++b) s.touchJ[b] = s.touchAt[b] = Vec3{};
         s.liveSet = liveragdoll::Settings{};
@@ -907,6 +927,13 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
                 s.touchJ[b] = s.touchAt[b] = Vec3{};
             }
             s.touched = false;
+        }
+        // A hit on him (CorpseHit.h): the slash's push at its body, `kickSpread` to the whole man.
+        if (s.kicked) {
+            if (Length(s.kickJ) > 0.0f) s.rd.ApplyImpulse(s.kickAt - s.anchor, s.kickJ, s.kickBody, s.kickSpread);
+            s.kickJ = s.kickAt = Vec3{};
+            s.kickBody = -1;
+            s.kicked = false;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
         if (s.live || s.rd.Time() < s.rd.config().limp) s.rd.SetTargets(local);
@@ -1208,6 +1235,9 @@ struct Source {
     alive::Shape back;  // half an image back (a fast blade between two images)
     bool tanto = false;
 };
+// This image's hands (world m), for the hand a blade's hit pulses (CorpseHit.h BladeHand).
+Vec3 g_handAt[2];
+bool g_handOk[2] = {};
 struct SourcePrev {
     Vec3 a, b;
     bool ok = false;
@@ -1229,6 +1259,7 @@ bool Sources(uintptr_t jin, double now, Source out[kSources]) {
     Vec3 a[kSources], b[kSources];
     bool ok[kSources] = {};
     float f[3], l[3];
+    g_handOk[0] = g_handOk[1] = false;
     if (realhit::HeldBladeEnds(false, f, l)) {
         a[0] = V3(f[0], f[1], f[2]) * 0.01f;
         b[0] = V3(l[0], l[1], l[2]) * 0.01f;
@@ -1249,6 +1280,8 @@ bool Sources(uintptr_t jin, double now, Source out[kSources]) {
                 a[i] = alive::Lerp(fore, hand, 0.5f);
                 b[i] = hand + Unit(hand - fore, V3(0.0f, 0.0f, -1.0f)) * 0.08f;
                 ok[i] = true;
+                g_handAt[side] = hand;
+                g_handOk[side] = true;
             }
             if (JinJoint(palette, kJinRig.role[side ? kShinR : kShinL], &knee) &&
                 JinJoint(palette, kJinRig.role[side ? kFootR : kFootL], &foot)) {
@@ -1296,12 +1329,14 @@ bool Sources(uintptr_t jin, double now, Source out[kSources]) {
 // A blade entered a corpse's neck or arm (RagdollAlive.h CutsCorpse): a cut for the dismemberment,
 // which decides it as any cut (its power, the angle across, the rows, the Blood option, the parts
 // already off him) and logs why not.
-void CutCorpse(uintptr_t person, uintptr_t jin, alive::CutAt at, const alive::Contact& c, const alive::Shape& body,
-               const Source& blade) {
+// The blade's contact with a corpse's body as a hit (dismember.txt's and gash.txt's Blow): `via` says
+// what it is for the log; `swung` gets the swing's speed and height (DamagePower.h).
+dismember::Blow CorpseBlow(uintptr_t person, uintptr_t jin, const alive::Contact& c, const alive::Shape& body,
+                           const Source& blade, const char* via, damagepower::Swing* swungOut) {
     dismember::Blow b;
     b.target = person;
     b.jin = jin;
-    b.via = "a cut on a corpse (the ragdoll)";
+    b.via = via;
     const Vec3 carry = alive::Lerp(body.va, body.vb, c.along);
     const auto cm = [](Vec3 v, float out[3]) {
         out[0] = v.x * 100.0f;
@@ -1324,13 +1359,22 @@ void CutCorpse(uintptr_t person, uintptr_t jin, alive::CutAt at, const alive::Co
     b.power = damagepower::Power(damagepower::Current(), swung);
     b.killed = true;
     b.corpse = true;
+    int32_t archetype = -1;
+    b.archetype = ReadValue(person + animal::kArchetype, &archetype) ? animal::Name(archetype) : "unknown";
+    b.boss = realhit::IsBoss(person);
+    if (swungOut) *swungOut = swung;
+    return b;
+}
+
+void CutCorpse(uintptr_t person, uintptr_t jin, alive::CutAt at, const alive::Contact& c, const alive::Shape& body,
+               const Source& blade) {
+    damagepower::Swing swung;
+    dismember::Blow b = CorpseBlow(person, jin, c, body, blade, "a cut on a corpse (the ragdoll)", &swung);
+    const Vec3 carry = alive::Lerp(body.va, body.vb, c.along);
     b.part = at == alive::CutAt::Neck ? dismember::Part::Head : dismember::Part::Arm;
     b.side = at == alive::CutAt::ArmL ? dismember::Side::Left
              : at == alive::CutAt::ArmR ? dismember::Side::Right
                                         : dismember::Side::Any;
-    int32_t archetype = -1;
-    b.archetype = ReadValue(person + animal::kArchetype, &archetype) ? animal::Name(archetype) : "unknown";
-    b.boss = realhit::IsBoss(person);
     ++g_census.cuts;
     Log("%s: %llX: the %s's blade entered the corpse's %s at %.0f cm/s (power %.2f, the body moving %.0f cm/s): "
         "a cut for the dismemberment",
@@ -1339,12 +1383,160 @@ void CutCorpse(uintptr_t person, uintptr_t jin, alive::CutAt at, const alive::Co
     dismember::NoteHit(b);
 }
 
+// --- A hit on a corpse (corpse_hits.txt, CorpseHit.h) ------------------------------------------------
+
+// corpse_hits.txt as the camera update uses it: copied when the control thread changed it.
+std::atomic<uint32_t> g_hitsVersion{0};
+uint32_t g_hitsSeen = ~0u;
+corpsehit::Settings g_hitsCam;
+const corpsehit::Settings& HitsNow() {
+    const uint32_t v = g_hitsVersion.load(std::memory_order_acquire);
+    if (v != g_hitsSeen) {
+        std::lock_guard guard(g_lock);
+        g_hitsCam = g_hitsSet;
+        g_hitsSeen = v;
+    }
+    return g_hitsCam;
+}
+
+// RealHit's rays that met a dead man (NoteDeadHit), for the next camera update.
+struct DeadHit {
+    uintptr_t person = 0;
+    Vec3 at;        // world m
+    Vec3 velocity;  // m/s; `known` false: the blade's own (its track here)
+    bool known = false;
+    alive::By kind = alive::By::Blade;
+    char what[32] = "";
+    uint64_t tick = 0;
+};
+constexpr int kMostDeadHits = 8;
+constexpr uint64_t kDeadHitMs = 300;
+DeadHit g_deadHits[kMostDeadHits];
+std::mutex g_deadHitLock;
+
+// A dead man who is not a ragdoll (no slot: the game's own body) still takes a hit's sound, pulse
+// and blood: the last hit of each of a few, for corpse_hits.txt's gap.
+struct Recent {
+    uintptr_t person = 0;
+    double at = -1e9;
+};
+Recent g_recent[8];
+double* RecentOf(uintptr_t person) {
+    Recent* oldest = &g_recent[0];
+    for (Recent& r : g_recent) {
+        if (r.person == person) return &r.at;
+        if (r.at < oldest->at) oldest = &r;
+    }
+    *oldest = Recent{person, -1e9};
+    return &oldest->at;
+}
+
+// One hit found this image, done after the touches (its sound, push, pulse, blood and line).
+struct HitDone {
+    int slot = -1;  // the corpse's ragdoll slot, or -1 (the game's own body: no push)
+    uintptr_t person = 0;
+    int body = -1;
+    alive::Contact contact;
+    alive::Shape shape;  // the body's capsule (or a point at the contact)
+    corpsehit::Hit hit;
+    alive::By kind = alive::By::Blade;
+    int source = -1;   // the player's source (Sources), or -1
+    bool ray = false;  // from RealHit's ray (NoteDeadHit), not the ragdoll's own touch
+    char what[32] = "";
+};
+double g_lastHitSound = -1e9, g_lastHitLog = -1e9;
+uint32_t g_hitsUnsaid = 0;
+
+const char* HitWhat(const HitDone& d, const Source* src) {
+    if (d.ray && d.what[0]) return std::strncmp(d.what, "a ", 2) == 0 ? d.what + 2 : d.what;  // "a fist": "fist"
+    if (d.kind == alive::By::Blade) return d.source >= 0 && src[d.source].tanto ? "tanto" : "katana";
+    if (d.kind == alive::By::Hand) return d.source == 2 ? "left fist" : "right fist";
+    return d.source == 4 ? "left foot" : "right foot";
+}
+
+// The hit's sound, pulse, blood and line. The push is given by the caller (into the slot).
+void DoHit(const corpsehit::Settings& hs, const HitDone& d, const Source* src, uintptr_t jin, double now,
+           Vec3 kick) {
+    if (d.kind == alive::By::Blade) {
+        ++g_census.slashes;
+        if (d.hit.tier == corpsehit::Tier::Firm) ++g_census.firm;
+    } else {
+        ++g_census.strikes;
+    }
+    // The sound: the game's own cues at the contact (CorpseHit.h CuesOf), one hit's across all corpses
+    // each kSoundGapS.
+    char heard[160] = "no sound";
+    const corpsehit::Cues cues = corpsehit::CuesOf(hs, d.kind, d.hit);
+    if (cues.count > 0 && jin && now - g_lastHitSound >= corpsehit::kSoundGapS) {
+        g_lastHitSound = now;
+        const float at[3] = {d.contact.at.x * 100.0f, d.contact.at.y * 100.0f, d.contact.at.z * 100.0f};
+        int len = 0;
+        for (int k = 0; k < cues.count; ++k) {
+            const int made = chihomura::SoundPlayOnce(jin, cues.id[k], at);
+            if (made == 1) ++g_census.sounds;
+            else ++g_census.silent;
+            len += std::snprintf(heard + len, sizeof(heard) - static_cast<size_t>(len), "%sthe game's %s %s",
+                                 k ? " and " : "", cues.name[k],
+                                 made == 1 ? "played" : made < 0 ? "NOT played (no audio code)" : "NOT played");
+            if (len < 0 || len >= static_cast<int>(sizeof(heard))) break;
+        }
+    } else if (cues.count > 0) {
+        std::snprintf(heard, sizeof(heard), "%s", jin ? "no sound (another hit's just played)" : "no sound (no Jin)");
+    }
+    // The pulse: the hand nearest the blade's hilt (or the fist's own hand; a foot none).
+    int hand = -1;
+    if (d.kind == alive::By::Blade) {
+        Vec3 hilt = d.contact.at;
+        if (d.source >= 0 && src[d.source].ok) hilt = src[d.source].shape.a;
+        hand = corpsehit::BladeHand(hilt, g_handOk[0], g_handAt[0], g_handOk[1], g_handAt[1]);
+    } else if (d.kind == alive::By::Hand) {
+        hand = d.source == 2 ? 0 : d.source == 3 ? 1
+             : corpsehit::BladeHand(d.contact.at, g_handOk[0], g_handAt[0], g_handOk[1], g_handAt[1]);
+    }
+    const float pulse = corpsehit::PulseOf(hs, d.kind, d.hit);
+    if (hand >= 0 && pulse > 0.0f) xr::PunchPulse(hand, pulse);
+    // The blood: a slash's, through gash.txt's own path (as a real hit's: blood.txt and the game's
+    // Blood option decide, the blade gets its blood too).
+    int spots = -1;
+    if (hs.blood && d.kind == alive::By::Blade) {
+        Source blade;
+        if (d.source >= 0 && src[d.source].ok) {
+            blade = src[d.source];
+        } else {
+            blade.shape.a = blade.shape.b = d.contact.at;
+        }
+        dismember::Blow b = CorpseBlow(d.person, jin, d.contact, d.shape, blade, "a slash on a corpse", nullptr);
+        spots = gash::NoteHit(b);
+        if (spots > 0) ++g_census.bled;
+    }
+    // The line: at most one each 0.3 s (the rest counted, and in the census).
+    if (now - g_lastHitLog >= 0.3) {
+        g_lastHitLog = now;
+        Log("%s: %llX: corpse hit: the %s %s his %s at %.0f cm/s (%s%s): %s; push %.1f N s%s; pulse %.2f in the %s "
+            "hand; blood %s",
+            kSwitchName, static_cast<unsigned long long>(d.person), HitWhat(d, src),
+            d.kind == alive::By::Blade ? "slashed" : "struck", d.body >= 0 ? kBodyDefs[d.body].name : "body",
+            d.hit.speed * 100.0f, corpsehit::TierName(d.hit.tier), d.ray ? ", RealHit's ray (he has no health)" : "",
+            heard, Length(kick), d.slot < 0 ? " (not pushed: no ragdoll body of his near the point)" : "", pulse,
+            hand == 0 ? "left" : hand == 1 ? "right" : "no", spots < 0 ? "not asked" : spots > 0 ? "given" : "none");
+        if (g_hitsUnsaid) {
+            Log("%s: corpse hits: %u more since the last line (in the census)", kSwitchName, g_hitsUnsaid);
+            g_hitsUnsaid = 0;
+        }
+    } else {
+        ++g_hitsUnsaid;
+    }
+}
+
 // The camera update: the player's blade, hands and feet, and the corpses against each other. The
 // impulses go to each corpse's next pose job. At most kMostLive corpses, 6 sources, 12 bodies each.
 void Touch(const Switch& sw, uintptr_t jin, double now) {
     const double t0 = Seconds();
     Source src[kSources];
     const bool sources = Sources(jin, now, src);
+    const corpsehit::Settings& hs = HitsNow();
+    HitDone done[kMostLive + kMostDeadHits];
+    int doneCount = 0;
     struct Corpse {
         bool on = false, asleep = false;
         uintptr_t person = 0;
@@ -1368,7 +1560,18 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
         c.centre = alive::Lerp(s.shape[kBAbdomen].a, s.shape[kBAbdomen].b, 0.5f);
         ++count;
     }
-    if (count == 0 || !(sw.push > 0.0f || sw.corpseCut > 0.0f)) {
+    DeadHit rays[kMostDeadHits];
+    {
+        std::lock_guard guard(g_deadHitLock);
+        for (int i = 0; i < kMostDeadHits; ++i) {
+            rays[i] = g_deadHits[i];
+            g_deadHits[i] = DeadHit{};
+        }
+    }
+    const uint64_t tickNow = GetTickCount64();
+    bool anyRay = false;
+    for (const DeadHit& r : rays) anyRay = anyRay || (r.person && tickNow - r.tick <= kDeadHitMs);
+    if ((count == 0 && !(hs.on && anyRay)) || !(sw.push > 0.0f || sw.corpseCut > 0.0f || hs.on)) {
         for (Track& t : g_tracks) std::memset(t.inside, 0, sizeof(t.inside));
         return;
     }
@@ -1401,6 +1604,22 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
                 if (alive::CutsCorpse(so.kind, ct, wasIn, sw.corpseCut, b) && now - t.lastCut >= alive::kCutGapS) {
                     t.lastCut = now;
                     CutCorpse(c.person, jin, alive::CutAtBody(b), ct, c.shape[b], so);
+                }
+                // corpse_hits.txt (CorpseHit.h): a slash or a strike entering him, heard and felt.
+                if (hs.on && doneCount < kMostLive + kMostDeadHits) {
+                    const corpsehit::Hit h = corpsehit::Judge(hs, so.kind, ct, wasIn, now - t.lastHit);
+                    if (h.hit) {
+                        t.lastHit = now;
+                        HitDone& d = done[doneCount++];
+                        d.slot = i;
+                        d.person = c.person;
+                        d.body = b;
+                        d.contact = ct;
+                        d.shape = c.shape[b];
+                        d.hit = h;
+                        d.kind = so.kind;
+                        d.source = k;
+                    }
                 }
                 const Vec3 j = alive::PushOf(so.kind, ct, c.mass[b], sw.push);
                 if (!alive::Takes(c.asleep, j, c.mass[b])) continue;
@@ -1447,11 +1666,114 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
             }
         }
     }
+    // RealHit's rays that met a dead man (NoteDeadHit): the ragdoll's own touch may have missed him (his
+    // drawn body is elsewhere than the game's, or the blade passed between two images), so each is a
+    // hit too unless he had one within `gap`.
+    for (const DeadHit& r : rays) {
+        if (!hs.on || !r.person || tickNow - r.tick > kDeadHitMs || doneCount >= kMostLive + kMostDeadHits) continue;
+        int32_t life = -1;
+        if (!ReadValue(r.person + kLifeState, &life) || life < gamemove::kDead) continue;  // downed: not here
+        int slot = -1;
+        for (int i = 0; i < kMostLive; ++i) {
+            if (cs[i].on && cs[i].person == r.person) slot = i;
+        }
+        double* last = slot >= 0 ? &g_tracks[slot].lastHit : RecentOf(r.person);
+        // His body nearest the point (a ragdoll's), and the motion across him.
+        int body = -1;
+        float best = 0.6f;  // m: farther, the ray met the game's body away from the drawn one
+        if (slot >= 0) {
+            for (int b = 0; b < kBodies; ++b) {
+                float sa = 0.0f, sb = 0.0f;
+                ClosestSegments(r.at, r.at, cs[slot].shape[b].a, cs[slot].shape[b].b, &sa, &sb);
+                const float dist = Length(alive::Lerp(cs[slot].shape[b].a, cs[slot].shape[b].b, sb) - r.at);
+                if (dist < best) {
+                    best = dist;
+                    body = b;
+                }
+            }
+        }
+        int source = -1;
+        Vec3 velocity = r.velocity;
+        if (r.kind == alive::By::Blade) {
+            float nearest = 1e9f;
+            for (int k = 0; k < 2; ++k) {
+                if (!src[k].ok) continue;
+                float sa = 0.0f, sb = 0.0f;
+                ClosestSegments(src[k].shape.a, src[k].shape.b, r.at, r.at, &sa, &sb);
+                const float dist = Length(alive::Lerp(src[k].shape.a, src[k].shape.b, sa) - r.at);
+                if (dist < nearest) {
+                    nearest = dist;
+                    source = k;
+                    if (!r.known) velocity = alive::Lerp(src[k].shape.va, src[k].shape.vb, sa);
+                }
+            }
+        }
+        alive::Contact ct;
+        ct.met = true;
+        ct.at = r.at;
+        ct.rel = Finite(velocity) ? velocity : Vec3{};
+        alive::Shape shape;
+        shape.a = shape.b = r.at;
+        if (body >= 0) {
+            shape = cs[slot].shape[body];
+            float sa = 0.0f, sb = 0.0f;
+            ClosestSegments(r.at, r.at, shape.a, shape.b, &sa, &sb);
+            ct.along = sb;
+            ct.rel = ct.rel - alive::Lerp(shape.va, shape.vb, sb);
+            if (!Finite(ct.rel)) ct.rel = Vec3{};
+            ct.normal = Unit(alive::Lerp(shape.a, shape.b, sb) - r.at, ct.rel);
+        } else {
+            ct.normal = Unit(ct.rel, V3(0.0f, 0.0f, -1.0f));
+        }
+        // A blade cuts in any direction; a blunt blow's speed is along its own way (into him).
+        if (r.kind != alive::By::Blade) ct.normal = Unit(ct.rel, ct.normal);
+        const corpsehit::Hit h = corpsehit::Judge(hs, r.kind, ct, false, now - *last);
+        if (!h.hit) continue;
+        *last = now;
+        HitDone& d = done[doneCount++];
+        d.slot = body >= 0 ? slot : -1;
+        d.person = r.person;
+        d.body = body;
+        d.contact = ct;
+        d.shape = shape;
+        d.hit = h;
+        d.kind = r.kind;
+        d.source = source;
+        d.ray = true;
+        std::snprintf(d.what, sizeof(d.what), "%s", r.what);
+    }
+    // The hits: their pushes into the slots (with the touches below), then each one's sound, pulse,
+    // blood and line.
+    Vec3 kickJ[kMostLive], kickAt[kMostLive];
+    int kickBody[kMostLive];
+    bool kicked[kMostLive] = {};
+    for (int n = 0; n < doneCount; ++n) {
+        const HitDone& d = done[n];
+        Vec3 j;
+        if (d.slot >= 0 && d.body >= 0) {
+            j = corpsehit::KickOf(hs, d.kind, d.contact, d.hit.speed);
+            if (Length(j) > 0.0f) {
+                kickJ[d.slot] = kicked[d.slot] ? kickJ[d.slot] + j : j;
+                kickAt[d.slot] = d.contact.at;
+                kickBody[d.slot] = d.body;
+                kicked[d.slot] = true;
+                add[d.slot] = true;
+            }
+        }
+        DoHit(hs, d, src, jin, now, j);
+    }
     for (int i = 0; i < kMostLive; ++i) {
         if (!add[i]) continue;
         Slot& s = g_slots[i];
         std::lock_guard guard(s.lock);
         if (s.person != cs[i].person || s.state != State::Running) continue;
+        if (kicked[i]) {
+            s.kickJ = s.kicked ? s.kickJ + kickJ[i] : kickJ[i];
+            s.kickAt = kickAt[i];
+            s.kickBody = kickBody[i];
+            s.kickSpread = hs.jolt;
+            s.kicked = true;
+        }
         for (int b = 0; b < kBodies; ++b) {
             if (!(Length(addJ[i][b]) > 0.0f)) continue;
             s.touchJ[b] += addJ[i][b];
@@ -1484,7 +1806,8 @@ void SayCensus(double now) {
     const uint64_t simNs = g_simNs.exchange(0, std::memory_order_relaxed);
     const uint64_t mostNs = g_simMostNs.exchange(0, std::memory_order_relaxed);
     Census& c = g_census;
-    const bool news = used || moments || c.back || c.touches || c.bodyTouches || c.cuts || c.late || c.waited;
+    const bool news = used || moments || c.back || c.touches || c.bodyTouches || c.cuts || c.late || c.waited ||
+                      c.slashes || c.strikes;
     if (news) {
         const double frames = c.frames ? static_cast<double>(c.frames) : 1.0;
         Log("%s: corpses now: %d live (%d moving, %d asleep, %d going back), %d live moments; in the last %.0f s: %u "
@@ -1495,6 +1818,11 @@ void SayCensus(double now) {
             c.lastBack[0] ? c.lastBack : "none", c.touches, c.woken, c.bodyTouches, c.cuts, c.late, c.waited,
             static_cast<double>(simNs) / 1000.0 / frames, static_cast<double>(mostNs) / 1000.0,
             c.touchSeconds * 1e6 / frames, c.touchMost * 1e6);
+        if (c.slashes || c.strikes) {
+            Log("%s: corpse hits in the last %.0f s: %u slashes (%u firm), %u strikes; %u sounds played, %u NOT "
+                "played; blood given %u times",
+                kSwitchName, now - c.last, c.slashes, c.firm, c.strikes, c.sounds, c.silent, c.bled);
+        }
     }
     Census next;
     next.last = now;
@@ -1539,6 +1867,42 @@ void NoteHit(const dismember::Blow& blow) {
     g_hitNext = (g_hitNext + 1) % 16;
     h.blow = blow;
     h.tick = GetTickCount64();
+}
+
+void SetHitsFile(bool exists, const std::string& text) {
+    const corpsehit::Settings next = corpsehit::Parse(exists, text);
+    {
+        std::lock_guard guard(g_lock);
+        if (g_hitsSaid && next == g_hitsSet) return;
+        g_hitsSaid = true;
+        g_hitsSet = next;
+    }
+    g_hitsVersion.fetch_add(1, std::memory_order_release);
+    char words[512];
+    corpsehit::Describe(next, words, sizeof(words));
+    Log("%s: corpse hits %s%s", kSwitchName, words, exists ? " (corpse_hits.txt)" : " (no corpse_hits.txt)");
+}
+
+void NoteDeadHit(uintptr_t person, const float atCm[3], const float* velocityCmS, int kind, const char* what) {
+    if (!person || !atCm || !std::isfinite(atCm[0] + atCm[1] + atCm[2])) return;
+    const uint64_t tick = GetTickCount64();
+    std::lock_guard guard(g_deadHitLock);
+    DeadHit* into = nullptr;
+    for (DeadHit& h : g_deadHits) {
+        if (h.person == person && tick - h.tick <= kDeadHitMs) return;  // one a man until it is taken
+        if (!into && (!h.person || tick - h.tick > kDeadHitMs)) into = &h;
+    }
+    if (!into) return;
+    *into = DeadHit{};
+    into->person = person;
+    into->at = V3(atCm[0], atCm[1], atCm[2]) * 0.01f;
+    if (velocityCmS && std::isfinite(velocityCmS[0] + velocityCmS[1] + velocityCmS[2])) {
+        into->velocity = V3(velocityCmS[0], velocityCmS[1], velocityCmS[2]) * 0.01f;
+        into->known = true;
+    }
+    into->kind = kind == 0 ? alive::By::Blade : alive::By::Hand;
+    std::snprintf(into->what, sizeof(into->what), "%s", what ? what : "");
+    into->tick = tick;
 }
 
 void Step(uintptr_t jin, uintptr_t ignore) {
@@ -1718,6 +2082,19 @@ public:
                 }
             }
             ragdoll::SetFile(exists, text);
+        }
+        // corpse_hits.txt (CorpseHit.h): a hit on a corpse heard and felt; nothing of it without the file.
+        {
+            switches::Stream file(v.Dir(), L"corpse_hits.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            ragdoll::SetHitsFile(exists, text);
         }
     }
 };

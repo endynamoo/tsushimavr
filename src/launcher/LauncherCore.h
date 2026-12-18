@@ -631,6 +631,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
+        L"corpse_hits.txt",  // a blade, fist or foot on a corpse: the game's flesh sound, a push, blood, a pulse; nothing without it (CorpseHit.h)
         L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
         L"no_glints.txt",  // the red and blue glints refused at the source, on without it; off shows them (NoGlints.h)
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)

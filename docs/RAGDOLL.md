@@ -678,3 +678,65 @@ eased hand-back's look.
 
 Selftest: `ragdoll_alive_selftest` (the words, the kick, the simulated fall, the spin, the budget and waits,
 the touches and the wake rule).
+
+## 2026-12-18: a hit on a corpse heard and felt (`CorpseHit.h`, `corpse_hits.txt`, branch `feat/corpse-hits`)
+
+The owner: "I slashed at dead enemys they are missing a slash sound and reaction but it's a good start since
+you can still dismember them."
+
+**What was there [log, 12:42 on 2026-12-18].** The owner killed SpikeShieldman 47C5B568000 at 12:42:14 and
+slashed the corpse about ten times. Each slash reached RealHit's `Meet` and was refused there: `real hit: none,
+no health (target 47C5B568000, ...)` (12:42:17.005, 17.510, 18.668, 19.168, 19.820, ...): the game takes no hit
+on the dead, so neither its hit sound nor any reaction played. The ragdoll's touch saw 125 touches in that 10 s
+and 4 entries into an arm or the neck (one took the head off, three were `not a firm cut`), but a blade's touch
+is only a drag at 0.35 of its speed, and a chop on a man lying on the ground pushes him into it: almost nothing
+moves (the selftest: a 5 m/s chop straight down moved a sleeping corpse's arm 0.1 cm).
+
+**Now** (`corpse_hits.txt`, shipped empty: on with its defaults; no file: nothing of it):
+
+1. **When.** A hit is either the ragdoll's own touch, the player's blade ENTERING one of a corpse's 12 bodies
+   at `slash` (300 cm/s) or faster, a fist's closing speed at `strike` (300), a foot's at `foot` (600, so that
+   running over a body in the game's stride is no kick); or RealHit's ray that met a man with no health
+   (`ragdoll::NoteDeadHit` at `Meet`'s "no health" and the blunt blows' `no health left`: a fist, a held
+   scabbard or shield), taken only if he is dead (life state 3 or more; a downed man is not a corpse). One hit a
+   corpse each `gap` (250 ms) across both ways, one sound across all corpses each 60 ms. A slow drag is under
+   `slash`, and a body already in the blade is not entered again.
+2. **The sound.** The game's own cue at the contact through the audio spawn (`chihomura::SoundPlayOnce`, as the
+   shield sounds): a slash `wpn_hero_katana_hit_flesh` (the cue the game spawns at the katana's real hit on flesh;
+   bout 370's shield lines heard it there), a firm one (`firm`, 700 cm/s) adds `fx_blood_light` (heard at the same
+   hits). The audio spawn takes no volume, so the speed is in the layers. A fist or foot: `wpn_club_hit_flesh`
+   [a guess: a name matched to the game's cue table, never heard near a fist]. `cue`, `wet`, `thud` change them.
+   No synthesized fallback: a cue the game does not make is counted `NOT played`.
+3. **The reaction.** An impulse at the struck body (`KickOf`): along the source's motion, its downward part
+   turned up by `bounce` (0.6: a chop rebounds a lying man instead of pressing him into the ground), the speed
+   times 2.4 kg (a blade), 1.5 (a fist) or 3 (a foot), at least 6 N s (the jolt of the weakest hit) and at most
+   60, times `kick`; `jolt` (0.3) of it to the whole man (`Ragdoll::ApplyImpulse`'s spread). It goes in at his
+   next pose job and wakes a sleeper. The touch's own push is unchanged and comes on top. A dead man the
+   ragdoll does not have (no slot) gets the sound, pulse and blood, no push.
+4. **The blood.** A slash goes to `gash::NoteHit` as a real hit's does (`Blow::corpse`), so blood.txt, gash.txt
+   and the game's Blood option decide, and the blade is bloodied as at any hit. The dismemberment is not asked
+   here (the touch's `corpse_cut` still is).
+5. **The pulse.** `xr::PunchPulse` in the hand nearest the blade's hilt (a fist: its own hand; a foot: none),
+   0.25 + 0.55 x the speed's share of 12 m/s, a firm slash at least 0.6, times `pulse`.
+
+**Words** (`corpse_hits.txt`): `off`; `no_sound`, `no_kick`, `no_blood`, `no_pulse`; `slash 300`, `strike 300`,
+`foot 600`, `firm 700` (cm/s); `kick 1` (0-3), `jolt 0.3` (0-1), `bounce 0.6` (0-1), `gap 250` (ms, 50-2000),
+`pulse 1` (0-2); `cue <name>`, `wet <name|none>`, `thud <name|none>`.
+
+**The log:**
+- at a change: `ragdoll: corpse hits on: a slash from 300 cm/s (firm from 700), ... (corpse_hits.txt)`
+- a hit, at most one line each 0.3 s: `ragdoll: X: corpse hit: the katana slashed his right upper arm at 812 cm/s
+  (firm): the game's wpn_hero_katana_hit_flesh played and the game's fx_blood_light played; push 19.5 N s; pulse
+  0.62 in the right hand; blood given` (`, RealHit's ray (he has no health)` when the ray found it; `(not pushed:
+  no ragdoll body of his near the point)` without a slot or 60 cm from his drawn body)
+- every 10 s with any: `ragdoll: corpse hits in the last 10 s: N slashes (F firm), S strikes; P sounds played, Q NOT
+  played; blood given B times`
+
+**Not verified (the headset tells):** that the cue sounds right at a corpse and is not the living hit's whole
+mix (the game may set switches on it we do not); `wpn_club_hit_flesh` for fists (a guess); the kick's size and
+the bounce's look; whether a shield contact's window (`shield_sounds.txt`, 450 ms) drops the slash's cue when
+a bash just met someone (it drops the katana's cues then). With `ragdoll.txt` off nothing of this runs (the
+camera update's ragdoll step carries it).
+
+Selftest: `corpse_hit_selftest` (the words, the judge, the kick and bounce, the hand and pulse, the cues, a
+sleeping corpse chopped awake).
