@@ -40,6 +40,11 @@ Nothing was run in the game.
   (`jpf_01..10_head`) villager faces, ~14 named faces, 12 Mongol faces [data]. Each belongs to
   another model and is skinned to that model's face joints; none can be shown on Jin's model.
   Needs the "puppet" way (another pawn posed from Jin's skeleton). Not for Friday.
+- **The Legends heads (2026-12-18, section 9):** Legends has no faces of its own for a male
+  samurai (its men are the hero's model); its heads are the heroine's (one face, 6 eyebrow sets,
+  10 hairs, her own model, **resident in story** [live]) and its head gear. The five Legends Oni
+  masks are on the hero's model under other group names (`oni_mask_01..05`) and are now in the
+  Mask row; the heroine's head needs the whole-model swap, blocked on the VR body's role map.
 - **Voices and attack sounds (2026-12-18, section 7):** the switch below is the armour foley and
   changes nothing heard; the class efforts are in the Legends sound package, not loaded in story.
   Built instead: the hero's voice lines go to the chosen class's voice or to silence (7.3).
@@ -662,6 +667,140 @@ creator:   the body's groups the game removed: ...
 last block is logged when the game's own pieces change, at most every 2 s: with the Look row on
 "Current armour", changing armour in the game's own gear menu logs **the game's true set for that
 armour and rank**, which is how the guessed sets get checked (and fixed with `set look`).
+
+## 9. The Legends heads (2026-12-18)
+
+The owner (2026-12-18): "Sounds work, we need to pull legends heads and add that to the samurai
+creator". Branch `feat/legends-heads` from `test/beta`. Sources: the player's own packages, read
+only: `gapack_misc_h.psarc` (it holds exactly `hero.xpps` and `heroine.xpps`) and
+`gapack_meshes.psarc` (2370 mesh names) unpacked with the MIT-licensed UnPSARC already in
+`C:\Apps\_tools` into a scratch folder (the old unpacked copies in `C:\Apps\_tools` are gone);
+the pinned exe (capstone); the game folder's logs of 2026-12-17 (`tsushimavr.8.log`,
+`tsushimavr.9.log`: the appearance probe's only runs). Only names, hashes, counts and offsets are
+written here. Tags: **[data]** the packages, **[static]** the exe, **[live]** a log, **[guess]**.
+Clean room: no outside source was needed.
+
+### 9.1 Where the Legends heads are
+
+- **Legends has two player models, no more.** `+0x79C140` picks the hero's model package; in a
+  Legends session `+0x8EF910(gender)` gives only `heroine` (gender 1) or `hero` [static,
+  re-read: `79C156..79C181`]. The four classes are those two models wearing class gear
+  (JIN-APPEARANCE 2). So **a male Legends samurai has the hero's own face** (`hero_head`, the only
+  head of `hero.xpps`): there is no male Legends face to pull [data: no other head mesh is a group
+  of his model, 9.2].
+- **The heroine's head** (`heroine.xpps`, her model only): one face `jpf_01_head`, **six eyebrow
+  sets** `jpf_eyebrow_chenlynn / _chungcharlet / _kawamurachihiro / _linchristine / _misawayoko /
+  _takahashialpha`, and **ten hairs** `jpf_01_hair`, `jpf_01_hair_02 .. _05`, `jpf_02_hair`,
+  `jpf_hair_tomoe`, `jpf_ikeda_hair`, `jpf_hunter_hair`, `samurai_guardian_kaede_hair` (each
+  `<name>_grp` is in her group index, 9.2) [data]. That is the "Legends head" a player would pick.
+- **The Legends head gear on the hero's model:** the Legends helmets, crests and straw hat
+  were already offered (Helmet row: "Legends", "Elite legend", "Straw legend",
+  the Kamakura and Clan crests) [code]; **the five Legends Oni masks were not** (9.3).
+- **Her model is resident in story.** Both probe runs of 2026-12-17 in a plain story session (no
+  `bridge_load`, Legends byte 0): `appearance: probe: 3 hero model(s) registered; the heroine's IS
+  loaded in this session` (`hero`, `young_hero`, `heroine`) at 13:25:04, 13:26:27, 13:29:48 and
+  13:42:46 [live]. JIN-APPEARANCE's main unknown for the woman option ("her model is not loaded in
+  story") is answered: it is.
+
+### 9.2 The group index in a package, and the census
+
+Each model package carries its group index as 16-byte rows `{u64 GameHash("<name>_grp"), u64
+offset of the group's record}`, the same index `FindGroup +0x58D4E0` searches in memory
+(LEGENDS-LOOKS 1.1). Found from a known hash (`hero_head_grp` at file `+0x13E40`) and bounded by
+the rows' offsets: **`hero.xpps` `+0x13AD0`: 958 rows**, the same count as the live line `appearance:
+probe: his model has 958 groups` [data = live]; **`heroine.xpps` `+0x146470`: 190 rows** [data].
+
+Against the 2370 mesh names (each tried as `<name>`, and without `hero_` / `heroine_` /
+`heroine_hero_`):
+
+| | Result |
+|---|---|
+| Groups of his model with a known name | 309 of 958 (the rest are unnamed: no mesh file of that name) |
+| The creator's 311 names (`kHeroMeshes`) on his model | 297: **not** the 5 `hero_oni_mask_0N`, the 8 `hero_adachi_costume*`, `hero_ghost_mask_prop` |
+| Under another name | `oni_mask_01 .. _05` and `adachi_costume_boots / _bottle / _chest / _hands / _pants / _skirtarmor / _thightcovers` (the mesh's `hero_` dropped in the group's name) |
+| Every other named group of his model | already in `kHeroMeshes` |
+| The heroine's face, brows, hairs (`jpf_*_grp`) on his model | **none** (and the live probe, which looks for `jpf_01_head_grp`, `jpf_01_hair_grp` and `jpf_hair_tomoe_grp` and logs only those found, logged none of them) [data + live] |
+| Her masks | keep his group names (`hero_mask_half_fox_grp` and the other half masks, `oni_mask_01..05_grp`) [data] |
+
+This matches the live lines exactly: `5 option(s) not on the hero's model ... mask oni_1 ..
+oni_5` and the Adachi look's `8 of the plan not on this model` (section 8.1).
+
+### 9.3 Built: the Legends Oni masks (`feat/legends-heads`; untested in the headset)
+
+- The Mask row has five more options at its end, **Oni 1 .. Oni 5** (keys `oni_1..oni_5`), each
+  the group `oni_mask_0N` (the Legends gear `HeadOniMask01..05`, slot `ArmorMaskFull`,
+  `docs/armour-catalogue.csv`). The same path as every mask: `AddGroup` / `RemoveGroup` by name
+  hash, kept per save slot in `tsushimavr_look.json`, re-applied after the gear refresh.
+- `kHeroMeshes` names the five by their groups (`oni_mask_0N`, not `hero_oni_mask_0N`), so the
+  mask choice hides them, the census counts them, and **the head hide gets their draw keys**
+  (`PublishHeadKeys` reads every mask group's parts by these names): an Oni mask is left out of
+  the player's own view like any mask [code; the keys are read live].
+- Appended: the saves' keys and every other option's place stay. Nothing else of the creator
+  changed (the Sounds and voice code are untouched).
+- **The Adachi look (not built, a creator.txt line to try):** its 8 pieces were asked for by their
+  meshes' names. Without a build:
+  `set look adachi adachi_costume_boots adachi_costume_bottle adachi_costume_chest adachi_costume_hands adachi_costume_pants adachi_costume_skirtarmor adachi_costume_thightcovers`
+  (the base `hero_adachi_costume` has no group under either name: very likely the base is the
+  other seven together [guess]).
+
+### 9.4 The heroine's head on the creator: the ways
+
+| | Way | Verdict | Why |
+|---|---|---|---|
+| (b) | Her head as groups of the hero's model | **Not possible** | Her face, brows and hairs are not in his 958-row index [data] nor found live [live]; a group can only turn on the model's own parts (8.3) |
+| (a) | **Swap the whole hero model** to `heroine` at `+0x79C140` (as Legends does), her head rows on her model | **Possible, not safe today** | Resident in story [live]; the game's own decision point [static]. But see below |
+| (c) | A second pawn of her model posed from the hero's | Not today | No spawn of a hero-like pawn known (section 1, "a clone pawn") |
+
+**Why (a) is not built for the beta** (each from the code, not a guess):
+
+1. **The VR body ignores her rig.** `HeroRig.h` `RigFilter::Note` takes a pose job as the hero's
+   only at 655 joints (or the young rig's 634 while the flashback is ahead); her 658-joint job
+   is `Use::Ignore`, so the eye, arms, legs, fingers and weapons all stop and **the headset falls
+   back to the game's chase camera**. The "another rig" view (`Check`) takes joint 18 as the head;
+   on her rig joint 18 is a face joint (her skull is 15, her head 16; `Appearance.h kRoles`).
+2. **Every joint number of the mod is the hero's.** 32 lines naming `655` or `kGrownJoints` in 16 files, and the joint
+   constants of the IK, fingers, legs, head hide, near cull and weapons in about 44 files. The fix
+   is known (JIN-APPEARANCE 3: one role map, `appearance::MapRoles`, read under every solver; 79
+   of 83 roles on her rig by name, the 4 missing are optional foot helpers), and is a day-plus of
+   mechanical change across code that other agents are editing today (sign hand poses, Iai, the down).
+3. **The creator's looks are his groups.** Her index has 190 rows against his 958; the story
+   armours, his hairs, helmets and Legends class sets (`hero_*`) are not hers. Her masks keep his
+   names, so the Mask row would work on her; the Look, Hair, Helmet and Beard rows would not.
+4. **When it applies:** `+0x79C140` is read at the hero's spawn (`+0x7072BD`) and by one case of
+   the state machine `+0x91A3A0` (it swaps `[this+0x200]` when the pick differs) [static]; what
+   starts that case is not read. So a swap shows at the next load or respawn at the earliest, not
+   live in the preview.
+5. Unknowns: story code that expects the hero's model (cutscenes film the hero; her 66 face joints
+   get no facial animation from his scenes [guess]); whether anything saves the model (nothing
+   found; the Legends gender word `[+0x1CF52B0+0x2814]` is never written by this plan).
+
+### 9.5 The plan for "a Legends head" (the woman option), in order
+
+1. **The role map under the VR body** (JIN-APPEARANCE 3), on the hero first with no visible
+   change: `RigFilter` accepts a rig whose `Classify` is `Remapped`; every joint constant read
+   through the map. Selftests per subsystem with both rigs' tables. Large; after the beta.
+2. **The swap**, behind a creator.txt word (`body heroine`), off by default: hook `+0x79C140` to
+   return `heroine` (`0x656200C58322`) while chosen and `+0x79C280("heroine")` is non-zero; else
+   the game's own. The save's `body` field (always `hero` today) carries the choice. First in the
+   VR menu's yard save, never a player's save until seen working.
+3. **Her Head rows:** Face (one; the brows: 6), Hair (10), from 9.1; her head hide keys by her
+   group names (`PublishHeadKeys` with her list); the rows that are his groups hidden or swapped
+   for her own (her Legends outfits: Hunter, Samurai Ash/Blood/Ink, Ronin 2, the guardian).
+4. The probe (`appearance.txt probe`) already logs which models are registered; add her rig's
+   `MapRoles` verdict live once the swap runs.
+
+### 9.6 The log lines (no new line; the existing ones now read)
+
+```
+creator: the hero's meshes on his model: 302 of 311 (...)        # 297 before: the Oni masks found
+creator:   the hero's meshes NOT on his model: adachi_costume, adachi_costume_boots, ..., ghost_mask_prop
+creator: 1 option(s) not on the hero's model, skipped by their rows; 0 shown in part (...)
+creator:   options skipped (none of their pieces on the model): look adachi   # was: mask oni_1 .. oni_5
+creator: head pieces' draw keys given to the head hide: N part(s) of 135 ... group(s) of his model (0 not on it)
+creator: pieces of the look ... oni_mask_01 ...                   # when Oni 1 is picked
+```
+(Expected values from the data, untested. Live on 12-17: `1454 part(s) of 130 ... (5 not on it)` and
+`5 option(s) not on the hero's model ...: mask oni_1, ... oni_5`.)
 
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
