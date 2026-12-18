@@ -215,6 +215,10 @@ bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
 // break's damage step (LockBreak.h). `lock` a number of the move's own (when its X went in),
 // never 0 while it runs.
 bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock);
+// A kill move asked of the game (its X, or its ask by key) that has not started yet: the lock break
+// shields the samurai's health in it too (the owner, 2026-12-18, bout 383: a rescuer's full blow in a
+// counter's kill that was still starting took 37.4 to 1.0, then the next one downed him). Lock-free.
+bool MoveAskedNow(gamemove::Kind* kind, uintptr_t* target);
 // The lock break (LockBreak.h): the game's move that has Jin's body is over for the mod now, as if
 // it had ended: his body, arms, guard, blade and the camera go back to the player at once (the
 // move's view fades back). Past its kill point (it landed) with the enemy still standing, the

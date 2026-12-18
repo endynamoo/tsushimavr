@@ -499,8 +499,31 @@ float LockGuard(uintptr_t jin, float damage) {
     uint64_t lock = 0;
     const bool locked = realhit::MoveNow(&kind, &victim, &lock) && lockbreak::IsKillMove(kind);
     const uint64_t now = GetTickCount64();
-    std::lock_guard guard(g_breakLock);
     const float health = Get<float>(jin + kHealth, NAN);
+    // The game's ESTIMATE of a blow still coming (JinBuffs.h StepKind: it asks one every frame of an attack's
+    // wind-up) is no strike: it never breaks a move or says a shielded hit (the owner, 2026-12-18, bout 383:
+    // "I was kicked out a finisher" by repeated estimates of one 56.3 blow that had not landed). What it is
+    // told is what the blow would be, so the game's own grading reads the same as for the blow.
+    if (jinbuffs::StepNow().kind == jinbuffs::StepKind::Estimate) {
+        const bool shielded = locked || g_breaker.Shielded(now);
+        return shielded ? lockbreak::ShieldedDamage(damage, health) : damage;
+    }
+    // Asked, not started yet (the pull, the counter's dash): shielded, no break (it hands back by itself).
+    {
+        gamemove::Kind asked = gamemove::Kind::Finisher;
+        uintptr_t whom = 0;
+        if (!locked && realhit::MoveAskedNow(&asked, &whom) && lockbreak::IsKillMove(asked)) {
+            static uint64_t saidAsked = 0;
+            const float now2 = lockbreak::ShieldedDamage(damage, health);
+            if (now - saidAsked > 500) {
+                saidAsked = now;
+                Log("lock break: a blow of %.1f while the kill move on %llX was still starting: shielded to %.1f "
+                    "(health %.1f)", damage, static_cast<unsigned long long>(whom), now2, health);
+            }
+            return now2;
+        }
+    }
+    std::lock_guard guard(g_breakLock);
     if (locked && realhit::CounterKillOn(victim)) {
         static uint64_t said = 0;
         if (now - said > 1000) {

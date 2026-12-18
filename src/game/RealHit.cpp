@@ -9080,6 +9080,13 @@ bool KillMoveConfirmed() {
 }
 
 
+bool MoveAskedNow(gamemove::Kind* kind, uintptr_t* target) {
+    if (!Finishing() || g_moveConfirmed.load(std::memory_order_relaxed)) return false;
+    *kind = static_cast<gamemove::Kind>(g_moveKindNow.load(std::memory_order_relaxed));
+    *target = g_finishTarget.load(std::memory_order_relaxed);
+    return true;
+}
+
 bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock) {
     if (!KillMoveConfirmed()) {
         return false;
