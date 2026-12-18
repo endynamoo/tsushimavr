@@ -99,7 +99,10 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 
 // --- Callers ----------------------------------------------------------------------------------
 
-enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Count };
+// Relief (2026-12-18, Reinforce.h, docs/MACRO-LOOP.md 3.2): the relief director's members, added out
+// of view to a contested place's rosters or far out. Unlike the fortress's one-off wave it answers
+// to every limit (the cap, the frame-rate guard, the budget): its waves are made a few at a time.
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Relief, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
 inline const char* CallerName(Caller c) {
@@ -113,6 +116,7 @@ inline const char* CallerName(Caller c) {
         case Caller::Spirit: return "spirit";  // the Spirit Dog (SpiritDog.h), an ally
         case Caller::Overrun: return "overrun";  // overrun.txt towns: the garrisons (Overrun.h)
         case Caller::Yard: return "yard";  // the practice yard's dummies (PracticeYard.h)
+        case Caller::Relief: return "relief";  // the relief director's waves (Reinforce.h)
         default: return "?";
     }
 }
