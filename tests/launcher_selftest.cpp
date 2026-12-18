@@ -1101,8 +1101,11 @@ void TestNoModWrites(const char* root) {
     // 2026-12-14 (the owner): the VR Frame generation box (fsr_framegen.txt) and the VR upscaling
     // pick (vr_aa.txt) on the Graphics page too.
     // game-fg: the VR Frame gen box is the game's own FrameGen now, so fsr_framegen.txt left the list.
-    Check("no writes: four player's picks, resolution, thumb_rest, native_stereo, vr_aa",
-          PlayerPickFiles().size() == 4 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+    // 2026-12-18: the Blood pick under Play (blood.txt) too.
+    Check("no writes: five player's picks, resolution, thumb_rest, native_stereo, vr_aa, blood",
+          PlayerPickFiles().size() == 5 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+              LowerName(PlayerPickFiles()[4].file) == L"blood.txt" && LauncherMayWrite(L"C:\\Game\\blood.txt") &&
+              !LauncherMayWrite(L"C:\\Game\\blood.txt.off") &&
               LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
               LowerName(PlayerPickFiles()[2].file) == L"native_stereo.txt" &&
               LowerName(PlayerPickFiles()[3].file) == L"vr_aa.txt" &&
@@ -1200,6 +1203,25 @@ void TestNoModWrites(const char* root) {
         Check("thumb rest: each choice reads back", ThumbRestIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
     }
     Check("thumb rest: another word is Yes", ThumbRestIndex(true, "maybe\n") == 0);
+    // The Blood pick (2026-12-18): Normal (no file), Max, None, one word each; each reads back, and
+    // writing one keeps the file's other words.
+    Check("blood: three one-word choices", BloodChoices().size() == 3 &&
+                                               std::wstring(BloodChoices()[0].label) == L"Normal" &&
+                                               BloodChoices()[0].text == nullptr &&
+                                               std::wstring(BloodChoices()[1].label) == L"Max" &&
+                                               std::wstring(BloodChoices()[2].label) == L"None" &&
+                                               std::wstring(kBloodLabel) == L"Blood");
+    Check("blood: no file is Normal", BloodIndex(false, "none\n") == 0 && BloodIndex(true, "") == 0);
+    for (size_t i = 0; i < BloodChoices().size(); ++i) {
+        const char* text = BloodChoices()[i].text;
+        Check("blood: each choice reads back", BloodIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
+        Check("blood: each choice's file text", BloodFileText(false, "", static_cast<int>(i)) == (text ? text : ""));
+        const std::string kept = BloodFileText(true, "max\nkatana 3\n", static_cast<int>(i));
+        Check("blood: the other words kept", BloodIndex(true, kept) == static_cast<int>(i) &&
+                                                 kept.find("katana 3\n") != std::string::npos);
+    }
+    Check("blood: bloodless reads as None", BloodIndex(true, "bloodless\n") == 2);
+    Check("blood: the tip says what None keeps", std::wstring(kBloodTip).find(L"dismemberment still work") != std::wstring::npos);
     Check("no writes: not resolution.txt set aside", !LauncherMayWrite(L"C:\\Game\\resolution.txt.off"));
     for (const Setting& s : Settings()) {
         Check("no writes: a setting is a mod switch", IsModSwitch(s.file));

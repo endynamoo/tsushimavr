@@ -47,12 +47,22 @@ bool Near(float a, float b) {
 
 void TestParse() {
     const Config none;
-    Check("defaults: on, x2.5", none.on && none.factor == 2.5f);
+    Check("defaults: on, Normal, x1.25", none.on && none.mode == Mode::Normal && none.factor == 1.25f &&
+                                             kNormal == 1.25f && kDefault == kNormal);
     Factors f = Resolve(none);
-    Check("defaults: body, level, particles, blade x2.5", f.body == 2.5f && f.level == 2.5f &&
-                                                             f.particles == 2.5f && f.blade == 2.5f);
-    Check("defaults: a spot's area x2.5 (its radius by the square root)",
+    Check("defaults: body, level, particles, blade x1.25", f.body == 1.25f && f.level == 1.25f &&
+                                                              f.particles == 1.25f && f.blade == 1.25f &&
+                                                              !f.none);
+    Check("defaults: a spot's area x1.25", Near(f.size * f.size, 1.25f));
+    // Max: the blood up to 2026-12-17, exactly (x2.5).
+    const Config max = Parse("max\n");
+    Check("max: on, x2.5", max.on && max.mode == Mode::Max && max.factor == 2.5f && kMax == 2.5f);
+    f = Resolve(max);
+    Check("max: body, level, particles, blade x2.5", f.body == 2.5f && f.level == 2.5f &&
+                                                        f.particles == 2.5f && f.blade == 2.5f);
+    Check("max: a spot's area x2.5 (its radius by the square root)",
           Near(f.size * f.size, 2.5f));
+    f = Resolve(none);
     Check("defaults: the materials' constant unchanged", f.shader == 1.0f);
     Check("an empty file is the defaults", Parse("") == Config{});
     Check("off", !Parse("off").on);
@@ -64,7 +74,7 @@ void TestParse() {
     Check("factor, upper case", Parse("FACTOR 1.5").factor == 1.5f);
     Check("blood: at most 10", Parse("blood 50").factor == 10.0f);
     Check("blood: at least 0.1", Parse("blood 0").factor == 0.1f);
-    Check("blood without a number: the default", Parse("blood probe").factor == 2.5f &&
+    Check("blood without a number: the default", Parse("blood probe").factor == kNormal &&
                                                      Parse("blood probe").probe);
     const Config c = Parse("blood 2; size 1, shader 1.5 particles 0 blade 1 level 3 body 2.2");
     f = Resolve(c);
@@ -74,16 +84,59 @@ void TestParse() {
     Check("a knob: not below 0", Resolve(Parse("level -2")).level == 0.0f);
     Check("unknown words are skipped", Parse("lots of gore 2").factor == 2.0f);
     char text[1200];
-    Check("describe: on", Describe(none, text, sizeof(text)) > 0 && std::strstr(text, "x2.50"));
+    Check("describe: on", Describe(none, text, sizeof(text)) > 0 && std::strstr(text, "NORMAL x1.25"));
+    Check("describe: max", Describe(max, text, sizeof(text)) > 0 && std::strstr(text, "MAX x2.50"));
     Check("describe: off", Describe(Parse("off"), text, sizeof(text)) > 0 &&
                                std::strstr(text, "OFF"));
+}
+
+// 2026-12-18: the three levels (Normal, Max, None), read from blood.txt, and the launcher's pick's
+// text (WithMode: the level word replaced, every other word kept).
+void TestLevels() {
+    Check("level: the words", Parse("normal").mode == Mode::Normal && Parse("MAX").mode == Mode::Max &&
+                                  Parse("none").mode == Mode::None && Parse("Bloodless\n").mode == Mode::None);
+    Check("level: the last word wins", Parse("max none").mode == Mode::None && Parse("none max").mode == Mode::Max);
+    Check("level: after blood without a number", Parse("blood none").mode == Mode::None &&
+                                                     Parse("blood max").factor == kMax);
+    Check("level: a number over the level", Parse("max blood 4").factor == 4.0f && Parse("3 max").factor == 3.0f &&
+                                                Resolve(Parse("max 1.5")).body == 1.5f);
+    Check("level: in equality", !(Parse("max") == Parse("")) && !(Parse("none") == Parse("")) &&
+                                    Parse("normal") == Parse(""));
+    const Factors n = Resolve(Parse("none"));
+    Check("none: bloodless, every factor 1", n.none && n.body == 1.0f && n.level == 1.0f && n.size == 1.0f &&
+                                                 n.particles == 1.0f && n.shader == 1.0f && n.blade == 1.0f &&
+                                                 n.katana == 1.0f && n.selfAmount == 1.0f);
+    Check("none: with off too", Resolve(Parse("off none")).none && Resolve(Parse("none off")).none);
+    Check("none: not Normal, Max or off", !Resolve(Parse("")).none && !Resolve(Parse("max")).none &&
+                                              !Resolve(Parse("off")).none);
+    char text[1200];
+    Check("none: described", Describe(Parse("bloodless"), text, sizeof(text)) > 0 &&
+                                 std::strstr(text, "NONE (bloodless)") && std::strstr(text, "dismemberment"));
+    Check("none: your own described", DescribeOwn(Parse("none"), text, sizeof(text)) > 0 &&
+                                          std::strstr(text, "none (bloodless)"));
+    Check("mode of: no file is Normal", ModeOf(false, "none\n") == Mode::Normal &&
+                                            ModeOf(true, "") == Mode::Normal && ModeOf(true, "max") == Mode::Max);
+    // The launcher's pick: the level word replaced, the rest kept.
+    Check("with mode: no file, Normal: none needed", WithMode("", Mode::Normal).empty());
+    Check("with mode: Max, None", WithMode("", Mode::Max) == "max\n" && WithMode("", Mode::None) == "none\n");
+    Check("with mode: a level replaced", WithMode("max\n", Mode::None) == "none\n" &&
+                                             WithMode("none\n", Mode::Normal).empty() &&
+                                             WithMode("bloodless\r\n", Mode::Max) == "max\n");
+    Check("with mode: other words kept", WithMode("probe max\nkatana 3\n", Mode::None) == "none\nprobe\nkatana 3\n" &&
+                                             WithMode("seam 0.5, MAX self_most 0.2", Mode::Normal) ==
+                                                 "seam 0.5 self_most 0.2\n");
+    for (const Mode m : {Mode::Normal, Mode::Max, Mode::None}) {
+        const std::string t = WithMode("katana 3 none\nprobe\n", m);
+        const Config c = Parse(t);
+        Check("with mode: reads back", c.mode == m && c.katana == 3.0f && c.probe);
+    }
 }
 
 // --- 2. The math -------------------------------------------------------------------------------
 
 // Bout 227: the head and face keep the game's own blood; the katana gets more.
 void TestFaceAndKatana() {
-    const Factors d = Resolve(Parse(""));
+    const Factors d = Resolve(Parse("max"));
     Check("face: 140 cm by default", d.face == kFaceAbove && kFaceAbove == 140.0f);
     Check("face: a place at 150 cm is his face", AtFace(150.0f, d.face) && AtFace(140.0f, d.face));
     Check("face: the chest is not", !AtFace(120.0f, d.face) && !AtFace(-1.0f, d.face));
@@ -93,6 +146,8 @@ void TestFaceAndKatana() {
                            Resolve(Parse("face 999")).face == 300.0f);
     Check("katana: 2 x factor, its spots x factor, within 10 cm",
           d.katana == 5.0f && d.katanaSize == 2.5f && d.katanaNear == 10.0f);
+    Check("katana: Normal x2.5, its spots x1.25", Resolve(Parse("")).katana == 2.5f &&
+                                                      Resolve(Parse("")).katanaSize == 1.25f);
     const Factors k = Resolve(Parse("blood 2 katana 6 katana_size 3 katana_near 15"));
     Check("katana: set", k.katana == 6.0f && k.katanaSize == 3.0f && k.katanaNear == 15.0f &&
                              k.body == 2.0f);
@@ -104,7 +159,7 @@ void TestFaceAndKatana() {
                                      !(Parse("face 100") == Parse("")));
     char text[1200];
     Check("describe: the katana and the face",
-          Describe(Parse(""), text, sizeof(text)) > 0 && std::strstr(text, "x5.00") &&
+          Describe(Parse("max"), text, sizeof(text)) > 0 && std::strstr(text, "x5.00") &&
               std::strstr(text, "140 cm"));
     // Bout 234: a body's blood passed on to the katana (the hilt) x0.25 by default.
     Check("katana_hand: x0.25 by default", d.katanaHand == kKatanaHand && kKatanaHand == 0.25f);
@@ -135,8 +190,10 @@ void TestFaceAndKatana() {
 
 // Bout 231: a level is the whole body's (his face's too): raised only on Jin by default.
 void TestLevelsOnlyJin() {
-    const Factors d = Resolve(Parse(""));
+    const Factors d = Resolve(Parse("max"));
     Check("levels: Jin's x2.5, others' the game's own", d.level == 2.5f && d.levelOthers == 1.0f);
+    Check("levels: Normal, Jin's x1.25, others' the game's own",
+          Resolve(Parse("")).level == 1.25f && Resolve(Parse("")).levelOthers == 1.0f);
     Check("levels: others' limits the game's own", d.limits == 1.0f);
     const Factors k = Resolve(Parse("level_others 2 limits 1.5 level 3"));
     Check("levels: the words", k.levelOthers == 2.0f && k.limits == 1.5f && k.level == 3.0f);
@@ -176,9 +233,14 @@ void TestLevelsOnlyJin() {
 // Bout 369: the player's own blood (SelfBlood.h): the cap, and the seams on the forearms.
 void TestSelf() {
     const Factors d = Resolve(Parse(""));
-    Check("self: the defaults", d.selfMost == kSelfMost && d.selfAmount == d.body &&
+    Check("self: the defaults (Normal: at most 0.30)", d.selfMost == kSelfMostNormal && kSelfMostNormal == 0.3f &&
+                                                           d.selfAmount == d.body && d.selfAmount == 1.25f &&
                                     d.seam == kSeamShare && d.seamReach == kSeamReach &&
                                     d.seamAt == kSeamFromWrist && Parse("").selfTest < 0.0f);
+    Check("self: Max at most 0.45, x2.5", Resolve(Parse("max")).selfMost == kSelfMost && kSelfMost == 0.45f &&
+                                              Resolve(Parse("max")).selfAmount == 2.5f);
+    Check("self: self_most over a level", Parse("max self_most 0.2").selfMost == 0.2f &&
+                                              Parse("self_most 0.2 max").selfMost == 0.2f);
     const Config c = Parse("self_most 0.6 self_amount 1.5 seam 0.5 seam_reach 5 seam_at 11 self_test 0.4 blood 3");
     Check("self: the words", c.selfMost == 0.6f && c.selfAmount == 1.5f && c.seam == 0.5f &&
                                  c.seamReach == 5.0f && c.seamAt == 11.0f && c.selfTest == 0.4f &&
@@ -197,7 +259,7 @@ void TestSelf() {
                                                        o.katanaHand == d.katanaHand && o.size == d.size);
     char text[1200];
     Check("self: described", DescribeOwn(Parse("self_test 0.4"), text, sizeof(text)) > 0 &&
-                                 std::strstr(text, "at most 0.45") && std::strstr(text, "90% off") &&
+                                 std::strstr(text, "at most 0.30") && std::strstr(text, "90% off") &&
                                  std::strstr(text, "set to 0.40 now"));
     Check("self: described, off and none", DescribeOwn(Parse("off"), text, sizeof(text)) > 0 &&
                                                std::strstr(text, "the game's") &&
@@ -525,6 +587,8 @@ void TestGame(const std::string& path) {
     Check("pinned: the particles' hook +0x745A3E", f.particles == 0x745A3E);
     Check("pinned: the GPU constant's hook +0x75087B", f.gpu == 0x75087B);
     Check("pinned: the materials' hook +0xD168C5", f.shader == 0xD168C5);
+    Check("pinned: bloodless, the getter's load +0x637579", f.load == 0x637579);
+    Check("pinned: bloodless, the materials' show-blood flag +0xD0ECC5", f.showFlag == 0xD0ECC5);
     // The scale in the exe is 1 (nothing writes it; the option's getter gives it or 0).
     const uint8_t* scale = exe.At(kManager, 4);
     float v = 0.0f;
@@ -547,6 +611,7 @@ int main(int argc, char** argv) {
     TestLevelsOnlyJin();
     TestFaceAndKatana();
     TestParse();
+    TestLevels();
     TestMath();
     TestSelf();
     TestLocate();
