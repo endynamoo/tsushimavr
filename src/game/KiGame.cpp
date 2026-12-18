@@ -121,6 +121,31 @@ bool Spend(uintptr_t base, Ability a, float amount) {
     return took > 0.0f;
 }
 
+bool GrantSlot(float slots, const char* why) {
+    if (!On()) {
+        Log("%s: no extra slot for %s: ki.txt `off` (the game's Resolve pays)", kName, why ? why : "?");
+        return false;
+    }
+    const float mostWas = The().Most() - The().ExtraMost();
+    const float before = The().Have();
+    The().SetExtraMost(slots);
+    const float added = The().Fill();
+    Log("%s: an EXTRA SLOT for %s: most %.0f -> %.0f, filled (%.2f -> %.2f, +%.2f)", kName, why ? why : "?",
+        mostWas, The().Most(), before, The().Have(), added);
+    return true;
+}
+
+void EndGrant(const char* why) {
+    if (!(The().ExtraMost() > 0.0f)) return;
+    const float mostWas = The().Most();
+    const float before = The().Have();
+    const float trimmed = The().SetExtraMost(0.0f);
+    Log("%s: the extra slot taken back (%s): most %.0f -> %.0f, Ki %.2f -> %.2f (%.2f over it trimmed)", kName,
+        why ? why : "?", mostWas, The().Most(), before, The().Have(), trimmed);
+}
+
+bool Granted() { return The().ExtraMost() > 0.0f; }
+
 void Refund(Ability a, const char* why) {
     if (!On()) return;
     const float back = The().Refund(a);
@@ -197,7 +222,6 @@ void SetSettings(bool exists, const std::string& text) {
     std::string costs;
     for (int i = 0; i < kAbilities; ++i) {
         const Ability a = static_cast<Ability>(i);
-        if (a == Ability::Iai) continue;  // not routed in stage 1 (iai.txt's own cost)
         char one[64];
         const auto& k = c.cost(a);
         if (k.cooldownMs) {

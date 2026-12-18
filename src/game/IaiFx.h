@@ -108,6 +108,58 @@ inline float EdgeAmount(float age, float strength) {
     return v > 0.6f ? 0.6f : v;  // never more than this much of the edge: it is a cue, not a flash
 }
 
+// --- The impact frame (2026-12-18 second round) ---------------------------------------------------
+// The owner: "Iai flash should do an impact frame". At the cut (and, weaker, an empty flash's draw):
+// a white flash over the whole view for kImpactWhiteS, then an ink frame (near black) for
+// kImpactInkS, then the pale edge pulse: the comfort vignette's sting ring stretched over the whole
+// view (its inner edge kImpactInnerDeg, negative: the middle covered too). Time, not frames: about
+// two images each at 90 Hz. Nothing of the headset's image is held or repeated.
+inline constexpr float kImpactWhiteS = 0.022f;
+inline constexpr float kImpactInkS = 0.022f;
+inline constexpr float kImpactWhite = 0.55f;   // alpha at fx_strength 1 (the cut's)
+inline constexpr float kImpactInk = 0.5f;
+inline constexpr float kImpactEmpty = 0.5f;    // an empty flash's share (and no ink)
+inline constexpr float kImpactMost = 0.85f;
+inline constexpr float kImpactInnerDeg = -60.0f;
+inline constexpr float kImpactOuterDeg = 5.0f;
+inline constexpr float kInkTint[3] = {0.02f, 0.02f, 0.05f};
+inline constexpr float kWhiteTint[3] = {1.0f, 1.0f, 1.0f};
+
+// The view's ring now: its alpha (0 none), colour and edges.
+struct Ring {
+    float amount = 0.0f;
+    float tint[3] = {};
+    float innerDeg = 0.0f;
+    float outerDeg = 0.0f;
+};
+
+// `age` s after the impact (below 0: none), `strong` the cut's (else an empty flash's), at
+// fx_strength `strength`; then the edge pulse (EdgeAmount, from the same moment).
+inline Ring ImpactRing(float age, bool strong, float strength, bool impact) {
+    Ring r;
+    if (!(age >= 0.0f) || !std::isfinite(age) || !(strength > 0.0f)) return r;
+    const float k = strength > 2.0f ? 2.0f : strength;
+    if (impact && age < kImpactWhiteS) {
+        r.amount = std::fmin(kImpactMost, kImpactWhite * k * (strong ? 1.0f : kImpactEmpty));
+        std::memcpy(r.tint, kWhiteTint, sizeof(r.tint));
+        r.innerDeg = kImpactInnerDeg;
+        r.outerDeg = kImpactOuterDeg;
+        return r;
+    }
+    if (impact && strong && age < kImpactWhiteS + kImpactInkS) {
+        r.amount = std::fmin(kImpactMost, kImpactInk * k);
+        std::memcpy(r.tint, kInkTint, sizeof(r.tint));
+        r.innerDeg = kImpactInnerDeg;
+        r.outerDeg = kImpactOuterDeg;
+        return r;
+    }
+    r.amount = EdgeAmount(age, k);
+    std::memcpy(r.tint, kEdgeTint, sizeof(r.tint));
+    r.innerDeg = kEdgeInnerDeg;
+    r.outerDeg = kEdgeOuterDeg;
+    return r;
+}
+
 // How much of a line drawn out over `drawS` shows `age` s in (0 .. 1).
 inline float DrawnOut(float age, float drawS) {
     if (!(age >= 0.0f)) return 0.0f;

@@ -240,7 +240,9 @@ inline Cost DefaultCost(Ability a) {
     switch (a) {
         case Ability::Mushin: return Cost{1.0f, 0};
         case Ability::KageKubi: return Cost{1.0f, 0};
-        case Ability::Iai: return Cost{0.0f, 0};  // not routed in stage 1: iai.txt's own (0)
+        // 2026-12-18: per KILL by the Iai Flash, which pays for its slow motion and chain (the owner:
+        // "Let the slomo and iai flash chain cost 1 ki per kill"); a flash that does not kill: 0.
+        case Ability::Iai: return Cost{1.0f, 0};
         case Ability::GhostHost: return Cost{2.0f, 0};
         case Ability::Genjutsu: return Cost{2.0f, 0};
         case Ability::Raiken: return Cost{1.0f, 0};  // Raiken.h: 1 once, no drain (as Mushin)
@@ -442,7 +444,7 @@ public:
         std::lock_guard lock(lock_);
         config_ = c;
         if (fresh) have_ = c.start;
-        if (have_ > c.most) have_ = c.most;
+        if (have_ > CapLocked()) have_ = CapLocked();
         ++version_;
     }
 
@@ -501,7 +503,7 @@ public:
         readyAt_[i] = 0;
         if (back > 0.0f) {
             have_ += back;
-            if (have_ > config_.most) have_ = config_.most;
+            if (have_ > CapLocked()) have_ = CapLocked();
             ++version_;
         }
         return back;
@@ -516,7 +518,26 @@ public:
     // Ibuki (Ibuki.h): the pool to `most` at once. Returns what was added (0: it was full).
     float Fill() {
         std::lock_guard lock(lock_);
-        return AddLocked(config_.most - have_);
+        return AddLocked(CapLocked() - have_);
+    }
+
+    // A slot more than `most` for a while (2026-12-18, the challenge's grant for the Iai chain: "give
+    // you one extra ki and fill it for the iai flash, after the flash max ki goes back to what it
+    // was before"). 0 takes it away: Ki over `most` is trimmed to it. Returns the Ki trimmed.
+    float SetExtraMost(float extra) {
+        std::lock_guard lock(lock_);
+        extra_ = extra > 0.0f && std::isfinite(extra) ? (extra < kMostKeys ? extra : kMostKeys) : 0.0f;
+        float trimmed = 0.0f;
+        if (have_ > CapLocked()) {
+            trimmed = have_ - CapLocked();
+            have_ = CapLocked();
+        }
+        ++version_;
+        return trimmed;
+    }
+    float ExtraMost() const {
+        std::lock_guard lock(lock_);
+        return extra_;
     }
 
     // Out of combat: `ms` of the regen, up to `regenTo` keys (never takes Ki away).
@@ -539,9 +560,10 @@ public:
         std::lock_guard lock(lock_);
         return have_;
     }
+    // `most`, with the extra slot while it is given.
     float Most() const {
         std::lock_guard lock(lock_);
-        return config_.most;
+        return CapLocked();
     }
     int Keys() const { return KeysOf(Have()); }
     bool Free() const {
@@ -576,13 +598,16 @@ private:
         if (!(add > 0.0f)) return 0.0f;
         const float before = have_;
         have_ += add;
-        if (have_ > config_.most) have_ = config_.most;
+        if (have_ > CapLocked()) have_ = CapLocked();
         if (have_ != before) ++version_;
         return have_ - before;
     }
 
+    float CapLocked() const { return config_.most + extra_; }
+
     mutable std::mutex lock_;
     Config config_;
+    float extra_ = 0.0f;  // SetExtraMost
     float have_ = 0.0f;
     float last_[kAbilities] = {};
     uint64_t readyAt_[kAbilities] = {};

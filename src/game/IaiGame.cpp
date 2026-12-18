@@ -15,6 +15,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/IaiFxGame.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KiGame.h"
 #include "game/KageKubiGame.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
@@ -44,6 +45,83 @@ std::atomic<int> g_owns{0};  // `strike own` cuts made (rework 2)
 std::atomic<int> g_kills{0};
 std::atomic<int> g_dashes{0};  // dash cuts landed (2026-12-10)
 std::atomic<int> g_draws{0};   // draws from the scabbard decided this start (2026-12-15)
+// 2026-12-18 second round: the pull in hand, the slow motion and its chain.
+std::atomic<uint64_t> g_lastFlashAt{0};  // GetTickCount64 of the last flash (any trigger)
+std::atomic<uint64_t> g_slowAt{0};       // the last paid kill's slow motion began (0: none)
+std::atomic<uintptr_t> g_base{0};        // the game's image (Ki's Resolve path)
+std::atomic<int> g_chainLinks{0};        // paid kills in this slow motion
+std::atomic<int> g_chainFlashes{0};      // chain strokes that flashed in it
+std::atomic<int> g_chainKills{0};        // kills this start that paid (or were free)
+
+// The challenge's grant (ChallengeGrant): one more Ki slot, filled, until the chain that used it
+// ends, or no kill within its window.
+std::atomic<uint64_t> g_grantAt{0};
+std::atomic<uint64_t> g_grantWindowMs{30000};
+
+// The chain's slow motion is over (ChainTick): the challenge's slot back if this chain began after it.
+void ChainEnded(uint64_t lastKillAt) {
+    const uint64_t grant = g_grantAt.load(std::memory_order_relaxed);
+    if (!grant || lastKillAt < grant) return;  // no kill of this chain used it: its window still runs
+    g_grantAt.store(0, std::memory_order_relaxed);
+    ki::EndGrant("the Iai Flash's chain is over");
+}
+
+// The slow motion after a paid kill is on now (and with it the chain).
+bool ChainOn(uint64_t now, const Settings& s) {
+    const uint64_t at = g_slowAt.load(std::memory_order_relaxed);
+    return at && s.slowS > 0.0f && now >= at && now - at < static_cast<uint64_t>(s.slowS * 1000.0f);
+}
+
+// A kill by a flash (StrikeOver): its Ki (ki.txt `cost iai`, 1), and the slow motion started or
+// begun again: the chain's link. With less than the cost: no charge, no slow motion.
+void ChainKill(const Strike& strike) {
+    const Settings s = Current();
+    const uint64_t now = GetTickCount64();
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    const float cost = ki::Cost(ki::Ability::Iai, kChainCostDefault);
+    const bool free = ki::Free();
+    float have = 0.0f;
+    const bool known = ki::Read(base, &have);
+    const Link link = LinkFor(true, free, known ? have : 0.0f, cost, s.slowS);
+    const bool running = ChainOn(now, s);
+    if (link == Link::NoSlow) {
+        Log("%s: a kill by the flash on %llX: `slow_time 0`: nothing charged, no slow motion", kName,
+            static_cast<unsigned long long>(strike.target));
+        return;
+    }
+    if (link == Link::NotEnough) {
+        ki::Refuse(ki::Ability::Iai, ki::Refusal::NotEnough, have, cost);
+        Log("%s: a kill by the flash on %llX, but %.2f %s of %.1f: nothing charged, no slow motion%s",
+            kName, static_cast<unsigned long long>(strike.target), have, ki::Unit(), cost,
+            running ? "; the chain's slow motion runs out as it is (not begun again)" : "");
+        return;
+    }
+    if (link == Link::Paid && !ki::Pay(base, ki::Ability::Iai, cost)) {
+        Log("%s: a kill by the flash on %llX: paying %.1f %s FAILED (%.2f): no slow motion", kName,
+            static_cast<unsigned long long>(strike.target), cost, ki::Unit(), have);
+        return;
+    }
+    if (!running) {
+        g_chainLinks.store(0, std::memory_order_relaxed);
+        g_chainFlashes.store(0, std::memory_order_relaxed);
+    }
+    const int links = g_chainLinks.fetch_add(1, std::memory_order_relaxed) + 1;
+    g_chainKills.fetch_add(1, std::memory_order_relaxed);
+    g_slowAt.store(now, std::memory_order_relaxed);
+    float left = have;
+    ki::Read(base, &left);
+    char paid[96];
+    if (link == Link::Free) {
+        std::snprintf(paid, sizeof(paid), "free (%s)", free ? "ki.txt free" : "cost iai 0");
+    } else {
+        std::snprintf(paid, sizeof(paid), "%.1f %s paid (%.2f -> %.2f)", cost, ki::Unit(), have, left);
+    }
+    Log("%s: CHAIN link %d: a kill on %llX: %s; the slow motion %s (%.2f for %.1f s, the last %.1f s "
+        "back to 1); %s",
+        kName, links, static_cast<unsigned long long>(strike.target), paid,
+        running ? "begun again" : "STARTS", s.slowDepth, s.slowS, kSlowReturnMs / 1000.0,
+        s.chain ? "any fast stroke in it flashes again at the one looked at" : "`chain off`: only draws and pulls flash in it");
+}
 
 // The drawing wrist's speed against Jin (model space), from the pose job's images.
 class WristSpeed {
@@ -205,6 +283,24 @@ void LogSettings(const Settings& s, bool exists) {
         }
         Log("%s: iai.txt: the flash's own look %s; its sound %s", kName, look, sound);
     }
+    if (s.on) {
+        char pullText[200] = "OFF (`pull off`: only a draw from the scabbard flashes)";
+        if (s.pull && s.pullZone > 0.0f) {
+            std::snprintf(pullText, sizeof(pullText),
+                          "ON: with the katana in hand, a stroke out from within %.0f cm of the hilt's place at "
+                          "the hip, at %.0f cm/s within %.2f s of leaving it, %.1f s after the last flash",
+                          s.pullZone, s.speed, s.pullTimeMs / 1000.0, s.pullCooldownMs / 1000.0);
+        } else if (s.pull) {
+            std::snprintf(pullText, sizeof(pullText),
+                          "ON, `pull_zone 0`: EVERY stroke at %.0f cm/s in hand, %.1f s after the last flash",
+                          s.speed, s.pullCooldownMs / 1000.0);
+        }
+        Log("%s: iai.txt: the pull in hand %s; a kill pays %.1f %s (ki.txt `cost iai`) and slows the world to "
+            "%.2f for %.1f s (`slow_time`), the samurai at real speed%s; less Ki: no charge, no slow motion; "
+            "the impact frame %s",
+            kName, pullText, ki::Cost(ki::Ability::Iai, kChainCostDefault), ki::Unit(), s.slowDepth, s.slowS,
+            s.chain ? ", and in it ANY fast stroke flashes again (the chain)" : "", s.impact ? "ON" : "off");
+    }
     if (s.removed) {
         char words[96];
         DescribeRemoved(s.removed, words, sizeof(words));
@@ -363,22 +459,94 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     if (!s.on) {
         return;
     }
+    g_base.store(base, std::memory_order_relaxed);
     iaifx::ReadBlade();  // the arc's path (IaiFxGame.h), before the draw is decided
-    const Exit exit = watch.Update(in, s);
+    // The hilt's place at the hip (2026-12-18): where the drawing wrist is while it holds the
+    // sheathed hilt, the pull's start (Iai.h PullWatch).
+    static float hip[3] = {};
+    static bool hipKnown = false;
+    static bool hipSaid = false;
+    if (feed.known && feed.onHilt && feed.wristValid && std::isfinite(feed.wrist[0] + feed.wrist[1] + feed.wrist[2])) {
+        std::memcpy(hip, feed.wrist, sizeof(hip));
+        if (!hipKnown) {
+            Log("%s: the hilt's place at the hip learned (%.0f, %.0f, %.0f cm against the body): a fast "
+                "stroke out from within %.0f cm of it, the katana in the hand, is a PULL",
+                kName, hip[0], hip[1], hip[2], s.pullZone);
+        }
+        hipKnown = true;
+    }
+    Exit exit = watch.Update(in, s);
+    // The pull in hand (Iai.h PullWatch): the katana out, a fast stroke out from the hip, or any
+    // fast stroke in the chain's slow motion.
+    static PullWatch pulls;
+    static int swings = 0, refusedPulls = 0;
+    static uint64_t swingLogAt = 0;
+    PullInput pin;
+    pin.now = now;
+    pin.held = feed.known && feed.held && !feed.freed;
+    pin.drawOpen = watch.open() || exit.decided;
+    pin.known = moving;
+    pin.hipKnown = hipKnown;
+    std::memcpy(pin.wrist, feed.wrist, sizeof(pin.wrist));
+    std::memcpy(pin.hip, hip, sizeof(pin.hip));
+    std::memcpy(pin.v, v, sizeof(pin.v));
+    pin.lastFlashAt = g_lastFlashAt.load(std::memory_order_relaxed);
+    pin.chain = ChainOn(now, s);
+    const Pull pull = pulls.Update(pin, s);
+    const char* trigger = "from the scabbard";
+    char pullWords[96] = "";
     if (!exit.decided) {
-        return;
+        if (pull.swing) ++swings;
+        if (pull.refused) {
+            ++refusedPulls;
+            Log("%s: %s by %s at %.0f cm/s (%.0f away from the hip): NOT a flash: %s (%.1f s since the "
+                "last)",
+                kName, pull.chain ? "a CHAIN stroke" : "a PULL in hand", HandName(feed.side, feed.reverse),
+                pull.speed, pull.away, PullWhyName(pull.why), (now - pin.lastFlashAt) / 1000.0);
+        }
+        if (s.pull && !hipKnown && pull.swing && !hipSaid) {
+            hipSaid = true;
+            Log("%s: a fast stroke in hand, but the hilt's place at the hip is not known yet (hold the "
+                "sheathed hilt once): no pull can start", kName);
+        }
+        if (now - swingLogAt >= 10000 && (swings || refusedPulls)) {
+            swingLogAt = now;
+            Log("%s: 10 s: %d fast stroke(s) in hand that were not pulls (not from within %.0f cm of the "
+                "hip, or not away from it; plain cuts), %d pull(s) refused",
+                kName, swings, s.pullZone, refusedPulls);
+            swings = 0;
+            refusedPulls = 0;
+        }
+        if (!pull.fired) {
+            return;
+        }
+        exit.decided = true;
+        exit.flash = true;
+        exit.why = Why::None;
+        exit.speed = pull.speed;
+        exit.across = 0.0f;
+        exit.pullMs = 0;
+        trigger = pull.chain ? "a CHAIN stroke in the slow motion" : "a PULL in hand";
+        if (pull.chain) {
+            std::snprintf(pullWords, sizeof(pullWords), "%.0f cm/s", pull.speed);
+        } else {
+            std::snprintf(pullWords, sizeof(pullWords), "%.0f cm/s, %.0f away from the hip, %.0f cm from it %llu ms before",
+                          pull.speed, pull.away, pull.fromHip, static_cast<unsigned long long>(pull.outMs));
+        }
     }
     const int draw = g_draws.fetch_add(1, std::memory_order_relaxed) + 1;
     const char* hand = HandName(feed.side, feed.reverse);
-    char words[96];
+    char words[192];
     {
         char speedWords[64];
         DescribeExit(exit.speed, exit.across, speedWords, sizeof(speedWords));
-        if (exit.pullMs) {
-            std::snprintf(words, sizeof(words), "%s, out in %llu ms", speedWords,
+        if (pullWords[0]) {
+            std::snprintf(words, sizeof(words), "%s: %s", trigger, pullWords);
+        } else if (exit.pullMs) {
+            std::snprintf(words, sizeof(words), "%s: %s, out in %llu ms", trigger, speedWords,
                           static_cast<unsigned long long>(exit.pullMs));
         } else {
-            std::snprintf(words, sizeof(words), "%s", speedWords);
+            std::snprintf(words, sizeof(words), "%s: %s", trigger, speedWords);
         }
     }
     float gaze = 0.0f;
@@ -453,6 +621,8 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         realhit::EmptyFlash();
         xr::CuePulse(0.7f, 50u);
         iaifx::Flash(draw, feed.side, true);  // its ring, the arc and the edge pulse
+        g_lastFlashAt.store(now, std::memory_order_relaxed);
+        if (pull.chain && pullWords[0]) g_chainFlashes.fetch_add(1, std::memory_order_relaxed);
         Log("%s: draw #%d by %s: an EMPTY flash: %s: nobody looked at within %.1f m (%.0f deg)%s "
             "(%d near, %d alive on the flat, %d too high or low, %d not strikable now%s); %s: the "
             "glint and the pulse only, no cooldown spent",
@@ -501,6 +671,8 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         strike.dash ? ReachName(Reach::Dash) : StrikeKindName(s.strike), s.cooldownMs / 1000.0,
         cost);
     iaifx::Flash(draw, feed.side, false);  // its ring, the arc and the edge pulse (the cut's: RealHit)
+    g_lastFlashAt.store(now, std::memory_order_relaxed);
+    if (pull.chain && pullWords[0]) g_chainFlashes.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool TakeStrike(Strike* out) {
@@ -535,6 +707,14 @@ void StrikeOver(const Strike& strike, Route route, bool landed, bool killed) {
     if (route == Route::Own) g_owns.fetch_add(1, std::memory_order_relaxed);
     if (route == Route::Dash) g_dashes.fetch_add(1, std::memory_order_relaxed);
     if (landed && killed) g_kills.fetch_add(1, std::memory_order_relaxed);
+    // 2026-12-18: a kill pays its Ki and slows the world (the chain); a cut that did not kill
+    // costs nothing and slows nothing.
+    if (landed && killed) {
+        ChainKill(strike);
+    } else if (landed) {
+        Log("%s: the flash's cut on %llX did not kill: nothing charged, no slow motion", kName,
+            static_cast<unsigned long long>(strike.target));
+    }
     Log("%s: %s%s; %d flash(es) this start: %d own cut(s), %d dash cut(s), %d counter(s) "
         "started, %d landed, %d fallback hit(s), %d kill(s)",
         kName, RouteName(route), refunded ? " (the cooldown given back)" : "",
@@ -543,6 +723,47 @@ void StrikeOver(const Strike& strike, Route route, bool landed, bool killed) {
         g_counters.load(std::memory_order_relaxed),
         g_landed.load(std::memory_order_relaxed), g_fallbacks.load(std::memory_order_relaxed),
         g_kills.load(std::memory_order_relaxed));
+}
+
+void ChallengeGrant(uint64_t windowMs) {
+    if (ki::GrantSlot(1.0f, "the challenge, for the Iai Flash's chain")) {
+        g_grantAt.store(GetTickCount64(), std::memory_order_relaxed);
+        g_grantWindowMs.store(windowMs ? windowMs : 30000, std::memory_order_relaxed);
+        Log("%s: the challenge's slot is out: draw or pull at the enemies coming; it goes back when the "
+            "chain's slow motion is over, or with no kill by a flash within %.0f s",
+            kName, g_grantWindowMs.load(std::memory_order_relaxed) / 1000.0);
+    }
+}
+
+void ChainTick(uint64_t now) {
+    static float was = 1.0f;
+    static uint64_t slowedAt = 0;
+    const uint64_t at = g_slowAt.load(std::memory_order_relaxed);
+    // The challenge's slot unused: back after its window with no chain begun since.
+    const uint64_t grant = g_grantAt.load(std::memory_order_relaxed);
+    if (grant && at < grant && now > grant + g_grantWindowMs.load(std::memory_order_relaxed)) {
+        g_grantAt.store(0, std::memory_order_relaxed);
+        char why[64];
+        std::snprintf(why, sizeof(why), "no kill by a flash within %.0f s",
+                      g_grantWindowMs.load(std::memory_order_relaxed) / 1000.0);
+        ki::EndGrant(why);
+    }
+    const Settings s = Current();
+    const float scale = at && now >= at ? SlowScale(now - at, s.slowS, s.slowDepth) : 1.0f;
+    if (scale == 1.0f && was == 1.0f) return;
+    clockslot::WantIai(scale);
+    if (was == 1.0f) {
+        slowedAt = now;
+        Log("%s: the slow motion: the world at %.2f, the samurai at real speed", kName, scale);
+    } else if (scale == 1.0f) {
+        g_slowAt.store(0, std::memory_order_relaxed);
+        Log("%s: the slow motion ENDS after %llu ms: the chain had %d paid kill(s) and %d chain stroke "
+            "flash(es); real time",
+            kName, static_cast<unsigned long long>(now - slowedAt), g_chainLinks.load(std::memory_order_relaxed),
+            g_chainFlashes.load(std::memory_order_relaxed));
+        ChainEnded(at);
+    }
+    was = scale;
 }
 
 }  // namespace tsv::iai

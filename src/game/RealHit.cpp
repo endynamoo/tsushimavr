@@ -6841,6 +6841,7 @@ void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
 }
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
+    iai::ChainTick(now);  // the slow motion after a paid kill (2026-12-18), each image
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
         if (g_iai.live) {

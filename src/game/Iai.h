@@ -207,6 +207,18 @@ inline constexpr int kRemovedCount = 7;
 inline constexpr float kFxStrengthDefault = 1.0f;
 inline constexpr float kFxStrengthMost = 2.0f;
 inline constexpr float kSoundVolumeDefault = 0.8f;
+// 2026-12-18 second round (the owner: "Any fast pull should trigger it so it's more of a sword
+// style"; "an impact frame and a bit of slowmo"; "the slomo and iai flash chain cost 1 ki per
+// kill"): the pull in hand (PullWatch), the slow motion after a paid kill and its chain.
+inline constexpr float kPullZoneDefault = 35.0f;       // cm round the hilt's place at the hip
+inline constexpr float kPullZoneMost = 100.0f;
+inline constexpr uint64_t kPullTimeMsDefault = 300;    // from leaving the hip to fast
+inline constexpr uint64_t kPullCooldownMsDefault = 1000;
+inline constexpr uint64_t kChainGapMsDefault = 300;    // between two flashes of the chain
+inline constexpr float kSlowSDefault = 2.0f;           // 0: none, else 1 to 3
+inline constexpr float kSlowDepthDefault = 0.3f;       // the world's time scale in it
+inline constexpr uint32_t kSlowReturnMs = 500;         // the last of it, back to 1
+inline constexpr float kChainCostDefault = 1.0f;       // Ki per kill (ki.txt `cost iai`)
 
 struct Settings {
     bool on = true;
@@ -237,6 +249,17 @@ struct Settings {
     bool sound = true;                    // "sound on|off": the draw's ring and the cut's shing
     float fxStrength = kFxStrengthDefault;    // "fx_strength <0..2>": the look's brightness
     float soundVolume = kSoundVolumeDefault;  // "sound_volume <0..1>"
+    bool impact = true;                   // "impact on|off": the impact frame at the cut
+    // The pull in hand (PullWatch): the katana already out, a fast stroke out from the hip.
+    bool pull = true;                             // "pull on|off"
+    float pullZone = kPullZoneDefault;            // "pull_zone <cm>" (0: any fast stroke)
+    uint64_t pullTimeMs = kPullTimeMsDefault;     // "pull_time <s>"
+    uint64_t pullCooldownMs = kPullCooldownMsDefault;  // "pull_cooldown <s>"
+    // The slow motion after a kill that paid its Ki, and the chain inside it.
+    float slowS = kSlowSDefault;                  // "slow_time <s>" (0: none, 1 to 3)
+    float slowDepth = kSlowDepthDefault;          // "slow_depth <scale>" (0.05 to 0.9)
+    bool chain = true;                            // "chain on|off": any fast stroke in it flashes
+    uint64_t chainGapMs = kChainGapMsDefault;     // "chain_gap <s>"
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -248,14 +271,19 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.dash == b.dash && a.dashReach == b.dashReach && a.dashCone == b.dashCone &&
            a.drawMs == b.drawMs && a.cone == b.cone && a.farCone == b.farCone &&
            a.readyTick == b.readyTick && a.missPulse == b.missPulse && a.fx == b.fx &&
-           a.sound == b.sound && a.fxStrength == b.fxStrength && a.soundVolume == b.soundVolume;
+           a.sound == b.sound && a.fxStrength == b.fxStrength && a.soundVolume == b.soundVolume &&
+           a.impact == b.impact && a.pull == b.pull && a.pullZone == b.pullZone &&
+           a.pullTimeMs == b.pullTimeMs && a.pullCooldownMs == b.pullCooldownMs && a.slowS == b.slowS &&
+           a.slowDepth == b.slowDepth && a.chain == b.chain && a.chainGapMs == b.chainGapMs;
 }
 
 // Words on any line: "off", "speed 300" (cm/s), "across 10" (deg), "reach 3" (m, 1 to 10),
 // "dash on|off", "dash_reach 8" (m, 2 to 20; "dash 8" too), "dash_cone 60" (deg, 10 to 90),
 // "strike own|dive|counter", "draw_time 0.45" (s, 0 any), "cone 60" (deg), "far_cone 15" (deg),
 // "ready_tick on|off", "miss_pulse on|off", "fx on|off", "sound on|off", "fx_strength 1" (0 to 2),
-// "sound_volume 0.8" (0 to 1),
+// "sound_volume 0.8" (0 to 1), "impact on|off", "pull on|off", "pull_zone 35" (cm, 0 any),
+// "pull_time 0.3" (s), "pull_cooldown 1" (s), "slow_time 2" (s, 0 none, 1 to 3), "slow_depth 0.3",
+// "chain on|off", "chain_gap 0.3" (s),
 // "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
 // "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
 // range leaves the default. The old words (hitch, slow, perfect, aim, strong, nodash) are
@@ -342,9 +370,34 @@ inline Settings Parse(bool exists, const std::string& text) {
         }
         // 2026-12-18: the flash's look and sound (IaiFx.h, IaiSynth.h). Before `off`: "fx off" is
         // the look's, not the whole flash's.
-        if ((w == "fx" || w == "sound") && next && (words[i + 1] == "on" || words[i + 1] == "off")) {
-            (w == "fx" ? s.fx : s.sound) = words[i + 1] == "on";
+        if ((w == "fx" || w == "sound" || w == "impact" || w == "pull" || w == "chain") && next &&
+            (words[i + 1] == "on" || words[i + 1] == "off")) {
+            (w == "fx" ? s.fx : w == "sound" ? s.sound : w == "impact" ? s.impact : w == "pull" ? s.pull : s.chain) =
+                words[i + 1] == "on";
             ++i;
+            continue;
+        }
+        if (w == "pull_zone") {
+            if (number(0.0, kPullZoneMost)) s.pullZone = static_cast<float>(v);
+            continue;
+        }
+        if (w == "pull_time" || w == "pull_cooldown" || w == "chain_gap") {
+            const double most = w == "pull_cooldown" ? 10.0 : 1.0;
+            if (number(w == "pull_time" ? 0.1 : 0.0, most)) {
+                const uint64_t ms = static_cast<uint64_t>(v * 1000.0 + 0.5);
+                (w == "pull_time" ? s.pullTimeMs : w == "pull_cooldown" ? s.pullCooldownMs : s.chainGapMs) = ms;
+            }
+            continue;
+        }
+        if (w == "slow_time") {  // not "slow": an old word of the first Iai Flash, ignored
+            if (next && mushin::Number(words[i + 1], &v)) {
+                ++i;
+                if (v == 0.0 || (v >= 1.0 && v <= 3.0)) s.slowS = static_cast<float>(v);
+            }
+            continue;
+        }
+        if (w == "slow_depth") {
+            if (number(0.05, 0.9)) s.slowDepth = static_cast<float>(v);
             continue;
         }
         if (w == "fx_strength") {
@@ -409,6 +462,141 @@ inline Settings Parse(bool exists, const std::string& text) {
         }
     }
     return s;
+}
+
+// --- The pull in hand (2026-12-18 second round) ---------------------------------------------------
+// The owner: "has some weird threshold that doesn't let you re do until you resheathe the weapon.
+// Any fast pull should trigger it so it's more of a sword style." A flash came only as the blade
+// left the scabbard (ExitWatch: Sliding -> Held). Now, with the katana already in the hand:
+//
+//   a PULL   the drawing wrist (against the samurai's body) was within `pull_zone` (35 cm) of the
+//            hilt's place at the hip (where the hand holds the sheathed hilt), and within
+//            `pull_time` (0.3 s) of last being there it moves at `speed` or more, at least half of
+//            that speed AWAY from the hip: a fast stroke out from the hip, as a draw is. Once a
+//            pull fired (or was refused), the wrist must come back into the zone to pull again.
+//   a CHAIN stroke  inside the slow motion after a paid kill (`chain on`): any fast stroke (a
+//            new one: the wrist under half of `speed` since the last flash), from anywhere.
+//   a SWING  anything else at `speed` or more (a cut from the guard, a swing that does not start
+//            at the hip): never a flash. Counted for the 10 s line.
+// `pull_cooldown` (1 s) from the last flash between pulls; `chain_gap` (0.3 s) in the chain.
+
+enum class PullWhy : uint8_t { None, Cooldown, ChainGap };
+inline const char* PullWhyName(PullWhy w) {
+    switch (w) {
+        case PullWhy::Cooldown: return "the pull's cooldown (pull_cooldown)";
+        case PullWhy::ChainGap: return "too soon after the chain's last flash (chain_gap)";
+        default: return "";
+    }
+}
+
+struct PullInput {
+    uint64_t now = 0;
+    bool held = false;       // the katana in the drawing hand (not this image's draw)
+    bool drawOpen = false;   // a draw from the scabbard is being decided (ExitWatch open)
+    bool known = false;      // the wrist and its speed are known
+    bool hipKnown = false;   // the hilt's place at the hip is known
+    float wrist[3] = {};     // the drawing wrist against the body (cm)
+    float hip[3] = {};       // the hilt's place at the hip, the same way
+    float v[3] = {};         // the wrist's velocity (cm/s)
+    uint64_t lastFlashAt = 0;  // the last flash (any trigger), 0 none
+    bool chain = false;      // the chain's slow motion is on
+};
+
+struct Pull {
+    bool fired = false;     // a flash
+    bool refused = false;   // a pull or chain stroke, too soon (why)
+    bool chain = false;     // a chain stroke (else from the hip)
+    bool swing = false;     // a fast stroke that is neither (once a stroke)
+    PullWhy why = PullWhy::None;
+    float speed = 0.0f;
+    float away = 0.0f;      // cm/s away from the hip
+    float fromHip = 0.0f;   // cm from the hip when it was last in the zone
+    uint64_t outMs = 0;     // ms from leaving the zone to fast
+};
+
+class PullWatch {
+public:
+    Pull Update(const PullInput& in, const Settings& s) {
+        Pull out;
+        if (!s.on || !in.held || !in.known || in.drawOpen) {
+            armedAt_ = 0;
+            fast_ = false;
+            return out;
+        }
+        const float speed = std::sqrt(in.v[0] * in.v[0] + in.v[1] * in.v[1] + in.v[2] * in.v[2]);
+        if (!std::isfinite(speed)) return out;
+        float away = speed;
+        float apart = 0.0f;
+        if (in.hipKnown) {
+            const float d[3] = {in.wrist[0] - in.hip[0], in.wrist[1] - in.hip[1], in.wrist[2] - in.hip[2]};
+            apart = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            away = apart > 1.0f ? (in.v[0] * d[0] + in.v[1] * d[1] + in.v[2] * d[2]) / apart : 0.0f;
+            if (s.pull && s.pullZone > 0.0f && apart <= s.pullZone) {
+                armedAt_ = in.now;
+                armedApart_ = apart;
+            }
+        }
+        // A new stroke: the wrist slowed to under half the speed since the last one.
+        if (speed < 0.5f * s.speed) {
+            fast_ = false;
+            calm_ = true;
+            return out;
+        }
+        if (speed < s.speed || fast_) return out;
+        fast_ = true;  // this stroke is decided now, once
+        out.speed = speed;
+        out.away = away;
+        const bool anyStroke = s.pull && s.pullZone <= 0.0f;
+        const bool fromHip = s.pull && (anyStroke || (armedAt_ && in.now - armedAt_ <= s.pullTimeMs &&
+                                                      away >= 0.5f * speed));
+        const bool chainStroke = in.chain && s.chain && calm_;
+        if (!fromHip && !chainStroke) {
+            out.swing = true;
+            return out;
+        }
+        out.chain = !fromHip;
+        out.fromHip = armedApart_;
+        out.outMs = armedAt_ && in.now >= armedAt_ ? in.now - armedAt_ : 0;
+        armedAt_ = 0;  // back into the zone for the next pull
+        calm_ = false;
+        const uint64_t gap = in.chain && s.chain ? s.chainGapMs : s.pullCooldownMs;
+        if (in.lastFlashAt && in.now < in.lastFlashAt + gap) {
+            out.refused = true;
+            out.why = in.chain && s.chain ? PullWhy::ChainGap : PullWhy::Cooldown;
+            return out;
+        }
+        out.fired = true;
+        return out;
+    }
+
+private:
+    uint64_t armedAt_ = 0;    // the wrist last within the zone (0: not since the last pull)
+    float armedApart_ = 0.0f;
+    bool fast_ = false;       // in a stroke already decided
+    bool calm_ = true;        // the wrist slowed since the last flash (the chain's new stroke)
+};
+
+// The slow motion's scale `ms` after the last paid kill: `depth` at once, held to kSlowReturnMs
+// before its end, then evenly back to 1 at `slowS`. 1 with slow 0.
+inline float SlowScale(uint64_t ms, float slowS, float depth) {
+    if (!(slowS > 0.0f) || !(depth < 1.0f)) return 1.0f;
+    const uint64_t total = static_cast<uint64_t>(slowS * 1000.0f + 0.5f);
+    const uint64_t back = total > kSlowReturnMs ? kSlowReturnMs : total;
+    const uint64_t hold = total - back;
+    if (ms < hold) return depth;
+    if (ms >= total) return 1.0f;
+    return depth + (1.0f - depth) * static_cast<float>(ms - hold) / static_cast<float>(back);
+}
+
+// A kill by the flash: does it pay its Ki and slow the world (the chain's link)? `free`: Ki costs
+// nothing now (ki.txt free, or `cost iai 0`). With less than the cost: no charge and no slow motion
+// (the cut killed all the same).
+enum class Link : uint8_t { Paid, Free, NotEnough, NoSlow };
+inline Link LinkFor(bool killed, bool free, float have, float cost, float slowS) {
+    (void)killed;
+    if (!(slowS > 0.0f)) return Link::NoSlow;
+    if (free || !(cost > 0.0f)) return Link::Free;
+    return have + 1e-3f >= cost ? Link::Paid : Link::NotEnough;
 }
 
 // The ability a flash asks (none with `strike own`): `key` if given, else the dive's or the

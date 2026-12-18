@@ -93,6 +93,10 @@ void WantAirDash(float scale);
 // beside it: the least of them, never multiplied. The camera update, each image it is on, and 1
 // once as it ends; not said for 400 ms (a menu, a load), it is none.
 void WantPerfect(float scale);
+// The Iai Flash's slow motion after a paid kill (Iai.h SlowScale, 2026-12-18), the same way and
+// beside them: the least wins. The camera update, each image it is on, and 1 once as it ends; not
+// said for 400 ms, it is none.
+void WantIai(float scale);
 // The game's own slow motion of a perfect parry or dodge over now: for half a second the game's
 // clock slots between a near stop and kDeep (never the pause's, the skip's or the focus's) are put
 // to 1 on the game's thread. Asked once, as the counter's finisher starts.

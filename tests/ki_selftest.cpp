@@ -41,7 +41,7 @@ void TestDefaults() {
         Check((std::string("defaults: 1 key: ") + AbilityId(a)).c_str(), Near(c.cost(a).ki, 1));
     }
     Check("defaults: Ikazuchi and Tsukumo 2", Near(c.cost(Ability::Ikazuchi).ki, 2) && Near(c.cost(Ability::Tsukumo).ki, 2));
-    Check("defaults: Iai free (iai.txt's own)", Near(c.cost(Ability::Iai).ki, 0));
+    Check("defaults: Iai 1 a kill (2026-12-18: the flash's chain)", Near(c.cost(Ability::Iai).ki, 1));
     Check("defaults: gadgets pay, 1 each, a kunai a fifth",
           c.gadgets && Near(c.cost(Ability::Arrow).ki, 1) && Near(c.cost(Ability::Smoke).ki, 1) &&
               Near(c.cost(Ability::Bomb).ki, 1) && Near(c.cost(Ability::Gourd).ki, 1) &&
@@ -107,7 +107,28 @@ void TestPay() {
     p.Configure(d, true);
     Check("pay: 0.9995 pays 1", p.Pay(Ability::KageKubi, 1000) && p.Have() <= 0.0f);
     // A cost of 0 always goes.
-    Check("pay: cost 0 at 0", p.Pay(Ability::Iai, 1000) && Near(p.Have(), 0));
+    Check("pay: cost 0 at 0", p.Pay(Ability::Iai, 1000, 0.0f) && Near(p.Have(), 0));
+}
+
+// The extra slot (2026-12-18, the challenge's grant for the Iai chain): one more than `most` while
+// given, filled; taken away, Ki over `most` trimmed.
+void TestExtraMost() {
+    Pool p;
+    Config c;
+    c.most = 5.0f;
+    c.start = 3.0f;
+    p.Configure(c, true);
+    Check("extra: none at first", Near(p.Most(), 5) && Near(p.ExtraMost(), 0));
+    Check("extra: one more slot", Near(p.SetExtraMost(1.0f), 0) && Near(p.Most(), 6));
+    Check("extra: filled to it", Near(p.Fill(), 3) && Near(p.Have(), 6));
+    Check("extra: a gain stops at it", Near(p.Earn(Source::Kill), 0) && Near(p.Have(), 6));
+    Check("extra: a new ki.txt keeps it", (p.Configure(c, false), Near(p.Have(), 6) && Near(p.Most(), 6)));
+    Check("extra: paid from it", p.Pay(Ability::Iai, 1000) && Near(p.Have(), 5));
+    Check("extra: taken away, nothing over most", Near(p.SetExtraMost(0.0f), 0) && Near(p.Have(), 5) && Near(p.Most(), 5));
+    p.SetExtraMost(1.0f);
+    p.Fill();
+    Check("extra: taken away full, trimmed", Near(p.SetExtraMost(0.0f), 1) && Near(p.Have(), 5));
+    Check("extra: not a number is none", (p.SetExtraMost(NAN), Near(p.Most(), 5)));
 }
 
 void TestCooldown() {
@@ -315,6 +336,7 @@ void TestReadout() {
 }  // namespace
 
 int main() {
+    TestExtraMost();
     TestDefaults();
     TestIds();
     TestKeys();

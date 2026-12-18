@@ -61,6 +61,13 @@ struct Strike {
     bool dash = false;       // beyond `reach`: Mushin's own dash and cut on him (2026-12-10)
 };
 
+// RealHit's camera update, each image (2026-12-18): the slow motion after a paid kill (Iai.h
+// SlowScale), put in the focus slot's Iai want (clockslot::WantIai); its start and end logged.
+void ChainTick(uint64_t now);
+// The challenge's start (challenge.txt `mode call`, ChallengeGame.cpp): one more Ki slot, filled, for
+// the chain; back when the chain's slow motion is over, or with no kill by a flash in `windowMs`.
+void ChallengeGrant(uint64_t windowMs);
+
 // RealHit's camera update: the flash's strike, once.
 bool TakeStrike(Strike* out);
 // The challenge (ChallengeGame.cpp): its flash, the own cut (`strike own`) on `strike.target`,

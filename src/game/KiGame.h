@@ -54,6 +54,14 @@ void Earn(Source s, const char* what);
 // Returns what was added (0: full, or ki.txt off: nothing is filled then).
 float Fill(Source s, const char* what);
 
+// One slot more than `most` for a while, filled (the challenge's grant for the Iai chain,
+// 2026-12-18): logged with the numbers. Ki off: nothing (false).
+bool GrantSlot(float slots, const char* why);
+// The grant taken back: `most` as it was, Ki over it trimmed; logged. Nothing given: nothing.
+void EndGrant(const char* why);
+// Whether a grant is out.
+bool Granted();
+
 // A short line over the Ki readout (the refusal's place, kRefuseMs), no pulse: "Ibuki: Ki full".
 // Any thread.
 void Announce(const char* text);
