@@ -570,8 +570,29 @@ shapes that fit into each other, each palm turning on its own with its controlle
 | Hook | four hooked at the middle joints (0, 90, 55): the two hands lock into each other |
 | Muzzle | four bent square at the knuckles (70, 5, 3), straight after, thumb straight |
 
-Where: palms on the XR thread (`xr/HeadTracking.cpp` UpdateSignPoses, then the hands' poses), the
-fingers on the game's (`CameraProbe.cpp` PoseFingers, over every other finger pose; the bends at
+**The character poses (2026-12-18).** The owner: "The other jutsu hand poses need as much
+character as the up and down hand pose we need unique poses for clap, nuetral, out/in". The
+forward and back shapes above stay; the rest get their own:
+
+| When | Shape | Fingers (bends in degrees: knuckle, middle, last) |
+|---|---|---|
+| The clap forming, and the stance's first 0.35 s before any sign | Gassho | pressed flat, arched back a little (-6, 0, -6), thumbs crossed (28, 20, 12) |
+| The stance held, no sign (after that, and between signs) | Spire | index straight up, pressed to the other's; the rest interlaced (55-60, 45-50, 22-26); thumbs side by side |
+| Out (the clap's both-hands tip, the one-hand seal's) | Wing | flung open and fanned: index bent back (-15), each next finger curled more, the little most (40, 46, 24); thumb bent back |
+| In | Talon | a claw: every joint about half curled (38-44, 52-60, 42-48), thumb opposed |
+| The one-hand or fist seal held, no tip | Candle | the fist with the index straight up out of it, thumb over the middle |
+| The one-hand seal forward / back | Blade / Veil | the clap's right hand's |
+
+While the clap's stance waits for a tip (out or in), each palm follows its controller (in 80 ms),
+since the tip is the hands' own sideways turn; it is held to its baseline again after. The fist
+seal shows the same shape on both hands. The game's fist shows while a one-hand seal forms.
+`poses classic` in hand_signs.txt turns the character poses off (a test): the 12-11 table above
+only, the clasp throughout, nothing on the one-hand seal, the palms held during tips. Logs:
+`hand signs: poses: a character pose, its first time this session: ...` (once per shape per
+session), `one-hand seal: poses: the right hand CANDLE ...`.
+
+Where: palms on the XR thread (`xr/HeadTracking.cpp` UpdateSignPoses, PublishSignPoses, then the
+hands' poses), the fingers on the game's (`CameraProbe.cpp` PoseFingers, over every other finger pose; the bends at
 surfaces leave them alone). Log: `hand signs: poses: left palm +0 deg, CLASP ...`. Tests:
 `tests/sign_pose_selftest.cpp` (the table, its mirroring, the snaps, the palm math, `poses`).
 

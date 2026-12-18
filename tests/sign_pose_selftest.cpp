@@ -239,7 +239,232 @@ void Config() {
     Check("poses off", !Parse(true, "spell a R+90\nposes off\n").poses);
     Check("poses on", Parse(true, "spell a R+90\nposes on\n").poses);
     Check("poses other: not understood", Parse(true, "spell a R+90\nposes maybe\n").badLines == 1);
+    Check("character poses by default", Parse(true, "spell a R+90\n").characterPoses);
+    const handsigns::Config classic = Parse(true, "spell a R+90\nposes classic\n");
+    Check("poses classic: poses, without the character ones",
+          classic.poses && !classic.characterPoses && classic.badLines == 0);
+    const handsigns::Config back = Parse(true, "spell a R+90\nposes classic\nposes on\n");
+    Check("poses on after classic: the character poses again", back.poses && back.characterPoses);
     Check("the beta table still reads clean", Parse(true, handsigns::kBetaTable).badLines == 0);
+}
+
+// The character poses (2026-12-18): clap, neutral, out, in, the one-hand seal.
+void Character() {
+    // The 12-11 shapes are not character poses; the five new ones are.
+    for (int s = 0; s < kShapes; ++s) {
+        const bool fresh = s >= static_cast<int>(Shape::Gassho);
+        Check("IsCharacter: the 12-18 shapes only", IsCharacter(static_cast<Shape>(s)) == fresh);
+    }
+    Check("the 12-11 shapes keep their numbers", static_cast<int>(Shape::Muzzle) == 8 &&
+                                                     static_cast<int>(Shape::Gassho) == 9);
+    // Characterful: each new shape far from every other (some joint at least 15 deg apart).
+    bool far = true;
+    for (int a = static_cast<int>(Shape::Gassho); a < kShapes; ++a) {
+        for (int b = 0; b < kShapes; ++b) {
+            if (a == b) continue;
+            float most = 0.0f;
+            for (int f = 0; f < fingers::kFingers; ++f) {
+                for (int k = 0; k < 3; ++k) most = std::fmax(most, std::fabs(kBends[a][f][k] - kBends[b][f][k]));
+            }
+            if (most < 15.0f) {
+                far = false;
+                std::printf("  %s and %s are too alike (%.0f deg)\n", ShapeName(static_cast<Shape>(a)),
+                            ShapeName(static_cast<Shape>(b)), most);
+            }
+        }
+    }
+    Check("each character pose differs from every shape by 15 deg somewhere", far);
+    // Their silhouettes: the clap pressed flat with the fingers arched back, neutral's index up
+    // out of interlaced fingers, out's thumb stretched back, in's every joint curled.
+    const float(&gassho)[fingers::kFingers][3] = kBends[static_cast<int>(Shape::Gassho)];
+    const float(&spire)[fingers::kFingers][3] = kBends[static_cast<int>(Shape::Spire)];
+    const float(&wing)[fingers::kFingers][3] = kBends[static_cast<int>(Shape::Wing)];
+    const float(&talon)[fingers::kFingers][3] = kBends[static_cast<int>(Shape::Talon)];
+    const float(&candle)[fingers::kFingers][3] = kBends[static_cast<int>(Shape::Candle)];
+    Check("gassho: the fingers arched back, the thumb across",
+          gassho[0][0] < 0.0f && gassho[1][0] < 0.0f && gassho[fingers::kThumb][0] >= 20.0f);
+    Check("spire: the index straight, the rest wrapped",
+          spire[0][0] == 0.0f && spire[1][0] >= 45.0f && spire[3][0] >= 45.0f);
+    Check("wing: fanned (each finger curled more than the last), the thumb back",
+          wing[0][0] < wing[1][0] && wing[1][0] < wing[2][0] && wing[2][0] < wing[3][0] &&
+              wing[fingers::kThumb][0] < 0.0f);
+    bool claw = true;
+    for (int f = 0; f < fingers::kThumb; ++f) {
+        for (int k = 0; k < 3; ++k) claw = claw && talon[f][k] >= 30.0f && talon[f][k] <= 65.0f;
+    }
+    Check("talon: every finger joint half curled", claw);
+    Check("candle: the index out of the fist", candle[0][0] == 0.0f && candle[1][1] >= 85.0f &&
+                                                   candle[2][1] >= 85.0f && candle[3][1] >= 85.0f);
+
+    // The clap: forming and its beat GASSHO, then SPIRE; the 12-11 signs unchanged; tips per hand.
+    ClapView v;
+    v.forming = true;
+    Pair p = StanceShapes(v, false, true);
+    Check("the clap forming: gassho", p.left == Shape::Gassho && p.right == Shape::Gassho);
+    v.forming = false;
+    v.stance = true;
+    p = StanceShapes(v, true, true);
+    Check("the clap's beat: gassho", p.left == Shape::Gassho && p.right == Shape::Gassho);
+    p = StanceShapes(v, false, true);
+    Check("neutral: spire", p.left == Shape::Spire && p.right == Shape::Spire);
+    for (int l = -1; l <= 1; ++l) {
+        for (int r = -1; r <= 1; ++r) {
+            if (l == 0 && r == 0) continue;
+            ClapView sign = v;
+            sign.state[0] = l;
+            sign.state[1] = r;
+            const Pair a = StanceShapes(sign, false, true), b = ShapesFor(l, r);
+            Check("forward and back: the 12-11 shapes", a.left == b.left && a.right == b.right);
+        }
+    }
+    ClapView tip = v;
+    tip.tip[0] = tip.tip[1] = 1;
+    p = StanceShapes(tip, false, true);
+    Check("out: both wing", p.left == Shape::Wing && p.right == Shape::Wing);
+    tip.tip[0] = tip.tip[1] = -1;
+    p = StanceShapes(tip, true, true);
+    Check("in: both talon (over the beat)", p.left == Shape::Talon && p.right == Shape::Talon);
+    tip.tip[0] = 1;
+    tip.tip[1] = 0;
+    p = StanceShapes(tip, false, true);
+    Check("one hand out: that hand wing, the other spire", p.left == Shape::Wing && p.right == Shape::Spire);
+    Check("the clap's four shapes all differ",
+          Shape::Gassho != Shape::Spire && !SameBends(Shape::Wing, Shape::Talon) &&
+              !SameBends(Shape::Gassho, Shape::Wall) && !SameBends(Shape::Spire, Shape::Clasp));
+    // Classic: exactly the 12-11 table, whatever the tips and the beat.
+    bool same = true;
+    for (int l = -1; l <= 1; ++l) {
+        for (int r = -1; r <= 1; ++r) {
+            for (int t = -1; t <= 1; ++t) {
+                ClapView c = v;
+                c.state[0] = l;
+                c.state[1] = r;
+                c.tip[0] = c.tip[1] = t;
+                const Pair a = StanceShapes(c, true, false), b = ShapesFor(l, r);
+                same = same && a.left == b.left && a.right == b.right;
+            }
+        }
+    }
+    Check("classic: the 12-11 shapes only", same);
+
+    // The beat over time.
+    ClapPoses clap;
+    ClapView now;
+    ClapPoses::Out o = clap.Update(now, true, 0.01f);
+    Check("no clap: not active", !o.active);
+    now.forming = true;
+    o = clap.Update(now, true, 0.1f);
+    Check("forming: active, gassho", o.active && o.pair.left == Shape::Gassho);
+    o = clap.Update(now, false, 0.1f);
+    Check("forming, classic: not active (as on 12-11)", !o.active);
+    now.forming = false;
+    now.stance = true;
+    o = clap.Update(now, true, 0.1f);
+    Check("the stance's first 0.1 s: gassho", o.active && o.pair.left == Shape::Gassho);
+    o = clap.Update(now, true, 0.2f);
+    Check("0.3 s: still gassho", o.pair.right == Shape::Gassho);
+    o = clap.Update(now, true, 0.1f);
+    Check("after the beat: spire", o.pair.left == Shape::Spire && o.pair.right == Shape::Spire);
+    clap.Update(ClapView(), true, 0.1f);
+    o = clap.Update(now, true, 0.05f);
+    Check("a new stance: the beat again", o.pair.left == Shape::Gassho);
+    now.chain = 1;
+    o = clap.Update(now, true, 0.01f);
+    Check("back upright after a sign: spire, not gassho", o.pair.left == Shape::Spire);
+    o = clap.Update(now, true, std::nanf(""));
+    Check("a NAN frame: no harm", o.active && o.pair.left == Shape::Spire);
+
+    // The one-hand seal.
+    Check("seal: forward blade", SealShape(onehandseal::Tip::Forward) == Shape::Blade);
+    Check("seal: back veil", SealShape(onehandseal::Tip::Back) == Shape::Veil);
+    Check("seal: out wing", SealShape(onehandseal::Tip::Out) == Shape::Wing);
+    Check("seal: in talon", SealShape(onehandseal::Tip::In) == Shape::Talon);
+    Check("seal: held candle", SealShape(onehandseal::Tip::None) == Shape::Candle);
+    SealPoses seal;
+    SealView sv;
+    SealPoses::Out so = seal.Update(sv, true);
+    Check("no seal: neither hand", !so.active[0] && !so.active[1]);
+    sv.seal = true;
+    sv.side = 1;
+    so = seal.Update(sv, true);
+    Check("the right hand's seal: the right only, candle",
+          so.active[1] && !so.active[0] && so.shape[1] == Shape::Candle);
+    sv.fwd = 88.0f;
+    so = seal.Update(sv, true);
+    Check("tipped forward: blade", so.shape[1] == Shape::Blade);
+    sv.fwd = 50.0f;  // on the way back: neither a tip nor upright
+    so = seal.Update(sv, true);
+    Check("between: kept", so.shape[1] == Shape::Blade);
+    sv.fwd = 10.0f;
+    so = seal.Update(sv, true);
+    Check("upright again: candle", so.shape[1] == Shape::Candle);
+    sv.fwd = 0.0f;
+    sv.sideDeg = 90.0f;  // the right hand's fingertips to the player's right: out
+    so = seal.Update(sv, true);
+    Check("right hand to the right: out, wing", so.shape[1] == Shape::Wing);
+    sv.sideDeg = -90.0f;
+    so = seal.Update(sv, true);
+    Check("right hand to the left: in, talon", so.shape[1] == Shape::Talon);
+    sv.side = 0;
+    sv.sideDeg = -90.0f;  // the left hand to the player's left: out
+    so = seal.Update(sv, true);
+    Check("left hand to the left: out, wing", so.active[0] && !so.active[1] && so.shape[0] == Shape::Wing);
+    sv.sideDeg = 90.0f;
+    so = seal.Update(sv, true);
+    Check("left hand to the right: in, talon", so.shape[0] == Shape::Talon);
+    sv.fist = true;
+    sv.side = 1;
+    sv.sideDeg = 0.0f;
+    so = seal.Update(sv, true);
+    Check("the fist seal: both hands, candle", so.active[0] && so.active[1] &&
+                                                 so.shape[0] == Shape::Candle && so.shape[1] == Shape::Candle);
+    sv.fwd = -90.0f;
+    so = seal.Update(sv, true);
+    Check("the fist seal back: both veil", so.shape[0] == Shape::Veil && so.shape[1] == Shape::Veil);
+    so = seal.Update(sv, false);
+    Check("classic: no seal poses", !so.active[0] && !so.active[1]);
+    sv.fwd = 50.0f;
+    so = seal.Update(sv, true);
+    Check("classic forgets the tip: candle between", so.shape[1] == Shape::Candle);
+    sv.seal = false;
+    so = seal.Update(sv, true);
+    Check("the seal over: neither hand", !so.active[0] && !so.active[1]);
+    sv.seal = true;
+    sv.side = 2;
+    so = seal.Update(sv, true);
+    Check("a bad side: neither hand", !so.active[0] && !so.active[1]);
+    sv.fwd = std::nanf("");
+    sv.side = 0;
+    so = seal.Update(sv, true);
+    Check("NAN: candle", so.active[0] && so.shape[0] == Shape::Candle);
+    const Shape oneHand[5] = {Shape::Candle, Shape::Blade, Shape::Veil, Shape::Wing, Shape::Talon};
+    bool apart = true;
+    for (int a = 0; a < 5; ++a) {
+        for (int b = a + 1; b < 5; ++b) apart = apart && !SameBends(oneHand[a], oneHand[b]);
+    }
+    Check("the one-hand seal's five shapes all differ", apart);
+
+    // The first time each.
+    FirstSeen seen;
+    Check("first: said", seen.Note(Shape::Wing));
+    Check("second: not", !seen.Note(Shape::Wing));
+    Check("another: said", seen.Note(Shape::Talon));
+    Check("out of range: not", !seen.Note(Shape::Count));
+
+    // The palms let go to the controllers while a tip is wanted.
+    Palms palms;
+    const int none[2] = {0, 0};
+    const bool let[2] = {true, false};
+    PalmsOut out = palms.Update(true, true, none, 90.0f, 0.1f);
+    Check("no release: hold is the weight", Near(out.hold[0], out.weight, 1.0e-6f) &&
+                                              Near(out.hold[1], out.weight, 1.0e-6f));
+    out = palms.Update(true, true, none, 90.0f, 0.04f, let);
+    Check("release: easing", out.hold[0] > 0.0f && out.hold[0] < out.weight);
+    out = palms.Update(true, true, none, 90.0f, 0.05f, let);
+    Check("released after 80 ms: the left free, the right held",
+          Near(out.hold[0], 0.0f, 1.0e-6f) && Near(out.hold[1], 1.0f, 1.0e-6f) && out.active);
+    out = palms.Update(true, true, none, 90.0f, 0.1f);
+    Check("held again after", Near(out.hold[0], 1.0f, 1.0e-6f));
 }
 
 }  // namespace
@@ -251,6 +476,7 @@ int main() {
     Snaps();
     PalmMath();
     Config();
+    Character();
     std::printf("sign_pose_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

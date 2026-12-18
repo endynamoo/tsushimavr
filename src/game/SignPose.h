@@ -18,6 +18,24 @@
 //   both hands the same way gives both the same shape, and they fit together.
 // - The stance over: everything eases back to the hands as they were, in kSnapS.
 //
+// The character poses (2026-12-18, the owner: "The other jutsu hand poses need as much character
+// as the up and down hand pose we need unique poses for clap, nuetral, out/in"): the forward and
+// back shapes above stay; the rest get their own (StanceShapes, SealShape):
+// - the clap (the clap forming, and the stance's first kClapBeatS before any sign): GASSHO, the
+//   palms pressed flat, the fingers straight and arched back a little, the thumbs crossed;
+// - neutral in the clap's stance (no tip, after the clap's beat): SPIRE, both index fingers
+//   straight up pressed together, the rest interlaced, the thumbs side by side;
+// - out (the clap's both-hands tip or the one-hand seal's): WING, the hand flung open and fanned
+//   (the index bent back, each next finger curled more, the little most), the thumb stretched away;
+// - in: TALON, every finger curled evenly at all three joints (a claw), the thumb opposed;
+// - the one-hand seal held with no tip (the fist at the chest): CANDLE, the index straight up out of
+//   the fist, the thumb over the middle finger. Its forward and back take the clap's right hand's
+//   shapes (BLADE, VEIL); the fist seal (both fists) shows the same shape on both hands.
+// While the clap's stance wants a tip (out or in), each palm follows its controller (Palms'
+// `release`): the tip is the hands' own sideways turn, which the held palm would hide.
+// hand_signs.txt `poses classic` turns these off (a test): the 12-11 shapes only, the clasp
+// throughout, nothing on the one-hand seal, the palms held during tips.
+//
 // Pure: tests/sign_pose_selftest.cpp. The palms on the XR thread (xr/HeadTracking.cpp), the
 // fingers on the game's (CameraProbe.cpp PoseFingers).
 
@@ -26,6 +44,7 @@
 
 #include "game/FingerPose.h"
 #include "game/HandSigns.h"
+#include "game/OneHandSeal.h"
 
 namespace tsv::signpose {
 
@@ -42,6 +61,12 @@ enum class Shape : int {
     Fang,     // index and little straight, middle and ring closed under the thumb
     Hook,     // all four hooked at the middle joints, so two hands lock into each other
     Muzzle,   // all four bent square at the knuckles and straight after, thumb straight under
+    // The character poses (2026-12-18); after the 12-11 ones so their numbers stay.
+    Gassho,   // the clap: palms pressed flat, fingers straight and arched back, thumbs crossed
+    Spire,    // neutral: index straight up (pressed to the other's), the rest interlaced
+    Wing,     // out: flung open and fanned, the little curled most, the thumb stretched away
+    Talon,    // in: every joint curled evenly, a claw, the thumb opposed
+    Candle,   // the one-hand seal held: index straight up out of the fist, thumb over the middle
     Count
 };
 inline constexpr int kShapes = static_cast<int>(Shape::Count);
@@ -57,6 +82,11 @@ inline const char* ShapeName(Shape s) {
         case Shape::Fang: return "FANG (index and little straight, middle and ring closed)";
         case Shape::Hook: return "HOOK (four hooked, the hands locked together)";
         case Shape::Muzzle: return "MUZZLE (four bent square at the knuckles)";
+        case Shape::Gassho: return "GASSHO (palms pressed flat, fingers arched back, thumbs crossed)";
+        case Shape::Spire: return "SPIRE (index fingers straight up together, the rest interlaced)";
+        case Shape::Wing: return "WING (flung open and fanned, the thumb stretched away)";
+        case Shape::Talon: return "TALON (every finger curled evenly, a claw)";
+        case Shape::Candle: return "CANDLE (index straight up out of the fist)";
         default: return "?";
     }
 }
@@ -82,7 +112,28 @@ inline constexpr float kBends[kShapes][fingers::kFingers][3] = {
     // Hook
     {{0, 90, 55}, {0, 90, 55}, {0, 90, 55}, {0, 90, 55}, {15, 20, 20}},
     // Muzzle
-    {{70, 5, 3}, {70, 5, 3}, {70, 5, 3}, {70, 5, 3}, {0, 0, 0}}};
+    {{70, 5, 3}, {70, 5, 3}, {70, 5, 3}, {70, 5, 3}, {0, 0, 0}},
+    // Gassho: the fingers pressed flat on the other hand's, so arched a little back at the
+    // knuckles and tips (a finger's middle joint does not go past straight); the thumb at its
+    // most bend at the base, across the other thumb.
+    {{-6, 0, -6}, {-6, 0, -6}, {-4, 2, -4}, {-2, 4, -2}, {28, 20, 12}},
+    // Spire: the index straight; the rest round the other hand's back, a little more than the
+    // clasp; the thumbs nearly straight, side by side.
+    {{0, 0, 0}, {55, 45, 22}, {57, 47, 24}, {60, 50, 26}, {4, 2, 2}},
+    // Wing: the index bent back at the knuckle, the middle straight, the ring and the little
+    // curled more and more; the thumb bent back as far as it goes.
+    {{-15, 0, -8}, {-4, 3, 0}, {22, 28, 14}, {40, 46, 24}, {-9, -5, -9}},
+    // Talon: about half of each joint's reach, a little more toward the little finger; the
+    // thumb bent toward the fingers' tips.
+    {{38, 52, 42}, {40, 55, 44}, {42, 58, 46}, {44, 60, 48}, {22, 28, 34}},
+    // Candle: the fist (FingerPose.h kFist) with the index out of it.
+    {{0, 2, 0}, {78, 92, 58}, {80, 94, 60}, {80, 95, 61}, {26, 32, 38}}};
+
+// The 12-11 shapes and the character poses (2026-12-18): `poses classic` shows only the former.
+inline bool IsCharacter(Shape s) {
+    const int i = static_cast<int>(s);
+    return i >= static_cast<int>(Shape::Gassho) && i < kShapes;
+}
 
 // A hand's state from its sign angle (degrees): +1 tipped forward (45..135), -1 back, else 0
 // (upright, or turned right round).
@@ -110,6 +161,127 @@ inline Pair ShapesFor(int left, int right) {
     if (left == right) return left > 0 ? Pair{Shape::Hook, Shape::Hook} : Pair{Shape::Fang, Shape::Fang};
     return {Shape::Muzzle, Shape::Muzzle};  // one forward, one back: L-90R+90 and its mirror
 }
+
+// --- The character poses (2026-12-18) -----------------------------------------------------
+
+inline constexpr float kClapBeatS = 0.35f;  // s of the stance shown as the clap before neutral
+
+// The clap's stance now (HandSigns.h): what StanceShapes needs.
+struct ClapView {
+    bool forming = false;  // the clap held, not yet the stance (State::Building)
+    bool stance = false;   // the stance
+    int chain = 0;         // signs in the chain
+    int state[2] = {0, 0}; // each palm's sign (Palms: StateOf the bin)
+    int tip[2] = {0, 0};   // each hand's out (+1) or in (-1) tip while one is wanted, else 0
+};
+
+// The two hands' shapes in the clap (`beat`: the clap's first moments, no sign yet). Without
+// `character`: ShapesFor, as on 12-11.
+inline Pair StanceShapes(const ClapView& v, bool beat, bool character) {
+    if (!character) return ShapesFor(v.state[0], v.state[1]);
+    if (!v.stance) return {Shape::Gassho, Shape::Gassho};  // the clap forming
+    Pair p = ShapesFor(v.state[0], v.state[1]);
+    if (p.left == Shape::Clasp && p.right == Shape::Clasp) {
+        p = beat ? Pair{Shape::Gassho, Shape::Gassho} : Pair{Shape::Spire, Shape::Spire};
+    }
+    Shape* hand[2] = {&p.left, &p.right};
+    for (int s = 0; s < 2; ++s) {
+        if (v.tip[s] > 0) *hand[s] = Shape::Wing;
+        if (v.tip[s] < 0) *hand[s] = Shape::Talon;
+    }
+    return p;
+}
+
+// The clap's shapes over time: the beat counted from the stance's start.
+class ClapPoses {
+public:
+    struct Out {
+        bool active = false;  // the fingers take `pair`
+        Pair pair{Shape::Clasp, Shape::Clasp};
+    };
+    Out Update(const ClapView& v, bool character, float dt) {
+        if (!v.stance) {
+            since_ = 0.0f;
+        } else if (dt >= 0.0f && dt <= 0.5f) {  // not NAN
+            since_ += dt;
+        }
+        Out o;
+        o.active = v.stance || (character && v.forming);
+        o.pair = StanceShapes(v, v.chain == 0 && since_ < kClapBeatS, character);
+        return o;
+    }
+
+private:
+    float since_ = 0.0f;
+};
+
+// The one-hand seal's (and the fist seal's) shape for a tip (None: held, no tip).
+inline Shape SealShape(onehandseal::Tip t) {
+    switch (t) {
+        case onehandseal::Tip::Forward: return Shape::Blade;
+        case onehandseal::Tip::Back: return Shape::Veil;
+        case onehandseal::Tip::Out: return Shape::Wing;
+        case onehandseal::Tip::In: return Shape::Talon;
+        default: return Shape::Candle;
+    }
+}
+
+// The one-hand seal now (OneHandSeal.h Output).
+struct SealView {
+    bool seal = false;     // State::Seal (not forming, not after)
+    bool fist = false;     // the fist seal: both hands
+    int side = -1;         // the sealing hand (the fist seal: 1, its in and out the right hand's)
+    float fwd = 0.0f;      // the tip now, degrees (Output::fwd, sideDeg)
+    float sideDeg = 0.0f;
+};
+
+// The seal's shapes: the tip the hand is at (OneHandSeal.h Classify), kept between tips until
+// the hand is upright again (no flicker on the way), CANDLE upright. Nothing without `character`.
+class SealPoses {
+public:
+    struct Out {
+        bool active[2] = {false, false};
+        Shape shape[2] = {Shape::Candle, Shape::Candle};
+    };
+    Out Update(const SealView& v, bool character) {
+        Out o;
+        if (!character || !v.seal || v.side < 0 || v.side > 1) {
+            tip_ = onehandseal::Tip::None;
+            return o;
+        }
+        bool upright = false;
+        const onehandseal::Tip t = onehandseal::Classify(v.fwd, v.sideDeg, v.side, &upright);
+        if (t != onehandseal::Tip::None) {
+            tip_ = t;
+        } else if (upright) {
+            tip_ = onehandseal::Tip::None;
+        }
+        const Shape s = SealShape(tip_);
+        for (int h = 0; h < 2; ++h) {
+            if (h != v.side && !v.fist) continue;
+            o.active[h] = true;
+            o.shape[h] = s;
+        }
+        return o;
+    }
+
+private:
+    onehandseal::Tip tip_ = onehandseal::Tip::None;
+};
+
+// Each shape's first time this session (the log says it once).
+class FirstSeen {
+public:
+    bool Note(Shape s) {
+        const int i = static_cast<int>(s);
+        if (i < 0 || i >= kShapes || seen_[i]) return false;
+        seen_[i] = true;
+        return true;
+    }
+
+private:
+    bool seen_[kShapes] = {};
+};
 
 // --- The palms (the XR thread) ------------------------------------------------------------
 
@@ -182,6 +354,7 @@ inline bool Palm(const float q0[4], const float q[4], float degrees, float weigh
 // the pose holds it (in on the stance, out after).
 struct PalmsOut {
     float weight = 0.0f;
+    float hold[2] = {0.0f, 0.0f};   // each palm's own: the weight, less its `release`
     float shown[2] = {0.0f, 0.0f};  // degrees
     int state[2] = {0, 0};          // -1, 0, +1 (StateOf the bin's angle)
     bool active = false;            // weight > 0
@@ -190,8 +363,10 @@ struct PalmsOut {
 class Palms {
 public:
     // `stance`: in the seal stance; `bin`: each hand's bin (HandSigns.h HandState::bin);
-    // `step`: the table's step; `on`: hand_signs.txt's `poses`.
-    PalmsOut Update(bool stance, bool on, const int bin[2], float step, float dt) {
+    // `step`: the table's step; `on`: hand_signs.txt's `poses`; `release` (optional): each palm
+    // let go to its controller (in kSnapS) while true, held again (in kSnapS) after.
+    PalmsOut Update(bool stance, bool on, const int bin[2], float step, float dt,
+                    const bool release[2] = nullptr) {
         PalmsOut out;
         const bool in = stance && on;
         out.weight = fade_.Update(in, dt);
@@ -208,6 +383,8 @@ public:
             }
             out.shown[side] = snap_[side].Update(target_[side], dt);
             out.state[side] = state_[side];
+            const float let = release_[side].Update(in && release && release[side], dt);
+            out.hold[side] = out.weight * (1.0f - let);
         }
         out.active = out.weight > 0.0f;
         return out;
@@ -215,6 +392,7 @@ public:
 
 private:
     Fade fade_;
+    Fade release_[2];
     Snap snap_[2];
     float target_[2] = {0.0f, 0.0f};
     int state_[2] = {0, 0};
