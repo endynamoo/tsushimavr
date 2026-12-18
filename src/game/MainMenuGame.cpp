@@ -28,6 +28,7 @@
 #include "game/ModSaveGame.h"
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
+#include "game/StoryHideGame.h"
 #include "game/VrMainMenuGame.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -2000,6 +2001,20 @@ void BootTick(uint64_t now, bool gameplay) {
 }
 
 void OnLayout(safetyhook::Context& ctx) {
+    // The act on the map card (story.txt; StoryHideGame.h ActCardText): any screen, the title's
+    // included. Only this hook's own register r8 is changed (to our text, kept for good).
+    if (storyhide::ActCardOn()) {
+        uint64_t actId = ~0ull;
+        Copy(static_cast<uintptr_t>(ctx.rdi) + kBoxTbid, &actId, sizeof(actId));
+        std::string label, ours;
+        // A label too long to read is still matched by its id.
+        if (!ReadLabel(static_cast<uintptr_t>(ctx.r8), &label)) label.clear();
+        if (storyhide::ActCardText(actId, label, &ours)) {
+            std::lock_guard lock(g_mutex);
+            ctx.r8 = reinterpret_cast<uintptr_t>(Keep(ours));
+            return;
+        }
+    }
     const bool rules = g_on.load(std::memory_order_relaxed);
     const bool seamlessOn = seamless::On();
     const bool autoOn = g_autoOn.load(std::memory_order_relaxed) && !seamlessOn;
@@ -2385,7 +2400,7 @@ void ReadSwitch(const std::wstring& dir) {
             seamless::On() ? ", and the seamless boot replaces it" : "");
     }
 
-    if ((on || autoOn || seamless::On()) && !g_installed) Install();
+    if ((on || autoOn || seamless::On() || storyhide::ActCardOn()) && !g_installed) Install();
     if (on != g_on.load(std::memory_order_relaxed)) {
         g_on.store(on, std::memory_order_relaxed);
         Log("mainmenu: %s", on ? (g_ready.load(std::memory_order_relaxed)

@@ -7,7 +7,9 @@
 //   2. SetFollowedMission +0x6D68D0 (the only writer of the followed tale, graph +0x108) refuses a
 //      story mission; one found followed is let go with the game's own unfollow (the same call,
 //      no mission: as a mission's end does, +0x6C4DA9);
-//   3. the exile answered "not held" through FastTravelUnlockGame.h AnswerIslandLocks.
+//   3. the exile answered "not held" through FastTravelUnlockGame.h AnswerIslandLocks;
+//   4. the game's act texts (the map card's "Act 3") shown as ours: the text box layout's hook
+//      (MainMenuGame.cpp OnLayout) asks ActCardText; its own register is changed, no game memory.
 // Nothing asks the task graph for a state: no mission is completed, made unavailable or started.
 
 #include <windows.h>
@@ -30,6 +32,7 @@
 #include "game/StoryHide.h"
 #include "game/StoryProbeGame.h"
 #include "game/SystemicDump.h"
+#include "game/Territory.h"
 
 namespace tsv::storyhide {
 namespace {
@@ -62,8 +65,14 @@ std::atomic<bool> g_active{false};  // the hide is on for this save (the detour 
 std::atomic<bool> g_hookIn{false};
 std::atomic<uint32_t> g_refused{0}, g_unfollowed{0};
 
+std::atomic<bool> g_act{false};     // the act texts shown as ours (on, gate, not keep_act)
+std::atomic<int> g_held{0};         // the territory book's places held (freed or raided)
+std::atomic<int> g_places{0};       // and all it knows (0: not filled yet)
+std::atomic<uint32_t> g_actChanged{0};
+
 std::mutex g_mutex;
 std::vector<std::string> g_lines;  // g_mutex
+std::vector<std::string> g_actLogged;  // g_mutex: "<id>|<our text>" logged once
 
 void Say(std::string line) {
     std::lock_guard lock(g_mutex);
@@ -406,7 +415,7 @@ void NoteImage(bool stampHolds) {
     Pass(title, stampHolds, now);
 }
 
-void ReadSwitch(bool on, bool exile, bool gate, bool stampBackedUp) {
+void ReadSwitch(bool on, bool exile, bool gate, bool stampBackedUp, bool act) {
     static int lastOn = -1, lastExile = -1;
     if ((on ? 1 : 0) != lastOn || (exile ? 1 : 0) != lastExile) {
         if (lastOn >= 0 || on) {
@@ -420,6 +429,37 @@ void ReadSwitch(bool on, bool exile, bool gate, bool stampBackedUp) {
         lastExile = exile ? 1 : 0;
     }
     if (on) InstallHook();
+
+    // The act on the map card: on with the hide in the mod's save folder, unless keep_act. The
+    // war's count from the territory book (its own lock), here twice a second, not in the hook.
+    const bool actOn = on && gate && act;
+    static int lastAct = -1;
+    if ((actOn ? 1 : 0) != lastAct) {
+        if (lastAct >= 0 || actOn) {
+            if (actOn) {
+                Log("%s: the act on the map card: ON: the game's act texts (%zu text ids, any language; an "
+                    "English \"Act N\" by its words) are laid out as ours, the war's count (display only: no "
+                    "save, no story state, no game memory written)",
+                    kTag, kActTextCount);
+            } else {
+                Log("%s: the act on the map card: %s", kTag,
+                    on && gate ? "off (story.txt keep_act): the game's act texts as the game has them"
+                               : "off (no hide, or not the mod's save folder)");
+            }
+        }
+        lastAct = actOn ? 1 : 0;
+    }
+    if (actOn) {
+        int held = 0, places = 0;
+        for (const territory::Place& p : territory::Global().Snapshot()) {
+            if (p.kind == territory::Kind::Other) continue;
+            ++places;
+            held += p.state == territory::State::Freed || p.state == territory::State::Raided;
+        }
+        g_held.store(held, std::memory_order_relaxed);
+        g_places.store(places, std::memory_order_relaxed);
+    }
+    g_act.store(actOn, std::memory_order_relaxed);
     g_on.store(on, std::memory_order_relaxed);
     g_exile.store(exile, std::memory_order_relaxed);
     g_gate.store(gate, std::memory_order_relaxed);
@@ -466,5 +506,41 @@ void ReadSwitch(bool on, bool exile, bool gate, bool stampBackedUp) {
 }
 
 bool FollowHookIn() { return g_hookIn.load(std::memory_order_acquire); }
+
+bool ActCardOn() { return g_act.load(std::memory_order_relaxed); }
+
+bool ActCardText(uint64_t tbid, const std::string& label, std::string* out) {
+    if (!g_act.load(std::memory_order_relaxed)) return false;
+    WarCount w;
+    w.held = g_held.load(std::memory_order_relaxed);
+    w.total = g_places.load(std::memory_order_relaxed);
+    const ActText* byId = nullptr;
+    if (!ActTextFor(tbid, label, w, out, &byId) || *out == label) return false;
+    g_actChanged.fetch_add(1, std::memory_order_relaxed);
+    // Logged once for each text id and text shown (a new count is a new line).
+    char key[40];
+    std::snprintf(key, sizeof(key), "%016llX|", static_cast<unsigned long long>(tbid));
+    const std::string mark = key + *out;
+    {
+        std::lock_guard lock(g_mutex);
+        for (const std::string& m : g_actLogged) {
+            if (m == mark) return true;
+        }
+        if (g_actLogged.size() >= 64) return true;
+        g_actLogged.push_back(mark);
+    }
+    std::string shown = *out, game = label;
+    for (std::string* t : {&shown, &game}) {
+        for (char& c : *t) {
+            if (c == '\n' || c == '\r') c = '/';
+        }
+    }
+    Sayf("%s: the act on the map card: \"%s\" (text id 0x%016llX, %s) laid out as \"%s\" (display only; %u act "
+         "texts changed this launch)",
+         kTag, game.c_str(), static_cast<unsigned long long>(tbid),
+         byId ? "matched by its id" : "matched by its words", shown.c_str(),
+         g_actChanged.load(std::memory_order_relaxed));
+    return true;
+}
 
 }  // namespace tsv::storyhide
