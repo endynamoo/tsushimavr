@@ -170,6 +170,25 @@ def groups(d, names):
     return None, []
 
 
+# Group names that are no mesh name: from the gear catalogue (reiko_quiver) and a search of the
+# heroine's remaining hashes with the mesh names' words (2026-12-18, docs/FEMALE-SAMURAI.md 7.2).
+EXTRA_GROUPS = ('reiko_quiver', 'masako_costume', 'masako_l_shoulder_armor', 'masako_r_shoulder_armor',
+                'masako_weapons', 'reiko_body_arms', 'reiko_body_hands', 'reiko_costume_lower_body',
+                'reiko_costume_upper_body', 'reiko_weapons')
+
+
+def records(d, at, n):
+    """The index's rows with their group records (64 bytes, at the data section + the row's offset):
+    the part range, the child-object range, the subtree in the group list, the simulated parts."""
+    ds = u32(d, 40)
+    out = []
+    for i in range(n):
+        h, o = struct.unpack_from('<QQ', d, at + 16 * i)
+        w = struct.unpack_from('<12H', d, ds + o)
+        out.append(dict(hash=h, at=o, parts=w[1] - w[0], objects=w[3] - w[2], subtree=w[7] - w[6], sim=w[11] - w[10]))
+    return sorted(out, key=lambda r: r['at'])
+
+
 def main():
     folder = sys.argv[1]
     mesh_names = []
@@ -242,6 +261,8 @@ def main():
         i, A['parents'][i], j, B['parents'][j]) for i, j in moved_parent])
 
     cand = {}
+    for m in EXTRA_GROUPS:
+        cand[name_hash(m + '_grp')] = m
     for m in mesh_names:
         for pre in ('heroine_hero_', 'heroine_', 'hero_', ''):
             if m.startswith(pre):
@@ -257,6 +278,13 @@ def main():
                                                         len(named)))
         if who == 'heroine':
             print('  named: ' + ', '.join(named))
+            recs = records(rig[who]['d'], at, len(rows))
+            print('  records (index order): %d with parts, %d empty' % (
+                sum(1 for r in recs if r['parts']), sum(1 for r in recs if not r['parts'] and not r['objects'])))
+            for r in recs:
+                if r['hash'] not in cand:
+                    print('  unnamed %016X: %d part(s), %d object(s), %d simulated, subtree %d' % (
+                        r['hash'], r['parts'], r['objects'], r['sim'], r['subtree']))
     shared = group_sets['hero'] & group_sets['heroine']
     print('groups in both: %d: %s' % (len(shared), ', '.join(sorted(cand.get(h, hex(h)) for h in shared))))
 

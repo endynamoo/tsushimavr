@@ -42,7 +42,8 @@ repo, **[guess]** not checked. Nothing was run in the game.
   shared** (the 19 half masks and helmet masks, the 5 Oni masks) [data]. No story armour, hair,
   helmet or Legends set of his exists on her. Hers: the Hunter (overgrowth, raid, hats, headbands,
   blindfolds), Samurai Ash / Blood / Ink, Ronin rank 2, the guardian costume, 3 helmets, 10 hairs,
-  1 face, 6 brows. 104 of her groups have no known name (her body and class pieces, very likely).
+  1 face, 6 brows. 104 of her groups had no known name; 11 rows are now named (section 7.2: the
+  Samurai and Hunter costumes, her arms and hands, her weapons), 93 remain (87 of them empty).
 - **Her voice: the Hunter's voice `yuna` is female and already plays in story.** Today's logs show
   `b_exert_combat_damage~yuna`, `_sword_block`, `_dodge`, `_swing_light`, `_death`,
   `b_exert_jump_light`, `b_exert_land_soft/_hard` found and played through the creator's voice hook
@@ -149,7 +150,8 @@ A selftest can carry both columns and check every subsystem's blocks on both rig
 ## 2. Her outfits [data]
 
 Her model's 190 groups, 85 named from the 2370 mesh names (`heroine_`, `heroine_hero_` and `hero_`
-tried off each name), 1 more from the gear catalogue (`reiko_quiver`), 104 unnamed:
+tried off each name), 1 more from the gear catalogue (`reiko_quiver`), 104 unnamed (since named
+further: section 7.2):
 
 | Row | On her model (group names) | Note |
 |---|---|---|
@@ -157,10 +159,10 @@ tried off each name), 1 more from the gear catalogue (`reiko_quiver`), 104 unnam
 | Brows | `jpf_eyebrow_chenlynn`, `_chungcharlet`, `_kawamurachihiro`, `_linchristine`, `_misawayoko`, `_takahashialpha` | named after face-scan actors (real people): player text must say "Brows 1..6" |
 | Hair | `jpf_01_hair`, `jpf_01_hair_02.._05`, `jpf_02_hair`, `jpf_hair_tomoe`, `jpf_ikeda_hair`, `jpf_hunter_hair`, `samurai_guardian_kaede_hair` (+ `samurai_guardian_kaede_hairband`), `heroine_archer_hat_hair` (under a hat) | 10 hairs |
 | Look: Hunter | `reiko_hunter_overgrowth` (+ `_headband`), `reiko_raid`, `reiko_hunter_aloy_costume_lower_body` + `reiko_hunter_aloy_extra`, `reiko_quiver` | the Aloy pieces are another franchise's crossover costume: leave them out of the creator and the clips [recommendation] |
-| Look: Samurai | `heroine_legends_ash`, `_blood`, `_ink` | on him the same pieces are add-ons over the Samurai rank 3 set; her base is very likely among the unnamed groups [guess] |
+| Look: Samurai | `heroine_legends_ash`, `_blood`, `_ink` | on him the same pieces are add-ons over the Samurai rank 3 set; her base is `masako_costume` (85 parts, named in 7.2) [the name; guess that the themes go over it] |
 | Look: Ronin | `heroine_ronin_armor_rank_2` | |
 | Look: guardian | `samurai_guardian_costume` | |
-| Body pieces | `reiko_body_upper_arms`, `jpf_body_arms_l/_r`, `masako_body_arms_elbow`, `masako_body_hands_gloved`, `ped_female_body_arms_r`, `ped_female_body_hands_l/_r`, `reiko_weapons_legends` | borrowed arms and hands; her torso and legs are unnamed [guess] |
+| Body pieces | `reiko_body_upper_arms`, `jpf_body_arms_l/_r`, `masako_body_arms_elbow`, `masako_body_hands_gloved`, `ped_female_body_arms_r`, `ped_female_body_hands_l/_r`, `reiko_weapons_legends` | borrowed arms and hands; also `reiko_body_arms`, `reiko_body_hands` (7.2); her torso and legs are inside the costumes (no bare body group) [guess] |
 | Helmet, hat, headband | `heroine_sakai_rank1_helmet` (+ `_dynamics`), `heroine_shimura_rank3_helmet` (+ `_dynamics`), `heroine_samurai_helmet_rank_5_legends`, `heroine_archer_hat_rank2_3`, `_rank3` (+ straps), `heroine_ghost_headband` (+ `_dynamics`), `jpf_hunter_headband_01..04`, `jpf_hunter_blindfold`, `jpf_hunter_aloy_blindfold` (+ `_ear`) | label the Sakai helmet "Clan" as on him |
 | Mask | his 19 group names (`hero_mask_half_*`, `hero_mask_tengu_crow`, `hero_digital_deluxe_mask`, `hero_ghost_armor_rank3_mask`, `hero_kamakura_armor_mask`, `hero_sakai_armor_rank3_mask`, `hero_samurai_elite_mask`), `oni_mask_01..05`, and her own `heroine_sakai_armor_rank3_mask`, `heroine_samurai_elite_mask` | **the creator's Mask row works on her as is** for 24 of its options |
 
@@ -171,7 +173,7 @@ tried off each name), 1 more from the gear catalogue (`reiko_quiver`), 104 unnam
   56 helmets and hats, the Assassin (ghost raid) set, the Hunter seeker and the Ronin rank 3.
 - **What the game shows on her with story armour on** is not known: the gear refresh asks for his
   groups, which she does not have [guess: nothing is added, her default pieces stay]. The swap's
-  first run must log her shown groups by hash (the 104 unnamed among them).
+  first run must log her shown groups by hash (the 93 still unnamed among them: `heroine::kUnnamed`).
 
 ## 3. Her voice
 
@@ -282,7 +284,7 @@ tests, 4-5 one day.
 
 | Unknown | Settled by |
 |---|---|
-| What she wears with story gear on; her 104 unnamed groups | stage 2's group log after spawn and refresh |
+| What she wears with story gear on; her 93 unnamed groups | stage 2's group log after spawn and refresh |
 | Does story code expect his model anywhere (the injured upper body, scripted scenes) | stage 2 flat run, then stage 6 |
 | Why `~hero` files still play | stage 0 (read the resolver's fallback, `+0xAC8290`) |
 | Masako's combat efforts | stage 5's resolver probe |
@@ -294,6 +296,94 @@ settled from the packages (`tools/heroine_rig_report.py`), and her residency in 
 logged every session. The remaining unknowns all need the swap (stage 2) or the voice hook (stage
 0 and 5), which belong to other agents' files today.
 
+## 7. Built: stages 3-5's data and rules (`feat/heroine-data`, 2026-12-18)
+
+The owner approved the plan ("Approved let's get it done"). This branch adds the data and the
+pure rules of stages 3, 4 and 5 as three new headers and a selftest; **nothing in the mod calls
+them yet**. The head row (`feat/head-row`: role map, the guarded `body heroine` swap) and the
+class-sounds agent (the voice leak, stage 0) own the files that will call them (7.4). Untested in
+the game: every look below is a guess from the names until stage 2's group log.
+
+### 7.1 The files
+
+| File | What | Reads |
+|---|---|---|
+| `src/game/HeroineView.h` | `Body` (`BodyOf("heroine")`), the per-body head (`kHeroHead`, `kHeroineHead`: skull, head joint, eyes, the head's joint block, rest numbers), the eye-offset rule (`EyeOffsetFor`, `EyeUpCmFor`, `HeadJointOf`), her head-hide list `kHeadPieces` (67 groups: 7 face, 12 hair, 27 masks, 21 helmets), `GroupHash`, `HeadPieceOf` | nothing (std only) |
+| `src/game/HeroineLooks.h` | her 95 named groups `kGroups` (kind, hash, parts, rows), the 93 unnamed `kUnnamed`, the 24 shared `kShared`; her rows' options (`HerOptions(Row)`: Hair 10, Brows 6 in the Beard row's place, Look 9, Mask 25, Helmet 12; Sounds the creator's), `OptionsFor(body, row)`, `HerRowTitle`, `HerRowKey`, `HerOptionIndex`, `HerSets` (creator.txt `set` for her keys), `HerMeshesOf`, `HerPlan` (the creator's plan on her groups; `#<16 hex>` names a group by hash) | SamuraiCreator.h (`Option`, `Row`, `Look`, `Config`, `GroupWant`) |
+| `src/game/HeroineVoice.h` | the Sounds pairing (`DefaultSounds`, `SoundsAfterBodyChange`, `Offered`, `FemaleVoice`), the Masako probe (`ProbeAsked`, `kEffortLines` 17, `EffortLineOf`, `MasakoProbe`) | HeroVoice.h (`kClassSpeakers`, `NameHash`) |
+| `tests/heroine_data_selftest.cpp` | 140 checks: the tables against the package's counts and hashes, the rows, the plan, the view, the voice | the three headers |
+
+### 7.2 What the package says (new since sections 1-2) [data]
+
+- **The group record** (64 bytes; the index's offset is from the package's data section, `+0x490`
+  in `heroine.xpps`): u16 at `+0`/`+2` the group's **part range**, `+4`/`+6` a **child-object range**,
+  `+12`/`+14` its **subtree in the group list** (a group with children spans them), `+20`/`+22` a
+  **simulated-part range**. The records follow the names in byte order of `<name>_grp`.
+- **11 more rows named** (a search of the hashes with the mesh names' words): `masako_costume` (85
+  parts; children `masako_l_shoulder_armor`, `masako_r_shoulder_armor`, each 1 part, each listed
+  twice), `masako_weapons` (34), `reiko_costume_upper_body` (64), `reiko_costume_lower_body` (24),
+  `reiko_body_arms`, `reiko_body_hands` (6 each), `reiko_weapons` (18). So her **Samurai** is
+  `masako_costume` and her **Hunter** `reiko_costume_*`; the two shoulder pieces are very likely
+  what hangs from her chest's shoulder helpers (566, 657).
+- **93 rows still unnamed**: 5 with no parts and one child object each (names before `hero_d...`),
+  **one with parts** (`0xEDE61A457479B209`: 12 parts, simulated, between the two Hunter costume
+  pieces by name: a Hunter piece [guess]) and **87 empty** (no parts, no objects; names after
+  `samurai_guardian_kaede_hairband`). Searches with the exe's 117 663 identifiers found none.
+- **One more mask of hers**: `hero_mask_half_white_mustache` is on her model, not on his. Her masks:
+  24 shared + it + her own Clan 3 and Elite = 27.
+- **Her eye offset exactly** (cm, rest pose): his eyes from his head joint (4.00 forward, 3.70 up),
+  hers from hers (2.96, 1.56): **-1.04 forward, -2.14 up** on `eye_offset.txt`; in the world 1.08
+  back and 1.51 lower; her head joint 0.63 higher.
+
+### 7.3 The rules (and the guesses)
+
+- **Rows on her body**: Hair 1..10 (Hair 10 is the guardian's hair with its band), Brows 1..6 in the
+  Beard row (the groups name face-scan actors: never in player text or save keys), Look (Hunter,
+  Hunter moss, Hunter raid, Samurai, Samurai Ash / Blood / Ink, Ronin, Guardian), Mask (25: the
+  creator's keys show the same mask on her, Clan 3 and Elite hers), Helmet (Clan, Shimura,
+  Legends, Hunter hat 2 / 3, Ghost band, Band 1..4, Moss band, Blindfold). No face row (one face).
+  The crossover pieces (`aloy`) are never offered and are hidden under a chosen look or helmet.
+- **Guesses** (all from names, until the stage-2 log): the themes (moss, raid, Ash, Blood, Ink) go
+  over their costume, as his Legends themes do; Ronin and Guardian wear the plain arms
+  (`jpf_body_arms_*`, `ped_female_body_hands_*`); the hats' rank 2 and 3 share `rank2_3`; the
+  unnamed simulated piece belongs to the Hunter. creator.txt `set look hunter <groups>` (her keys,
+  `HerSets`) tries others without a build; `#<16 hex digits>` names a group by hash.
+- **The plan** (`HerPlan`) follows `creator::Plan`: a row's whole kind hidden first, then the
+  chosen groups shown; the face and her props (`masako_weapons`, `reiko_weapons`,
+  `reiko_weapons_legends`, `reiko_quiver`) are never touched. A hat shows the hair made for under
+  it; with a Hair row choice too, both show (as on him).
+- **Her view**: `PublishHeadKeys` on her reads the 67 `kHeadPieces` (his name rule `HeadHideOf`
+  would miss 11: her face, 6 brows, the hairband, 3 blindfolds); the eye offset on her is the
+  player's `eye_offset.txt` plus (-1.04, -2.14); the auto calibration's eye height 167.5; the
+  head's joint block 15..530; the camera's head joint 16.
+- **Her voice**: the Sounds row defaults to the Hunter's (`yuna`) when the body becomes hers and
+  the row is on none (a none chosen later stays); every class stays offered; the page names the
+  class, never a gender. **Masako**: creator.txt `masako_probe` logs, once a line, whether
+  `<line>~masako` resolves for 17 effort lines (the 9 the Hunter's voice answered, the 8 that
+  leaked), then a summary; she is offered only if she answers at least 9. Log only.
+
+### 7.4 Wiring list (who calls what; nothing of it is done on this branch)
+
+| Where (owner) | Call | When |
+|---|---|---|
+| SamuraiCreator.h `Plan` (head row) | `heroine::HerPlan(l, c)` instead when `heroine::BodyOf(l.body) == Body::Heroine` | every plan |
+| SamuraiCreator.h `OptionsOf` users: `PickedOption`, `Describe`, `Page`, `Click`, `MeshesOf`, `OptionIndex`, `LookOf`/`LookJson` (head row) | `heroine::OptionsFor(heroine::BodyOf(l.body), r)`; on her `HerOptionIndex(r, key)`; the page's row title `HerRowTitle(r)` (Beard reads "Brows") | page, click, save |
+| SamuraiCreator.h `ParseConfig` (head row) | `c.sets` += `heroine::HerSets(text)` (her `set` keys; his parser refuses them) | creator.txt read |
+| The body change (head row, where `l.body` is set) | `l.pick[Sounds] = heroine::SoundsAfterBodyChange(old, new, pick)`; each mesh row re-picked by key: `HerOptionIndex(r, oldKey)` (a mask keeps its key, e.g. `oni_3`) | `body heroine` chosen |
+| The save (head row) | keep the row keys as today (`beard` holds her brows' keys `brows_N`); her keys only mean anything with `body heroine` | write/read |
+| SamuraiCreatorGame.cpp `PublishHeadKeys` (head row) | on her, loop `heroine::kHeadPieces`: `GroupOf(pawn, def, heroine::GroupHash(p.group))`, part `Face/Hair/Mask/Helmet` -> `headwear::Part::*` (same names) | once per model |
+| SamuraiCreatorGame.cpp census (`PublishMissing`, the stage-2 group log) | names by hash: `heroine::GroupOf(hash)` (name, kind), else `kUnnamed` (log the hash) | after spawn, after each gear refresh |
+| CameraProbe.cpp, where `g_eyeForward`/`g_eyeUp` are read (camera's owner) | `heroine::EyeOffsetFor(body, {forward, up})` when the posed rig is her 658 joints; the head joint `heroine::HeadJointOf(joints)` (or the role map's `head`) | every frame (constants) |
+| EyeAnchor.h head collapse `kHeadFirst..kHeadLast`, NearCull's head (camera's owner) | `heroine::HeadOf(body).blockFirst/.blockLast` (15..530 on her) | the collapse fallback |
+| AutoCalibrate.h `kJinEyeUpCm` (camera's owner) | `heroine::EyeUpCmFor(body, kJinEyeUpCm)` | calibration |
+| HeroVoiceGame.cpp, the resolver hook `+0xAC8290` (class-sounds agent) | if `heroine::ProbeAsked(creator.txt)` and `i = EffortLineOf(line)` and `probe.Wants(i)`: call the original resolver once more with speaker `heroine::kMasakoHash` into a scratch result, `Log("%s", probe.Note(i, found).c_str())`, and `Log("%s", probe.Summary().c_str())` once `probe.Done()`; the real call unchanged | each hero effort line |
+| creator.txt docs (head row) | the words `body heroine`, `masako_probe`, `set <row> <her key> <groups or #hash>` | |
+
+Log lines (when wired): `heroine voice: probe: b_exert_combat_damage~masako: FOUND (a file of
+hers) (1 of 17 lines asked; log only, nothing played)` and `heroine voice: probe: masako has 5 of
+17 effort line(s) asked (the Hunter's voice answered 9 of 17): fewer than the Hunter's voice: not
+offered` (the selftest's examples).
+
 ## Addresses and offsets (build v1053.9.1110.1020)
 
 | What | Where |
@@ -303,4 +393,5 @@ logged every session. The remaining unknowns all need the swap (stage 2) or the 
 | Line resolver; the pawn's voice override | `+0xAC8290`; `[pawn+0x3EA0]` at `+0xAC8430` |
 | Voice fallback table (speakers, then lines) | `core_common.xpps` file `+0x64DCF00`..`+0x64DD3D0` |
 | Her group index (190 rows); his (958) | `heroine.xpps +0x146470`; `hero.xpps +0x13AD0` |
+| Her group records (64 bytes each, 7.2) | `heroine.xpps +0x1434F0`..`+0x146470` (file): the index's offsets `0x143060`.. plus the data section's start `+0x490` |
 | Her skeleton descriptor; his | `heroine.xpps +0x143130`; `hero.xpps +0x2A50` |
