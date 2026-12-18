@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "game/IaiSynth.h"
 #include "game/JutsuSynth.h"
 
 // The jutsu's synthesized sounds (game/JutsuSynth.h makes them, the arts' own too), played through XAudio2 inside the
@@ -42,6 +43,14 @@ void EnableShield(bool on);
 // The game's thread only. The thud, or the `deep` one of a bash, its `take` one of three, from the
 // hand `side` (0 the left, 1 the right). False when the engine is not ready or the game is paused.
 bool Shield(bool deep, uint32_t take, int side, float volume);
+
+// The Iai Flash's own sounds (IaiSynth.h; iai.txt `sound`, IaiFxGame.cpp): their own switch,
+// whatever the hand signs' says. EnableIai starts the engine if it is not.
+void EnableIai(bool on);
+// Any thread: the draw's ring or the cut's shing, played on the XR thread's next Tick at `level`
+// (0 .. 1: iai.txt's `sound_volume`, not jutsu_volume) and `pan` (-1 the left .. +1 the right).
+// False when it cannot be (the Iai's sounds off, the engine not ready, or the game paused).
+bool PostIai(iaisynth::Sound sound, float level, float pan);
 
 // Any thread: an art's one-shot (the game's thread: a throw, a hit, a burst), played on the XR
 // thread's next Tick at `gain` (0 .. 1, of the volume) and `pan` (-1 the left .. +1 the right).

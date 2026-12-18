@@ -84,6 +84,7 @@
 #include "game/GuardStagger.h"
 #include "game/HeavySwing.h"
 #include "game/Hachiman.h"
+#include "game/IaiFxGame.h"
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -6072,6 +6073,13 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
                                    : "Mushin's strike";
     if (t.made) {
         mushin::NoteDashStrike(target, what);  // effects
+        // The Iai Flash's own cut: its shing, the slash and the glint, a pulse in the drawing hand.
+        if (iaiDash) {
+            float feet[3] = {};
+            const bool feetKnown = jin && Read(jin + 0x180, feet, sizeof(feet));
+            iaifx::Struck(t.hit.at, d.cut.known ? d.cut.move : nullptr, feetKnown ? feet : nullptr,
+                          g_iaiDash.side, kills, what);
+        }
     }
     if (d.counter) {
         CounterEffects(jin, target, t.hit, t.made, t.health, d.cut);
@@ -6750,6 +6758,10 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
             iai::kName, static_cast<unsigned long long>(k.target), apart / 100.0f, how,
             k.challenge ? (k.sure ? ", a challenge's, to kill" : ", a challenge's") : "",
             hit.amount, times, plain, health, killed ? "a kill" : "not a kill", left);
+        float feet[3] = {};
+        const bool feetKnown = jin && Read(jin + 0x180, feet, sizeof(feet));
+        iaifx::Struck(hit.at, nullptr, feetKnown ? feet : nullptr, k.side, killed,
+                      k.challenge ? "a challenge's flash cut" : "the own cut");
     } else {
         Log("%s: the own cut on %llX %.1f m: FAILED (%s)", iai::kName,
             static_cast<unsigned long long>(k.target), apart / 100.0f,
@@ -6817,6 +6829,13 @@ void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
         iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
         next.apart / 100.0f, g_ownDash.cut.cut.height, g_ownDash.cut.cut.side,
         g_ownDash.cut.known ? "" : " (the blade not read: the dash's own)");
+    // The Iai Flash's look (IaiFxGame.h): the dash's line, only for a dash beyond the reach.
+    if (next.dash) {
+        float from[3] = {}, to[3] = {};
+        if (Read(jin + 0x180, from, sizeof(from)) && Read(next.target + 0x180, to, sizeof(to))) {
+            iaifx::DashLine(from, to);
+        }
+    }
 }
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {

@@ -4,12 +4,14 @@
 #include <xaudio2.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #include "common/Log.h"
+#include "game/IaiSynth.h"
 #include "game/JutsuSynth.h"
 #include "game/ShieldSynth.h"
 #include "game/SkillSynth.h"
@@ -46,6 +48,10 @@ constexpr int kShieldVoices = 3;
 std::vector<float> g_shieldBuffer[shieldsynth::kSounds];
 IXAudio2SourceVoice* g_shieldVoice[kShieldVoices] = {};
 int g_shieldNext = 0;
+// The Iai Flash's (IaiSynth.h): its own switch, posted from any thread (PackAsk), played in Tick.
+std::vector<float> g_iaiBuffer[iaisynth::kSounds];
+std::atomic<bool> g_iaiOn{false};
+std::atomic<uint32_t> g_iaiPosted[iaisynth::kSounds] = {};
 
 // The XR thread's.
 bool g_droneOn = false;
@@ -110,6 +116,7 @@ void Start() {
     for (int s = 0; s < shieldsynth::kSounds; ++s) {
         g_shieldBuffer[s] = shieldsynth::Render(s >= shieldsynth::kTakes, static_cast<uint32_t>(s % shieldsynth::kTakes));
     }
+    for (int s = 0; s < iaisynth::kSounds; ++s) g_iaiBuffer[s] = iaisynth::Render(static_cast<iaisynth::Sound>(s));
     const uint64_t made = GetTickCount64();
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     (void)com;  // S_FALSE or a mode already set are fine: XAudio2 2.9 does not need it
@@ -160,7 +167,7 @@ void Start() {
         ++loops;
     }
     Log("jutsu sounds: ready: %d sounds synthesized in %llu ms (ticks, the cast's release, the fizzle, the realm's "
-        "drone, the four schools' casts, the arts' own), XAudio2 2.9 with %d voices, the drone and %d of %d loops, "
+        "drone, the four schools' casts, the arts' own; and the Iai Flash's draw and cut), XAudio2 2.9 with %d voices, the drone and %d of %d loops, "
         "%u output channels",
         jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, loops, kLoopCount, g_channels);
     g_state.store(2, std::memory_order_release);
@@ -185,7 +192,9 @@ bool Ready() { return g_on.load(std::memory_order_relaxed) && g_state.load(std::
 
 // One buffer on a voice, now, at `gain` of the volume; `sound`: 1 + the Sound it is, 0 none of them
 // (what Cut looks for). False: it could not.
-bool Submit(const std::vector<float>& buf, float pan, const char* what, float gain = 1.0f, int sound = 0) {
+// `level` 0 or more: the voice's volume as it is (the Iai's sound_volume), not of jutsu_volume.
+bool Submit(const std::vector<float>& buf, float pan, const char* what, float gain = 1.0f, int sound = 0,
+            float level = -1.0f) {
     if (buf.empty()) return false;
     // A free voice, or the one that started first.
     int pick = -1;
@@ -208,7 +217,8 @@ bool Submit(const std::vector<float>& buf, float pan, const char* what, float ga
         v->FlushSourceBuffers();
     }
     Pan(v, pan);
-    v->SetVolume(g_volume.load(std::memory_order_relaxed) * (gain >= 0.0f && gain <= 1.0f ? gain : 1.0f));
+    v->SetVolume(level >= 0.0f ? (level < 1.0f ? level : 1.0f)
+                               : g_volume.load(std::memory_order_relaxed) * (gain >= 0.0f && gain <= 1.0f ? gain : 1.0f));
     XAUDIO2_BUFFER b{};
     b.Flags = XAUDIO2_END_OF_STREAM;
     b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
@@ -276,6 +286,29 @@ bool Shield(bool deep, uint32_t take, int side, float volume) {
     return SUCCEEDED(v->SubmitSourceBuffer(&b)) && SUCCEEDED(v->Start(0));
 }
 
+void EnableIai(bool on) {
+    const bool was = g_iaiOn.exchange(on, std::memory_order_relaxed);
+    if (on != was) Log("jutsu sounds: the Iai Flash's own sounds %s", on ? "on (iai.txt)" : "off (iai.txt `sound off`)");
+    int expected = 0;
+    if (on && g_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+        std::thread(Start).detach();
+    }
+}
+
+bool PostIai(iaisynth::Sound sound, float level, float pan) {
+    const int i = static_cast<int>(sound);
+    if (i < 0 || i >= iaisynth::kSounds || !(level > 0.0f) || !g_iaiOn.load(std::memory_order_relaxed) ||
+        g_state.load(std::memory_order_acquire) != 2 || g_paused.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    std::atomic<uint32_t>& slot = g_iaiPosted[i];
+    const uint32_t ask = PackAsk(level, pan);
+    uint32_t was = slot.load(std::memory_order_relaxed);
+    while (ask > was && !slot.compare_exchange_weak(was, ask, std::memory_order_relaxed)) {
+    }
+    return true;
+}
+
 void Clap() { PlayAt(Sound::Clap, 0.0f, "the clap"); }
 void Bamboo() { PlayAt(Sound::Bamboo, jutsusynth::PanFor(1), "a bamboo stalk cut"); }
 
@@ -337,6 +370,18 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
         const uint32_t ask = g_posted[i].exchange(0, std::memory_order_relaxed);
         const Sound s = static_cast<Sound>(i);
         PlayAt(s, static_cast<float>(ask & 0xFFFFu) / 32767.0f - 1.0f, jutsusynth::Name(s),
+               static_cast<float>(ask >> 16) / 65535.0f);
+    }
+    // The Iai Flash's, posted since the last frame (their own switch and volume).
+    for (int i = 0; i < iaisynth::kSounds; ++i) {
+        if (g_iaiPosted[i].load(std::memory_order_relaxed) == 0) continue;
+        const uint32_t ask = g_iaiPosted[i].exchange(0, std::memory_order_relaxed);
+        if (g_state.load(std::memory_order_acquire) != 2 || g_paused || !g_iaiOn.load(std::memory_order_relaxed)) continue;
+        const iaisynth::Sound s = static_cast<iaisynth::Sound>(i);
+        char what[64];
+        std::snprintf(what, sizeof(what), "the Iai Flash: %s at %.2f", iaisynth::Name(s),
+                      static_cast<float>(ask >> 16) / 65535.0f);
+        Submit(g_iaiBuffer[i], static_cast<float>(ask & 0xFFFFu) / 32767.0f - 1.0f, what, 1.0f, 0,
                static_cast<float>(ask >> 16) / 65535.0f);
     }
     // The arts' loops: eased to their levels, quiet while paused; stopped after a second at 0.

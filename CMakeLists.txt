@@ -123,6 +123,7 @@ add_library(tsushimavr SHARED
     src/game/NoGlintsGame.cpp
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
+    src/game/IaiFxGame.cpp
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
     src/game/RaikenGame.cpp
@@ -1672,6 +1673,12 @@ set_target_properties(iai_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the Iai Flash's own look and sound (src/game/IaiFx.h, IaiSynth.h; iai.txt's
+# fx, sound, fx_strength, sound_volume): the arc's path over time, the dash's line, the cut and
+# its glint, the edge pulse, the keys, the scene's room, the two synthesized sounds.
+# Run: build\bin\iai_fx_selftest.exe [--write-wavs <dir>]
+tsv_selftest(iai_fx_selftest)
 
 # Offline checks for Chi-Homura, the blade's life-stealing fire (header only). Run:
 #   build\bin\chi_homura_selftest.exe
