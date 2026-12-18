@@ -6989,45 +6989,94 @@ CounterCut CutNow(uintptr_t jin, uintptr_t target) {
     return cut;
 }
 
-void IaiDashStart(uintptr_t jin, uintptr_t ignore, const iai::Strike& next) {
+// The dash's line to `target` (2026-12-18, bout 388: "It warped me through a building one time"):
+// the dash flies straight at him, so it needs the line clear. A wall, rock or house between (more
+// than 60 cm short of him) blocks it (`wall` true, `wallAt` cm out); so does a line that cannot be
+// checked now (`wall` false). Null: clear. One ray; the camera update only.
+const char* IaiLineBlocked(uintptr_t jin, uintptr_t ignore, uintptr_t target, float apart,
+                           bool* wall, float* wallAt) {
+    *wall = false;
+    *wallAt = 0.0f;
+    float jf[3] = {}, hf[3] = {};
+    if (!Read(jin + 0x180, jf, sizeof(jf)) || !Read(target + 0x180, hf, sizeof(hf))) {
+        return "the two places not read";
+    }
+    if (!groundray::CanCast()) return "no ray can be cast now (the line to him not checked)";
+    constexpr float kChest = 110.0f;  // cm over the feet: over low fences and steps
+    const float from[3] = {jf[0], jf[1], jf[2] + kChest};
+    const float to[3] = {hf[0], hf[1], hf[2] + kChest};
+    float hit[3], normal[3];
+    int surface = -1;
+    if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal, &surface)) {
+        const float d[2] = {hit[0] - jf[0], hit[1] - jf[1]};
+        *wallAt = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        if (*wallAt < apart - 60.0f) {
+            *wall = true;
+            return "a wall between";
+        }
+    }
+    return nullptr;
+}
+
+// The dash's line of sight for the pose thread's choice (Iai.h Sight): the lines it asked for,
+// one ray each (kMostTried at most), the answers noted for its next look.
+void IaiSightStep(uintptr_t jin, uintptr_t ignore, uint64_t now) {
+    iai::SightAsk ask;
+    if (!jin || !ignore || !groundray::CanCast() || !iai::TakeSightAsk(&ask)) return;
+    for (int i = 0; i < ask.n && i < iai::kMostTried; ++i) {
+        if (!ask.who[i]) continue;
+        const float apart = ApartOnGround(jin, ask.who[i]);
+        bool wall = false;
+        float wallAt = 0.0f;
+        if (IaiLineBlocked(jin, ignore, ask.who[i], apart, &wall, &wallAt) && !wall) continue;
+        iai::NoteSight(ask.who[i], wall, apart, wallAt, now);
+    }
+}
+
+void IaiDashStart(uintptr_t jin, uintptr_t ignore, const iai::Strike& first) {
     if (g_ownDash.live) {
         Log("%s: the dash on %llX: nothing (a dash is already out)", iai::kName,
-            static_cast<unsigned long long>(next.target));
-        iai::StrikeOver(next, iai::Route::Nothing, false, false);
+            static_cast<unsigned long long>(first.target));
+        iai::StrikeOver(first, iai::Route::Nothing, false, false);
         return;
     }
-    const float apart = ApartOnGround(jin, next.target);
-    // 2026-12-18 (bout 388: "It warped me through a building one time"): the dash flies straight
-    // at him, so it needs the line to him clear. A wall, rock or house between (more than 60 cm
-    // short of him) refuses it; so does a dash whose line cannot be checked now.
-    if (next.dash) {
-        float jf[3] = {}, hf[3] = {};
+    // The line to him clear (IaiLineBlocked), else the next best fit the draw gave (bout 390: the
+    // first behind a wall, a reachable one in the cone): one ray each, kMostTried in all; a cut
+    // where he stands needs none. Never a dash through a wall.
+    iai::Strike next = first;
+    float apart = ApartOnGround(jin, next.target);
+    for (int tried = 0;; ++tried) {
         const char* blocked = nullptr;
+        bool wall = false;
         float wallAt = 0.0f;
-        if (!Read(jin + 0x180, jf, sizeof(jf)) || !Read(next.target + 0x180, hf, sizeof(hf))) {
-            blocked = "the two places not read";
-        } else if (!groundray::CanCast()) {
-            blocked = "no ray can be cast now (the line to him not checked)";
-        } else {
-            constexpr float kChest = 110.0f;  // cm over the feet: over low fences and steps
-            const float from[3] = {jf[0], jf[1], jf[2] + kChest};
-            const float to[3] = {hf[0], hf[1], hf[2] + kChest};
-            float hit[3], normal[3];
-            int surface = -1;
-            if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal,
-                                     &surface)) {
-                const float d[2] = {hit[0] - jf[0], hit[1] - jf[1]};
-                wallAt = std::sqrt(d[0] * d[0] + d[1] * d[1]);
-                if (wallAt < apart - 60.0f) blocked = "a wall between";
-            }
+        if (next.dash) {
+            blocked = IaiLineBlocked(jin, ignore, next.target, apart, &wall, &wallAt);
+            if (blocked && wall) iai::NoteSight(next.target, true, apart, wallAt, GetTickCount64());
         }
-        if (blocked) {
-            Log("%s: the dash on %llX, %.1f m away: REFUSED (%s, %.1f m out): no dash through walls", iai::kName,
-                static_cast<unsigned long long>(next.target), apart / 100.0f, blocked,
-                static_cast<double>(wallAt / 100.0f));
-            iai::StrikeOver(next, iai::Route::Nothing, false, false);
+        if (!blocked) break;
+        // The next one the draw gave that is strikable still.
+        int k = tried;
+        while (k < first.nexts && !StrikableNow(first.next[k].target)) ++k;
+        Log("%s: the dash on %llX, %.1f m away: REFUSED (%s, %.1f m out): no dash through walls%s",
+            iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f, blocked,
+            static_cast<double>(wallAt / 100.0f),
+            k < first.nexts ? "; the next best fit tried" : "");
+        if (k >= first.nexts) {
+            iai::StrikeOver(first, iai::Route::Nothing, false, false);
             return;
         }
+        const iai::Strike::Next& x = first.next[k];
+        next.target = x.target;
+        next.apart = x.apart;
+        next.aim = x.aim;
+        next.dash = x.dash;
+        next.attacking = x.attacking;
+        next.nexts = 0;
+        tried = k;  // the loop's ++ moves past him
+        apart = ApartOnGround(jin, next.target);
+        Log("%s: the flash's next fit: %llX, %.1f m away (%.1f m, %.0f deg off the gaze at the flash): %s",
+            iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
+            x.apart / 100.0f, x.aim, next.dash ? "the dash, its line checked" : "the cut where he stands");
     }
     g_iaiDash = next;
     roommove::NoteFoe(next.target);
@@ -7061,6 +7110,7 @@ void IaiDashStart(uintptr_t jin, uintptr_t ignore, const iai::Strike& next) {
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
     iai::ChainTick(now);  // the slow motion after a paid kill (2026-12-18), each image
+    IaiSightStep(jin, ignore, now);  // the dash lines the choice asked for (Iai.h Sight)
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
         if (g_iai.live) {
