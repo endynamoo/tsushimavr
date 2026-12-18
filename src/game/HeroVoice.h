@@ -39,6 +39,35 @@ inline constexpr uint64_t NameHash(const char* s) {
 // The hero's own speaker, and one no voice file has (the resolver's "not found": silence).
 inline constexpr uint64_t kHeroSpeaker = NameHash("hero");                  // 0x672E5CE
 inline constexpr uint64_t kSilentSpeaker = NameHash("genko_no_voice");
+// A line no voice file has: the resolver asked again with it (and kSilentSpeaker) writes its own
+// "not found" into the result (releasing the name it had found), so the caller plays nothing.
+inline constexpr uint64_t kNoLine = NameHash("genko_no_line");
+
+// The resolver's one-speaker fallback [static, build v1053.9.1110.1020, read 2026-12-18]: before the
+// speaker-by-speaker search, +0xAC83E0 looks the LINE up alone in a table (+0xAC8160 over +0x181CA80);
+// for a line found there, +0xAC8210(record, speaker) binary-searches the record's speakers (0x38
+// each at +0x10, their count at +0x18), and when the speaker is not among them and the count is 1
+// (+0xAC87C8: `cmp dword [rbx+0x18], 1`), the ONLY entry is used whatever the speaker. So a line only
+// the hero has (`b_exert_combat_dying`, `..._kill`, `..._dash`, `b_exert_bite_damage`, ...) still
+// plays `~hero` when asked in a class voice or with kSilentSpeaker (live 2026-12-18 10:02-13:02:
+// "N of the hero's own that played anyway" 1 to 6 a minute). The hook checks the found file's
+// speaker and, when it is the hero's on a line the mod took, asks again with kNoLine.
+
+// Whether a found voice file's name ("<line>~<speaker>[+<take>]", maybe ".wem") is the hero's.
+inline bool IsHeroFile(const char* name) {
+    if (!name) return false;
+    const char* s = nullptr;
+    for (const char* p = name; *p; ++p) {
+        if (*p == '~') s = p + 1;  // the last '~': the line names have none
+    }
+    if (!s) return false;
+    const char hero[] = "hero";
+    size_t i = 0;
+    for (; i < 4; ++i) {
+        if (s[i] != hero[i]) return false;
+    }
+    return s[i] == '\0' || s[i] == '+' || s[i] == '.';
+}
 
 // The class voices by the Sounds row's option (0 none; 1..4 Samurai, Hunter, Ronin, Assassin):
 // the game's own table +0x1208500 (archetype order of +0x1215418).
@@ -182,16 +211,22 @@ struct Tally {
     uint32_t silenced = 0;     // no class chosen: silence
     uint32_t kept = 0;         // left to the hero's voice (`voice barks` on a dialogue line)
     uint32_t heroPlayed = 0;   // a hero line that DID play although the mod took it (must stay 0)
+    uint32_t heroCaught = 0;   // the resolver's one-speaker fallback found the hero's file: asked again, silent
     bool Any() const { return asked != 0; }
 };
 
+// What the hook does with the resolver's answer to a line it took (not Keep): `heroFile`, the found
+// file is the hero's. True: ask again with kNoLine (the caller then finds nothing: silence).
+inline bool MustSilence(Act act, bool found, bool heroFile) { return act != Act::Keep && found && heroFile; }
+
 inline std::string TallyLine(const Tally& t, unsigned seconds) {
-    char out[320];
+    char out[400];
     std::snprintf(out, sizeof(out),
                   "in %u s %u line(s) in the hero's voice asked for: %u in the class's voice, %u silent (the class has "
                   "no such line), %u silent (no class chosen), %u left to the hero (dialogue under `voice barks`), "
-                  "%u of the hero's own that played anyway",
-                  seconds, t.asked, t.classPlayed, t.classNone, t.silenced, t.kept, t.heroPlayed);
+                  "%u of the hero's own that played anyway, %u of the hero's own caught and silenced (the resolver's "
+                  "one-speaker fallback)",
+                  seconds, t.asked, t.classPlayed, t.classNone, t.silenced, t.kept, t.heroPlayed, t.heroCaught);
     return out;
 }
 

@@ -512,6 +512,23 @@ voice: in 60 s 4 line(s) in the hero's voice asked for: 1 in the class's voice, 
 The first 300 lines a session are logged one by one, then the minute's tally only. "of the hero's
 own that played anyway" must stay 0; a `~hero` name after `PLAYS` on a taken line would be a bug.
 
+### 7.5 The hero's exerts that played anyway: the resolver's one-speaker fallback (fixed, untested)
+
+Live 2026-12-18 10:02-13:02 (bouts 38x): the tally's "of the hero's own that played anyway" was 1 to 6 a
+minute; the lines: `b_exert_combat_dying~hero`, `_kill`, `_dash`, `_swing_double`, `_kick_injured`,
+`b_exert_bite_damage`, `b_exert_land_hard_injured`, `_land_soft_injured`,
+`b_exert_assassination_struggle_quiet`, all `~hero` both with a class voice and with silence.
+[static, high] Before its speaker-by-speaker search the resolver looks the LINE up alone (`+0xAC83E0` ->
+`+0xAC8160`, table `+0x181CA80`); for a line found there it searches that record's speakers
+(`+0xAC8210`: 0x38-byte entries sorted by speaker at `+0x10`, count `+0x18`), and when the asked speaker is
+not there **and the record has one speaker** (`+0xAC87C8`), it uses that one entry whatever the speaker.
+Lines only the hero has therefore come back in his voice. **Fix** (`HeroVoiceGame.cpp`, `HeroVoice.h`
+`IsHeroFile`/`MustSilence`): a line the mod took that comes back as a `~hero` file is asked again with
+`genko_no_line` and the silent speaker; the resolver releases the found name and writes its own "not
+found", so the caller plays nothing. The line's log says `...; the resolver's one-speaker fallback gave
+the hero's own b_exert_...~hero+NN`, and the tally adds `N of the hero's own caught and silenced`; "played
+anyway" must read 0.
+
 ## 8. The looks audited, the missing ones wired, the beard made honest (2026-12-18)
 
 The owner (2026-12-18): "Beards in samurai maker don't do anything from what I can see." Then, after
@@ -717,6 +734,9 @@ is near-certain; event names were not needed.
 
 ### 9.3 The class's attack efforts: can story load `legends_mode_sound`? Not today
 
+(Later the same day: steps (b)-(e) read and built behind creator.txt `classsounds on`, shipped off,
+with the runtime limit check the reading showed is needed: section 11.)
+
 - The class effort is `0x0F446139` in `legends_mode_sound.sprig` (53.1 MB: media 51.6 MB resident,
   722 events, two music banks), loaded only by the audio manager's request in a Legends session
   (docs: the research branch `research/legends-sounds`, LEGENDS-CLASS-SOUNDS.md). Its game name hash
@@ -900,6 +920,103 @@ creator: pieces of the look ... oni_mask_01 ...                   # when Oni 1 i
 (Expected values from the data, untested. Live on 12-17: `1454 part(s) of 130 ... (5 not on it)` and
 `5 option(s) not on the hero's model ...: mask oni_1, ... oni_5`.)
 
+## 11. The class's own efforts: a second sound package beside the story's (2026-12-18, `feat/class-sounds`)
+
+Step 9.3 (b)-(e), read in the exe (read-only copy, md5 `9cdf2ca5...`, pefile + capstone). Tags as in
+section 7. The question 9.3 left open: **can a second category-0x23 package sit beside the story's, and
+how does the resolver treat two?** Answer: it depends on a per-category limit that is set at runtime,
+and the order of the requests decides who loses. So it is built behind a runtime check that refuses
+whenever the limit would make anyone lose.
+
+### 11.1 How the resolver counts packages [static, high]
+
+- `+0x91CE00` (the resolver behind `+0x91E6C0`) walks the registered requests in their list order
+  (`[requests+8]`, next at `+0x28`). For each entry `{hash, category, state}` not already wanted, it
+  counts it in a per-category counter (`u16[36]` on its stack, `[rbp+0x70]`) and compares that counter
+  with a **per-category limit** `u16[36]` at **`+0x1CF3E82`** (`+0x91D3F4`: `lea rdx,[limits]; cmp
+  r10w,[rdx+rcx*2]`). At the limit, or with the category's bit in `requests+0x78` (busy), the entry
+  fails.
+- **All or nothing:** a failed entry rolls back the whole request's entries (`+0x91D667`..`+0x91D7F4`)
+  unless the request's byte `+0x5E` is set; `NewPackReq` (`+0x91DFD3`) zeroes it. So a request that
+  loses one entry loses all of them.
+- **The order:** `RegisterReq +0x91C5D0` keeps the list sorted by priority `+0x58`, lowest first (then
+  the float `+0x50`, then the sequence `+0x54`). The audio manager's request (`[+0x20B6AD0 + 0x160]`,
+  made at `+0x5B94D3` with **priority 3**) holds `init_sound` (0xF), `common_sound` (0xA) and the mode's
+  package (0x23). ENSURE's request and `bridge_load`'s use **priority 1**.
+- **What that means:** a request of ours with priority 1 holding `legends_mode_sound` (0x23) would be
+  counted FIRST. With a limit of 1 for category 0x23, the audio manager's request would then fail
+  whole: `init_sound`, `common_sound` and `single_player_sound` all unwanted, and the resolver would
+  unload them. With priority 8 (after 3), ours is the one that fails, harmlessly.
+- **The limits are runtime data:** the static init `+0x2CB9D..` zeroes them (the pool config
+  `+0x1CF3E80`, 0x4A bytes: a byte, a byte, then the 36 limits), and no rip-relative writer exists; they
+  are filled through a pointer from data [guess: the packman file]. The pack loader's step
+  (`+0x9A09BC`) checks the same limits (`[pool+2+cat*2]` against a per-category count at `+0x10C`).
+  **Not known statically: the value for category 0x23.** The game only ever wants one 0x23 package at a
+  time, so 1 is likely [guess].
+- After the per-request pass, the resolver subtracts the kept packages from a copy of the limits
+  (`+0x91D87C`..) to know how many to unload first; in story an unwanted category-0x22 package is kept
+  (in Legends 0x20) (`+0x91D9E9`): nothing special for 0x23.
+- Only the audio manager's three variants (`+0x5B7480`, `+0x5B77A0`, `+0x5B7910`) add category-0x23
+  packages (all AddPackToReq callers read). No code waits on bit 35 by a constant (`bt rax, 0x23` at
+  `+0x6264EC` and `0x800000000` at `+0xBA891E` are other flags); a mask built from `1 << category` was
+  not ruled out.
+
+### 11.2 The other unknowns [guess]
+
+- **Wwise and the 720 shared objects:** whether `LoadBankMemoryView` keeps the copy already loaded
+  (reference-counted) when the Legends bank holds ids the story bank holds is not confirmed (the
+  Audiokinetic SDK pages refused the fetch; community answers do not settle it). The expected Wwise
+  behaviour is to keep the first copy; the risk is in the unload (the drop) if it is not so: those 10
+  shared events silent until the next warp. Not a crash [guess].
+- **Memory:** about 53 MB resident; which heap a package comes from was not read. A failed allocation's
+  path was not read.
+- **Who posts `0x0F446139`:** still open (its name hash sits in a core_common sound track). The build
+  posts it itself in place of the hero's effort, and skips its own post when the game just posted it.
+
+### 11.3 What is built (`feat/class-sounds`; untested, shipped off)
+
+creator.txt **`classsounds on`** (development; absent = off; needs the creator on, `sounds` on, and
+`grunts off` or `grunts breaths`, the default `off` included):
+
+1. **The check** (each try, game thread): the bridge's guard (every pack-request callee by its bytes);
+   the limits found twice by their bytes (the resolver's `lea` and the pack loader's pool config, which
+   must agree); the audio manager and its request found through the warp's call to `+0x5B7480`, whose
+   bytes hold `+0x160`; the pack table lists `legends_mode_sound.sprig`; the mode byte 0; ENSURE's flow
+   test; the audio manager's request registered, in the list, holding `single_player_sound` with
+   category 0x23 and a priority below ours; **the runtime limit of category 0x23 at least the other
+   requests' distinct 0x23 packages + 1** (`SlotFree`). Any failure: REFUSED, nothing sent, one line
+   with the limit and the other packages.
+2. **The request:** `NewPackReq(requests, 8, 0.0)`, our reference, `RegisterReq`, the deduplicating
+   `AddPackToReq(hash 0x394B4DE1C683CEA9, category 0x23)`. No save backup (a sound package writes
+   nothing; the mode byte is never touched). Held while a class is chosen; dropped (our reference given
+   back, the game's destructor checked by its bytes) when the class or the word goes, or for good when
+   the mode byte changes. Status every second for 30 s, then every 10 s: our entry, bit 35, our node in
+   the resolver's kept list beside the story package's node (pack byte `+0xB9`, loader state `+0x64`:
+   raw values, compared), the limit.
+3. **The effort:** when the game hero's effort `0x8000A271` is dropped (`grunts`), the object is noted;
+   the next image (game thread) sets `hero_player`=local and `hero_legends_archetype`=warrior | hunter |
+   strategist | assassin on it and posts `0x0F446139`. Wwise's playing id says whether it played (0:
+   the event not loaded). The first 20 posts are logged one by one, then a 60 s tally.
+
+### 11.4 The log lines
+
+```
+classsounds: the pack resolver's category limits +0x1CF3E82 (at its place), the pack loader's pool config +0x1CF3E80 (at its place): they agree; the audio manager +0x20B6AD0 and its sound package chooser +0x5B7480 (at its place; its bytes match (its request at +0x160)): the class sounds' pieces FOUND
+creator: creator.txt read: ON; ...; the class efforts (classsounds): ON (development: ...); ...
+grunts: the class efforts (creator.txt `classsounds`): ON, the class hunter (the Hunter)
+classsounds: the Legends sound package WANTED: asked for on the game's thread once every check passes ...
+classsounds: legends_mode_sound REFUSED, nothing asked for: no free category-0x23 slot (the game allows no second category-0x23 package (its limit is taken); the limit of category 0x23 1, ...)
+classsounds: legends_mode_sound: REQUEST SENT (...): request ... (priority 8, after the audio manager's 3; ...), entry 0 (hash 394B4DE1C683CEA9, category 0x23); the limit of category 0x23 2, ...
+classsounds: legends_mode_sound held +1.0 s: our entry in the request (state 6; ...); category 0x23 bits PENDING|clear (...); the resolver keeps ours: YES|no (...), the story's single_player_sound: kept (...): the same state|not the same state; ...
+classsounds: legends_mode_sound looks LOADED 4.0 s after the request (...)
+grunts: the class effort 0x0F446139 (hunter (the Hunter), value 0x2809035F) on object N: PLAYED|NOT played (...) (playing id ...; switches hero_player=local set, hero_legends_archetype set)
+grunts: in 60 s the class efforts: 9 asked (...), 9 PLAYED, 0 not played (...), ...
+```
+
+**The first run tells the limit.** If REFUSED with the limit 1, the class efforts cannot sit beside the
+story's sound package through category 0x23 without starving it: the next idea would be another
+category with room (the bank handler only special-cases 0xF), which needs its own reading first.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
@@ -919,3 +1036,6 @@ creator: pieces of the look ... oni_mask_01 ...                   # when Oni 1 i
 | Bank load / unload handlers (the bank resources of any package) | `+0x5B3A60` / `+0x5B3C30` |
 | Legends class voices (shimura, yuna, ishikawa, ryuzo) | `+0x1208500` |
 | Voice-file loader; its callers | `+0x5B60D0`; `+0xB636C6`, `+0x724C6C`/`+0x724C85`, `+0xABD8D9`/`+0xABD946` |
+| Pack resolver; its per-category limit test; the limits (u16[36]); the pool config | `+0x91CE00`; `+0x91D3E2`; `+0x1CF3E82`; `+0x1CF3E80` (read at `+0x9A0B30`) |
+| NewPackReq (priority `+0x58`, all-or-nothing byte `+0x5E`); RegisterReq (sorted, lowest first) | `+0x91DF40`; `+0x91C5D0` |
+| The audio manager's request (priority 3), made at; the mode's sound package chooser; the warp's call | `[+0x20B6AD0 + 0x160]`, `+0x5B94D3`; `+0x5B7480`; `+0x91AC1B` |

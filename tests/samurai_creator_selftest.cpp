@@ -9,8 +9,10 @@
 #include <string>
 #include <vector>
 
+#include "game/ClassSounds.h"
 #include "game/GameSoundLogic.h"
 #include "game/InGameMenu.h"
+#include "game/LegendsBridge.h"
 #include "game/Mushin.h"
 #include "game/SamuraiCreator.h"
 
@@ -288,6 +290,47 @@ void Voice() {
     t.classPlayed = 1;
     t.classNone = 2;
     Check("voice: the tally line", hv::TallyLine(t, 60).find("in 60 s 3 line(s)") == 0);
+    // The resolver's one-speaker fallback (live 2026-12-18: `b_exert_combat_dying~hero+02` played in a class voice).
+    Check("voice: the hero's files by their speaker",
+          hv::IsHeroFile("b_exert_combat_dying~hero+02") && hv::IsHeroFile("b_exert_combat_kill~hero+12") &&
+              hv::IsHeroFile("b_exert_combat_dash~hero") && hv::IsHeroFile("b_exert_bite_damage~hero.wem") &&
+              hv::IsHeroFile("b_exert_land_hard_injured~hero+10.wem"));
+    Check("voice: not the hero's files", !hv::IsHeroFile("b_combat_taunt~yuna+07") &&
+                                             !hv::IsHeroFile("b_exert_breathe~shimura+03") &&
+                                             !hv::IsHeroFile("b_exert_combat_kill~heroine+01") &&
+                                             !hv::IsHeroFile("b_exert_combat_kill~her+01") &&
+                                             !hv::IsHeroFile("b_hero_assassinates_npc") && !hv::IsHeroFile("") &&
+                                             !hv::IsHeroFile(nullptr) && !hv::IsHeroFile("x~"));
+    Check("voice: a taken line that found the hero's file is asked again (class voice or silence)",
+          hv::MustSilence(hv::Act::Class, true, true) && hv::MustSilence(hv::Act::Silence, true, true));
+    Check("voice: never otherwise", !hv::MustSilence(hv::Act::Keep, true, true) &&
+                                        !hv::MustSilence(hv::Act::Class, true, false) &&
+                                        !hv::MustSilence(hv::Act::Class, false, true) &&
+                                        !hv::MustSilence(hv::Act::Silence, false, false));
+    Check("voice: the line no file has", hv::kNoLine != hv::kSilentSpeaker && hv::kNoLine != ~0ull &&
+                                             !hv::IsHeroBark(hv::kNoLine) && hv::LineName(hv::kNoLine) == nullptr);
+    // Every line the live logs caught in the hero's own voice is taken (Decide) and its file is the hero's:
+    // the hook asks it again, so the "played anyway" count stays 0.
+    bool allCaught = true;
+    for (const char* f : {"b_exert_combat_dying~hero+02", "b_exert_combat_kill~hero+11", "b_exert_combat_dash~hero+05",
+                          "b_exert_bite_damage~hero+01", "b_exert_land_hard_injured~hero+04",
+                          "b_exert_land_soft_injured~hero+05", "b_exert_combat_kick_injured~hero+07",
+                          "b_exert_combat_swing_double~hero+04", "b_exert_assassination_struggle_quiet~hero+06"}) {
+        std::string lineName(f);
+        lineName.resize(lineName.find('~'));
+        for (int option = 0; option < hv::kClassCount; ++option) {
+            const hv::Decision d = hv::Decide(hv::NameHash(lineName.c_str()), hv::kHeroSpeaker, option, hv::Scope::All);
+            allCaught = allCaught && d.act != hv::Act::Keep && hv::MustSilence(d.act, true, hv::IsHeroFile(f));
+        }
+    }
+    Check("voice: the 9 exert lines seen live are all caught, in every class and in none", allCaught);
+    hv::Tally caughtT;
+    caughtT.asked = 2;
+    caughtT.silenced = 2;
+    caughtT.heroCaught = 2;
+    Check("voice: the tally names the caught ones", hv::TallyLine(caughtT, 60).find(
+                                                         "0 of the hero's own that played anyway, 2 of the hero's own "
+                                                         "caught and silenced") != std::string::npos);
     // creator.txt `voice`.
     Check("voice: on by default", Config{}.voice == hv::Scope::All && ParseConfig("", false).voice == hv::Scope::All);
     Check("voice: words", ParseConfig("voice barks\n", true).voice == hv::Scope::Barks &&
@@ -924,12 +967,142 @@ void Grunts() {
                                                        GruntsMode(Config{}) == hg::Mode::Off);
 }
 
+// The tokens of a byte pattern ("48 8D 15 ?? ..."): their count, and whether `field`..`field+3` are wildcards.
+int PatternTokens(const char* p, int field, bool* wild) {
+    int n = 0;
+    *wild = true;
+    for (const char* s = p; *s;) {
+        while (*s == ' ') ++s;
+        if (!*s) break;
+        const bool q = s[0] == '?';
+        if (n >= field && n < field + 4) *wild = *wild && q;
+        ++n;
+        while (*s && *s != ' ') ++s;
+    }
+    return n;
+}
+
+// The class's own efforts (ClassSounds.h): the ids, the code's patterns, the free slot, the request's
+// decisions, the post's gate, the tally, creator.txt's word.
+void ClassSounds_() {
+    namespace cs = tsv::classsounds;
+    namespace hg = tsv::herogrunts;
+    using tsv::gamesound::WwiseId;
+    Check("class sounds: the switch ids are the names' FNV ids",
+          cs::kHeroPlayer == WwiseId("hero_player") && cs::kLocal == WwiseId("local") &&
+              cs::kArchetype == WwiseId("hero_legends_archetype"));
+    Check("class sounds: the four values are warrior, hunter, strategist, assassin",
+          cs::ArchetypeValue(1) == WwiseId("warrior") && cs::ArchetypeValue(2) == WwiseId("hunter") &&
+              cs::ArchetypeValue(3) == WwiseId("strategist") && cs::ArchetypeValue(4) == WwiseId("assassin"));
+    Check("class sounds: no class, no value", cs::ArchetypeValue(0) == 0 && cs::ArchetypeValue(5) == 0 &&
+                                                   cs::ArchetypeValue(-1) == 0);
+    Check("class sounds: the class order is the voices' (Samurai, Hunter, Ronin, Assassin)",
+          cs::kClassCount == tsv::herovoice::kClassCount &&
+              std::string(cs::ArchetypeName(3)).find("Ronin") != std::string::npos);
+    Check("class sounds: the effort is the watched class effort, never dropped",
+          hg::Find(cs::kClassEffort) >= 0 && hg::kWatched[hg::Find(cs::kClassEffort)].kind == hg::Kind::ClassEffort &&
+              !hg::Drops(hg::Mode::Off, hg::Kind::ClassEffort));
+    Check("class sounds: the package hashes", cs::kPackHash == tsv::legendsbridge::NameHash("legends_mode_sound.sprig") &&
+                                                   cs::kStoryPackHash ==
+                                                       tsv::legendsbridge::NameHash("single_player_sound.sprig"));
+    Check("class sounds: after the audio manager's request, a category AddPackToReq takes",
+          cs::kPriority > cs::kAudioPriority && cs::kSoundCategory < cs::kCategories);
+    bool wild = false;
+    Check("class sounds: the limits' pattern", PatternTokens(cs::kLimitPattern, cs::kLimitField, &wild) ==
+                                                    static_cast<int>(cs::kLimitSize) &&
+                                                wild && cs::kLimitField + 4 == cs::kLimitEnd);
+    Check("class sounds: the pool's pattern", PatternTokens(cs::kPoolPattern, cs::kPoolField, &wild) ==
+                                                   static_cast<int>(cs::kPoolSize) &&
+                                               wild && cs::kPoolField + 4 == cs::kPoolEnd);
+    bool wild2 = false;
+    Check("class sounds: the warp's pattern",
+          PatternTokens(cs::kWarpPattern, cs::kWarpMgrField, &wild) == static_cast<int>(cs::kWarpSize) && wild &&
+              PatternTokens(cs::kWarpPattern, cs::kWarpCallField, &wild2) == static_cast<int>(cs::kWarpSize) && wild2 &&
+              cs::kWarpMgrField + 4 == cs::kWarpMgrEnd && cs::kWarpCallField + 4 == cs::kWarpCallEnd);
+    Check("class sounds: the limits are the pool config's +2", cs::LimitsAgree(0x1CF3E82, 0x1CF3E80) &&
+                                                                 !cs::LimitsAgree(0x1CF3E82, 0x1CF3E82) &&
+                                                                 !cs::LimitsAgree(0, 0));
+    // The free slot.
+    const char* why = "";
+    Check("slot: a limit of 1 with the story's package: no", !cs::SlotFree(1, 1, &why));
+    Check("slot: a limit of 2 with the story's package: yes", cs::SlotFree(2, 1, &why));
+    Check("slot: a limit of 2 with two others: no", !cs::SlotFree(2, 2, &why));
+    Check("slot: unreadable limits: no", !cs::SlotFree(0, 1, &why) && !cs::SlotFree(0xFFFF, 1, &why) &&
+                                             !cs::SlotFree(-1, 1, &why));
+    Check("slot: nobody holding the story's package: not now", !cs::SlotFree(4, 0, &why));
+    // The request's decisions.
+    cs::Input ok;
+    ok.wanted = ok.playing = ok.guardOk = ok.found = ok.listed = ok.modeStory = ok.audioFirst = ok.slotFree =
+        ok.flowOk = true;
+    cs::Decision d = cs::Decide(cs::State::Off, ok);
+    Check("decide: every check passed: the request", d.act == cs::Do::Request && d.next == cs::State::Held);
+    cs::Input in = ok;
+    in.playing = false;
+    d = cs::Decide(cs::State::Off, in);
+    Check("decide: not playing: nothing yet", d.act == cs::Do::Nothing && d.next == cs::State::Off);
+    in = ok;
+    in.flowOk = false;
+    in.slotFree = false;  // not read while the flow waits
+    d = cs::Decide(cs::State::Off, in);
+    Check("decide: the flow waits", d.act == cs::Do::Wait && d.next == cs::State::Off);
+    bool refused = true;
+    for (int k = 0; k < 6; ++k) {
+        in = ok;
+        bool* fields[] = {&in.guardOk, &in.found, &in.listed, &in.modeStory, &in.audioFirst, &in.slotFree};
+        *fields[k] = false;
+        d = cs::Decide(cs::State::Off, in);
+        refused = refused && d.act == cs::Do::Refuse && d.next == cs::State::Refused;
+    }
+    Check("decide: each failed check refuses", refused);
+    d = cs::Decide(cs::State::Held, ok);
+    Check("decide: held stays held", d.act == cs::Do::Nothing && d.next == cs::State::Held);
+    in = ok;
+    in.modeStory = false;
+    d = cs::Decide(cs::State::Held, in);
+    Check("decide: the mode changes: dropped for good", d.act == cs::Do::Drop && d.next == cs::State::Refused);
+    in = ok;
+    in.wanted = false;
+    d = cs::Decide(cs::State::Held, in);
+    Check("decide: no class: dropped", d.act == cs::Do::Drop && d.next == cs::State::Off);
+    d = cs::Decide(cs::State::Refused, ok);
+    Check("decide: refused stays refused", d.act == cs::Do::Nothing && d.next == cs::State::Refused);
+    d = cs::Decide(cs::State::Refused, in);
+    Check("decide: refused, then no class: forgotten", d.act == cs::Do::Forget && d.next == cs::State::Off);
+    in = ok;
+    in.playing = false;
+    d = cs::Decide(cs::State::Held, in);
+    Check("decide: a held request is not dropped by a load", d.act == cs::Do::Nothing && d.next == cs::State::Held);
+    // The post's gate.
+    Check("post: the game's own just now", cs::GameOwnRecent(1100, 1000) && !cs::GameOwnRecent(1300, 1000) &&
+                                               !cs::GameOwnRecent(1000, 0) && !cs::GameOwnRecent(900, 1000));
+    cs::Tally t;
+    Check("post: an empty tally is quiet", !t.Any());
+    t.asked = 3;
+    t.played = 2;
+    t.notPlayed = 1;
+    Check("post: the tally line", t.Any() && cs::TallyLine(t, 60).find("in 60 s the class efforts: 3 asked") == 0 &&
+                                      cs::TallyLine(t, 60).find("2 PLAYED, 1 not played") != std::string::npos);
+    // creator.txt `classsounds`.
+    Check("classsounds: off by default", !Config{}.classSounds && !ParseConfig("on\n", true).classSounds &&
+                                             !ClassSoundsOn(Config{}));
+    Check("classsounds: the words", ParseConfig("classsounds on\n", true).classSounds &&
+                                        !ParseConfig("classsounds off\n", true).classSounds &&
+                                        ParseConfig("classsounds loud\n", true).unknown == 1);
+    Check("classsounds: on with the creator, the Sounds row and the effort dropped",
+          ClassSoundsOn(ParseConfig("classsounds on\n", true)) &&
+              ClassSoundsOn(ParseConfig("classsounds on\ngrunts breaths\n", true)) &&
+              !ClassSoundsOn(ParseConfig("classsounds on\ngrunts on\n", true)) &&
+              !ClassSoundsOn(ParseConfig("classsounds on\nsounds off\n", true)) &&
+              !ClassSoundsOn(ParseConfig("classsounds on\noff\n", true)));
+}
+
 int main() {
     Meshes();
     Rows();
     Sounds();
     Voice();
     Grunts();
+    ClassSounds_();
     Config_();
     Plans();
     SoundValues();

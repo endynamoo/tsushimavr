@@ -1647,6 +1647,17 @@ bool SetRtpcNow(uint32_t id, float value, uint64_t object) {
     return result == 1;
 }
 
+uint32_t PostEventNow(uint32_t event, uint64_t object) {
+    if (!event || !object || object == kInvalidObject) return 0;
+    // Its bytes as checked before the block list's hook went in, or as they are now (no hook).
+    if (!g_hookEvent && !Same(kPostEventIdCode)) return 0;
+    t_ours = true;  // the probe tags it as the mod's
+    const uint32_t playing = reinterpret_cast<PostEventFn>(Base() + kPostEventId)(
+        event, object, 0, nullptr, nullptr, 0, nullptr, 0);
+    t_ours = false;
+    return playing;
+}
+
 bool ResetRtpcNow(uint32_t id, uint64_t object) {
     if (!RtpcCodeOk()) return false;
     t_ours = true;
@@ -1678,6 +1689,7 @@ void Tick() {
     TickProbe(now);
     TickVoiceSlow(now);
     TickBlock(now);
+    herogrunts::PostPending(now);  // the class effort in place of the hero's (creator.txt `classsounds`)
 }
 
 void PlayFocusStart() {
