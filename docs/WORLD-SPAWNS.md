@@ -109,7 +109,34 @@ why it is hidden.
 - **Not proven:** that the heading at `+0x9F63E1` is used only for the road chord (static: yes,
   `xmm8` feeds the two `+0x7DF2F0` calls only); the exact unspawn distance of a road group behind.
 
-## 4. The headset test
+## 4. As built (2026-12-18, untested in the headset)
+
+- `src/game/SpawnView.h` (pure, `spawn_system_selftest`): the verdict (`Judge`: out of view,
+  behind the world, in view, too near, the gaze not known, the rule not used), the spots round a
+  donor (8 ways x 1.5, 3, 4.5 m), the ray's cover (a hit farther than 2 m from the spot's head),
+  the wait (12 s plus at most 45 s), the steered road heading (behind, then each side past the view
+  and the chord's half width).
+- `SpawnSystem.cpp`: `AskPerson` chooses the spot before the game makes the person (no person is
+  made and then held); hostile callers only (`MustHide`: not the clones, the Spirit Dog, the yard).
+  Rays: one per donor (its far side from Jin), donors in turns, at most 4 a look, only when
+  `groundray::CanCast()` and the body's ray filter is known (`spawnsys::NoteView`, fed by the
+  enemies feature's `OnBody`). A minute line `spawn: never in view ...`.
+- `SpawnZonesGame.cpp`: the veto, the road swap and the animals' cap in the existing `+0x9FD696`
+  hook; the pool words (animals out of the group, the people's spacing) in the existing `+0x9FD649`
+  hook, each value read first as the game's and put back when its word goes; the new `+0x9F63E1`
+  hook (its own piece; without it the roads are refused, never steered; `safetyhook`'s x64 mid
+  stub reloads xmm0..15 from the context after the call, so the written heading is the one used). `world:` lines: each
+  systemic spawn let through and each refusal (at most 2 a second) with its angle and distance;
+  once a minute what each part did.
+- `zones.txt` words, shipped on (and the same with no word): `view 100`, `view_los on`,
+  `view_near 10`, `roads 75`, `road_steer on`, `animals 3`, `mongols 3`. A zone's own wake cone is
+  widened to the rule's (a zone woken at 70 deg would be refused at the draw).
+- Guesses: the gaze heading's convention (atan2 of the view's forward, 0 = +X) matches the road
+  search's (atan2f of the velocity): both are read the same way elsewhere in the mod, not
+  measured together; the group table and `pool+0x24` are the only readers (static scan of
+  `+0x9F0000..+0xA10000`).
+
+## 5. The headset test
 
 `zones.txt` as shipped (no new words needed). Ride a main road for five minutes, looking ahead;
 then stand still and turn round slowly. Expect no group to appear in front; Mongols walking the
