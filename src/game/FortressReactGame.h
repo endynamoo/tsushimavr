@@ -30,6 +30,10 @@ int TownGarrison(uint64_t territoryId, int baseSize, int baseOni, int* oni);
 // two test rows. Any thread.
 bool DevOn();
 
+// fortress_react.txt is on for real and fortifies (not probe, not no_fortify): the levels may be
+// set (the territory's Unbroken softens a neighbour through them). Any thread.
+bool LevelsReal();
+
 // The war table's test rows (dev only; any thread): the book's place nearest the onryō won
 // (`won`), else its level one up (past 3 back to 0). Run on the game's thread once the menu is
 // closed, each with a "fortress_react: TEST" line.

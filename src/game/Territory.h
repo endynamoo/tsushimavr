@@ -12,6 +12,7 @@
 // Pure: no game or Windows code; thread-safe; selftested by tests/territory_selftest.cpp.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -72,7 +73,112 @@ struct Place {
     int fort = 0;
     int restore = 0;
     int fails = 0;
+    // Book v3 (docs/MACRO-LOOP.md 2.4, appended): the stock a freed village has made and not yet
+    // collected (ms of production at its rate; the economy's, WP4), the heat the onryō left there
+    // (x1000, 0..100000; the relief director's, WP3, or the fall's coarse reading), and when the
+    // onryō was last at it (the mod's clock; 0 never).
+    uint64_t stockMs = 0;
+    int heatMilli = 0;
+    uint64_t lastVisitMs = 0;
+    // Not saved: the place was read from the game at least once (Know keeps that first place: a
+    // marker read again after a reload mid-fight can follow the onryō, CAMPS-AND-FORTRESSES.md 4).
+    bool placed = false;
 };
+
+// --- Phases: who controls a place, derived from the book (docs/MACRO-LOOP.md 2.1) ---------------
+//
+// No new states: the five states and the v2 fields already say it. Player-facing names.
+enum class Phase : uint8_t { Held, DugIn1, DugIn2, DugIn3, Contested, Freed, Restored, Thriving, UnderThreat, Retaken };
+inline constexpr int kPhases = 10;
+
+inline Phase PhaseOf(State s, int fort, int restore) {
+    switch (s) {
+        case State::Occupied:
+            if (fort >= 3) return Phase::DugIn3;
+            if (fort == 2) return Phase::DugIn2;
+            if (fort == 1) return Phase::DugIn1;
+            return Phase::Held;
+        case State::Clearing: return Phase::Contested;
+        case State::Freed:
+            if (restore >= 3) return Phase::Thriving;
+            if (restore == 2) return Phase::Restored;
+            return Phase::Freed;
+        case State::Raided: return Phase::UnderThreat;
+        case State::Lost: return Phase::Retaken;
+    }
+    return Phase::Held;
+}
+inline Phase PhaseOf(const Place& p) { return PhaseOf(p.state, p.fort, p.restore); }
+
+inline const char* PhaseName(Phase p) {
+    switch (p) {
+        case Phase::Held: return "Held";
+        case Phase::DugIn1: return "Dug in 1";
+        case Phase::DugIn2: return "Dug in 2";
+        case Phase::DugIn3: return "Dug in 3";
+        case Phase::Contested: return "Contested";
+        case Phase::Freed: return "Freed";
+        case Phase::Restored: return "Restored";
+        case Phase::Thriving: return "Thriving";
+        case Phase::UnderThreat: return "Under threat";
+        case Phase::Retaken: return "Retaken";
+    }
+    return "?";
+}
+
+// Who holds it: 0 the Mongols, 1 nobody (the fight), 2 the onryō, 3 contested by a raid.
+enum class Holder : uint8_t { Mongols, Nobody, You, Raid };
+inline Holder HolderOf(Phase p) {
+    switch (p) {
+        case Phase::Contested: return Holder::Nobody;
+        case Phase::Freed:
+        case Phase::Restored:
+        case Phase::Thriving: return Holder::You;
+        case Phase::UnderThreat: return Holder::Raid;
+        default: return Holder::Mongols;
+    }
+}
+inline const char* HolderName(Holder h) {
+    switch (h) {
+        case Holder::Mongols: return "the Mongols";
+        case Holder::Nobody: return "nobody (the fight)";
+        case Holder::You: return "you";
+        case Holder::Raid: return "contested (a raid)";
+    }
+    return "?";
+}
+// How many places are in each phase (index by Phase).
+struct PhaseCount {
+    int n[kPhases] = {};
+    int Of(Phase p) const { return n[static_cast<int>(p)]; }
+    int DugIn() const { return Of(Phase::DugIn1) + Of(Phase::DugIn2) + Of(Phase::DugIn3); }
+    int Yours() const { return Of(Phase::Freed) + Of(Phase::Restored) + Of(Phase::Thriving); }
+};
+template <typename Places>
+inline PhaseCount CountPhases(const Places& places) {
+    PhaseCount c;
+    for (const Place& p : places) ++c.n[static_cast<int>(PhaseOf(p))];
+    return c;
+}
+// "40 held, 5 dug in (2/2/1), 1 contested, 3 freed, 1 restored, 0 thriving, 0 under threat, 0 retaken"
+inline std::string PhaseLine(const PhaseCount& c) {
+    std::ostringstream o;
+    o << c.Of(Phase::Held) << " held, " << c.DugIn() << " dug in (" << c.Of(Phase::DugIn1) << '/' << c.Of(Phase::DugIn2)
+      << '/' << c.Of(Phase::DugIn3) << "), " << c.Of(Phase::Contested) << " contested, " << c.Of(Phase::Freed)
+      << " freed, " << c.Of(Phase::Restored) << " restored, " << c.Of(Phase::Thriving) << " thriving, "
+      << c.Of(Phase::UnderThreat) << " under threat, " << c.Of(Phase::Retaken) << " retaken";
+    return o.str();
+}
+
+// Production by phase (MACRO-LOOP.md 2.1: Freed x0.5, Restored x1.0, Thriving x1.5, none else).
+inline float ProductionOf(Phase p) {
+    switch (p) {
+        case Phase::Freed: return 0.5f;
+        case Phase::Restored: return 1.0f;
+        case Phase::Thriving: return 1.5f;
+        default: return 0.0f;
+    }
+}
 
 struct Change {
     uint64_t id = 0;
@@ -86,17 +192,35 @@ class Book {
 public:
     using Listener = std::function<void(const Change&)>;
 
-    // Add or refresh a place's static facts (name, kind, region, position); keeps its state.
-    void Know(const Place& p) {
+    // Add or refresh a place's static facts (name, kind, region); keeps its state. Its position is
+    // the FIRST real one read (a marker read again after a reload mid-fight can follow the onryō:
+    // CAMPS-AND-FORTRESSES.md 4): a later reading does not move it. Returns how far (flat m) the new
+    // reading is from the kept place, -1 for a place new or not placed before.
+    float Know(const Place& p) {
+        const bool real = RealSpot(p.x, p.y);
         std::lock_guard<std::mutex> lock(mu_);
         for (auto& q : places_) {
             if (q.id == p.id) {
                 q.name = p.name; q.kind = p.kind; q.region = p.region;
-                q.x = p.x; q.y = p.y; q.z = p.z;
-                return;
+                if (!q.placed && real) {
+                    q.x = p.x; q.y = p.y; q.z = p.z;
+                    q.placed = true;
+                    return -1.0f;
+                }
+                if (!real) return -1.0f;
+                const float dx = q.x - p.x, dy = q.y - p.y;
+                return static_cast<float>(std::sqrt(static_cast<double>(dx) * dx + static_cast<double>(dy) * dy) / 100.0);
             }
         }
         places_.push_back(p);
+        places_.back().placed = real;
+        return -1.0f;
+    }
+
+    // A reading of the ground that is a place (not the origin an unplaced object reads, not NaN).
+    static bool RealSpot(float x, float y) {
+        if (!(x == x) || !(y == y) || x < -1.0e8f || x > 1.0e8f || y < -1.0e8f || y > 1.0e8f) return false;
+        return (x > 1.0f || x < -1.0f) || (y > 1.0f || y < -1.0f);
     }
 
     // Move a place to a new state. Returns false (and changes nothing) if the place is unknown
@@ -177,6 +301,33 @@ public:
         return true;
     }
 
+    // Book v3's fields set outright (the economy's stock, the heat left, the last visit). False:
+    // unknown place.
+    bool SetStock(uint64_t id, uint64_t stockMs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        if (p->stockMs != stockMs) { p->stockMs = stockMs; ++revision_; }
+        return true;
+    }
+    bool SetHeat(uint64_t id, int heatMilli) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        const int v = heatMilli < 0 ? 0 : (heatMilli > kMostHeatMilli ? kMostHeatMilli : heatMilli);
+        if (p->heatMilli != v) { p->heatMilli = v; ++revision_; }
+        return true;
+    }
+    // The visit's clock is not a change of the war's record: it is written with the next change
+    // (no revision bump, so standing near a place does not rewrite the book every tick).
+    bool SetLastVisit(uint64_t id, uint64_t atMs) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        p->lastVisitMs = atMs;
+        return true;
+    }
+
     // A place's level and fail count raised to at least these (a death's fortify kept over the
     // reload that follows the death, which may read the book back from the slot's file). False:
     // unknown place.
@@ -199,24 +350,27 @@ public:
 
     static constexpr int kMostFort = 3;
     static constexpr int kMostRestore = 3;
+    static constexpr int kMostHeatMilli = 100000;
 
     void Listen(Listener l) {
         std::lock_guard<std::mutex> lock(mu_);
         listeners_.push_back(std::move(l));
     }
 
-    // Text form, one place per line (version 2):
-    //   id state timesFreed timesLost changedMs fort restore fails
+    // Text form, one place per line (version 3):
+    //   id state timesFreed timesLost changedMs fort restore fails stockMs heatMilli lastVisitMs
     // (static facts are re-learnt from the game each load, so only the war's record is kept).
-    // Version 1 had the first five fields only: a v1 reader reads the first five of a v2 line
-    // and ignores the rest, and Load reads a v1 line with the three new fields at 0.
+    // Version 1 had the first five fields, version 2 the first eight: an older reader reads its
+    // own fields of a newer line and ignores the rest (and skips any `territory ` header), and
+    // Load reads an older line with the newer fields at 0.
     std::string Save() const {
         std::lock_guard<std::mutex> lock(mu_);
         std::ostringstream o;
-        o << "territory 2\n";
+        o << "territory 3\n";
         for (const auto& p : places_) {
             o << p.id << ' ' << StateName(p.state) << ' ' << p.timesFreed << ' ' << p.timesLost
-              << ' ' << p.changedMs << ' ' << p.fort << ' ' << p.restore << ' ' << p.fails << '\n';
+              << ' ' << p.changedMs << ' ' << p.fort << ' ' << p.restore << ' ' << p.fails << ' ' << p.stockMs
+              << ' ' << p.heatMilli << ' ' << p.lastVisitMs << '\n';
         }
         return o.str();
     }
@@ -250,12 +404,21 @@ public:
                 p.fort = fort < 0 ? 0 : (fort > kMostFort ? kMostFort : fort);
                 p.restore = restore < 0 ? 0 : (restore > kMostRestore ? kMostRestore : restore);
                 p.fails = fails < 0 ? 0 : fails;
+                // v3's three, all or none (a v2 line: 0 0 0).
+                uint64_t stock = 0, visit = 0;
+                long long heat = 0;
+                if (ls >> stock >> heat >> visit) {
+                    p.stockMs = stock;
+                    p.heatMilli = heat < 0 ? 0 : (heat > kMostHeatMilli ? kMostHeatMilli : static_cast<int>(heat));
+                    p.lastVisitMs = visit;
+                }
             }
             Place* q = FindLocked(p.id);
             if (q) {
                 q->state = p.state; q->timesFreed = p.timesFreed;
                 q->timesLost = p.timesLost; q->changedMs = p.changedMs;
                 q->fort = p.fort; q->restore = p.restore; q->fails = p.fails;
+                q->stockMs = p.stockMs; q->heatMilli = p.heatMilli; q->lastVisitMs = p.lastVisitMs;
             } else {
                 places_.push_back(p);
             }
