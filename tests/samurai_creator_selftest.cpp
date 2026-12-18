@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "game/BodyBridge.h"
 #include "game/ClassBank.h"
 #include "game/ClassSounds.h"
 #include "game/GameSoundLogic.h"
@@ -1663,6 +1664,209 @@ void ClassBank_() {
                                         static_cast<int>(tsv::classsounds::Mode::Pack) == 2);
 }
 
+// The body bridge (creator.txt `body_live`, BodyBridge.h): the Body row's choice given in play
+// through the game's own respawn (its autosave, then its load of auto.sav), once calm.
+void Bridges() {
+    namespace bb = tsv::bodybridge;
+    Config c = ParseConfig("body_live\n", true);
+    Check("bridge: creator.txt `body_live` read", c.bodyLive && c.unknown == 0);
+    Check("bridge: not by default", !ParseConfig("", true).bodyLive && !Config{}.bodyLive);
+    Check("bridge: the page's line with it", BodyWaitLine(true, true) == "Woman: when the menu closes (a quick load)." &&
+                                                 BodyWaitLine(false) == "Man: from the next load or death.");
+    Check("bridge: the line fits the page", BodyWaitLine(true, true).size() <= 48 && BodyWaitLine(false, true).size() <= 48);
+    {
+        Look l;
+        l.want = "heroine";
+        PageState s;
+        s.headView = true;
+        bool live = false;
+        for (const std::string& line : Page(l, c, s).lines) live = live || line == BodyWaitLine(true, true);
+        Check("bridge: the Head view says when it comes", live);
+    }
+    // A calm samurai, the Man worn, the Woman chosen.
+    bb::In in;
+    in.now = 1000;
+    in.live = true;
+    in.wantHer = true;
+    in.wornKnown = true;
+    in.wornHer = false;
+    in.hero = 0x1000;
+    in.at[0] = 100.0f;
+    in.at[1] = 200.0f;
+    in.at[2] = 300.0f;
+    in.yawDeg = 45.0f;
+    in.atKnown = true;
+    in.play = true;
+    in.vrMenu = true;  // the page is still open
+    {
+        bb::Bridge off;
+        bb::In o = in;
+        o.live = false;
+        Check("bridge: nothing without the word", off.Tick(o).act == bb::Act::None && off.phase() == bb::Phase::Off);
+        bb::In same = in;
+        same.wantHer = false;
+        bb::Out out = off.Tick(same);
+        Check("bridge: nothing when the body chosen is worn", out.act == bb::Act::None && off.phase() == bb::Phase::Idle);
+    }
+    bb::Bridge b;
+    bb::Out o = b.Tick(in);
+    Check("bridge: the choice noted, waiting", b.phase() == bb::Phase::Waiting && o.act == bb::Act::None &&
+                                                   o.line.find("Woman chosen") != std::string::npos);
+    in.now += 100;
+    o = b.Tick(in);
+    Check("bridge: waits while the VR menu is open", o.act == bb::Act::None && o.line.find("VR menu") != std::string::npos);
+    in.now += 100;
+    Check("bridge: the same reason not said again at once", b.Tick(in).line.empty());
+    in.now += bb::kWaitLogMs;
+    Check("bridge: said again after a while", !b.Tick(in).line.empty());
+    in.vrMenu = false;
+    const char* blockers[] = {"fight", "mounted", "down", "game menu", "cutscene", "placing", "saves not watched"};
+    for (int k = 0; k < 7; ++k) {
+        bb::In x = in;
+        x.now += 5000;
+        x.fight = k == 0;
+        x.mounted = k == 1;
+        x.down = k == 2;
+        x.gameMenu = k == 3;
+        x.play = k != 4;
+        x.placing = k == 5;
+        x.saveWatched = k != 6;
+        bb::Bridge t = b;
+        bool waited = true;
+        for (int i = 0; i < 40; ++i, x.now += 100) waited = waited && t.Tick(x).act == bb::Act::None;
+        Check((std::string("bridge: waits while ") + blockers[k]).c_str(), waited && t.phase() == bb::Phase::Waiting);
+    }
+    {
+        bb::Bridge t = b;
+        bb::In x = in;
+        x.herReady = false;
+        x.herWhy = "her rig was refused in this run";
+        x.now += 5000;
+        o = t.Tick(x);
+        bool waited = o.line.find("her rig was refused") != std::string::npos;
+        for (int i = 0; i < 40; ++i, x.now += 100) waited = waited && t.Tick(x).act == bb::Act::None;
+        Check("bridge: her body not ready: a wait, never an ask", waited && t.phase() == bb::Phase::Waiting);
+        bb::In y = x;
+        y.wornKnown = false;  // a new hero whose model is not read yet
+        y.now += 100;
+        Check("bridge: a model not read yet is a wait", t.Tick(y).act == bb::Act::None && t.phase() == bb::Phase::Waiting);
+    }
+    in.now += 100;
+    o = b.Tick(in);
+    Check("bridge: calm starts the count", o.act == bb::Act::None);
+    in.now += bb::kCalmMs - 200;
+    Check("bridge: not before the calm time", b.Tick(in).act == bb::Act::None);
+    in.now += 300;
+    in.autoWrites = 7;
+    o = b.Tick(in);
+    Check("bridge: the autosave asked after the calm", o.act == bb::Act::AskSave && b.phase() == bb::Phase::Saving &&
+                                                           o.line.find("SWAP to the Woman") != std::string::npos);
+    Check("bridge: the ask went", b.Done(true, "").empty());
+    {
+        bb::Bridge t = b;
+        bb::In x = in;
+        x.now += bb::kSaveWaitMs;
+        o = t.Tick(x);
+        Check("bridge: no auto.sav in time: refused, nothing loaded", o.act == bb::Act::None &&
+                                                                         t.phase() == bb::Phase::Stopped &&
+                                                                         o.line.find("REFUSED") != std::string::npos);
+        x.now += 100;
+        Check("bridge: stopped stays stopped", t.Tick(x).act == bb::Act::None && t.phase() == bb::Phase::Stopped);
+        x.wantHer = false;
+        x.now += 100;
+        t.Tick(x);
+        x.wantHer = true;
+        x.now += 100;
+        t.Tick(x);
+        Check("bridge: a new click tries again", t.phase() == bb::Phase::Waiting);
+    }
+    {
+        bb::Bridge t = b;
+        Check("bridge: a failed ask stops", !t.Done(false, "faulted").empty() && t.phase() == bb::Phase::Stopped);
+    }
+    in.now += 500;
+    Check("bridge: waits for auto.sav", b.Tick(in).act == bb::Act::None && b.phase() == bb::Phase::Saving);
+    in.autoWrites = 8;
+    in.now += 200;
+    b.Tick(in);
+    Check("bridge: auto.sav written: the look kept next", b.phase() == bb::Phase::Keeping);
+    {
+        bb::Bridge t = b;
+        bb::In x = in;
+        x.now += bb::kKeepWaitMs;
+        t.Tick(x);
+        Check("bridge: the look not kept in time: refused", t.phase() == bb::Phase::Stopped);
+    }
+    in.kept = true;
+    in.now += 300;
+    o = b.Tick(in);
+    Check("bridge: the load of auto.sav queued", o.act == bb::Act::QueueLoad && b.phase() == bb::Phase::Loading);
+    Check("bridge: the load went", b.Done(true, "").empty());
+    // The load: the old hero gone, then a new one, his model read a moment later.
+    in.hero = 0;
+    in.now += 800;
+    Check("bridge: waits through the load", b.Tick(in).act == bb::Act::None && b.phase() == bb::Phase::Loading);
+    in.hero = 0x2000;
+    in.wornKnown = false;
+    in.now += 800;
+    Check("bridge: a new hero not read yet", b.Tick(in).act == bb::Act::None && b.phase() == bb::Phase::Loading);
+    {
+        bb::Bridge t = b;
+        bb::In x = in;
+        x.wornKnown = true;
+        x.wornHer = false;
+        x.now += 100;
+        o = t.Tick(x);
+        Check("bridge: the Man again after the load: refused, one try", t.phase() == bb::Phase::Stopped &&
+                                                                         o.line.find("REFUSED after the load") != std::string::npos);
+    }
+    {
+        bb::Bridge t = b;
+        bb::In x = in;
+        x.now += bb::kLoadWaitMs;
+        t.Tick(x);
+        Check("bridge: no new hero in time: refused", t.phase() == bb::Phase::Stopped);
+    }
+    {
+        bb::Bridge t = b;
+        bb::In x = in;
+        x.wornKnown = true;
+        x.wornHer = true;
+        x.at[0] += 50.0f;  // the save's place: half a metre away
+        x.now += 100;
+        o = t.Tick(x);
+        Check("bridge: swapped, near the spot: kept there", o.act == bb::Act::None && t.phase() == bb::Phase::Idle &&
+                                                                o.line.find("SWAPPED") != std::string::npos);
+    }
+    in.wornKnown = true;
+    in.wornHer = true;
+    in.at[0] = 900.0f;  // the save's place: 8 m away
+    in.now += 100;
+    o = b.Tick(in);
+    Check("bridge: swapped, then put back where the samurai stood", o.act == bb::Act::PlaceBack &&
+                                                                        b.phase() == bb::Phase::Idle &&
+                                                                        Near(o.placeAt[0], 100.0f) &&
+                                                                        Near(o.placeAt[1], 200.0f) &&
+                                                                        Near(o.placeAt[2], 300.0f) &&
+                                                                        Near(o.placeYawDeg, 45.0f));
+    in.now += 100;
+    Check("bridge: nothing more once worn", b.Tick(in).act == bb::Act::None && b.phase() == bb::Phase::Idle);
+    // Back to the Man: the same way, no readiness of hers needed.
+    in.wantHer = false;
+    in.herReady = false;
+    in.now += 100;
+    b.Tick(in);
+    Check("bridge: back to the Man waits too", b.phase() == bb::Phase::Waiting);
+    in.now += 100;
+    b.Tick(in);
+    in.now += bb::kCalmMs;
+    Check("bridge: back to the Man asks the autosave", b.Tick(in).act == bb::Act::AskSave);
+    in.live = false;
+    in.now += 100;
+    o = b.Tick(in);
+    Check("bridge: the word taken out: off", b.phase() == bb::Phase::Off && !o.line.empty());
+}
+
 int main() {
     Meshes();
     Rows();
@@ -1683,6 +1887,7 @@ int main() {
     Bodies();
     HeroineWiring();
     LogLists();
+    Bridges();
     std::printf("samurai_creator_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

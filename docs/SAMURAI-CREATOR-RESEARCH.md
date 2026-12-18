@@ -1169,6 +1169,91 @@ classbank: REFUSED, nothing handed to Wwise: <the step that failed> (...)
 classbank: Wwise REFUSED our bank: LoadBankMemoryView gave N (...)
 ```
 
+## 13. The body bridge: Man and Woman swapped in play (2026-12-18, `feat/body-bridge`)
+
+The owner (2026-12-18): "We need to code a bridge between the vrik bodies so we can swap man and woman
+samurai whenever". Until now the Body row's choice came at the next model pick: a load or a death.
+Tags as above; **[live]** = the game logs of bouts 393 to 398 and the session of 15:43 today.
+
+### 13.1 What the game can do [static, live]
+
+| Option | Evidence | Verdict |
+|---|---|---|
+| **(a) Another model on the living hero** (an outfit refresh, a disguise, photo mode, Legends' gender) | The model pick `+0x79C140` has exactly three callers (a scan of every call in the exe): the hero's creation `+0x707280` (from the warp's queued spawn `+0x9151B5` and Legends' `RemoteSpawnRequest` handler `+0x7041E0` via `+0x914060`), the warp's `SpawnHero` state (25) entry `+0x91A8B4` (it only swaps the warp's package reference `[warp+0x200]`) and a placement test `+0xA6C46F`. `+0x707280` builds a spawn description (`+0x919400`), creates the entity (`+0x92D1F0`) and adds it to the player's list (`+0x934AF0`, `[player+0xC0]`): a model is given only to a NEW hero. Armour, hair and Legends skins are groups of the one model (`AddGroup`/`RemoveGroup`, research 1). `[pawn+0x580]` ("another model") only redirects the group table (`+0x58A1A0`, `+0xA11670` a map lookup); the rig, the render parts and the physics stay the pawn's | **Not available**: no code gives a living pawn another model |
+| **(b) The game's own respawn** | [live] A death already swaps the body: bout 395, 14:51:19.29 "Jin DIED", 19.35 the fail screen, 19.95 "the game loaded auto.sav", 20.86 the model pick answered (her), 22.84 a NEW Jin object (`56E14FD3000` -> `56E1C64E000`) on the 658-joint rig, mapped, "Jin is alive again"; bouts 397 and 398 the same; bout 394 (no swap) a new Jin object too. So the respawn is the game's load of auto.sav: its warp runs `UnloadHero` (4) .. `SpawnHero` (25) (every warp steps through all 44 states, `+0x919269`: state + 1), and the hero is made again with the pick. The game autosaves every few seconds in play (`equipment: the game wrote auto.sav`, 0.2 to 7 s apart), and its autosave request is one call: AutoSaveGameState's body `+0x987250` (`lea rcx, [flow]; jmp +0x525AA0`: flag 1, reason 0, `+0x525AB0`), refused by the game itself when the flow does not allow a save (`[flow+0x91318]`, `+0x51B4D0`). The load is the one the mod already queues for Continue (`mainmenu::MenuQueueLoad`, `QueueLoadSlot +0x525BB0`) | **Chosen**: the death's own path without the death; every system of the mod already handles that load (Ki, the look per slot, the rig map, the memory gate's generation, the head hide, the voice) |
+| (b') A warp of our own to the hero's spot | Fast travel (`+0x8EF350`, `TRY_FAST_TRAVEL`) builds a request (`+0x9239B0`, the world `+0x1EF0918`, the destination's matrix at +0x10..+0x80, flags 0x11 / 0x10) for a map marker (`[dest+0x600]` -> `[+0x150]`), after its own checks (`+0x8EF270`: combat, story locks). A request of our own would need a fake marker or a hand-built 0x1B8-byte request whose other fields are not known | Not built: more unknowns than (b) for the same load screen |
+| (c) A mod-drawn body (the hero hidden, her mesh drawn posed by the IK) | The mod's painter draws static, unskinned meshes (the dead samurai: `ItemModel` read from the install, one pose baked); a skinned 658-joint body with her materials, cloth and hair simulation is a renderer of its own | Not for the beta: a large build; hits, shadows and the game's own animation would stay the hero's |
+
+### 13.2 What is built (`body_live` in creator.txt; untested in the game, not by default)
+
+`src/game/BodyBridge.h` (pure, samurai_creator_selftest `Bridges`) and its game side in
+`SamuraiCreatorGame.cpp` (`BridgeTick`, each image on the game's thread):
+
+1. The Body row clicked (or creator.txt's `body` while another body is worn): the bridge **waits**
+   until the samurai is in play with the VR menu closed, no game menu, not riding (`[hero+0xAE8]`),
+   not down or dead (`realhit`), no aware foe within 35 m (`debugtools::AllFoesNear`), nothing placing
+   the samurai (PlaceJin), and for the Woman: the pick hooked, her model loaded, her rig mappable
+   (`rigmap::SwapReady`). Each new reason is logged, and every 10 s while it waits.
+2. Calm for 2 s: the samurai's place and facing are kept and **the game's autosave is asked**
+   (`+0x987250`, byte-checked with `+0x525AA0`). No auto.sav written within 6 s: **REFUSED**,
+   nothing loaded (an older auto.sav would take play back).
+3. **The look kept**: the creator's record of auto.sav must be the look now (with the body chosen),
+   so the load brings the same look back (`SlotRead`; within 4 s, else REFUSED).
+4. **The game's own load of auto.sav** (`MenuQueueLoad(0)`): the screen goes dark for a moment.
+5. **A new hero in the body chosen** (its model read, `g_wornPawn`) within 30 s: SWAPPED. If the save's
+   place is more than 2 m from where the samurai stood, PlaceJin puts it back there, facing the same
+   way. The same hero's body again (the pick refused): REFUSED, one try per click.
+
+The page's Head view says "Woman: when the menu closes (a quick load)." with the word on.
+Everything that follows the worn model already follows it after this load (it is the death's
+load): the VR body's rig map (`rigmap: the 658-joint rig MAPPED`), the eye offset (`EyeOffsetNow`),
+the head hide's keys (`PublishHeadKeys` per model), the rows' lists and the Sounds row
+(`BODY CHANGE (the model worn)`), the memory gate's generation. The weapons' joints on her rig are
+the heroine-weapons branch's.
+
+### 13.3 The first spawn
+
+The first spawn of a run is the hero's when his rig names were not read before it (12.3). With
+`body_live` that no longer leaves her out: once his model is read at the first pose, the bridge sees
+the Woman chosen and the Man worn and swaps at the first calm moment (a second short load).
+
+### 13.4 The early read, tried again [static, guess]
+
+`NoteHisRigEarly` read the registered node of `+0x79C280` as a model's data and found no rig (bout 398,
+today 15:44:04: "-1 joints"). `+0x919400` uses that node as an **entity** (its vtable `+0x20` class,
+its world matrix `+0x150`), and the list reads its package from `[node+0x28]` (`+0xB8`), the place where
+a pawn keeps its model data. So the early read now tries `[node+0x28]` first, then the node; the joint
+count (655) and `NamesLookValid` decide, and the log names which one read. If it reads, the first spawn
+can already be hers (no second load); `rigmap: the hero's own rig worn now: its names ARE the early
+read's` confirms it at his first wear.
+
+### 13.5 Guesses and risks (the headset settles them)
+
+- That auto.sav keeps the samurai's place in the open world [guess]: the death's respawn showed a
+  `DestinationReentry` notice (bout 395, 14:51:22.8), which may be a safe spot near a camp; the
+  bridge puts the samurai back where it stood (PlaceJin) when the new hero is more than 2 m away.
+- That the game's autosave is allowed wherever the bridge asks [guess]: it refuses itself in some
+  states; the bridge then logs REFUSED and loads nothing.
+- `MenuQueueLoad` marks the load as the menu's ("the mod's auto-continue" in mainmenu's line) and
+  sets its boot flags (`g_autoLoadTaken`), which only the boot reads [code read].
+- A load stops what runs in the world: a mission in progress restarts from its own checkpoint, as at
+  a death [guess].
+
+### 13.6 The log lines
+
+```
+creator: body bridge: the Woman chosen, the Man worn: the swap waits for a calm moment (the game's own respawn: an autosave, then its load of auto.sav)
+creator: body bridge: waits 0 s: the VR menu is open (the swap comes when it closes)
+creator: body bridge: SWAP to the Woman: calm 2.0 s; the game's autosave asked (the samurai at X Y Z, facing N deg)
+creator: body bridge: the game's autosave request (+0x987250 -> +0x525AA0) found
+creator: body bridge: auto.sav written after the ask: waiting for the look to be kept beside it
+creator: body bridge: the look is kept with auto.sav: the game's own load of auto.sav queued (the screen goes dark for a moment)
+creator: body bridge: the game's own load of slot 0 (auto.sav)
+creator: body bridge: SWAPPED: the Woman worn after N s (a new hero, the game's respawn); 0.4 m from where the samurai stood (kept)
+creator: body bridge: REFUSED: <why>: nothing loaded; ...
+rigmap: the hero's own rig read EARLY from his registered model, its data [node+0x28] (655 joint names, ...)
+```
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
@@ -1194,3 +1279,8 @@ classbank: Wwise REFUSED our bank: LoadBankMemoryView gave N (...)
 | The audio manager's request (priority 3), made at; the mode's sound package chooser; the warp's call | `[+0x20B6AD0 + 0x160]`, `+0x5B94D3`; `+0x5B7480`; `+0x91AC1B` |
 | Wwise exports (by name): LoadBankMemoryView, UnloadBank; the bank id from BKHD | `+0xF1FFB0`, `+0xF26FA0`; `+0xF414F0` |
 | Wwise bank chunk parser; its HIRC loader (jump table); the sound case; index lookup with a reference; node create; node init | `+0xF419D3`; `+0xF43AF0` (`+0xF43BD8`); `+0xF43D07`; `+0xF3CCD0`; `+0xF960A0`; `+0xF96790` |
+| The hero's creation; its spawn description; entity create; the player's entity list add | `+0x707280`; `+0x919400`; `+0x92D1F0`; `+0x934AF0` (`[player+0xC0]`) |
+| The warp's queued hero spawns (drain); Legends' RemoteSpawnRequest handler; its spawn request | `+0x9151B5`; `+0x7041E0` (message 2, registered at `+0x700CB9`); `+0x914060` |
+| The warp's states: entry table (state - 1); update table; SpawnHero (25) entry; UnloadHero (4) entry | `+0x91B2B8`; `+0x919344`; `+0x91A8B4`; `+0x91AC97` |
+| Fast travel (hero, destination, test only); its checks | `+0x8EF350` (from `+0xCF9180`); `+0x8EF270` |
+| AutoSaveGameState's body (no argument); the flagged request; the request | `+0x987250`; `+0x525AA0`; `+0x525AB0` |

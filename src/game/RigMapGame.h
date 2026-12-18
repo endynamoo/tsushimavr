@@ -16,9 +16,10 @@ void NoteWorn(uintptr_t def, bool wanted);
 uint32_t ArmedCount();
 const Map* Armed(uint32_t count);
 
-// The first load of a run (before his model was ever worn): his 655 rig names read from `def`, a
-// model's data as NoteWorn reads it (his registered model, appearance::RegisteredModel). True when
-// read (exactly his joint count); once a run. Any thread (one writer of the names at a time). When
+// The first load of a run (before his model was ever worn): his 655 rig names read from `def`, his
+// registered node (appearance::RegisteredModel): its own data [node+0x28] first (read as NoteWorn
+// reads a pawn's model data), then the node itself (research 13.4). True when read (exactly his
+// joint count, names that look like a rig's); once a run. Any thread (one writer of the names at a time). When
 // his own model is worn later, NoteWorn compares and logs whether the names were the same.
 bool NoteHisRigEarly(uintptr_t def);
 
