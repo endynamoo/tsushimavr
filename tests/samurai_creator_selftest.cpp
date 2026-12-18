@@ -857,11 +857,65 @@ void LogLists() {
 
 }  // namespace
 
+// The game hero's efforts and breaths (HeroGrunts.h): the watched events, what is dropped, the words.
+void Grunts() {
+    namespace hg = tsv::herogrunts;
+    bool unique = true;
+    for (int i = 0; i < hg::kWatchedCount; ++i) {
+        for (int j = i + 1; j < hg::kWatchedCount; ++j) unique = unique && hg::kWatched[i].event != hg::kWatched[j].event;
+    }
+    Check("grunts: the watched events are unique", unique);
+    // Exactly these are dropped by default (the bank `hero`'s plays on the voice and breathing buses).
+    const uint32_t dropped[] = {0x8000A271, 0x6D0BA721, 0x53FBFBA5, 0xACBA3B79, 0x4D89B393};
+    int drops = 0;
+    for (const hg::Watched& w : hg::kWatched) drops += hg::Drops(hg::Mode::Off, w.kind) ? 1 : 0;
+    bool listed = drops == static_cast<int>(sizeof(dropped) / sizeof(dropped[0]));
+    for (const uint32_t e : dropped) listed = listed && hg::Find(e) >= 0 && hg::Drops(hg::Mode::Off, hg::kWatched[hg::Find(e)].kind);
+    Check("grunts: off drops the hero's 1 effort and 4 breath events, nothing else", listed);
+    Check("grunts: breaths drops only the effort",
+          hg::Drops(hg::Mode::Breaths, hg::Kind::Effort) && !hg::Drops(hg::Mode::Breaths, hg::Kind::Breath));
+    bool onKeeps = true;
+    for (const hg::Watched& w : hg::kWatched) onKeeps = onKeeps && !hg::Drops(hg::Mode::On, w.kind);
+    Check("grunts: on drops nothing", onKeeps);
+    bool kept = true;
+    for (const hg::Kind k : {hg::Kind::Stop, hg::Kind::Foley, hg::Kind::VoiceFile, hg::Kind::Other, hg::Kind::Horse,
+                             hg::Kind::ClassEffort}) {
+        kept = kept && !hg::Drops(hg::Mode::Off, k) && !hg::Drops(hg::Mode::Breaths, k);
+    }
+    Check("grunts: stops, foley, voice files, the horse and the class effort are never dropped", kept);
+    Check("grunts: round 1's layer is the horse's, kept",
+          hg::Find(0xD8314EB4) >= 0 && hg::kWatched[hg::Find(0xD8314EB4)].kind == hg::Kind::Horse);
+    Check("grunts: an unwatched event", hg::Find(0x12345678) < 0 && hg::Find(0) < 0);
+    // The bank's name and the buses' names are their FNV ids (Wwise's GetIDFromString).
+    Check("grunts: the bank `hero`", tsv::gamesound::WwiseId("hero") == 0xBE8866A9u);
+    Check("grunts: the buses `horse`, `breathing`, `exert_hero`", tsv::gamesound::WwiseId("horse") == 0xE5C44E60u &&
+                                                                     tsv::gamesound::WwiseId("breathing") == 0x0E398E4Du &&
+                                                                     tsv::gamesound::WwiseId("exert_hero") == 0xACD3E5DCu);
+    hg::Tally t;
+    Check("grunts: an empty tally is quiet", !t.Any());
+    t.posted[hg::Find(0x8000A271)] = 3;
+    t.dropped[hg::Find(0x8000A271)] = 3;
+    t.posted[hg::Find(0x659941B8)] = 2;
+    const std::string line = hg::TallyLine(t, 60);
+    Check("grunts: the tally line", t.Any() && line.find("in 60 s the watched events: 3 dropped (8000A271 effort x3)") == 0 &&
+                                        line.find("2 kept (659941B8 foley x2)") != std::string::npos);
+    // creator.txt `grunts`.
+    Check("grunts: off by default", Config{}.grunts == hg::Mode::Off && ParseConfig("", false).grunts == hg::Mode::Off &&
+                                        ParseConfig("on\n", true).grunts == hg::Mode::Off);
+    Check("grunts: words", ParseConfig("grunts on\n", true).grunts == hg::Mode::On &&
+                               ParseConfig("grunts breaths\n", true).grunts == hg::Mode::Breaths &&
+                               ParseConfig("grunts off\n", true).grunts == hg::Mode::Off &&
+                               ParseConfig("grunts loud\n", true).unknown == 1);
+    Check("grunts: creator off is the game's own", GruntsMode(ParseConfig("off\n", true)) == hg::Mode::On &&
+                                                       GruntsMode(Config{}) == hg::Mode::Off);
+}
+
 int main() {
     Meshes();
     Rows();
     Sounds();
     Voice();
+    Grunts();
     Config_();
     Plans();
     SoundValues();

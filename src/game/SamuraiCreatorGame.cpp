@@ -66,6 +66,7 @@ std::atomic<int> g_archetype{-1};  // hero_legends_archetype's (-1 the game's), 
 // herovoice::Set outside g_mu (ApplyVoice: its first call puts the line resolver's hook in).
 std::atomic<int> g_voiceOption{0};
 std::atomic<int> g_voiceScope{static_cast<int>(herovoice::Scope::Off)};
+std::atomic<int> g_grunts{static_cast<int>(herogrunts::Mode::On)};  // creator.txt `grunts` (HeroGrunts.h)
 // The options not on the hero's model (Click skips them), read once a model on the game's thread.
 std::mutex g_missingMu;
 Missing g_missingOptions;  // g_missingMu
@@ -88,12 +89,14 @@ void Replan() {
     g_archetype.store(ArchetypeValue(g_saved.current, g_config));
     g_voiceOption.store(VoiceOption(g_saved.current, g_config));
     g_voiceScope.store(static_cast<int>(VoiceScope(g_config)));
+    g_grunts.store(static_cast<int>(GruntsMode(g_config)));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
 // Not under g_mu: the voice to the line resolver's hook (it logs only a change).
 void ApplyVoice() {
     herovoice::Set(g_voiceOption.load(), static_cast<herovoice::Scope>(g_voiceScope.load()));
+    herogrunts::Set(static_cast<herogrunts::Mode>(g_grunts.load()), g_voiceOption.load());
 }
 
 // Under g_mu: the file's text to write (FlushSave writes it, outside g_mu).
@@ -888,12 +891,13 @@ void ReadSwitch(const std::wstring& dir) {
             g_config = ParseConfig(text, present);
             Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, %.0f deg round from the front, the body %.0f "
                 "deg %s of the view; the VR menu's pause x%.3f while the page is shown); the Sounds row %s; the "
-                "game's hero voice: %s; %zu mesh set(s) from the file%s",
+                "game's hero voice: %s; the game hero's grunts: %s; %zu mesh set(s) from the file%s",
                 kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
                 g_config.preview ? "on" : "off", g_config.distanceCm, g_config.orbitDeg, std::fabs(g_config.sideDeg),
                 g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale,
                 !g_config.sounds ? "off" : g_config.soundsTest ? "live, with the hero_outfit test" : "live",
-                herovoice::ScopeName(VoiceScope(g_config)), g_config.sets.size(),
+                herovoice::ScopeName(VoiceScope(g_config)), herogrunts::ModeName(GruntsMode(g_config)),
+                g_config.sets.size(),
                 g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();
             Replan();
@@ -913,6 +917,7 @@ void ReadSwitch(const std::wstring& dir) {
     KeepTime(GetTickCount64());
     ApplyVoice();
     herovoice::Tick(GetTickCount64());
+    herogrunts::Tick(GetTickCount64());
     FlushSave();
     if (hook) {
         // Watch hero_outfit from now on (the hero's sound object is learned at the game's next

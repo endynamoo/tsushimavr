@@ -453,7 +453,7 @@ and the sound packages (names, ids and counts only; nothing copied), **[log]** b
 | Piece | What it is [how sure] | Now (built 2026-12-18) |
 |---|---|---|
 | **His voice lines** | Speaker `hero`: **7557** of the voice archive's 29380 files `<line>~<speaker>[+<take>].wem` (98 barks `b_*`: standoff call, last enemy, heal, horse calls, place remarks, ...; the rest mission, tale, training, haiku lines) [data, high] | **Taken**: the class voice or silence (7.3) |
-| His efforts (grunts on swings and hits) | Wwise bank sounds of the shared bank `common_sound`, not voice lines (only `gv_oni02` has `b_exert_combat_*` files) [data]; the only `character_exertion` user is the layer container `0x02141B55` in common, under **51 events**; 54 switch containers there test `hero_player` [data]. Which of those are his grunts and which his footsteps/cloth is not known without a listen [guess] | **Not changed**. Next: a `sound_probe.txt` bout (swing, get hit) lists the events posted on his object; the grunt events go into the existing block list (`GameSoundLogic.h`) |
+| His efforts (grunts on swings and hits) | Round 1 guessed `common_sound`'s layer `0x02141B55`: **wrong, that is the horse** (section 9.1). His in-bank vocals are the bank `hero` inside core_common (section 9.2) | **Dropped** by creator.txt `grunts` (section 9.4) |
 | The class's attack efforts | `0x0F446139` in the Legends package (7.1) | **Not built**: needs that package loaded in story through our own pack request (LEGENDS-CLASS-SOUNDS 6: the Legends bridge's request with category 0x23, about +53 MB; the bridge's loader has never run in a bout) |
 | His name in the mod's text | The launcher's feature lines ("Room scale: Jin follows ...", 21 lines) [code] | Reworded: "you", "the samurai" (`LauncherCore.h`); log lines and developer-only probe texts keep the name |
 | His name in the game's own text | Subtitles and menus are the game's localisation [guess: no text hook in the mod] | Not changed |
@@ -663,6 +663,104 @@ last block is logged when the game's own pieces change, at most every 2 s: with 
 "Current armour", changing armour in the game's own gear menu logs **the game's true set for that
 armour and rank**, which is how the guessed sets get checked (and fixed with `set look`).
 
+## 9. The hero's grunts and breaths, and the class's efforts (2026-12-18, `feat/creator-sounds-2`)
+
+Round 2 of the owner's ask (section 7). Tags as in section 7; **[data]** here = the sound packages
+`common_sound`, `single_player_sound`, `init_sound` and the banks inside `core_common`, read with a
+throwaway reader (HIRC objects, their parent and output-bus fields, the init bank's bus tree and
+event-name table); names and ids only, no audio decoded or copied. Bus and bank names were found by
+matching their Wwise ids (FNV-1 of the lower-case name) against words: a match on a natural word
+is near-certain; event names were not needed.
+
+### 9.1 Correction: round 1's "grunt layer" is the horse
+
+- The layer `0x02141B55` (the only `character_exertion` user in `common_sound`) sits in the actor-mixer
+  `0x09FEC670`, routed to the bus **`horse_vox`**; its parent `0x26753E59` is routed to **`horse`**,
+  and its two siblings to **`horse_footsteps`** (828 sounds) and **`horse_movement`** (143). The bus
+  tree: `master_audio_bus < 1270D8D8 < hdr < 5CDC4B35 < horse < horse_vox | horse_footsteps |
+  horse_movement` [data, high]. The 51 events are the horse's (neighs, breaths, hooves, tack); the
+  three 14-slot tables in core_common at `+0x430B880..` that point at them are horse sound sets
+  (one per horse model [guess]). **Nothing of it is dropped**; its layer event `0xD8314EB4` is watched
+  to prove it in the log (`grunts: event 0xD8314EB4 (horse: ...)`, on the horse's object).
+
+### 9.2 Where the hero's vocal sounds are
+
+- The voice bus tree [data]: `voice < BBDD7241 < AF0B31BA <` one bus per kind of character: the
+  hero's `5329468C` (`bark_hero`, `exert_hero`), the NPCs' `8921C4B9` (`exert_npc`, `bark_npc`), the
+  enemies' `AA664798` (`exert_enemy` with `exert_mongol`, `exert_oni`; `bark_enemy` ...), the
+  townsfolk's `71E9F3CF` (`exert_ped`, `bark_ped`), and **`breathing`** (`0E398E4D`, shared).
+- The bus `exert_hero` holds only **voice-file players**: 4 sounds whose codec (id 8) is Wwise's external
+  source (the game hands the `.wem` at post time): that is how the hero's exert lines
+  (`b_exert_breathe_cold~hero`) play, and the line resolver hook (section 7) already decides those.
+- **The hero's in-bank vocals are a bank of their own inside core_common, named `hero`** (Wwise id
+  `0xBE8866A9` = FNV("hero"); 15 events, 129 sounds, 76 media; always loaded, story and Legends):
+
+| Event | Plays | Bus | Kind |
+|---|---|---|---|
+| `0x8000A271` | switch `hero_player` (local/remote) -> 7 takes each (8-11 KB Vorbis: short) | the hero's voice bus `5329468C` | **effort: dropped** |
+| `0x6D0BA721` | layer, 30 sounds, `character_exertion` | `breathing` | **breath: dropped** |
+| `0x53FBFBA5` | 18 sounds | `breathing` | **breath: dropped** |
+| `0xACBA3B79`, `0x4D89B393` | 19 sounds (the same media as the two above), +1 | `BBDD7241` (voice) | **breath: dropped** |
+| `0xA5FF3043`, `0x87EA284F`, `0x1625045B`, `0xC1119E5E`, `0x3BDED431` | Break / Stop of the above | - | stop: kept |
+| `0x4EB49153` | 18 sounds | `4F89FAA7` (not in the init bank's mix tree) | other: kept |
+| `0x2E150CAF`, `0x659941B8`, `0x749F3D12`, `0xB1F83F41` | 10, 9, 5, 6 sounds | `2D6A1D7C`, `A54C2016` (non-voice tree `743FAFF0`) | foley: kept |
+
+- Who posts them [static, data]: the effort `0x8000A271`'s game name hash is in core_common 4 times
+  inside script bytecode; the foley events sit in animation sound tracks (beside other events).
+  **Not known**: whether the game posts `0x8000A271` on every swing, hit taken, jump and roll, or only
+  in scripted moments; the hero may simply have few in-bank efforts. The log answers it (9.4).
+
+### 9.3 The class's attack efforts: can story load `legends_mode_sound`? Not today
+
+- The class effort is `0x0F446139` in `legends_mode_sound.sprig` (53.1 MB: media 51.6 MB resident,
+  722 events, two music banks), loaded only by the audio manager's request in a Legends session
+  (docs: the research branch `research/legends-sounds`, LEGENDS-CLASS-SOUNDS.md). Its game name hash
+  also sits in a core_common animation sound track (`+0x6810CD8`, `+0x6810D98`): so an animation the
+  story may play could post it, and it would find no event. The watch logs it if it is ever posted.
+- **Why not built today:** (1) the only loader the mod has (oni.txt `bridge_load`, LEGENDS-BRIDGE.md 6)
+  has **never sent a request in any bout** (bouts 369-386: only `bridge_load's guard: PASSED` at start);
+  its first run is a flat throwaway-save test still waiting. (2) It takes `m_lm_*` mission packages
+  (category 29) only; a sound package is category 0x23, the same category as the audio manager's own
+  `single_player_sound`, and how the resolver (`+0x91CE00`) treats two category-0x23 packages from two
+  requests is not read. (3) 720 HIRC objects and 26 media are in both the story and Legends banks:
+  Wwise's handling of an object id loaded twice by two banks is not confirmed. (4) The bank's
+  containers test the state `legends_mode` (off in story) and the switch `hero_player`. (5) +53 MB
+  resident for 5-6 takes per class. On beta day that is too much unknown for a sound.
+- **What it would take** (in order, each its own test): (a) run `bridge_load m_lm_soul_link` once
+  flat in a throwaway save (the loader's first run); (b) a read-only probe at the bank load handler
+  `+0x5B3A60`'s return logging each bank id loaded; (c) allow `legends_mode_sound` (hash
+  `0x394B4DE1C683CEA9`) as a bridge package with category 0x23, no save change (a sound package
+  writes nothing), held while a class is picked, dropped at quit; check `0xA3A71033`, `0x6629D485`
+  in the probe; (d) on the hero's object, `SetSwitch(hero_player 0xED107B4B, local 0xF44F784A)` and
+  `SetSwitch(hero_legends_archetype 0xC06D339E, warrior 0x24BAA909 | hunter 0x2809035F | strategist
+  0xCFCB35A7 | assassin 0x58936136)` (`gamesound::SetSwitchNow`); (e) in `herogrunts::DropPosted`,
+  where the hero's effort `0x8000A271` is dropped with a class chosen, post `0x0F446139` on the same
+  object (`gamesound::PostEvent`, the mod's own: not re-dropped). About a day with the tests.
+
+### 9.4 What is built (untested in the headset)
+
+- `src/game/HeroGrunts.h` (pure; samurai_creator_selftest): the 24 watched events with their kind;
+  creator.txt **`grunts off`** (the default, also with no word: the hero's effort and breath events
+  dropped), **`grunts breaths`** (only the effort dropped, his breathing kept), **`grunts on`** (the
+  game's own). Stops, breaks, foley, voice files, the horse and the class effort are never dropped.
+- `HeroVoiceGame.cpp` (`herogrunts::`): the drop, in the PostEvent hook GameSound.cpp always installs
+  (beside the shield's clash drop). `SamuraiCreatorGame.cpp` hands it creator.txt's word.
+- The log:
+
+```
+creator: creator.txt read: ON; ...; the game's hero voice: all (...); the game hero's grunts: off (the game hero's efforts and breaths dropped); ...
+grunts: the game hero's efforts and breaths: off (...); 24 event(s) watched at PostEvent (each logged the first time it is posted, a 60 s tally); the onryō's own efforts: silence (no class chosen)
+grunts: event 0x8000A271 (effort: the hero's effort (...)) posted on object 123456: DROPPED (the first time this session)
+grunts: event 0x659941B8 (foley: the hero's foley (...)) posted on object 123456: kept (the first time this session)
+grunts: the hero's effort dropped with a class chosen: the class's own effort (0x0F446139, legends_mode_sound) is not loaded in story, so silence (...)
+grunts: in 60 s the watched events: 12 dropped (8000A271 effort x9, 6D0BA721 breath x3), 41 kept (659941B8 foley x30, D8314EB4 horse x11)
+```
+
+- **If grunts are still heard**: they are not these events. Add `sound_probe.txt` (any text) for one
+  bout: every event's first post is logged (`soundprobe: first time: ... event 0x........ object N`);
+  the hero's object is the one the `grunts:` lines name; the new ids go into sound_block.txt live,
+  then into `kWatched`.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
@@ -679,5 +777,6 @@ armour and rank**, which is how the guessed sets get checked (and fixed with `se
 | Pawn sound init (is_hero, enemy_tribe, ped_clothing, ped_gear) | `+0x6A32A0` |
 | MIRROR_DISPLAYED_GEAR | `+0xCEF5A0` -> `+0x8D9990` |
 | Line resolver (line, speaker -> voice file); the pawn's voice override | `+0xAC8290`; `[pawn+0x3EA0]` at `+0xAC8430` |
+| Bank load / unload handlers (the bank resources of any package) | `+0x5B3A60` / `+0x5B3C30` |
 | Legends class voices (shimura, yuna, ishikawa, ryuzo) | `+0x1208500` |
 | Voice-file loader; its callers | `+0x5B60D0`; `+0xB636C6`, `+0x724C6C`/`+0x724C85`, `+0xABD8D9`/`+0xABD946` |

@@ -174,3 +174,72 @@ void Tick(uint64_t nowMs) {
 }
 
 }  // namespace tsv::herovoice
+
+namespace tsv::herogrunts {
+namespace {
+
+constexpr const char* kName = "grunts";
+constexpr uint64_t kTallyMs = 60000;
+
+std::atomic<int> g_mode{static_cast<int>(Mode::On)};  // the game's own until the creator says
+std::atomic<int> g_option{0};
+std::atomic<bool> g_set{false};
+// Per watched event: posts and drops this period, and whether its first post was logged.
+std::atomic<uint32_t> g_posted[kWatchedCount];
+std::atomic<uint32_t> g_dropped[kWatchedCount];
+std::atomic<bool> g_seen[kWatchedCount];
+std::atomic<bool> g_classSaid{false};
+uint64_t g_tallyFrom = 0;  // Tick's
+
+}  // namespace
+
+void Set(Mode mode, int option) {
+    const int was = g_mode.exchange(static_cast<int>(mode));
+    const int wasOption = g_option.exchange(option);
+    if (was == static_cast<int>(mode) && wasOption == option && g_set.exchange(true)) return;
+    g_classSaid.store(false);
+    const char* speaker = option > 0 && option < herovoice::kClassCount ? herovoice::kClassSpeakers[option] : "";
+    Log("%s: the game hero's efforts and breaths: %s; %d event(s) watched at PostEvent (each logged the first time it "
+        "is posted, a %u s tally); the onryō's own efforts: %s",
+        kName, ModeName(mode), kWatchedCount, static_cast<unsigned>(kTallyMs / 1000),
+        mode == Mode::On ? "the game's hero's"
+        : *speaker      ? "silence (the class's effort 0x0F446139 is in legends_mode_sound, which story does not load)"
+                        : "silence (no class chosen)");
+}
+
+bool DropPosted(uint32_t event, uint64_t object) {
+    const int i = Find(event);
+    if (i < 0) return false;
+    const Mode mode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
+    const bool drop = Drops(mode, kWatched[i].kind);
+    g_posted[i].fetch_add(1, std::memory_order_relaxed);
+    if (drop) g_dropped[i].fetch_add(1, std::memory_order_relaxed);
+    if (!g_seen[i].exchange(true, std::memory_order_relaxed)) {
+        Log("%s: event 0x%08X (%s: %s) posted on object %llu: %s (the first time this session)", kName, event,
+            KindName(kWatched[i].kind), kWatched[i].what, static_cast<unsigned long long>(object),
+            drop ? "DROPPED" : "kept");
+    }
+    if (drop && kWatched[i].kind == Kind::Effort && g_option.load(std::memory_order_relaxed) > 0 &&
+        !g_classSaid.exchange(true, std::memory_order_relaxed)) {
+        Log("%s: the hero's effort dropped with a class chosen: the class's own effort (0x0F446139, "
+            "legends_mode_sound) is not loaded in story, so silence (docs/SAMURAI-CREATOR-RESEARCH.md 9.3)",
+            kName);
+    }
+    return drop;
+}
+
+void Tick(uint64_t nowMs) {
+    if (!g_tallyFrom) g_tallyFrom = nowMs;
+    if (nowMs - g_tallyFrom < kTallyMs) return;
+    Tally t;
+    for (int i = 0; i < kWatchedCount; ++i) {
+        t.posted[i] = g_posted[i].exchange(0, std::memory_order_relaxed);
+        t.dropped[i] = g_dropped[i].exchange(0, std::memory_order_relaxed);
+    }
+    const unsigned seconds = static_cast<unsigned>((nowMs - g_tallyFrom) / 1000);
+    g_tallyFrom = nowMs;
+    if (!t.Any()) return;
+    Log("%s: %s", kName, TallyLine(t, seconds).c_str());
+}
+
+}  // namespace tsv::herogrunts
