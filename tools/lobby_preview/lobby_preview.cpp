@@ -52,6 +52,7 @@ const Shot kShots[] = {
     {"4_player_left", {0.0f, kEyeHeight, 0.0f}, 42.0f, 4.0f, 90.0f, 1280, 1000, true},
     {"5_player_down", {0.0f, kEyeHeight, 0.0f}, -20.0f, -38.0f, 90.0f, 1280, 1000, true},
     {"6_mask", {0.0f, kEyeHeight, 0.0f}, 0.0f, 39.0f, 34.0f, 1200, 1200, false},
+    {"6b_horns", {0.0f, kEyeHeight, 0.0f}, 0.0f, 43.5f, 10.0f, 1600, 1000, false},  // the mask's horns, close
     {"7_torii", {0.25f, 1.60f, -0.15f}, 4.0f, 12.0f, 80.0f, 1280, 1000, true},
     {"8_overview", {-9.0f, 9.0f, 14.0f}, -22.0f, -18.0f, 80.0f, 1440, 900, true},
     {"9_behind", {0.0f, kEyeHeight, 0.0f}, 180.0f, 2.0f, 100.0f, 1280, 1000, false},

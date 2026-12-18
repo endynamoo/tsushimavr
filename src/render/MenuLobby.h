@@ -988,13 +988,28 @@ inline float ToLineSigned(float u, float v, const float (*line)[2], int count) {
 
 // The mask's crack: down the left of the face, through the eye, from over its top to under its
 // jaw (`seam`: the signed distance to it, above 0 on the face's middle side), and a branch from
-// it across the cheek to the edge (`branch`; it counts only where seam is below 0).
+// it across the cheek to the edge (`branch`; it counts only where seam is below 0). Its top passes
+// between the horns, clear of the left one's root (2026-12-18), so the root's bone stays whole.
 inline void MaskCrack(float u, float v, float* seam, float* branch) {
-    static constexpr float kSeam[][2] = {{-0.16f, 1.30f}, {-0.25f, 0.64f},  {-0.19f, 0.40f},   {-0.33f, 0.12f},
+    static constexpr float kSeam[][2] = {{-0.09f, 1.30f}, {-0.14f, 0.64f},  {-0.19f, 0.40f},   {-0.33f, 0.12f},
                                          {-0.27f, -0.18f}, {-0.40f, -0.45f}, {-0.345f, -0.80f}, {-0.36f, -1.30f}};
     static constexpr float kBranch[][2] = {{0.2f, 0.37f}, {-0.33f, 0.12f}, {-0.47f, 0.07f}, {-0.60f, -0.05f}, {-1.0f, -0.2f}};
     *seam = ToLineSigned(u, v, kSeam, sizeof(kSeam) / sizeof(kSeam[0]));
     *branch = ToLineSigned(u, v, kBranch, sizeof(kBranch) / sizeof(kBranch[0]));
+}
+
+// The horns' roots on the forehead (the right one; the left mirrored) and the bone swelling
+// round each, which the horn grows out of (MaskHeight raises it; Mask's horns start inside it).
+// 2026-12-18 (the owner: "the mask horns need sculpting to connect them to the forehead").
+inline constexpr float kHornU = 0.35f, kHornV = 0.69f;
+inline constexpr float kHornSwell = 0.055f, kHornSwellWide = 0.13f;
+
+// The swelling at (|u|, v): a mound round the root, drawn out toward the brow's outer end, so the
+// bone runs up from the scowl into the horn.
+inline float MaskHornSwell(float au, float v) {
+    const float mound = Bell(std::hypot(au - kHornU, v - kHornV), kHornSwellWide);
+    const float ridge = Bell(ToSegment(au, v, kHornU, kHornV, 0.52f, 0.40f), 0.07f);
+    return kHornSwell * std::fmax(mound, 0.45f * ridge);
 }
 
 // The relief (toward the viewer) at (u, v) inside the outline, `rho` 0 at the middle .. 1 at
@@ -1002,9 +1017,13 @@ inline void MaskCrack(float u, float v, float* seam, float* branch) {
 inline float MaskHeight(float u, float v, float rho, float* glow, V3* colour) {
     const float au = std::fabs(u);
     float h = 0.34f * std::sqrt(std::fmax(1.0f - rho * rho, 0.0f));
+    // The horns' roots: the bone swelling (fading at the outline, so the edge stays thin).
+    h += MaskHornSwell(au, v) * Smooth(1.0f, 0.9f, rho);
     // The forehead's boss, and furrows across it.
     h += 0.05f * Bell(u, 0.35f) * Bell(v - 0.62f, 0.25f);
-    h += 0.014f * std::sin(v * 52.0f + 3.0f * au) * Smooth(0.42f, 0.5f, v) * Smooth(0.9f, 0.8f, v) * Bell(u, 0.38f);
+    // (The furrows smooth out over the horns' bone swelling.)
+    const float rooted = Bell(std::hypot(au - kHornU, v - kHornV), 0.22f);
+    h += 0.014f * std::sin(v * 52.0f + 3.0f * au) * Smooth(0.42f, 0.5f, v) * Smooth(0.9f, 0.8f, v) * Bell(u, 0.38f) * (1.0f - rooted);
     // The brow: a heavy scowl, its inner ends low and knotted over the nose.
     const float browV = 0.20f + 0.34f * au - 0.14f * au * au;
     const float brow = Bell(v - browV, 0.065f) * Smooth(0.72f, 0.56f, au);
@@ -1063,38 +1082,46 @@ inline void Mask(std::vector<Vertex>* out, V3 at, float scale, float tilt) {
         return Add(Mul(r, scale), at);
     };
     auto turn = [&](V3 n) { return Unit(V3{n.x, n.y * ct - n.z * st, n.y * st + n.z * ct}); };
-    auto sample = [&](float a, float rho, V3* p, V3* n, Look* k) {
-        float eu, ev;
-        MaskEdge(a, &eu, &ev);
-        const float u = eu * rho, v = (ev - 0.05f) * rho + 0.05f;
+    // rho for any point: its share of the way to the outline (the face's own steps use it too).
+    auto rhoAt = [](float u, float v) {
+        float ex, ey;
+        MaskEdge(std::atan2(v - 0.05f, u), &ex, &ey);
+        const float len = std::sqrt(ex * ex + (ey - 0.05f) * (ey - 0.05f));
+        return len > 1.0e-6f ? std::sqrt(u * u + (v - 0.05f) * (v - 0.05f)) / len : 0.0f;
+    };
+    auto heightAt = [&](float u, float v) {
+        float g = 0.0f;
+        V3 c;
+        return MaskHeight(u, v, std::fmin(rhoAt(u, v), 1.0f), &g, &c);
+    };
+    // The face at (u, v): its point and normal in the mask's unit space, and its look.
+    auto surface = [&](float u, float v, float rho, V3* q, V3* n, Look* k) {
         float glow = 0.0f;
         V3 colour;
         const float h = MaskHeight(u, v, rho, &glow, &colour);
-        float g2 = 0.0f;
-        V3 c2;
-        auto at2 = [&](float du, float dv) {
-            // rho for the moved point: its ellipse distance, near enough for the slope
-            const float uu = u + du, vv = v + dv;
-            float ex, ey;
-            MaskEdge(std::atan2(vv - 0.05f, uu), &ex, &ey);
-            const float len = std::sqrt(ex * ex + (ey - 0.05f) * (ey - 0.05f));
-            const float r2 = len > 1.0e-6f ? std::sqrt(uu * uu + (vv - 0.05f) * (vv - 0.05f)) / len : 0.0f;
-            return MaskHeight(uu, vv, std::fmin(r2, 1.0f), &g2, &c2);
-        };
         // The normal from the relief's slope (a small step each way).
         const float e = 0.004f;
-        const float dx = (at2(e, 0.0f) - at2(-e, 0.0f)) / (2.0f * e);
-        const float dy = (at2(0.0f, e) - at2(0.0f, -e)) / (2.0f * e);
+        const float dx = (heightAt(u + e, v) - heightAt(u - e, v)) / (2.0f * e);
+        const float dy = (heightAt(u, v + e) - heightAt(u, v - e)) / (2.0f * e);
         // The hollows: where the relief lies under its surroundings (a wider step).
         const float w = 0.035f;
-        const float hollow = rho < 0.93f ? (at2(w, 0.0f) + at2(-w, 0.0f) + at2(0.0f, w) + at2(0.0f, -w)) * 0.25f - h : 0.0f;
+        const float hollow =
+            rho < 0.93f ? (heightAt(u + w, v) + heightAt(u - w, v) + heightAt(u, v + w) + heightAt(u, v - w)) * 0.25f - h : 0.0f;
         float open = 1.0f - 9.0f * hollow;
         open = open < 0.35f ? 0.35f : open > 1.12f ? 1.12f : open;
-        *p = place(V3{u, v, h});
-        *n = turn(Unit(V3{-dx, -dy, 1.0f}));
+        *q = V3{u, v, h};
+        *n = Unit(V3{-dx, -dy, 1.0f});
         *k = Of(glow > 0.02f ? colour : Mul(colour, open), 0.3f, kIvory, glow);
         k->ax = 1.0f;  // the mask's own light
         MaskCrack(u, v, &k->u, &k->v);
+    };
+    auto sample = [&](float a, float rho, V3* p, V3* n, Look* k) {
+        float eu, ev;
+        MaskEdge(a, &eu, &ev);
+        V3 q, m;
+        surface(eu * rho, (ev - 0.05f) * rho + 0.05f, rho, &q, &m, k);
+        *p = place(q);
+        *n = turn(m);
     };
     for (int j = 0; j < kAround; ++j) {
         const float a0 = 6.2831853f * static_cast<float>(j) / kAround;
@@ -1125,32 +1152,153 @@ inline void Mask(std::vector<Vertex>* out, V3 at, float scale, float tilt) {
         Quad(out, place(V3{u0, v0, 0.0f}), place(V3{u1, v1, 0.0f}), place(V3{u1 * 0.95f, v1 * 0.95f, -0.17f}),
              place(V3{u0 * 0.95f, v0 * 0.95f, -0.17f}), edge);
     }
-    // The horns: curved, tapering, ridged, from the forehead.
+    // The horns: curved, tapering, ridged, grown out of the forehead's bone (2026-12-18, the
+    // owner: "the mask horns need sculpting to connect them to the forehead"). Each runs along a
+    // spine from inside the head (t below 0: it dives back steeply) out through its root to the
+    // tip (t 1). Each line along it (one of kRound round it) is followed down to where it meets
+    // the face (found on the heightfield, MaskHeight with the bone swelling); a fillet then
+    // carries it out over the face and down onto it (a curve from the horn's side, along it, to
+    // a point on the face a little way out, along the face), taking the face's point, normal and
+    // paint there: no open end, no seam, the bone flowing up into the horn. A fillet that would
+    // reach the outline is narrower (no sliver past the brow's edge).
     for (int side = -1; side <= 1; side += 2) {
-        constexpr int kAlong = 16, kRound = 10;
-        auto spine = [&](float t, float* r) {
-            *r = 0.135f * std::pow(1.0f - t, 0.8f) * (1.0f + 0.07f * std::sin(t * 50.0f)) + 0.004f;
-            const float s = static_cast<float>(side);
-            return V3{s * (0.40f + 0.34f * t + 0.24f * t * t), 0.76f + 0.78f * t - 0.10f * t * t * t, 0.13f - 0.22f * t};
+        constexpr int kAlong = 18, kFillet = 6, kRound = 14, kRings = kFillet + kAlong;
+        const float s = static_cast<float>(side);
+        const float z0 = heightAt(kHornU, kHornV);
+        auto spine = [&](float t) {
+            const float bend = t < 0.0f ? 1.6f : 0.45f;
+            return V3{s * (kHornU + 0.30f * t + 0.26f * t * t), kHornV + 0.80f * t - 0.10f * t * t * t, z0 - 0.03f + 0.24f * t - bend * t * t};
         };
-        for (int i = 0; i < kAlong; ++i) {
-            const float t0 = static_cast<float>(i) / kAlong, t1 = static_cast<float>(i + 1) / kAlong;
-            float ra, rb;
-            const V3 ca = spine(t0, &ra), cb = spine(t1, &rb);
-            const V3 axis = Unit(Sub(cb, ca));
+        auto radius = [&](float t) {
+            const float tt = t < 1.0f ? t : 1.0f;
+            const float ridge = 1.0f + 0.06f * std::sin(tt * 6.2831853f / 0.13f) * Smooth(0.08f, 0.24f, tt) * Smooth(0.98f, 0.8f, tt);
+            return (0.118f * std::pow(1.0f - tt, 0.8f) + 0.004f) * ridge;
+        };
+        // Line `j` at t, and (when asked) the tube's normal there.
+        auto line = [&](int j, float t, V3* normal) {
+            const V3 c = spine(t);
+            const V3 step = Sub(spine(t + 0.01f), spine(t - 0.01f));
+            const V3 axis = Unit(step);
             const V3 side1 = Unit(Cross(axis, V3{0.0f, 0.0f, 1.0f}));
             const V3 side2 = Cross(side1, axis);
-            Look ka = Of(Mul(V3{0.50f, 0.36f, 0.20f}, 1.0f - 0.75f * t0), 0.55f, kStone);
-            Look kb = Of(Mul(V3{0.50f, 0.36f, 0.20f}, 1.0f - 0.75f * t1), 0.55f, kStone);
-            ka.ax = kb.ax = 1.0f;
+            const float b = 6.2831853f * static_cast<float>(j) / kRound;
+            const V3 d = Add(Mul(side1, std::cos(b)), Mul(side2, std::sin(b)));
+            if (normal) {  // leaning up the horn as it narrows (the radius' slope)
+                const float slope = (radius(t + 0.01f) - radius(t - 0.01f)) / std::sqrt(Dot(step, step));
+                *normal = Unit(Sub(d, Mul(axis, slope)));
+            }
+            return Add(c, Mul(d, radius(t)));
+        };
+        auto above = [&](V3 q) { return q.z - heightAt(q.x, q.y); };
+        // Where a line meets the face: the first crossing down from the free horn.
+        auto meet = [&](int j) {
+            float lo = 0.6f;
+            while (lo > -0.8f && above(line(j, lo, nullptr)) > 0.0f) lo -= 0.01f;
+            float hi = lo + 0.01f;
+            for (int k = 0; k < 24; ++k) {
+                const float mid = 0.5f * (lo + hi);
+                (above(line(j, mid, nullptr)) > 0.0f ? hi : lo) = mid;
+            }
+            return hi;
+        };
+        // The spine's own crossing (the root's middle on the face).
+        float lo = 0.6f;
+        while (lo > -0.8f && above(spine(lo)) > 0.0f) lo -= 0.01f;
+        const V3 middle = spine(lo + 0.005f);
+        // Each line: where it meets the face, the fillet's foot out on the face (as far as the
+        // outline allows, then evened round the ring), and where the fillet leaves the horn.
+        constexpr float kWide = 0.05f, kUp = 0.10f;  // the fillet out on the face; up the horn (in t)
+        float meetT[kRound], wide[kRound];
+        V3 out1[kRound];
+        for (int j = 0; j < kRound; ++j) {
+            meetT[j] = meet(j);
+            const V3 f = line(j, meetT[j], nullptr);
+            V3 o = Sub(f, middle);
+            o.z = 0.0f;
+            out1[j] = Unit(o);
+            wide[j] = kWide;
+            for (int tries = 0; tries < 10 && rhoAt(f.x + out1[j].x * wide[j], f.y + out1[j].y * wide[j]) > 0.95f; ++tries) wide[j] *= 0.75f;
+        }
+        float even[kRound];
+        for (int j = 0; j < kRound; ++j) {
+            const float a = wide[(j + kRound - 1) % kRound], b = wide[j], c = wide[(j + 1) % kRound];
+            even[j] = 0.25f * std::fmin(a, b) + 0.5f * b + 0.25f * std::fmin(c, b);
+        }
+        struct Ring {
+            V3 p, n;
+            Look k;
+            bool face;  // lying (hidden) under the face: keeps the face's crack
+        };
+        Ring ring[kRings + 1][kRound + 1];
+        const V3 horn0{0.50f, 0.36f, 0.20f};
+        for (int j = 0; j <= kRound; ++j) {
+            const int jj = j % kRound;
+            // The fillet: B on the face (its tangent toward the horn), A on the horn's side (its
+            // tangent up the horn), a cubic between them. Where it would dip under the face it
+            // lies under it (hidden); where it rises, the face's normal and paint turn
+            // into the horn's with its height over the face.
+            const V3 f = line(jj, meetT[jj], nullptr);
+            const float bu = f.x + out1[jj].x * even[jj], bv = f.y + out1[jj].y * even[jj];
+            V3 footQ, footN;
+            Look footK;
+            surface(bu, bv, std::fmin(rhoAt(bu, bv), 1.0f), &footQ, &footN, &footK);
+            const float tA = meetT[jj] + kUp;
+            V3 nA;
+            const V3 A = line(jj, tA, &nA);
+            const V3 upA = Unit(Sub(line(jj, tA + 0.01f, nullptr), line(jj, tA - 0.01f, nullptr)));
+            V3 toward = Sub(f, footQ);
+            toward = Unit(Sub(toward, Mul(footN, Dot(toward, footN))));  // along the face
+            const float span = std::sqrt(Dot(Sub(A, footQ), Sub(A, footQ)));
+            const V3 m0 = Mul(toward, 0.7f * span), m1 = Mul(upA, 0.9f * span);
+            for (int i = 0; i <= kRings; ++i) {
+                V3 q, n;
+                float along;  // 0 at the fillet's foot .. 1 at the tip
+                if (i <= kFillet) {
+                    const float a = static_cast<float>(i) / kFillet, a2 = a * a, a3 = a2 * a;
+                    q = Add(Add(Mul(footQ, 2 * a3 - 3 * a2 + 1), Mul(m0, a3 - 2 * a2 + a)), Add(Mul(A, -2 * a3 + 3 * a2), Mul(m1, a3 - a2)));
+                    n = Unit(Add(Mul(footN, 1.0f - Smooth(0.0f, 1.0f, a)), Mul(nA, Smooth(0.0f, 1.0f, a))));
+                    along = 0.0f;
+                } else {
+                    const float a = static_cast<float>(i - kFillet) / kAlong;
+                    const float t = tA + (1.0f - tA) * std::pow(a, 1.25f);
+                    q = line(jj, t, &n);
+                    along = a;
+                }
+                // The face under it: what lies on it or close over it looks like the face (its
+                // normal, paint and crazing); what rises turns into horn with its height.
+                V3 faceQ, faceN;
+                Look faceK;
+                const float rho = rhoAt(q.x, q.y);
+                surface(q.x, q.y, std::fmin(rho, 1.0f), &faceQ, &faceN, &faceK);
+                const float lift = rho < 1.0f ? q.z - faceQ.z : 1.0f;
+                bool onFace = false;
+                // Close over the face it lies under it instead, hidden (deep enough for the depth
+                // buffer's steps at that distance, about 0.017 m: 0.008 is 0.14 m).
+                if (lift < 0.01f && i < kFillet) q.z = faceQ.z - 0.008f, onFace = true;
+                const float w = i == kRings ? 1.0f : Smooth(0.01f, 0.07f, lift);
+                n = Unit(Add(Mul(faceN, 1.0f - w), Mul(n, w)));
+                const float tint = w * (0.35f + 0.65f * Smooth(0.0f, 0.35f, along));
+                const V3 horn = Mul(horn0, 1.0f - 0.75f * along);
+                Look k = Of(Add(Mul(faceK.colour, 1.0f - tint), Mul(horn, tint)), 0.3f + 0.25f * tint, kIvory);
+                k.u = faceK.u, k.v = faceK.v;
+                k.ax = 1.0f;
+                ring[i][j] = Ring{place(q), turn(n), k, onFace};
+            }
+        }
+        // Each triangle: the face's crack only on the part lying on the face (it runs under
+        // the horn's root and stops); none on the horn.
+        auto put = [&](const Ring& a, const Ring& b, const Ring& c) {
+            const bool face = a.face && b.face && c.face;
+            for (const Ring* r : {&a, &b, &c}) {
+                Look k = r->k;
+                if (!face) k.u = 1.0f, k.v = 1.0f;
+                out->push_back(Make(r->p, r->n, k));
+            }
+        };
+        for (int i = 0; i < kRings; ++i) {
             for (int j = 0; j < kRound; ++j) {
-                const float b0 = 6.2831853f * static_cast<float>(j) / kRound, b1 = 6.2831853f * static_cast<float>(j + 1) / kRound;
-                const V3 d0 = Add(Mul(side1, std::cos(b0)), Mul(side2, std::sin(b0)));
-                const V3 d1 = Add(Mul(side1, std::cos(b1)), Mul(side2, std::sin(b1)));
-                const V3 a = place(Add(ca, Mul(d0, ra))), b = place(Add(ca, Mul(d1, ra)));
-                const V3 c = place(Add(cb, Mul(d1, rb))), d = place(Add(cb, Mul(d0, rb)));
-                out->push_back(Make(a, turn(d0), ka)), out->push_back(Make(b, turn(d1), ka)), out->push_back(Make(c, turn(d1), kb));
-                out->push_back(Make(a, turn(d0), ka)), out->push_back(Make(c, turn(d1), kb)), out->push_back(Make(d, turn(d0), kb));
+                put(ring[i][j], ring[i][j + 1], ring[i + 1][j + 1]);
+                put(ring[i][j], ring[i + 1][j + 1], ring[i + 1][j]);
             }
         }
     }
