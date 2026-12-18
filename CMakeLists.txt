@@ -4046,6 +4046,10 @@ tsv_selftest(fortress_react_selftest)
 # rebuild, the war phase, the ini, the journal's order and labels, the text-id set, the hud rows.
 #   build\bin\quest_book_selftest.exe
 tsv_selftest(quest_book_selftest)
+# The bridge to the game's own tales (src/game/TalesBridge.h, docs/TALES-BRIDGE.md): the tales
+# words, the kinds' groups, the journal's test, the census, the moves, the follow plan, the adopt rule.
+#   build\bin\tales_bridge_selftest.exe
+tsv_selftest(tales_bridge_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)

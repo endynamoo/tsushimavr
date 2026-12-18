@@ -9,6 +9,7 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <safetyhook.hpp>
@@ -20,6 +21,7 @@
 #include "game/GameMenuGame.h"
 #include "game/ModSaveGame.h"
 #include "game/OccupationGame.h"
+#include "game/TalesBridge.h"
 #include "game/Territory.h"
 #include "game/TerritoryGame.h"
 #include "xr/DebugPanelLayer.h"
@@ -144,6 +146,12 @@ uintptr_t P(uintptr_t address) {
 bool Same(uintptr_t address, const uint8_t* bytes, size_t size) {
     uint8_t buffer[64] = {};
     return size <= sizeof(buffer) && Rd(address, buffer, size) && std::memcmp(buffer, bytes, size) == 0;
+}
+
+// A text row's string ({tbid, utf8}: the pointer at +8, not always 8-aligned, so not P()).
+uintptr_t RowText(uintptr_t row) {
+    uintptr_t v = 0;
+    return row && Rd(row + 8, &v, sizeof(v)) && v >= 0x10000 ? v : 0;
 }
 
 // A NUL-terminated string at `address`, up to `most` bytes.
@@ -837,6 +845,386 @@ void PinTick(uint64_t now, std::vector<std::string>* lines) {
     }
 }
 
+// --- tales: the game's own tales (TalesBridge.h, docs/TALES-BRIDGE.md) -----------------------------
+//
+// The read side: the task graph's mission nodes, walked kSlotsPerImage slots an image (one pass
+// every 10 s, no frame hitch), counted and their moves logged; the followed tale (graph+0x108)
+// read every second. The write side (tales_follow, dev): the game's own SetFollowedMission on the
+// picked camp's node, after GuardFollow and the game's own CanFollow; let go only while ours is
+// still the followed one. The game's thread only.
+
+constexpr uintptr_t kGraph = 0x33C9CF0;
+constexpr uintptr_t kSetFollowedMission = 0x6D68D0;
+// push rbx; push rsi; push r12; push r13; sub rsp, 0D8h; movzx r13d, r9b; movzx r12d, r8b;
+// mov rbx, rdx; mov rsi, rcx; cmp [rcx+108h], rdx; je ...
+constexpr uint8_t kSetFollowedMissionCode[] = {0x40, 0x53, 0x56, 0x41, 0x54, 0x41, 0x55, 0x48, 0x81, 0xEC, 0xD8,
+                                               0x00, 0x00, 0x00, 0x45, 0x0F, 0xB6, 0xE9, 0x45, 0x0F, 0xB6, 0xE0,
+                                               0x48, 0x8B, 0xDA, 0x48, 0x8B, 0xF1, 0x48, 0x39, 0x91, 0x08, 0x01,
+                                               0x00, 0x00, 0x0F, 0x84, 0x05, 0x06, 0x00, 0x00};
+// CanFollow(graph, node) +0x6C3D00 (reads only): ... test rdx, rdx; je; test byte [rdx+60h], 10h.
+constexpr uintptr_t kCanFollow = 0x6C3D00;
+constexpr uint8_t kCanFollowCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xDA, 0x48,
+                                      0x8B, 0xF9, 0x48, 0x85, 0xD2, 0x74, 0x6B, 0xF6, 0x42, 0x60, 0x10, 0x75, 0x65};
+// +0x6CD5D0, a slot's runtime mission: [graph+38h][slot] a node of type 0, then
+// [[graph+40h] + node.slot*90h + 48h] (the layout the read side takes).
+constexpr uintptr_t kNodeMissionAt = 0x6CD5D0;
+constexpr uint8_t kNodeMissionCode[] = {0x48, 0x8B, 0x41, 0x38, 0x48, 0x0F, 0xBF, 0xD2, 0x4C, 0x8B, 0x04, 0xD0,
+                                        0x33, 0xC0, 0x41, 0x38, 0x40, 0x08, 0x49, 0x0F, 0x44, 0xC0, 0x48, 0x85,
+                                        0xC0, 0x74, 0x16, 0x48, 0x0F, 0xBF, 0x40, 0x0A, 0x48, 0x8D, 0x14, 0xC0,
+                                        0x48, 0x8B, 0x41, 0x40, 0x48, 0x03, 0xD2, 0x48, 0x8B, 0x44, 0xD0, 0x48};
+// GetText's call of Find (+0x4F1F7D): lea rcx, [+0x149BE08] (the text packages); call +0x4F1C50.
+constexpr uintptr_t kTextDictCallAt = 0x4F1F7D, kTextDict = 0x149BE08;
+constexpr uint8_t kTextDictCallCode[] = {0x48, 0x8D, 0x0D, 0x84, 0x9E, 0xFA, 0x00, 0xE8, 0xC7, 0xFC, 0xFF, 0xFF};
+constexpr uint64_t kTalesPassMs = 10000, kFollowTickMs = 1000;
+constexpr size_t kMostMoveLines = 12, kMostProbeTales = 60;
+
+std::atomic<bool> g_tales{false};         // quests.txt tales (and on)
+std::atomic<bool> g_talesFollow{false};   // ... tales_follow
+std::atomic<bool> g_talesProbe{false};    // ... probe: every tale in the journal listed once a load
+std::atomic<uint64_t> g_followWant{0};    // tales::FollowTarget, from the control thread
+std::atomic<uint32_t> g_pickSerial{0};    // the war table's pick moved (control thread)
+std::atomic<uint64_t> g_gameFollowed{0};  // the game's followed tale's node id (0 none)
+std::atomic<uint32_t> g_gameFollowedSerial{0};
+std::atomic<bool> g_gameFollowedBaseline{true};  // the serial's last move was a load's first reading
+std::atomic<uint64_t> g_oursFollowed{0};  // the node id we made followed and still hold
+
+int g_talesCode = 0;    // the game's thread: 0 not checked, 1 the read side ok, -1 not this build's
+int g_followCode = 0;   // ... the write side
+int g_textCode = 0;     // ... the text lookup for titles
+uint64_t g_talesNextPass = 0, g_followNext = 0;
+int g_scanAt = -1;      // the pass's next slot, -1 none running
+std::vector<tales::Tale> g_scan, g_lastPass;
+std::unordered_map<uint64_t, int32_t> g_taleStates;  // id -> state, the last pass's
+std::string g_lastCensus;  // the census line last logged (activities' moves alone log nothing)
+bool g_censusSaid = false, g_probeListed = false;
+bool g_talesLoad = true;          // a load (a new Jin) since the last tick
+uint64_t g_followedSeen = ~0ull;  // the followed tale's id at the last reading (~0: none yet)
+uint64_t g_ours = 0;              // the node id we followed and hold
+uint32_t g_pickSeen = 0;
+uint64_t g_refusedWant = 0;       // the last want the guard or the game refused ...
+uint64_t g_refusedUntil = 0;      // ... until then (kRefusedRetryMs; a failed call: a new pick)
+std::string g_refusedWhy;         // ... and why (a line only when the why changes)
+constexpr uint64_t kRefusedRetryMs = 30000;
+
+void TalesLine(std::vector<std::string>* lines, const std::string& l) { lines->push_back(std::string(kTag) + ": tales: " + l); }
+
+using FindFn = uintptr_t(__fastcall*)(uintptr_t, int64_t);
+using CanFollowFn = bool(__fastcall*)(uintptr_t, uintptr_t);
+using SetFollowedMissionFn = void(__fastcall*)(uintptr_t, uintptr_t, bool, bool);
+
+uintptr_t CallFind(FindFn fn, uintptr_t dict, int64_t tbid) {
+    __try {
+        return fn(dict, tbid);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// A tale's title (the game's own text for its title id), "" when it cannot be read. Through the
+// original Find (the hook's trampoline when hooked), the game's thread.
+std::string TitleOf(uint64_t tbid) {
+    if (!tbid || tbid == ~0ull || g_textCode < 0) return {};
+    const uintptr_t base = Base();
+    if (!g_textCode) g_textCode = Same(base + kTextDictCallAt, kTextDictCallCode, sizeof(kTextDictCallCode)) ? 1 : -1;
+    if (g_textCode < 0) return {};
+    FindFn fn = nullptr;
+    if (g_hooked.load(std::memory_order_acquire)) {
+        fn = g_findHook.original<FindFn>();
+    } else if (Same(base + kFind, kFindCode, sizeof(kFindCode))) {
+        fn = reinterpret_cast<FindFn>(base + kFind);
+    }
+    if (!fn) return {};
+    const uintptr_t row = CallFind(fn, base + kTextDict, static_cast<int64_t>(tbid));
+    return row ? LogText(Str(RowText(row)), 60) : std::string();
+}
+
+// One node at `slot` as a Tale (false: not a mission node at its own slot, or unreadable).
+bool ReadTale(uintptr_t nodes, uintptr_t states, int slot, tales::Tale* t) {
+    const uintptr_t node = P(nodes + static_cast<uintptr_t>(slot) * 8);
+    uint8_t b[tales::kNodeBytes];
+    if (!node || !Rd(node, b, sizeof(b)) || b[tales::kNodeType] != 0) return false;
+    int16_t own = -1;
+    std::memcpy(&own, b + tales::kNodeSlot, sizeof(own));
+    if (own != slot) return false;
+    t->node = node;
+    t->slot = own;
+    std::memcpy(&t->id, b + tales::kNodeId, sizeof(t->id));
+    std::memcpy(&t->kind, b + tales::kNodeKind, sizeof(t->kind));
+    std::memcpy(&t->title, b + tales::kNodeTitle, sizeof(t->title));
+    t->flags = b[tales::kNodeFlags];
+    uint8_t s[0x10] = {};  // the state slot's +0x50..+0x5F
+    if (!Rd(states + static_cast<uintptr_t>(slot) * tales::kStateStride + 0x50, s, sizeof(s))) return false;
+    std::memcpy(&t->state, s + (tales::kStateValue - 0x50), sizeof(t->state));
+    uint32_t jflags = 0;
+    std::memcpy(&jflags, s + (tales::kStateJournalFlags - 0x50), sizeof(jflags));
+    t->journal = tales::InJournal(t->flags, t->kind, t->state, static_cast<int8_t>(s[tales::kStateKnown - 0x50]), jflags);
+    return true;
+}
+
+// The graph's arrays now; false: not up (a load, the title).
+bool GraphNow(uintptr_t base, uintptr_t* nodes, uintptr_t* states, int* slots) {
+    const uintptr_t g = base + kGraph;
+    int32_t ready = 0;
+    uint16_t n = 0;
+    if (!Rd(g + tales::kGraphReady, &ready, sizeof(ready)) || ready < 2) return false;
+    if (!Rd(g + tales::kGraphSlotCount, &n, sizeof(n)) || !n || n > tales::kMostSlots) return false;
+    *nodes = P(g + tales::kGraphNodes);
+    *states = P(g + tales::kGraphStates);
+    *slots = n;
+    return *nodes && *states;
+}
+
+// The pass, kSlotsPerImage slots an image; at its end the census (a line when it changed), the
+// tales' moves, and with the probe the journal's tales once a load.
+void TalesScan(uint64_t now, std::vector<std::string>* lines) {
+    const uintptr_t base = Base();
+    uintptr_t nodes = 0, states = 0;
+    int slots = 0;
+    if (!GraphNow(base, &nodes, &states, &slots)) {
+        g_scanAt = -1;
+        return;
+    }
+    if (g_scanAt < 0) {
+        if (now < g_talesNextPass) return;
+        g_scanAt = 0;
+        g_scan.clear();
+    }
+    const int end = g_scanAt + tales::kSlotsPerImage < slots ? g_scanAt + tales::kSlotsPerImage : slots;
+    for (int slot = g_scanAt; slot < end; ++slot) {
+        tales::Tale t;
+        if (ReadTale(nodes, states, slot, &t)) g_scan.push_back(t);
+    }
+    g_scanAt = end;
+    if (g_scanAt < slots) return;
+    g_scanAt = -1;
+    g_talesNextPass = now + kTalesPassMs;
+    g_lastPass.swap(g_scan);
+    const std::string census = tales::CensusText(tales::CensusOf(g_lastPass));
+    if (!g_censusSaid || census != g_lastCensus) {
+        TalesLine(lines, std::string(g_censusSaid ? "the game's tales changed: " : "the game's tales: ") + census);
+        g_lastCensus = census;
+        g_censusSaid = true;
+    }
+    size_t total = 0;
+    for (const tales::Move& m : tales::MovesOf(&g_taleStates, g_lastPass, kMostMoveLines, &total)) {
+        TalesLine(lines, std::string("the game's ") + tales::GroupName(tales::GroupOf(m.tale.kind)) + " tale " +
+                             tales::TaleName(m.tale, TitleOf(m.tale.title)) + " " + tales::StateName(m.from) + " -> " +
+                             tales::StateName(m.tale.state) + (m.tale.journal ? " (in the journal)" : ""));
+    }
+    if (total > kMostMoveLines) {
+        TalesLine(lines, std::to_string(total - kMostMoveLines) + " more tale move(s) not listed");
+    }
+    if (g_talesProbe.load(std::memory_order_relaxed) && !g_probeListed) {
+        g_probeListed = true;
+        size_t n = 0;
+        for (const tales::Tale& t : g_lastPass) {
+            if (!t.journal || tales::GroupOf(t.kind) == tales::Group::Other) continue;
+            if (++n > kMostProbeTales) break;
+            char b[64];
+            std::snprintf(b, sizeof(b), ", slot %d, display flags 0x%02X", t.slot, t.flags);
+            TalesLine(lines, "probe: in the journal: " + tales::TaleName(t, TitleOf(t.title)) + " " + tales::StateName(t.state) +
+                                 " (title text " + Hex(t.title) + b + ")");
+        }
+        if (!n) TalesLine(lines, "probe: no main, side, mythic or camp tale is in the journal");
+    }
+}
+
+bool CallCanFollow(uintptr_t base, uintptr_t node) {
+    const auto fn = reinterpret_cast<CanFollowFn>(base + kCanFollow);
+    __try {
+        return fn(base + kGraph, node);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The node `id` from the last pass, checked again now (GuardFollow); the game's CanFollow too.
+tales::FollowGuard GuardNode(uintptr_t base, uint64_t id, uintptr_t* nodeOut, tales::Tale* out) {
+    uintptr_t nodes = 0, states = 0;
+    int slots = 0;
+    const tales::Tale* last = nullptr;
+    for (const tales::Tale& t : g_lastPass) {
+        if (t.id == id) {
+            last = &t;
+            break;
+        }
+    }
+    if (!last || !GraphNow(base, &nodes, &states, &slots) || last->slot < 0 || last->slot >= slots) {
+        return tales::FollowGuard::NotFound;
+    }
+    tales::Tale now;
+    const bool read = ReadTale(nodes, states, last->slot, &now);
+    const bool atSlot = read && now.node == last->node && now.id == id;
+    const uintptr_t mission = P(states + static_cast<uintptr_t>(last->slot) * tales::kStateStride + tales::kStateMission);
+    const bool back = mission && P(mission + tales::kMissionNode) == last->node;
+    const bool can = atSlot && back && CallCanFollow(base, last->node);
+    *nodeOut = last->node;
+    *out = read ? now : *last;
+    return tales::GuardFollow(read, atSlot, 0, back, now.kind, now.state, can);
+}
+
+bool CallSetFollowedMission(uintptr_t base, uintptr_t node) {
+    const auto fn = reinterpret_cast<SetFollowedMissionFn>(base + kSetFollowedMission);
+    __try {
+        fn(base + kGraph, node, true, true);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The followed tale now: its node and id (0, 0 none).
+void FollowedTaleNow(uintptr_t base, uintptr_t* node, uint64_t* id) {
+    *node = P(base + kGraph + tales::kGraphFollowed);
+    *id = 0;
+    if (*node && !Rd(*node + tales::kNodeId, id, sizeof(*id))) *id = 0;
+}
+
+// Once a second: the followed tale's reading (a line when it moves), then tales_follow's step.
+void FollowTick(uint64_t now, std::vector<std::string>* lines) {
+    if (now < g_followNext) return;
+    g_followNext = now + kFollowTickMs;
+    const uintptr_t base = Base();
+    uintptr_t nodes = 0, states = 0;
+    int slots = 0;
+    if (!GraphNow(base, &nodes, &states, &slots)) return;
+    uintptr_t fnode = 0;
+    uint64_t fid = 0;
+    FollowedTaleNow(base, &fnode, &fid);
+    if (fid != g_followedSeen) {
+        const bool baseline = g_followedSeen == ~0ull;
+        std::string what = "none";
+        if (fnode) {
+            tales::Tale t;
+            int16_t slot = -1;
+            Rd(fnode + tales::kNodeSlot, &slot, sizeof(slot));
+            if (slot >= 0 && slot < slots && ReadTale(nodes, states, slot, &t) && t.node == fnode) {
+                what = tales::TaleName(t, TitleOf(t.title)) + ", " + tales::StateName(t.state);
+            } else {
+                what = Hex(fid) + " (not read)";
+            }
+        }
+        TalesLine(lines, std::string(baseline ? "the game's followed tale (as loaded): " : "the game's followed tale is now: ") +
+                             what + (fid && fid == g_ours ? " (ours, tales_follow)" : ""));
+        g_followedSeen = fid;
+        g_gameFollowed.store(fid, std::memory_order_relaxed);
+        g_gameFollowedBaseline.store(baseline, std::memory_order_relaxed);
+        g_gameFollowedSerial.fetch_add(1, std::memory_order_release);
+    }
+    if (!g_followCode) {
+        const bool set = Same(base + kSetFollowedMission, kSetFollowedMissionCode, sizeof(kSetFollowedMissionCode));
+        const bool can = Same(base + kCanFollow, kCanFollowCode, sizeof(kCanFollowCode));
+        g_followCode = set && can ? 1 : -1;
+        TalesLine(lines, std::string("the game's SetFollowedMission (+0x6D68D0) ") + (set ? "checked" : "is NOT this build's") +
+                             ", its CanFollow (+0x6C3D00) " + (can ? "checked" : "is NOT this build's") +
+                             (g_followCode > 0 ? ": tales_follow can follow a camp's tale" : ": tales_follow does nothing"));
+    }
+    const bool follow = g_talesFollow.load(std::memory_order_relaxed);
+    if (g_followCode < 0 || (!follow && !g_ours)) return;
+    tales::FollowIn in;
+    in.want = follow ? g_followWant.load(std::memory_order_acquire) : 0;
+    in.followed = fid;
+    in.ours = g_ours;
+    const uint32_t pick = g_pickSerial.load(std::memory_order_acquire);
+    in.newPick = pick != g_pickSeen;
+    g_pickSeen = pick;
+    if (in.newPick) {
+        g_refusedWant = 0;
+        g_refusedWhy.clear();
+    }
+    in.refused = in.want && in.want == g_refusedWant && now < g_refusedUntil;
+    switch (tales::PlanFollow(in)) {
+        case tales::FollowStep::Nothing:
+            return;
+        case tales::FollowStep::Adopt:
+            g_ours = in.want;
+            g_oursFollowed.store(in.want, std::memory_order_relaxed);
+            TalesLine(lines, "the picked camp's tale " + Hex(in.want) +
+                                 " is the game's followed tale already: ours from now on (let go when the pick moves on)");
+            return;
+        case tales::FollowStep::Lost:
+            TalesLine(lines, "ours (" + Hex(g_ours) + ") is no longer the game's followed tale (now " + (fid ? Hex(fid) : "none") +
+                                 ": the player's track, or it ended): forgotten, never forced back");
+            g_ours = 0;
+            g_oursFollowed.store(0, std::memory_order_relaxed);
+            return;
+        case tales::FollowStep::Release: {
+            const bool ok = CallSetFollowedMission(base, 0);
+            FollowedTaleNow(base, &fnode, &fid);
+            TalesLine(lines, "ours (" + Hex(g_ours) + ") let go: SetFollowedMission(graph, none) " +
+                                 (ok ? (fid ? "left " + Hex(fid) + " followed" : "done: no tale followed") : "an exception: not tried again"));
+            g_ours = 0;
+            g_oursFollowed.store(0, std::memory_order_relaxed);
+            g_followedSeen = fid;
+            g_gameFollowed.store(fid, std::memory_order_relaxed);
+            return;
+        }
+        case tales::FollowStep::Follow: {
+            if (g_lastPass.empty()) return;  // the first pass after a load is not done yet
+            uintptr_t node = 0;
+            tales::Tale t;
+            const tales::FollowGuard guard = GuardNode(base, in.want, &node, &t);
+            if (guard != tales::FollowGuard::Ok) {
+                const std::string why = std::string(tales::FollowGuardName(guard)) + " (state " + tales::StateName(t.state) + ")";
+                if (in.want != g_refusedWant || why != g_refusedWhy) {
+                    TalesLine(lines, "the picked camp's tale " + Hex(in.want) + " NOT followed: " + why +
+                                         "; looked at again every 30 s and on a new pick");
+                }
+                g_refusedWant = in.want;
+                g_refusedUntil = now + kRefusedRetryMs;
+                g_refusedWhy = why;
+                return;
+            }
+            const bool ok = CallSetFollowedMission(base, node);
+            FollowedTaleNow(base, &fnode, &fid);
+            if (ok && fid == in.want) {
+                g_ours = in.want;
+                g_oursFollowed.store(in.want, std::memory_order_relaxed);
+                g_followedSeen = fid;
+                g_gameFollowed.store(fid, std::memory_order_relaxed);
+                TalesLine(lines, "the picked camp's tale " + tales::TaleName(t, TitleOf(t.title)) +
+                                     " followed as the game's own (SetFollowedMission(graph, node, 1, 1) +0x6D68D0): its "
+                                     "objective line, its journal tick and its guiding wind");
+            } else {
+                g_refusedWant = in.want;
+                g_refusedUntil = ~0ull;  // not again until a new pick
+                g_refusedWhy = "the call";
+                TalesLine(lines, "the picked camp's tale " + Hex(in.want) + " NOT followed (" +
+                                     (ok ? "the game kept " + (fid ? Hex(fid) : std::string("none")) : std::string("an exception in the call")) +
+                                     "); tried again on a new pick");
+            }
+            return;
+        }
+    }
+}
+
+// The game's thread, in play with no menu up. A load (a new Jin) starts the readings again.
+void TalesTick(uint64_t now, bool load, std::vector<std::string>* lines) {
+    if (load) {
+        g_scanAt = -1;
+        g_talesNextPass = now + 3000;
+        g_taleStates.clear();
+        g_lastPass.clear();
+        g_censusSaid = false;
+        g_probeListed = false;
+        g_followedSeen = ~0ull;
+        g_ours = 0;  // the save's own followed tale is the player's
+        g_oursFollowed.store(0, std::memory_order_relaxed);
+    }
+    if (!g_talesCode) {
+        const uintptr_t base = Base();
+        const bool node = Same(base + kNodeMissionAt, kNodeMissionCode, sizeof(kNodeMissionCode));
+        const bool followed = Same(base + kFollowedCheckAt, kFollowedCheck, sizeof(kFollowedCheck));
+        g_talesCode = node && followed ? 1 : -1;
+        TalesLine(lines, std::string("the task graph's mission nodes (+0x6CD5D0) ") + (node ? "checked" : "NOT this build's") +
+                             ", the followed tale (+0xBF7A40) " + (followed ? "checked" : "NOT this build's") +
+                             (g_talesCode > 0 ? ": the game's tales are read (nothing written)" : ": the game's tales are not read"));
+    }
+    if (g_talesCode < 0) return;
+    if (g_tales.load(std::memory_order_relaxed)) TalesScan(now, lines);
+    FollowTick(now, lines);
+}
+
 // --- The control thread's side -------------------------------------------------------------------
 
 std::mutex g_mu;
@@ -1048,6 +1436,9 @@ void DrainGame(uint64_t now) {
 }
 
 PinControl g_pinControl;           // g_mu
+uint64_t g_talesSaidWant = ~0ull;  // g_mu
+uint32_t g_adoptSeen = 0;          // g_mu: the game thread's followed-tale serial last looked at
+uint64_t g_adoptPrevious = 0;      // g_mu: the followed tale at that serial
 uint64_t g_pinSaidWant = ~0ull, g_pinSaidRecord = ~0ull;  // g_mu
 
 // pin: the place to follow from the war table's pick; the ini's record first; the game thread's
@@ -1079,6 +1470,37 @@ void PinLocked(const Settings& s) {
     g_pinOrdered.store(true, std::memory_order_release);
 }
 
+// tales: the camp tale tales_follow should follow (the war table's pick), and the game's own
+// track of a camp adopted as our pick (the journal's or the map's "track": the pin follows it
+// too). g_mu held.
+void TalesLocked(const Settings& s) {
+    const uint64_t want = tales::FollowTarget(s, g_book, g_saved.tracked);
+    g_followWant.store(want, std::memory_order_release);
+    if (want != g_talesSaidWant) {
+        g_talesSaidWant = want;
+        if (s.on && s.tales && s.talesFollow) {
+            Log("%s: tales: follow: %s", kTag,
+                want ? ("the picked fortress tale " + PinName(want) + " as the game's own followed tale").c_str()
+                     : "no fortress tale picked: ours (if any) let go");
+        }
+    }
+    const uint32_t serial = g_gameFollowedSerial.load(std::memory_order_acquire);
+    if (serial == g_adoptSeen) return;
+    g_adoptSeen = serial;
+    const uint64_t followed = g_gameFollowed.load(std::memory_order_relaxed);
+    const bool baseline = g_gameFollowedBaseline.load(std::memory_order_relaxed);
+    const uint64_t id = tales::AdoptPick(followed, g_adoptPrevious, g_oursFollowed.load(std::memory_order_relaxed), baseline,
+                                         g_book, g_saved.tracked);
+    g_adoptPrevious = followed;
+    if (!id || !s.on || !s.tales || !g_savedRead) return;
+    g_saved.tracked = id;
+    g_pickSerial.fetch_add(1, std::memory_order_release);
+    SaveLocked();
+    Log("%s: tales: the game's track of %s adopted: our fortress tale there is picked on the war table too%s", kTag,
+        PinName(followed).c_str(), s.pin ? " (the pin follows it)" : "");
+    PinLocked(s);
+}
+
 // The probe's lines: new text ids, and every 10 s the counts. Control thread.
 void ProbeLines(const Settings& s, uint64_t now) {
     if (s.probe && !EnsureHook()) return;
@@ -1104,7 +1526,7 @@ void ProbeLines(const Settings& s, uint64_t now) {
     }
     if (!g_hooked.load(std::memory_order_acquire)) return;
     for (const auto& [id, row] : g_seen.TakeNew(200)) {
-        const std::string text = row ? LogText(Str(P(row + 8))) : std::string();
+        const std::string text = row ? LogText(Str(RowText(row))) : std::string();
         Log("%s: text %s = \"%s\"%s (screen up: %d %s)", kTag, Hex(id).c_str(), text.c_str(),
             row ? "" : " [not found]", screens ? up : -1, screens && first >= 0 ? gamemenu::ScreenName(first) : "none");
     }
@@ -1184,13 +1606,16 @@ void ShowBanner(const char* source, const std::string& text, uint64_t ms, float 
 void NoteImage(bool gameplay, bool menu) {
     const bool pinning = g_pinOrdered.load(std::memory_order_relaxed) &&
                          (g_pinCur.id || g_pinWant.load(std::memory_order_relaxed) || g_pinRecord.load(std::memory_order_relaxed));
-    if (!g_on.load(std::memory_order_relaxed) && !g_probe.load(std::memory_order_relaxed) && !pinning &&
+    // tales: while on, and while ours is still to be let go (no_tales or off turns it off).
+    const bool talesNow = g_tales.load(std::memory_order_relaxed) || g_ours;
+    if (!g_on.load(std::memory_order_relaxed) && !g_probe.load(std::memory_order_relaxed) && !pinning && !talesNow &&
         g_nativeCode.load(std::memory_order_relaxed) <= 0) {
         return;
     }
     const uintptr_t jin = occupation::JinNow();
     if (jin != g_jin) {
         g_jin = jin;
+        g_talesLoad = true;
         if (jin) g_loadSeen.store(true, std::memory_order_relaxed);
         // A load (or the title): the destinations are new objects; ours is found again by its id
         // (a saved follow is adopted or let go through the ini's record), never touched through
@@ -1210,6 +1635,10 @@ void NoteImage(bool gameplay, bool menu) {
     std::vector<NativeItem> failed;
     PostNative(now, &lines, &failed);
     if (pinning) PinTick(now, &lines);
+    if (talesNow) {
+        TalesTick(now, g_talesLoad, &lines);
+        g_talesLoad = false;
+    }
     if (!lines.empty() || !failed.empty()) {
         std::lock_guard lock(g_countMutex);
         for (std::string& l : lines) g_dumpLines.push_back(std::move(l));
@@ -1242,6 +1671,9 @@ void ReadSwitch(const std::wstring& dir) {
     g_on.store(s.on, std::memory_order_relaxed);
     g_alert.store(s.on && s.alert, std::memory_order_relaxed);
     g_probe.store(s.probe, std::memory_order_relaxed);
+    g_tales.store(s.on && s.tales, std::memory_order_relaxed);
+    g_talesFollow.store(s.on && s.tales && s.talesFollow, std::memory_order_relaxed);
+    g_talesProbe.store(s.probe, std::memory_order_relaxed);
     NativeSwitch(s);
     DrainGame(now);
     if (s.probe || g_hooked.load(std::memory_order_acquire)) ProbeLines(s, now);
@@ -1254,6 +1686,7 @@ void ReadSwitch(const std::wstring& dir) {
     if (!s.on) {
         HudLocked(s, {});
         PinLocked(s);
+        TalesLocked(s);
         return;
     }
     Listen();
@@ -1302,6 +1735,7 @@ void ReadSwitch(const std::wstring& dir) {
         HudLocked(s, places);
     }
     PinLocked(s);
+    TalesLocked(s);
     // Every 10 s while a quest is open (and whenever the summary changes): what the book holds.
     int raids = 0, forts = 0;
     for (const Quest& q : g_book.All()) {
@@ -1349,6 +1783,7 @@ bool Track(uint64_t id, std::string* status) {
         }
         const bool clear = g_saved.tracked == id;
         g_saved.tracked = clear ? 0 : id;
+        g_pickSerial.fetch_add(1, std::memory_order_release);
         SaveLocked();
         Log("%s: journal: %s %s %s", kTag, KindName(q.kind), q.place.c_str(),
             clear ? "no longer picked (the nearest raid is tracked)" : "picked: tracked");
