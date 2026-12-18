@@ -1037,6 +1037,10 @@ items". All of this is untested in the headset; the logic is under selftests.
 - The head hide gets her face, brows and hairs' draw keys too (`PublishHeadKeys` reads both lists).
 - The save: rows `band`, `brow`, `her_hair` added to each look in `tsushimavr_look.json`; version 1
   stays (an older build ignores the new keys).
+- **Superseded the same day by the heroine wiring** (docs/FEMALE-SAMURAI.md 7.5): on her body the
+  Hair and Beard rows read her own lists (Hair 1..10, Brows 1..6), so her Head view is Hair, Brows,
+  Back; the `brow` and `her_hair` rows are no longer shown (kept so a save with them reads; a pick of
+  them moves to her Hair/Brows at the body change).
 
 ### 12.2 The role map (`RigMap.h`, `RigMapGame.cpp`, the pose hook) [code]
 

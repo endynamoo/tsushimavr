@@ -152,6 +152,7 @@
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
+#include "game/HeroineView.h"  // the eye offset and eye height on the heroine's body
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
 #include "game/ForearmTwist.h"  // forearm-twist
@@ -735,6 +736,31 @@ std::atomic<int> g_poseLatency{0};
 std::atomic<float> g_gazeMinusCamera{0.0f};
 std::atomic<float> g_eyeForward{0.0f};  // head joint to eyes, cm (eye_offset.txt)
 std::atomic<float> g_eyeUp{8.0f};
+
+// The body the VR body is posed on now: the heroine's while her 658-joint rig is mapped
+// (RigMapGame.h, creator.txt `body heroine`), else the hero's.
+heroine::Body PosedBody() {
+    return rigmap::ArmedCount() == static_cast<uint32_t>(heroine::kHeroineJoints) ? heroine::Body::Heroine
+                                                                                   : heroine::Body::Hero;
+}
+
+// The eye offset from the head joint for the body posed now (HeroineView.h EyeOffsetFor):
+// eye_offset.txt is tuned on the hero's head; on the heroine's her eyes sit 1.04 cm back and 2.14 cm
+// down from her head joint against his. The hero's: the file's numbers as they are. Logged once
+// each time the body changes.
+heroine::EyeOffset EyeOffsetNow() {
+    const heroine::EyeOffset file{g_eyeForward.load(std::memory_order_relaxed),
+                                  g_eyeUp.load(std::memory_order_relaxed)};
+    const heroine::Body body = PosedBody();
+    const heroine::EyeOffset out = heroine::EyeOffsetFor(body, file);
+    static std::atomic<int> said{static_cast<int>(heroine::Body::Hero)};
+    if (said.exchange(static_cast<int>(body), std::memory_order_relaxed) != static_cast<int>(body)) {
+        Log("camera: the eye offset on the %s body: %.2f forward %.2f up cm (eye_offset.txt %.2f, %.2f%s)",
+            body == heroine::Body::Heroine ? "heroine's" : "hero's", out.forwardCm, out.upCm, file.forwardCm,
+            file.upCm, body == heroine::Body::Heroine ? " with her eyes' -1.04, -2.14 against his" : "");
+    }
+    return out;
+}
 std::atomic<bool> g_fillView{true};
 std::atomic<bool> g_hideHead{true};  // his head out of the view (no show_head.txt)
 // This pose's head joints were collapsed: the old way, only while head_view.txt's view hide is
@@ -2399,7 +2425,7 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     }
     // The resting eye, without the player's lean, in his root frame. The eye offset
     // from the head joint (eye_offset.txt) is taken off again.
-    const float forward = g_eyeForward.load(std::memory_order_relaxed);
+    const float forward = EyeOffsetNow().forwardCm;
     const float eye[3] = {frame.eyeFromRoot[0] - std::cos(frame.facing) * forward,
                           frame.eyeFromRoot[1] - std::sin(frame.facing) * forward,
                           frame.eyeFromRoot[2]};
@@ -2416,8 +2442,7 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     const float moved = CentreSafely(joints, count, eye, world, stance.upright * share,
                                      stance.weight, stance.turn, saddle, up, gap, &left);
     const float lift =
-        saddle ? LiftSeatSafely(joints, count, eye, world,
-                                g_eyeUp.load(std::memory_order_relaxed), up)
+        saddle ? LiftSeatSafely(joints, count, eye, world, EyeOffsetNow().upCm, up)
                : 0.0f;
     g_seatLift.store(std::isfinite(lift) ? lift : 0.0f, std::memory_order_relaxed);
     static std::atomic<uint64_t> lastLog{0};
@@ -17136,7 +17161,8 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     UpdateHorse(pawn);
     if (!ReadFloats(pawn + kPawnPosition, liveRoot, 3) ||
         !ReadFloats(palette + 0x30, root, 3) ||
-        !ReadFloats(palette + (kHeadJoint + 1) * 0x40 + 0x30, head, 3)) {
+        // His head joint on the worn rig (the heroine's: her 16, RigMapGame.h WornJoint; his: 18).
+        !ReadFloats(palette + (rigmap::WornJoint(kHeadJoint) + 1) * 0x40 + 0x30, head, 3)) {
         return false;
     }
     float matrix[12]{};  // rows forward, left, up
@@ -26024,8 +26050,9 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
         std::lock_guard settingsLock(g_povSettingsMutex);
         settings = g_povSettings;
     }
-    settings.eyeForward = g_eyeForward.load(std::memory_order_relaxed);
-    settings.eyeUp = g_eyeUp.load(std::memory_order_relaxed);
+    const heroine::EyeOffset eyeNow = EyeOffsetNow();  // the body's (HeroineView.h)
+    settings.eyeForward = eyeNow.forwardCm;
+    settings.eyeUp = eyeNow.upCm;
     cutscenepov::AddSite(settings.povSites, kCinematicReturn);
 
     LARGE_INTEGER time{}, frequency{};
@@ -27035,11 +27062,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         const bool foreignRig = onHero && HeroRigForeign();
         const bool bodyHero = onHero && !foreignRig;
         if (onHero) {
-            const float eyeForward = g_eyeForward.load(std::memory_order_relaxed) +
-                                     (foreignRig ? herorig::kEyeForwardCm : 0.0f);
+            const heroine::EyeOffset eyeNow = EyeOffsetNow();  // the body's (HeroineView.h)
+            const float eyeForward = eyeNow.forwardCm + (foreignRig ? herorig::kEyeForwardCm : 0.0f);
             eye[12] += std::cos(facing) * eyeForward;
             eye[13] += std::sin(facing) * eyeForward;
-            eye[14] += g_eyeUp.load(std::memory_order_relaxed);
+            eye[14] += eyeNow.upCm;
         }
         thread_local float t_pose[16];
         float centre[16];
@@ -32239,6 +32266,8 @@ bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
             *jin = autocal::JinFromShoulders(left.shoulder, right.shoulder, palm);
         }
     }
+    // The heroine's body: her eyes 1.5 cm lower over the same shoulders (HeroineView.h EyeUpCmFor).
+    jin->dropCm += heroine::EyeUpCmFor(PosedBody(), autocal::kJinEyeUpCm) - autocal::kJinEyeUpCm;
     std::lock_guard lock(g_chaseMutex);
     if (!g_chaseTick || now - g_chaseTick > 200) {
         return false;

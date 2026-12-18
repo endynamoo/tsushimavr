@@ -17,6 +17,7 @@
 #include "game/RagdollDrive.h"  // Clock, the roles and their blocks by name
 #include "game/RagdollGame.h"   // Owns
 #include "game/RealHit.h"       // Finishing, FinishTarget, InGameMoveNow
+#include "game/RigMapGame.h"    // HisNamesFor: his names while the heroine's model is worn
 #include "game/WeaponTypes.h"   // IsShield
 
 namespace tsv::hitreact::body {
@@ -102,7 +103,11 @@ void LearnJin(uintptr_t jin) {
     g_jin = jin;
     g_jinKnown = false;
     RigAt rig;
-    if (!RigOf(jin, &rig) || rig.count != kJinJoints || !Read(rig.hashes, g_jinAll, sizeof(g_jinAll))) {
+    const bool read = RigOf(jin, &rig);
+    if (read && rigmap::HisNamesFor(&rig.count, &rig.hashes)) {
+        Log("%s: the player wears the heroine's rig: the hero's own names (read earlier) used", kName);
+    }
+    if (!read || rig.count != kJinJoints || !Read(rig.hashes, g_jinAll, sizeof(g_jinAll))) {
         Log("%s: the samurai's rig NOT read (%d joints): no enemy's bones can be named", kName, rig.count);
         return;
     }

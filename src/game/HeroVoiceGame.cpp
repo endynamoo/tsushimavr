@@ -5,12 +5,14 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "game/ClassSounds.h"
 #include "game/GameSound.h"
+#include "game/HeroineVoice.h"
 #include "game/LegendsBridgeGame.h"
 #include "platform/CrashGuard.h"
 
@@ -44,6 +46,12 @@ std::mutex g_tallyMu;
 Tally g_tally;  // g_tallyMu
 std::atomic<int> g_lineLogs{0};
 uint64_t g_tallyFrom = 0;  // Tick's
+
+// The Masako probe (HeroineVoice.h, creator.txt `masako_probe`): log only.
+std::atomic<bool> g_probeOn{false};
+std::mutex g_probeMu;
+heroine::MasakoProbe g_probe;  // g_probeMu
+bool g_probeSummed = false;    // g_probeMu: the summary logged
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -88,6 +96,38 @@ uintptr_t __fastcall OnResolve(uintptr_t out, uint64_t line, uint64_t speaker, u
     if (speaker != kHeroSpeaker || scope == Scope::Off) return g_hook.call<uintptr_t>(out, line, speaker, a4, pawn);
     const int option = g_option.load(std::memory_order_relaxed);
     const Decision d = Decide(line, speaker, option, scope);
+    // The pawn's own voice field (a Legends class voice) would replace the speaker in the resolver.
+    uint64_t pawnVoice = ~0ull;
+    if (pawn) Read(pawn + kPawnVoice, &pawnVoice, sizeof(pawnVoice));
+    // creator.txt `masako_probe` (HeroineVoice.h): the same line asked once with the speaker
+    // `masako` BEFORE the real call, into the same `out` (the real call below writes it again, as
+    // the silence's second ask already does); its answer only logged. Not with the pawn's own
+    // voice field set (the resolver would use that voice, not hers).
+    if (g_probeOn.load(std::memory_order_relaxed) && (!pawn || pawnVoice == ~0ull)) {
+        const int at = heroine::EffortLineOf(line);
+        bool ask = false;
+        if (at >= 0) {
+            std::lock_guard lock(g_probeMu);
+            ask = g_probe.Wants(at);
+        }
+        if (ask) {
+            g_hook.call<uintptr_t>(out, line, heroine::kMasakoHash, a4, pawn);
+            char hers[96];
+            FoundName(out, hers, sizeof(hers));
+            const bool found = Found(out) && heroine::MasakoFile(hers);
+            std::string note, sum;
+            {
+                std::lock_guard lock(g_probeMu);
+                note = g_probe.Note(at, found);
+                if (!note.empty() && g_probe.Done() && !g_probeSummed) {
+                    g_probeSummed = true;
+                    sum = g_probe.Summary();
+                }
+            }
+            if (!note.empty()) Log("%s%s%s", note.c_str(), found ? ": " : "", found ? hers : "");
+            if (!sum.empty()) Log("%s", sum.c_str());
+        }
+    }
     uintptr_t r = g_hook.call<uintptr_t>(out, d.line, d.speaker, a4, pawn);
     bool found = Found(out);
     char name[96];
@@ -104,9 +144,6 @@ uintptr_t __fastcall OnResolve(uintptr_t out, uint64_t line, uint64_t speaker, u
         FoundName(out, name, sizeof(name));
         caught = true;
     }
-    // The pawn's own voice field (a Legends class voice) would replace the speaker in the resolver.
-    uint64_t pawnVoice = ~0ull;
-    if (pawn) Read(pawn + kPawnVoice, &pawnVoice, sizeof(pawnVoice));
     {
         std::lock_guard lock(g_tallyMu);
         ++g_tally.asked;
@@ -173,6 +210,19 @@ void Set(int option, Scope scope) {
             scope != Scope::Off && *speaker ? speaker : "", scope != Scope::Off && *speaker ? "`" : "",
             g_hookState.load() == 1 ? "hooked" : g_hookState.load() == 0 ? "NOT hooked" : "not needed");
     }
+}
+
+void SetMasakoProbe(bool on) {
+    if (g_probeOn.exchange(on) == on) return;
+    std::string sum;
+    {
+        std::lock_guard lock(g_probeMu);
+        sum = g_probe.Summary();
+    }
+    Log("%s: the Masako probe (creator.txt masako_probe) %s: %s", kName, on ? "ON" : "off",
+        on ? "each of the hero's 17 effort lines asked once more with the speaker `masako` (log only, nothing "
+             "played or changed), with the hero's voice taken by the mod (`voice` on or barks)"
+           : sum.c_str());
 }
 
 void Tick(uint64_t nowMs) {

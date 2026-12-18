@@ -3,8 +3,9 @@
 // Her voice: how the samurai creator's Sounds row pairs with the body (docs/FEMALE-SAMURAI.md
 // section 3.2 and stage 5; the owner, 2026-12-18: "We will probably need a vrik body of a female
 // samurai so the voice can match"). Pure, no game or Windows code; tested by
-// heroine_data_selftest. Nothing reads it yet: the creator and the voice hook (HeroVoice*.h, the
-// class-sounds agent's) wire it in (docs/FEMALE-SAMURAI.md section 7).
+// heroine_data_selftest. Wired 2026-12-18 (docs/FEMALE-SAMURAI.md 7.5): the creator's body change
+// (HeroineLooks.h ChangeBody) gives the Sounds default; the voice hook (HeroVoiceGame.cpp) runs
+// the Masako probe with creator.txt `masako_probe`.
 //
 // The rule:
 //   - With her body the Sounds row defaults to the Hunter's voice, `yuna`: the only female voice
@@ -94,6 +95,16 @@ inline int EffortLineOf(uint64_t lineHash) {
         if (herovoice::NameHash(kEffortLines[i]) == lineHash) return i;
     }
     return -1;
+}
+
+// The resolver's found file ("<line>~<speaker>+<take>") is one of hers: its speaker is `masako`.
+// The resolver's one-speaker fallback can answer a line only the hero has with his file
+// (`~hero`) whatever the speaker asked: that is not hers.
+inline bool MasakoFile(std::string_view found) {
+    const size_t at = found.find('~');
+    if (at == std::string_view::npos) return false;
+    const std::string_view rest = found.substr(at + 1);
+    return rest.substr(0, rest.find('+')) == kMasakoSpeaker;
 }
 
 // creator.txt asks for the probe: a line whose first word is `masako_probe` ('#' a comment).
