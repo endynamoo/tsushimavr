@@ -43,8 +43,14 @@
 //                             the Sounds row's class voice, or silence with none; `barks` only his
 //                             98 barks (his mission and tale dialogue stays); `off` the game's own
 //   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, beard,
-//                             look, mask, helmet; an option that shows meshes), for trying the
-//                             sets in the headset without a build
+//                             look, mask, helmet, band, brow, her_hair; an option that shows
+//                             meshes), for trying the sets in the headset without a build
+//   body hero|heroine         the player's model (default hero): `heroine` is the Legends
+//                             heroine's, from the next load, and only while the VR body can run
+//                             on her rig (RigMap.h; SamuraiCreatorGame.cpp refuses it otherwise)
+//
+// The page's first view: Head (a link to the Head view: hair, beard, band; on the heroine's model
+// her hair and brows), Look, Mask, Helmet, Sounds, Reset.
 // '#' starts a comment.
 //
 // tsushimavr_look.json (in the game folder, beside tsushimavr_gear.json): the look now
@@ -79,10 +85,13 @@ inline constexpr size_t kMostSlots = 64;  // slot records kept (the oldest goes 
 // Each is a group of the model, GameHash("<mesh>_grp"). Names only: the hero package's mesh
 // names, read from the player's own unpacked packages on 2026-12-14.
 inline constexpr const char* kHeroMeshes[] = {
-    "hero_adachi_costume", "hero_adachi_costume_boots", "hero_adachi_costume_bottle",
-    "hero_adachi_costume_chest", "hero_adachi_costume_hands", "hero_adachi_costume_helmet",
-    "hero_adachi_costume_mask", "hero_adachi_costume_pants", "hero_adachi_costume_skirtarmor",
-    "hero_adachi_costume_thightcovers", "hero_archer_armor_hat_rank2_3",
+    // The Adachi costume's body pieces: their meshes are `hero_adachi_costume_*`, their groups drop
+    // the `hero_` (`adachi_costume_boots_grp` .. in hero.xpps' group index, research 10.2), as the
+    // Oni masks' do; the base mesh `hero_adachi_costume` has no group under either name (left out).
+    // Its helmet and mask keep the `hero_` (they are groups under those names).
+    "adachi_costume_boots", "adachi_costume_bottle", "adachi_costume_chest", "adachi_costume_hands",
+    "hero_adachi_costume_helmet", "hero_adachi_costume_mask", "adachi_costume_pants",
+    "adachi_costume_skirtarmor", "adachi_costume_thightcovers", "hero_archer_armor_hat_rank2_3",
     "hero_archer_armor_hat_rank2_straps", "hero_archer_armor_hat_rank3",
     "hero_archer_armor_hat_rank3_straps", "hero_archer_armor_rank1", "hero_archer_armor_rank1_2",
     "hero_archer_armor_rank2", "hero_archer_armor_rank2_3", "hero_archer_armor_rank3",
@@ -205,10 +214,25 @@ inline constexpr const char* kHeroMeshes[] = {
 };
 inline constexpr int kHeroMeshCount = static_cast<int>(sizeof(kHeroMeshes) / sizeof(kHeroMeshes[0]));
 
+// --- The Legends heroine's head (heroine.xpps; research 10.1) --------------------------------------
+// The only Legends face is on her own model (the second player model, `body heroine` in creator.txt):
+// one face, six eyebrow sets and ten hairs, each a group `<mesh>_grp` of her model (190 groups) and
+// of no other. On the hero's model none of them is a group, so their rows are shown only while her
+// model is worn. Names only.
+inline constexpr const char* kHeroineFace = "jpf_01_head";
+inline constexpr const char* kHeroineMeshes[] = {
+    "jpf_01_head",
+    "jpf_eyebrow_chenlynn", "jpf_eyebrow_chungcharlet", "jpf_eyebrow_kawamurachihiro",
+    "jpf_eyebrow_linchristine", "jpf_eyebrow_misawayoko", "jpf_eyebrow_takahashialpha",
+    "jpf_01_hair", "jpf_01_hair_02", "jpf_01_hair_03", "jpf_01_hair_04", "jpf_01_hair_05", "jpf_02_hair",
+    "jpf_hair_tomoe", "jpf_ikeda_hair", "jpf_hunter_hair", "samurai_guardian_kaede_hair",
+};
+inline constexpr int kHeroineMeshCount = static_cast<int>(sizeof(kHeroineMeshes) / sizeof(kHeroineMeshes[0]));
+
 // What a mesh is to the creator. Body (the skin, the face, the underwear) and props are never
 // touched; hair, the beard, masks, head pieces (helmets, hats, headbands, crests) and the outfit
 // (everything else worn) are the rows'.
-enum class Part : uint8_t { Body, Hair, Beard, Mask, Head, Outfit, Prop };
+enum class Part : uint8_t { Body, Hair, Beard, Mask, Head, Outfit, Prop, Brow };
 
 inline const char* PartName(Part p) {
     switch (p) {
@@ -219,6 +243,7 @@ inline const char* PartName(Part p) {
         case Part::Head: return "head piece";
         case Part::Outfit: return "outfit";
         case Part::Prop: return "prop";
+        case Part::Brow: return "brow";
     }
     return "?";
 }
@@ -226,9 +251,11 @@ inline const char* PartName(Part p) {
 inline Part PartOf(std::string_view mesh) {
     const auto has = [&](const char* s) { return mesh.find(s) != std::string_view::npos; };
     if (mesh == "hero_hair_beard") return Part::Beard;
-    if (mesh.rfind("hero_body_", 0) == 0 || mesh == "hero_head" || mesh.rfind("hero_underwear", 0) == 0) {
+    if (mesh.rfind("hero_body_", 0) == 0 || mesh == "hero_head" || mesh.rfind("hero_underwear", 0) == 0 ||
+        mesh == kHeroineFace) {
         return Part::Body;
     }
+    if (has("eyebrow")) return Part::Brow;  // the heroine's brows
     if (mesh == "hero_ghost_mask_prop" || mesh == "hero_ghost_throwing_dagger" || mesh == "hero_proto" ||
         mesh == "hero_youngjin_costume") {
         return Part::Prop;  // a held prop, a test mesh, the flashback's costume
@@ -241,7 +268,11 @@ inline Part PartOf(std::string_view mesh) {
 
 // --- The rows and their options -----------------------------------------------------------------
 
-enum class Row : uint8_t { Hair, Beard, Look, Mask, Helmet, Sounds, Count };
+// The first six in their old order (the page's and the save's); the head's rows after them (the
+// owner, 2026-12-18: "I just looked at samurai and expected a head menu"): Band (his headbands,
+// worn with any hair and helmet), and the heroine's Brow and hair (HerHair, titled "Hair"), shown
+// only while her model is worn. Hair, Beard, Band, Brow and HerHair are on the Head view.
+enum class Row : uint8_t { Hair, Beard, Look, Mask, Helmet, Sounds, Band, Brow, HerHair, Count };
 inline constexpr int kRows = static_cast<int>(Row::Count);
 
 inline const char* RowKey(Row r) {
@@ -252,6 +283,9 @@ inline const char* RowKey(Row r) {
         case Row::Mask: return "mask";
         case Row::Helmet: return "helmet";
         case Row::Sounds: return "sounds";
+        case Row::Band: return "band";
+        case Row::Brow: return "brow";
+        case Row::HerHair: return "her_hair";
         default: return "?";
     }
 }
@@ -263,6 +297,9 @@ inline const char* RowTitle(Row r) {
         case Row::Mask: return "Mask";
         case Row::Helmet: return "Helmet";
         case Row::Sounds: return "Sounds";
+        case Row::Band: return "Band";
+        case Row::Brow: return "Brow";
+        case Row::HerHair: return "Hair";
         default: return "?";
     }
 }
@@ -433,10 +470,10 @@ inline constexpr Option kLooks[] = {
      "hero_mongol_armor_chest hero_mongol_armor_armguard hero_mongol_armor_belt hero_mongol_armor_fur "
      "hero_mongol_armor_pant hero_mongol_armor_shoe hero_mongol_armor_shoulderpad hero_mongol_armor_skirt "
      "hero_mongol_armor_skirt_armor"},
+    // By its groups' names (research 10.2: 7 of the 8 meshes asked for are groups without `hero_`).
     {"adachi", "Adachi",
-     "hero_adachi_costume hero_adachi_costume_boots hero_adachi_costume_bottle hero_adachi_costume_chest "
-     "hero_adachi_costume_hands hero_adachi_costume_pants hero_adachi_costume_skirtarmor "
-     "hero_adachi_costume_thightcovers"},
+     "adachi_costume_chest adachi_costume_pants adachi_costume_boots adachi_costume_bottle adachi_costume_hands "
+     "adachi_costume_skirtarmor adachi_costume_thightcovers"},
     {"ishikawa", "Ishikawa",
      "hero_ishikawa_costume_shirt hero_ishikawa_costume_pants hero_ishikawa_costume_belt "
      "hero_ishikawa_costume_gauntlet hero_ishikawa_costume_ropes hero_ishikawa_costume_slipper"},
@@ -581,16 +618,50 @@ inline constexpr Option kHelmets[] = {
     {"mongol_2", "Mongol 2", "hero_mongol_antimelee_helmet"},
     {"adachi", "Adachi", "hero_adachi_costume_helmet"},
     {"ryuzo", "Ryuzo", "hero_ryuzo_hat"},
-    {"ghost_band", "Ghost band", "hero_ghost_armor_rank3_headband"},
-    {"band_1", "Band 1", "hero_headband_reward_01"},
-    {"band_2", "Band 2", "hero_headband_reward_02"},
-    {"band_3", "Band 3", "hero_headband_reward_03"},
-    {"band_4", "Band 4", "hero_headband_reward_04"},
-    {"band_5", "Band 5", "hero_headband_reward_05"},
-    {"rope_band", "Rope band", "hero_headband_rope"},
-    {"seeker_band", "Seeker band", "hero_horizon_headband"},
-    {"iki_band_1", "Iki band 1", "hero_iki_headband_01"},
-    {"iki_band_2", "Iki band 2", "hero_iki_headband_02"},
+};
+
+// The Band row (the Head view): the hero's headbands, moved from the Helmet row on 2026-12-18 so a
+// band is worn with any hair, and with a helmet or hat (the old saves' helmet keys of these come
+// back as this row's, with the helmet hidden, as they were: detail::LookOf). Option 1 "none" hides
+// every band; the Helmet row's "hidden" hides them too unless a band is chosen here.
+inline constexpr Option kBands[] = {
+    {"game", "game's", ""},
+    {"none", "none", ""},
+    {"ghost_band", "Ghost", "hero_ghost_armor_rank3_headband"},
+    {"band_1", "Reward 1", "hero_headband_reward_01"},
+    {"band_2", "Reward 2", "hero_headband_reward_02"},
+    {"band_3", "Reward 3", "hero_headband_reward_03"},
+    {"band_4", "Reward 4", "hero_headband_reward_04"},
+    {"band_5", "Reward 5", "hero_headband_reward_05"},
+    {"rope_band", "Rope", "hero_headband_rope"},
+    {"seeker_band", "Seeker", "hero_horizon_headband"},
+    {"iki_band_1", "Iki 1", "hero_iki_headband_01"},
+    {"iki_band_2", "Iki 2", "hero_iki_headband_02"},
+};
+
+// The heroine's rows (her model only, research 10.1). Her brow sets' mesh names carry people's
+// names: the page numbers them. Her hairs by their meshes' own words.
+inline constexpr Option kBrows[] = {
+    {"game", "game's", ""},
+    {"brow_1", "1", "jpf_eyebrow_chenlynn"},
+    {"brow_2", "2", "jpf_eyebrow_chungcharlet"},
+    {"brow_3", "3", "jpf_eyebrow_kawamurachihiro"},
+    {"brow_4", "4", "jpf_eyebrow_linchristine"},
+    {"brow_5", "5", "jpf_eyebrow_misawayoko"},
+    {"brow_6", "6", "jpf_eyebrow_takahashialpha"},
+};
+inline constexpr Option kHerHairs[] = {
+    {"game", "game's", ""},
+    {"style_1", "Style 1", "jpf_01_hair"},
+    {"style_2", "Style 2", "jpf_01_hair_02"},
+    {"style_3", "Style 3", "jpf_01_hair_03"},
+    {"style_4", "Style 4", "jpf_01_hair_04"},
+    {"style_5", "Style 5", "jpf_01_hair_05"},
+    {"style_6", "Style 6", "jpf_02_hair"},
+    {"tomoe", "Tomoe", "jpf_hair_tomoe"},
+    {"ikeda", "Ikeda", "jpf_ikeda_hair"},
+    {"hunter", "Hunter", "jpf_hunter_hair"},
+    {"kaede", "Kaede", "samurai_guardian_kaede_hair"},
 };
 
 // The Sounds row: a Legends class's voice for the onryō (HeroVoice.h kClassSpeakers, in this
@@ -638,6 +709,9 @@ inline Options OptionsOf(Row r) {
         case Row::Mask: return {kMasks, static_cast<int>(sizeof(kMasks) / sizeof(kMasks[0]))};
         case Row::Helmet: return {kHelmets, static_cast<int>(sizeof(kHelmets) / sizeof(kHelmets[0]))};
         case Row::Sounds: return {kSounds, static_cast<int>(sizeof(kSounds) / sizeof(kSounds[0]))};
+        case Row::Band: return {kBands, static_cast<int>(sizeof(kBands) / sizeof(kBands[0]))};
+        case Row::Brow: return {kBrows, static_cast<int>(sizeof(kBrows) / sizeof(kBrows[0]))};
+        case Row::HerHair: return {kHerHairs, static_cast<int>(sizeof(kHerHairs) / sizeof(kHerHairs[0]))};
         default: return {nullptr, 0};
     }
 }
@@ -645,7 +719,7 @@ inline Options OptionsOf(Row r) {
 // --- The look ------------------------------------------------------------------------------------
 
 struct Look {
-    int pick[kRows] = {0, 0, 0, 0, 0, 0};  // an option of each row; 0 the game's own
+    int pick[kRows] = {};  // an option of each row; 0 the game's own
     std::string body = "hero";              // the model (only the hero's for now)
 
     int at(Row r) const { return pick[static_cast<int>(r)]; }
@@ -700,6 +774,9 @@ struct Config {
     herovoice::Scope voice = herovoice::Scope::All;  // `voice`: which hero lines the mod takes
     herogrunts::Mode grunts = herogrunts::Mode::Off;  // `grunts`: the game hero's efforts and breaths (HeroGrunts.h)
     std::vector<MeshSet> sets;
+    // `body heroine`: the Legends heroine's model for the player (stage 3 of research 10.5), from the
+    // next load; refused (the hero's stays) unless the VR body can run on her rig. Not by default.
+    bool heroine = false;
     int unknown = 0;  // lines not understood
 };
 
@@ -818,6 +895,9 @@ inline Config ParseConfig(const std::string& text, bool present) {
             } else {
                 ok = false;
             }
+        } else if (w.size() == 2 && w[0] == "body" && (w[1] == "hero" || w[1] == "heroine")) {
+            c.heroine = w[1] == "heroine";
+            ok = true;
         } else if (w.size() == 2 && w[0] == "preview_distance" && detail::Number(w[1], &v)) {
             c.distanceCm = v < kLeastDistanceCm ? kLeastDistanceCm : v > kMostDistanceCm ? kMostDistanceCm : v;
             ok = true;
@@ -921,6 +1001,12 @@ inline std::vector<GroupWant> Plan(const Look& l, const Config& c) {
         const Options o = OptionsOf(Row::Helmet);
         for (int i = 2; i < o.count; ++i) detail::PutAll(&plan, MeshesOf(Row::Helmet, i, c), Want::Hide, Row::Helmet);
     }
+    // The head's own rows: each hides every option of its row, then shows its choice (below).
+    for (const Row r : {Row::Band, Row::Brow, Row::HerHair}) {
+        if (l.at(r) <= 0) continue;
+        const Options o = OptionsOf(r);
+        for (int i = 1; i < o.count; ++i) detail::PutAll(&plan, MeshesOf(r, i, c), Want::Hide, r);
+    }
     // Off, or a beard mask over it: the beard hidden.
     if (l.at(Row::Beard) == kBeardOff || beardMask) detail::Put(&plan, "hero_hair_beard", Want::Hide, Row::Beard);
     if (l.at(Row::Look) > 0) detail::PutAll(&plan, MeshesOf(Row::Look, l.at(Row::Look), c), Want::Show, Row::Look);
@@ -930,6 +1016,11 @@ inline std::vector<GroupWant> Plan(const Look& l, const Config& c) {
     }
     if (l.at(Row::Mask) > 1) detail::PutAll(&plan, MeshesOf(Row::Mask, l.at(Row::Mask), c), Want::Show, Row::Mask);
     if (beardMask) detail::PutAll(&plan, MeshesOf(Row::Beard, l.at(Row::Beard), c), Want::Show, Row::Beard);
+    // A band over the Helmet row's hides (its "hidden" hides every head piece, bands among them).
+    if (l.at(Row::Band) > 1) detail::PutAll(&plan, MeshesOf(Row::Band, l.at(Row::Band), c), Want::Show, Row::Band);
+    for (const Row r : {Row::Brow, Row::HerHair}) {
+        if (l.at(r) > 0) detail::PutAll(&plan, MeshesOf(r, l.at(r), c), Want::Show, r);
+    }
     return plan;
 }
 
@@ -979,7 +1070,33 @@ struct PageState {
     bool soundSeen = false;  // the game has set hero_outfit on the hero's sound object since the start
     bool faulted = false;    // a game call faulted: the look is no longer applied
     bool headHidden = false; // the head is left out of the player's own view (head_view.txt)
+    bool headView = false;   // the Head view (its row on the page's first view opens it)
+    bool heroine = false;    // the heroine's model is worn now (her face is a group of the model)
 };
+
+// The page's two views: the first (Head, Look, Mask, Helmet, Sounds, Reset) and the Head view
+// (Hair, Beard, Band; on the heroine's model her Hair and Brow; Back).
+inline constexpr const char* kHeadView = "view:head";
+inline constexpr const char* kFirstView = "view:main";
+
+// A view's row clicked: `*headView` the view it leads to. False: not a view's row.
+inline bool ViewClick(const std::string& id, bool* headView) {
+    if (id == kHeadView) {
+        *headView = true;
+        return true;
+    }
+    if (id == kFirstView) {
+        *headView = false;
+        return true;
+    }
+    return false;
+}
+
+// The rows of the Head view, in order, for the model worn.
+inline std::vector<Row> HeadRows(bool heroine) {
+    if (heroine) return {Row::HerHair, Row::Brow, Row::Band};
+    return {Row::Hair, Row::Beard, Row::Band};
+}
 
 // The Beard row's help line, when the head is hidden in the player's own view.
 inline constexpr const char* kBeardHelp = "Beard: see it in the preview or a mirror.";
@@ -994,6 +1111,32 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     ingamemenu::PageContent p;
     p.title = kPageName;
     p.side = true;
+    if (s.headView) {
+        p.lines.push_back("Your samurai's head: click a row on the");
+        p.lines.push_back("right to change it.");
+        if (s.heroine) {
+            p.lines.push_back("Face: the Legends face (one on this body),");
+            p.lines.push_back("with six brow sets.");
+        } else {
+            p.lines.push_back("Face: one on this body (no other face or");
+            p.lines.push_back("scar is part of its model).");
+            if (c.heroine) p.lines.push_back("The Legends body comes with the next load.");
+        }
+        p.lines.push_back("Band: worn with any hair, helmet or hat.");
+        if (s.headHidden) p.lines.push_back(kBeardHelp);
+        p.lines.push_back("Kept per save slot; never in the game's save.");
+        for (const Row r : HeadRows(s.heroine)) {
+            ingamemenu::PageRow row;
+            row.id = std::string(kNextPrefix) + RowKey(r);
+            row.label = RowLabel(l, r);
+            p.rows.push_back(row);
+        }
+        ingamemenu::PageRow back;
+        back.id = kFirstView;
+        back.label = "Back";
+        p.rows.push_back(back);
+        return p;
+    }
     if (s.previewOn) {
         p.lines.push_back("Your samurai, seen from outside while this");
         p.lines.push_back("page is open. Click a row to change it.");
@@ -1017,7 +1160,8 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         p.lines.push_back(line);
     }
     p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear"));
-    p.lines.push_back(std::string("Hair: ") + (l.at(Row::Hair) ? PickedOption(l, Row::Hair).label : "as the armour has it"));
+    const Row hair = s.heroine ? Row::HerHair : Row::Hair;
+    p.lines.push_back(std::string("Hair: ") + (l.at(hair) ? PickedOption(l, hair).label : "as the armour has it"));
     // The head (beard, hair, mask, helmet) is left out of the player's own view: where to see it.
     if (s.headHidden) p.lines.push_back(kBeardHelp);
     if (c.sounds) {
@@ -1027,8 +1171,11 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
     }
     p.lines.push_back("Kept per save slot; never in the game's save.");
-    for (int i = 0; i < kRows; ++i) {
-        const Row r = static_cast<Row>(i);
+    ingamemenu::PageRow head;
+    head.id = kHeadView;
+    head.label = "Head";  // the Head view: hair, beard, band (one word: a page's link)
+    p.rows.push_back(head);
+    for (const Row r : {Row::Look, Row::Mask, Row::Helmet, Row::Sounds}) {
         if (r == Row::Sounds && !c.sounds) continue;
         ingamemenu::PageRow row;
         row.id = std::string(kNextPrefix) + RowKey(r);
@@ -1097,7 +1244,10 @@ Coverage CoverageOf(const std::string& meshes, OnModel onModel) {
 }
 
 // The rows whose options show meshes (the voice's has none).
-inline constexpr Row kMeshRows[] = {Row::Hair, Row::Beard, Row::Look, Row::Mask, Row::Helmet};
+inline constexpr Row kMeshRows[] = {Row::Hair, Row::Beard, Row::Look, Row::Mask, Row::Helmet,
+                                   Row::Band, Row::Brow, Row::HerHair};
+// The rows of the heroine's model only (hidden on the hero's page; their options are not his groups).
+inline bool HeroineRow(Row r) { return r == Row::Brow || r == Row::HerHair; }
 
 // A row clicked: the next option of that row (round), or every row back to the game's own.
 // False: not one of the page's rows (or nothing changed). `missing`: options skipped (not on the
@@ -1167,7 +1317,13 @@ inline Look LookOf(const json::Value& v, int* skipped) {
         const Row r = static_cast<Row>(i);
         const json::Value& x = v[RowKey(r)];
         if (!x.IsString()) continue;
-        const int at = OptionIndex(r, x.text);
+        int at = OptionIndex(r, x.text);
+        // A band chosen in the Helmet row before 2026-12-18: now the Band row's, with the helmet
+        // hidden (as that choice hid every other head piece), unless the save has a band of its own.
+        if (at < 0 && r == Row::Helmet && OptionIndex(Row::Band, x.text) > 1) {
+            if (!v[RowKey(Row::Band)].IsString()) l.pick[static_cast<int>(Row::Band)] = OptionIndex(Row::Band, x.text);
+            at = OptionIndex(Row::Helmet, "hidden");
+        }
         if (at < 0) {
             ++*skipped;
             continue;
@@ -1357,7 +1513,7 @@ inline HideAs HeadHideOf(std::string_view name) {
         return false;
     };
     const auto has = [&](std::string_view s) { return name.find(s) != std::string_view::npos; };
-    if (name == "hero_head") return HideAs::Face;
+    if (name == "hero_head" || name == kHeroineFace || has("eyebrow")) return HideAs::Face;  // the heroine's too
     if (word("prop") || has("dagger")) return HideAs::None;
     if (has("mask") && word("hair") && name.rfind("hero_hair_", 0) != 0) return HideAs::Mask;
     if (word("hair")) return HideAs::Hair;
@@ -1379,7 +1535,7 @@ inline HideAs HeadHideOf(std::string_view name) {
 inline const char* RigVerdict(int joints) {
     if (joints == static_cast<int>(appearance::kJinJoints)) return "Jin's own: the VR body's joints as they are";
     if (joints <= 0) return "not read";
-    return "NOT Jin's 655: the VR body waits for its own rig check (HeroRig.h)";
+    return "NOT Jin's 655: the VR body runs on it only through the role map (the rigmap lines)";
 }
 
 inline void ApplyPreview(const Preview& p, float m[16]) {

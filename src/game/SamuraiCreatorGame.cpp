@@ -75,6 +75,8 @@ Missing g_missingOptions;  // g_missingMu
 std::atomic<int> g_shown{0}, g_hidden{0}, g_missing{0};
 std::atomic<bool> g_faulted{false};
 std::atomic<bool> g_previewOn{false};
+bool g_headView = false;                 // g_mu: the page's Head view is shown
+std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream file(path, std::ios::binary);
@@ -202,6 +204,7 @@ ingamemenu::PageContent Content() {
     s.faulted = g_faulted.load(std::memory_order_relaxed);
     s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
     s.headHidden = headwear::SkipsReady();  // the head left out of the player's own view
+    s.heroine = g_heroineWorn.load(std::memory_order_relaxed);
     if (!g_config.on) {
         ingamemenu::PageContent off;
         off.title = kPageName;
@@ -214,7 +217,9 @@ ingamemenu::PageContent Content() {
         // The quick fade of the steps out and back (Comfort.h SnapFade): its pipeline made now.
         if (g_config.preview) xr::WantViewSnapFade();
         g_flickReset.store(true, std::memory_order_relaxed);
+        g_headView = false;  // every opening starts at the first view
     }
+    s.headView = g_headView;
     return Page(g_saved.current, g_config, s);
 }
 
@@ -222,6 +227,14 @@ bool Row(const std::string& id, std::string* status) {
     {
         std::lock_guard lock(g_mu);
         if (!g_config.on) return false;
+        bool head = g_headView;
+        if (ViewClick(id, &head)) {
+            if (head == g_headView) return false;
+            g_headView = head;
+            Log("%s: the %s view (%s)", kName, head ? "Head" : "first", Describe(g_saved.current).c_str());
+            if (status) *status = head ? "Head" : "Samurai";
+            return true;
+        }
         const Look before = g_saved.current;
         Missing missing;
         {
@@ -430,10 +443,13 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
     std::vector<uint64_t> keys;
     std::vector<headwear::Part> what;
     int groups = 0, missing = 0;
-    for (int i = 0; i < kHeroMeshCount; ++i) {
-        const headwear::Part part = HeadHidePart(HeadHideOf(kHeroMeshes[i]));
+    // His meshes, then the heroine's face, brows and hairs (only groups of her model: on his,
+    // they are all "not on it", and the reverse).
+    for (int i = 0; i < kHeroMeshCount + kHeroineMeshCount; ++i) {
+        const char* mesh = i < kHeroMeshCount ? kHeroMeshes[i] : kHeroineMeshes[i - kHeroMeshCount];
+        const headwear::Part part = HeadHidePart(HeadHideOf(mesh));
         if (part == headwear::Part::None) continue;
-        const intptr_t record = GroupOf(pawn, def, GroupHash(kHeroMeshes[i]));
+        const intptr_t record = GroupOf(pawn, def, GroupHash(mesh));
         if (record <= 0) {
             ++missing;
             continue;
@@ -450,9 +466,9 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
         }
     }
     const int unknown = headwear::SetWornKeys(keys.data(), what.data(), static_cast<int>(keys.size()));
-    Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d hair, beard, mask and head-piece "
-        "group(s) of his model (%d not on it); %d of the keys NOT in its built-in table (hidden through the eyes "
-        "only from now)",
+    Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d face, hair, beard, mask and "
+        "head-piece group(s) of the model (%d not on it); %d of the keys NOT in its built-in table (hidden through "
+        "the eyes only from now)",
         kName, keys.size(), groups, missing, unknown);
 }
 
@@ -660,6 +676,13 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
         c = g_config;
     }
     const auto onModel = [&](const std::string& mesh) { return GroupOf(pawn, def, GroupHash(mesh)) > 0; };
+    const bool heroine = onModel(kHeroineFace);
+    g_heroineWorn.store(heroine);
+    int herOn = 0;
+    for (int i = 0; i < kHeroineMeshCount; ++i) herOn += onModel(kHeroineMeshes[i]) ? 1 : 0;
+    Log("%s: the model worn: %s (the heroine's face, brows and hairs on it: %d of %d); the Head view shows %s", kName,
+        heroine ? "the Legends heroine's" : "the hero's", herOn, kHeroineMeshCount,
+        heroine ? "her Hair, Brow and Band" : "his Hair, Beard and Band");
     int on = 0;
     std::vector<std::string> notOn;
     for (int i = 0; i < kHeroMeshCount; ++i) {
@@ -675,13 +698,20 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
     LogList("  the hero's meshes NOT on his model", notOn);
     Missing m;
     std::vector<std::string> none, partly;
+    int otherBody = 0;  // the other model's rows' options (not on this one: expected, a count only)
     for (const creator::Row r : kMeshRows) {
         const Options o = OptionsOf(r);
+        const bool otherRow = HeroineRow(r) != heroine && (HeroineRow(r) || r == creator::Row::Hair ||
+                                                           r == creator::Row::Beard);
         for (int i = 1; i < o.count && i < 64; ++i) {
             const Coverage cov = CoverageOf(MeshesOf(r, i, c), onModel);
             if (!cov.meshes) continue;  // shows nothing of its own (a "none"): never skipped
             if (cov.None()) {
                 m.bits[static_cast<int>(r)] |= 1ull << i;
+                if (otherRow) {
+                    ++otherBody;
+                    continue;
+                }
                 none.push_back(std::string(RowKey(r)) + " " + o.list[i].key);
             } else if (cov.Partly()) {
                 std::string what = std::string(RowKey(r)) + " " + o.list[i].key + " (";
@@ -694,8 +724,9 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
         std::lock_guard lock(g_missingMu);
         g_missingOptions = m;
     }
-    Log("%s: %zu option(s) not on the hero's model, skipped by their rows; %zu shown in part (pieces not on it)", kName,
-        none.size(), partly.size());
+    Log("%s: %zu option(s) not on the hero's model, skipped by their rows; %zu shown in part (pieces not on it); %d "
+        "of the other body's rows (hidden on this one's page)",
+        kName, none.size(), partly.size(), otherBody);
     LogList("  options skipped (none of their pieces on the model)", none);
     LogList("  options shown in part (the pieces not on the model)", partly);
 }
@@ -891,13 +922,14 @@ void ReadSwitch(const std::wstring& dir) {
             g_config = ParseConfig(text, present);
             Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, %.0f deg round from the front, the body %.0f "
                 "deg %s of the view; the VR menu's pause x%.3f while the page is shown); the Sounds row %s; the "
-                "game's hero voice: %s; the game hero's grunts: %s; %zu mesh set(s) from the file%s",
+                "game's hero voice: %s; the game hero's grunts: %s; %zu mesh set(s) from the file; the body: %s%s",
                 kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
                 g_config.preview ? "on" : "off", g_config.distanceCm, g_config.orbitDeg, std::fabs(g_config.sideDeg),
                 g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale,
                 !g_config.sounds ? "off" : g_config.soundsTest ? "live, with the hero_outfit test" : "live",
                 herovoice::ScopeName(VoiceScope(g_config)), herogrunts::ModeName(GruntsMode(g_config)),
                 g_config.sets.size(),
+                g_config.heroine ? "the Legends heroine's (from the next load, if her rig maps)" : "the hero's",
                 g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();
             Replan();
