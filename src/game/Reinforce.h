@@ -59,7 +59,9 @@ struct Settings {
     bool add = true;              // b)
     bool farOn = true;            // c)
     bool bodies = true;           // b) and c) make members (more_enemies.txt `person` ships on)
-    bool banner = true;           // the verdicts' banner
+    // Off by default (2026-12-18, the merge with WP1): the territory part shows the one fall banner
+    // with the verdicts (TerritoryGame); `banner` shows this one too.
+    bool banner = false;          // the verdicts' banner
     heat::Weights weights;
 };
 
@@ -129,6 +131,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             else if (w == "no_far") s.farOn = false;
             else if (w == "no_bodies") s.bodies = false;
             else if (w == "no_banner") s.banner = false;
+            else if (w == "banner") s.banner = true;
             else if (w == "heat") {
                 std::string name;
                 float v = 0.0f;

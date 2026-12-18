@@ -178,6 +178,7 @@ constexpr int kMakePerTick = 2;  // members asked a tick at most (the budget ref
 
 struct Run {
     Attempt a;
+    bool arrivalNoted = false;  // the territory told that relief arrived (Swift lost)
     char name[96] = "";
     tt::Kind kind = tt::Kind::Other;
     float at[3] = {};
@@ -607,6 +608,7 @@ void StepAll(uint64_t now, uint64_t dtMs) {
         }
     }
     g_run.a.spotted += in.spotted;
+    if (in.spotted > 0) territory::NoteSpotted(g_run.a.id);  // the territory's verdict: Unseen lost
     heat::Perks perks;
     perks.muffled = g_muffled.load(std::memory_order_relaxed);
     perks.rally = g_rally.load(std::memory_order_relaxed);
@@ -621,6 +623,12 @@ void StepAll(uint64_t now, uint64_t dtMs) {
         g_run.lastLoggedHeat = hr.after;
     }
     KeepHeat(g_run.a.id, g_run.heat, now);
+    // Relief counts as arrived `arrive` s after the first wave (Reinforce.h Verdicts): tell the territory once.
+    if (!g_run.arrivalNoted && g_run.a.firstWaveMs &&
+        now >= g_run.a.firstWaveMs + static_cast<uint64_t>(g_now.arriveS * 1000.0f)) {
+        g_run.arrivalNoted = true;
+        territory::NoteReliefArrived(g_run.a.id);
+    }
     // The director.
     Obs o;
     o.alarm = in.alarm;
@@ -711,6 +719,8 @@ void ReadSwitch(const std::wstring& dir) {
     }
     g_on.store(s.on, std::memory_order_relaxed);
     g_probe.store(s.probe, std::memory_order_relaxed);
+    // WP1 and WP3 together: while the director sends the waves, the fixed counter waves step aside.
+    fortress::HandOffWaves(s.on && !s.probe);
     {
         std::lock_guard lock(g_mutex);
         g_settings = s;
