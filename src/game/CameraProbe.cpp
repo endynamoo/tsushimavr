@@ -68,6 +68,7 @@
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
+#include "game/jutsu/ShadowDoubleGame.h"
 #include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
@@ -26238,6 +26239,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         firePair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
         flame::Project(firePair.scene(), firePair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuFire);
         tsukumo::SpiritScene(flameNow, &art);
+        shadowdouble::AddToScene(flameNow, &art);  // Bunshin's double, in the same spirit fire
         spiritPair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
         flame::Project(spiritPair.scene(), spiritPair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuSpirit);
     }

@@ -76,8 +76,8 @@ void TestIds() {
 void TestConfig() {
     const js::Config d = js::Parse("");
     Check("config: on by default", d.on && d.badLines == 0);
-    Check("config: ghost_host 1 Resolve (its own), no cooldown",
-          Near(d.rule(js::Spell::GhostHost).cost, 1.0f) && d.rule(js::Spell::GhostHost).selfPays &&
+    Check("config: ghost_host (Bunshin) 2, the gate's (no drain of its own), no cooldown",
+          Near(d.rule(js::Spell::GhostHost).cost, 2.0f) && !d.rule(js::Spell::GhostHost).selfPays &&
               Near(d.rule(js::Spell::GhostHost).cooldownS, 0.0f));
     Check("config: chi_homura its own cost, no cooldown",
           Near(d.rule(js::Spell::ChiHomura).cost, 0.0f) && d.rule(js::Spell::ChiHomura).selfPays &&
@@ -116,23 +116,23 @@ void TestGhostHost() {
               n.Decide(js::Spell::GhostHost, none, Have(1001, 2.0f)).refusal == js::Refusal::None &&
                   Near(n.LeftS(js::Spell::GhostHost, 1001), 0.0f));
         Check("ghost: no cooldown, but Ki still limits",
-              n.Decide(js::Spell::GhostHost, none, Have(1001, 0.5f)).refusal == js::Refusal::Resolve);
+              n.Decide(js::Spell::GhostHost, none, Have(1001, 1.5f)).refusal == js::Refusal::Resolve);
     }
     // A cooldown the player sets (jutsu.txt) still works.
     const js::Config c = js::Parse("cooldown ghost_host 30\n");
     js::Book b;
     js::Decision d = b.Decide(js::Spell::GhostHost, c, Have(1000, 2.0f));
-    Check("ghost: 2 Resolve, cast, its own pays", d.refusal == js::Refusal::None && d.pay == js::Pay::Effect &&
-                                                       Near(d.resolve, 0.0f));
+    Check("ghost: 2 Resolve, cast, the art spends the gate's 2", d.refusal == js::Refusal::None &&
+                                                                    d.pay == js::Pay::Resolve && Near(d.resolve, 2.0f));
     b.Commit(js::Spell::GhostHost, c, 1000);
     d = b.Decide(js::Spell::GhostHost, c, Have(11000, 2.0f));
     Check("ghost: 10 s later, cooling down", d.refusal == js::Refusal::Cooldown && Near(d.leftS, 20.0f));
     d = b.Decide(js::Spell::GhostHost, c, Have(31000, 2.0f));
     Check("ghost: 30 s later, again", d.refusal == js::Refusal::None);
-    d = b.Decide(js::Spell::GhostHost, c, Have(31000, 0.5f));
-    Check("ghost: half a Resolve, refused", d.refusal == js::Refusal::Resolve && Near(d.need, 1.0f));
-    d = b.Decide(js::Spell::GhostHost, c, Have(31000, 0.9995f));
-    Check("ghost: a hair under 1 counts as 1", d.refusal == js::Refusal::None);
+    d = b.Decide(js::Spell::GhostHost, c, Have(31000, 1.5f));
+    Check("ghost: one and a half, refused", d.refusal == js::Refusal::Resolve && Near(d.need, 2.0f));
+    d = b.Decide(js::Spell::GhostHost, c, Have(31000, 1.9995f));
+    Check("ghost: a hair under 2 counts as 2", d.refusal == js::Refusal::None);
     d = b.Decide(js::Spell::GhostHost, c, Have(31000, 0.0f, 0, false));
     Check("ghost: Resolve not known, free", d.refusal == js::Refusal::None && d.pay == js::Pay::NotKnown);
     d = b.Decide(js::Spell::GhostHost, c, Have(31000, 0.0f, 0, true, true));
@@ -272,7 +272,7 @@ void TestTable() {
                   *o->name && *o->says && tsv::ingamemenu::OneWord(o->button) && o->power > 1.0f);
         }
     }
-    Check("table: nine known from the start (the six basics, Sumigakure, Ghost Host, Genjutsu)", basics == 9);
+    Check("table: nine known from the start (the six basics, Sumigakure, Bunshin, Genjutsu)", basics == 9);
     // The old spells' signs are the table's they came from.
     const tsv::handsigns::Config legends = tsv::handsigns::Parse(true, tsv::handsigns::kBetaLegends);
     for (const js::OldSpell& o : js::kOldTable) {
@@ -344,7 +344,7 @@ void TestRegistry() {
           std::string(js::ShownOf(today, js::Spell::Urami).name) == "Chi-Homura" &&
               std::string(js::ShownOf(full, js::Spell::Urami).name) == "Urami");
     Check("shown: the mod's own by their names",
-          std::string(js::ShownOf(today, js::Spell::GhostHost).name) == "Ghost Host");
+          std::string(js::ShownOf(today, js::Spell::GhostHost).name) == "Bunshin");
 }
 
 hm::Foe F(float dx, float dy, bool ok = true) {

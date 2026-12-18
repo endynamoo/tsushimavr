@@ -118,6 +118,7 @@
 #include "game/SumigakureGame.h"
 #include "game/UramiGame.h"
 #include "game/jutsu/HitodamaGame.h"
+#include "game/jutsu/ShadowDoubleGame.h"
 #include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
@@ -5576,6 +5577,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     arbiter::NoteHit();
     Remember(landed);
+    shadowdouble::NoteStrike(target, false, g_swing.number());  // Bunshin: the double echoes it
     FeelHit(hit.amount, g_before, hit.target);
     ToDismember(hit, thrust, landed.speed, landed.killed, g_before, hilt, tip, "a real hit",
                 false, false);
@@ -10079,6 +10081,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         }
         swing->Hit(target);
         NoteFoe(target);
+        if (!beast) shadowdouble::NoteStrike(target, true, swing->number() * 2u + (side ? 1u : 0u));  // Bunshin (one id a fist)
         xr::PunchPulse(side, weapon::StrikeFeel(hands, speed));
         const bool killed = !(before > hit.amount);
         if (where.part == damage::Part::Head && !beast && critical) {
@@ -10148,6 +10151,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     }
     const bool made = MakeHit(hit);
     const bool killed = made && !(before > hit.amount);
+    if (made && !beast) shadowdouble::NoteStrike(target, true, swing->number() * 2u + (side ? 1u : 0u));  // Bunshin (one id a fist)
     if (made && where.part == damage::Part::Head && !beast) {
         HeadKick(jin, target, ray.at, velocity, measured, killed);
     } else if (made && !beast) {
@@ -11863,88 +11867,6 @@ void SwapTrack(Track& t) {
 }
 
 
-// --- Ghost Host (GhostHost.h): the hand-sign spell's echo strikes --------------------------
-//
-// The cast comes from the XR thread (CastGhostHost); everything else is the camera update's
-// own (GhostHostStep, in Update next to the dashes, where rays may be cast).
-std::mutex g_ghostLock;
-ghosthost::Config g_ghostConfig;  // ghost_host.txt (SetGhostHost)
-std::atomic<bool> g_ghostAsk{false};
-std::atomic<float> g_ghostAskPower{1.0f};  // the cast's (Jutsu.h PowerOf)
-float g_ghostPower = 1.0f;                 // the live host's: more ghosts (the camera update)
-std::atomic<bool> g_ghostUp{false};  // g_ghost.live, for any thread (the toggle)
-std::atomic<uint32_t> g_jinStruck{0};  // hits on Jin with damage (NoteJinStruck)
-
-struct GhostRun {
-    bool live = false;
-    uint64_t at = 0;
-    uint64_t listedAt = 0;
-    uintptr_t foes[ghosthost::kMostGhosts] = {};
-    int count = 0;
-    ghosthost::EchoTimer echo;
-    uint32_t struckSeen = 0;
-    int swings = 0;     // echoed
-    int hits = 0;       // echo hits made
-    int taken = 0;      // hits Jin took
-    float spent = 0.0f; // Resolve taken (cast included)
-    bool emptied = false; // Ki: a running cost (a hit dealt or taken) found it empty
-    uint64_t struckAt = 0;  // the last strike or echo (the ghosts' own strike counts from it)
-    int strikes = 0;        // the ghosts' own strikes (volleys)
-    int ownHits = 0;        // hits of those
-    int smokes = 0;         // spirit smokes made
-    int sounds = 0;         // spawn-in sounds played
-    ghosthost::SmokeGate smoke;
-};
-GhostRun g_ghost;  // the camera update's own
-
-ghosthost::Config GhostConfig() {
-    std::lock_guard lock(g_ghostLock);
-    return g_ghostConfig;
-}
-
-// The enemies in the fight near Jin, added to the ghosts (up to `most`); the dead let go.
-void GhostList(const ghosthost::Config& c, GhostRun& r) {
-    int kept = 0;
-    for (int i = 0; i < r.count; ++i) {
-        if (Strikable(r.foes[i]) && LifeOf(r.foes[i]) == 0) r.foes[kept++] = r.foes[i];
-    }
-    r.count = kept;
-    debugtools::NearFoe listed[32];
-    debugtools::FoeCount count;
-    const int n = debugtools::AllFoesNear(listed, 32, c.range * 100.0f, &count);
-    const int most = jutsu::Empowered(c.most, g_ghostPower, ghosthost::kMostGhosts);
-    for (int i = 0; i < n && r.count < most; ++i) {
-        const uintptr_t who = listed[i].who;
-        if (!who || !(listed[i].aware || FoughtLately(who) || debugtools::InFight(who))) continue;
-        if (ghostclones::IsClone(who)) continue;
-        if (!Strikable(who) || LifeOf(who) != 0) continue;
-        bool have = false;
-        for (int k = 0; k < r.count && !have; ++k) have = r.foes[k] == who;
-        if (!have) r.foes[r.count++] = who;
-    }
-}
-
-// The ghost's anchor for `foe`, at chest height (the world, cm).
-bool GhostAnchor(uintptr_t jin, uintptr_t foe, float anchorCm, float out[3], float* apart) {
-    float a[3] = {}, b[3] = {};
-    if (!Read(jin + 0x180, a, sizeof(a)) || !Read(foe + 0x180, b, sizeof(b))) return false;
-    float flat[2];
-    if (!ghosthost::Anchor(a, b, anchorCm, flat)) return false;
-    out[0] = flat[0];
-    out[1] = flat[1];
-    out[2] = b[2] + 130.0f;
-    if (apart) *apart = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
-    // A visible clone up for him (ghost_host.txt "visible"): the echo comes from its chest.
-    float c[3] = {};
-    const uintptr_t clone = ghostclones::CloneFor(foe);
-    if (clone && Read(clone + 0x180, c, sizeof(c)) && std::isfinite(c[0] + c[1] + c[2])) {
-        out[0] = c[0];
-        out[1] = c[1];
-        out[2] = c[2] + 130.0f;
-    }
-    return true;
-}
-
 // Iai's empty flash (IaiGame.cpp: a fast draw with no enemy to dash to): a glint off the blade's
 // tip along its motion, so the draw never feels dead.
 void EmptyFlashNow() {
@@ -11965,380 +11887,9 @@ void EmptyFlashNow() {
     blockhit::Contact(&burst, -1, true);
 }
 
-// Sparks where a ghost stands or strikes (sparks.txt shows them; the newest two are drawn).
-void GhostSparks(const float at[3], float power) {
-    static uint32_t count = 0;
-    sparks::Burst burst;
-    for (int k = 0; k < 3; ++k) {
-        burst.at[k] = at[k];
-        burst.away[k] = k == 2 ? 1.0f : 0.0f;
-    }
-    burst.power = power;
-    burst.size = 0.6f;
-    burst.seed = 0x27D4EB2Fu * ++count;
-    blockhit::Contact(&burst, -1, true);
-}
-
-// The ghost's look and sound (2026-12-11, the owner: "it didn't do anything"): the game's smoke
-// bomb set off at `feet` (the spirit smoke; GhostHost.h SmokeGate paces it), and the Legends
-// spawn-in's cue played there (Spirit's, which plays on this build). The game's thread.
-constexpr uint64_t kGhostSound = fxcat::NameHash("fx_legends_player_spawn_in");
-void GhostShow(uintptr_t jin, GhostRun& r, int slot, const float feet[3], const ghosthost::Config& c,
-               uint64_t now, const char* why) {
-    if (!std::isfinite(feet[0] + feet[1] + feet[2])) return;
-    static bool toldNoSmoke = false;
-    bool fused = false;
-    if (r.smoke.Allow(slot, now, c.smoke)) {
-        if (smokeatpoint::Ready(&fused) && fused) {
-            if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
-                                    why)) {
-                ++r.smokes;
-            }
-        } else if (!toldNoSmoke) {
-            toldNoSmoke = true;
-            Log("%s: the spirit smoke: the game's smoke bomb code was not found (SmokeAtPoint): "
-                "the ghosts show by their sound, sparks and the hits' blood only",
-                ghosthost::kName);
-        }
-    }
-    static uint64_t soundAt = 0;
-    if (jin && now >= soundAt + 120) {  // one cue for strikes in the same moment
-        soundAt = now;
-        if (chihomura::SoundPlayOnce(jin, kGhostSound, feet) == 1) ++r.sounds;
-    }
-}
-
-// Ki while on (KiGame.h), else Jin's Resolve.
-bool GhostResolve(float* value) { return ki::Read(g_base, value); }
-
-// Ghost Host's cost: Ki's keys while on (ki.txt `cost ghost_host`), else ghost_host.txt's.
-float GhostCost(const ghosthost::Config& c) { return ki::Cost(ki::Ability::GhostHost, c.cost); }
-
-void GhostSpend(const ghosthost::Config& c, GhostRun& r, float amount, const char* what) {
-    if (!(amount > 0.0f) || c.dry) return;
-    if (ki::Free()) return;  // free (ki.txt free; or, with ki.txt off, infinite_resolve.txt)
-    float before = 0.0f, after = 0.0f;
-    const bool known = GhostResolve(&before);
-    const bool spent = known && ki::Spend(g_base, ki::Ability::GhostHost, amount);
-    GhostResolve(&after);
-    if (spent) r.spent += amount;
-    if (ki::On() && r.live && std::strcmp(what, "the cast") != 0 && !(after > 0.001f)) r.emptied = true;
-    Log("%s: %.2f %s for %s: %s", ghosthost::kName, amount, ki::Unit(), what,
-        !known   ? "Resolve is not known (mushin.txt `resolve at`): not spent"
-        : spent  ? "spent"
-                 : "the write FAILED");
-    if (spent) Log("%s: %s %.2f -> %.2f", ghosthost::kName, ki::Unit(), before, after);
-}
-
-// The spell ends (`why`): the clones go, the log's summary. Turned off by its sign: each ghost
-// vanishes in the spirit smoke, a firm pulse and the banner "Ghost Host: off".
-void GhostEnd(uintptr_t jin, const ghosthost::Config& c, ghosthost::End why, uint64_t now) {
-    const bool toggled = why == ghosthost::End::Toggled;
-    int puffs = 0;
-    if (toggled && jin && c.smoke > 0.0f) {
-        bool fused = false;
-        const bool smoke = smokeatpoint::Ready(&fused) && fused;
-        for (int i = 0; smoke && i < g_ghost.count; ++i) {
-            float anchor[3];
-            if (!GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, nullptr)) continue;
-            const float feet[3] = {anchor[0], anchor[1], anchor[2] - 130.0f};
-            if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
-                                    "Ghost Host: a ghost vanishes")) {
-                ++puffs;
-            }
-        }
-        float at[3] = {};
-        if (Read(jin + 0x180, at, sizeof(at)) && chihomura::SoundPlayOnce(jin, kGhostSound, at) == 1) {
-            ++g_ghost.sounds;
-        }
-    }
-    g_ghost.live = false;
-    g_ghostUp.store(false, std::memory_order_relaxed);
-    ghostclones::End(ghosthost::EndName(why));
-    mushin::SkillGust(0.3f);
-    if (toggled) {
-        xr::CuePulse(0.6f, 160);
-        xr::debugpanellayer::ShowBanner("Ghost Host: off", 2000, ki::kYawDeg, ki::kPitchDeg);
-    }
-    Log("%s: ENDS (%s) after %.1f s: %d swing(s) echoed, %d own strike(s), %d echo hit(s) "
-        "(%d of them the ghosts' own), %d hit(s) taken, %.2f Resolve spent; %d spirit smoke(s), "
-        "%d sound(s)%s",
-        ghosthost::kName, ghosthost::EndName(why), (now - g_ghost.at) / 1000.0, g_ghost.swings,
-        g_ghost.strikes, g_ghost.hits, g_ghost.ownHits, g_ghost.taken, g_ghost.spent, g_ghost.smokes,
-        g_ghost.sounds, toggled ? (puffs > 0 ? "; the ghosts vanish in smoke, banner \"Ghost Host: off\""
-                                             : "; banner \"Ghost Host: off\" (no smoke made)")
-                                : "");
-}
-
-void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool dead) {
-    if (!c.on) {
-        Log("%s: cast, but ghost_host.txt says \"off\": nothing happens", ghosthost::kName);
-        jutsu::Refund(jutsu::Spell::GhostHost, "ghost_host.txt says off");
-        return;
-    }
-    if (!jin || dead) {
-        Log("%s: cast, but Jin is not known or down: nothing happens", ghosthost::kName);
-        jutsu::Refund(jutsu::Spell::GhostHost, "Jin is not known or down");
-        return;
-    }
-    if (g_ghost.live) {
-        GhostEnd(jin, c, ghosthost::End::Toggled, now);  // the toggle: its sign again turns it off
-        return;
-    }
-    float resolve = 0.0f;
-    const bool known = GhostResolve(&resolve);
-    const bool free = ki::Free();
-    if (c.resolveProbe) {
-        // P3: a direct write of -0.5; does the HUD's bar follow?
-        float after = 0.0f;
-        const bool wrote = known && mushin::SpendJinResolve(g_base, 0.5f);
-        const bool read = GhostResolve(&after);
-        Log("%s: RESOLVE PROBE: before %.3f%s, a direct write of -0.5 %s, after %.3f%s: say "
-            "whether the HUD's Resolve bar moved now (or only at the game's next change)",
-            ghosthost::kName, resolve, known ? "" : " (NOT known)", wrote ? "made" : "NOT made",
-            after, read ? "" : " (NOT read)");
-        if (read) resolve = after;
-    }
-    ghosthost::Config paying = c;
-    paying.cost = GhostCost(c);
-    if (!ghosthost::MayCast(paying, known, resolve, free)) {
-        Log("%s: refused: %.2f %s, it costs %.2f", ghosthost::kName, resolve, ki::Unit(),
-            paying.cost);
-        ki::Refuse(ki::Ability::GhostHost, ki::Refusal::NotEnough, resolve, paying.cost);
-        jutsu::Refund(jutsu::Spell::GhostHost, "Ghost Host refused it (Resolve)");
-        return;
-    }
-    g_ghost = GhostRun{};
-    g_ghost.live = true;
-    g_ghostUp.store(true, std::memory_order_relaxed);
-    g_ghost.at = now;
-    g_ghost.listedAt = now;
-    g_ghost.struckAt = now;
-    g_ghost.struckSeen = g_jinStruck.load(std::memory_order_relaxed);
-    g_ghost.echo.Skip(g_swing.number());  // the swing now (if any) is not echoed
-    GhostList(c, g_ghost);
-    GhostSpend(c, g_ghost, paying.cost, "the cast");
-    mushin::SkillGust(0.6f);  // the clone's wind (mushin_wind.txt), and a long pulse
-    char list[ghosthost::kMostGhosts * 32] = "";
-    char lasts[48];
-    if (c.time > 0.0f) {
-        std::snprintf(lasts, sizeof(lasts), "%.0f s", c.time);
-    } else {
-        std::snprintf(lasts, sizeof(lasts), "until its sign turns it off");
-    }
-    for (int i = 0; i < g_ghost.count; ++i) {
-        float anchor[3], apart = 0.0f;
-        const bool placed = GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, &apart);
-        if (placed) {
-            GhostSparks(anchor, 0.7f);
-            const float feet[3] = {anchor[0], anchor[1], anchor[2] - 130.0f};
-            GhostShow(jin, g_ghost, i, feet, c, now, "Ghost Host: a ghost appears");
-        }
-        char one[48];
-        std::snprintf(one, sizeof(one), "%s%llX %.1f m", i ? ", " : "",
-                      static_cast<unsigned long long>(g_ghost.foes[i]), apart / 100.0f);
-        std::strncat(list, one, sizeof(list) - std::strlen(list) - 1);
-    }
-    ghostclones::Begin(c, jin, g_ghost.foes, g_ghost.count, now);
-    Log("%s: UP%s: %d ghost(s) (%s), %.0f%% of the weapon's damage per echo, %s, %.2f "
-        "Resolve a hit dealt, %.2f a hit taken%s; the ghosts strike on their own %s; spirit smoke "
-        "%s (%d made at the cast)",
-        ghosthost::kName, c.dry ? " (DRY: no hits, no Resolve)" : "", g_ghost.count,
-        g_ghost.count ? list : "no enemy in the fight yet", c.echo * 100.0f, lasts, c.perHit,
-        c.perTaken, free ? " (infinite_resolve.txt: free)" : "",
-        c.strike > 0.0f ? "every few s (ghost_host.txt strike)" : "never (strike 0)",
-        c.smoke > 0.0f ? "on" : "off (smoke 0)", g_ghost.smokes);
-}
-
-// The echo of swing `number`: one hit on every ghosted enemy Jin's blade did not meet. `own`:
-// the ghosts' own strike instead (no swing; free), GhostHost.h `strike`.
-void GhostEcho(uintptr_t jin, uintptr_t ignore, const ghosthost::Config& c, uint32_t number,
-               bool own, uint64_t now) {
-    const bool heavy = !own && g_heavyOn.load(std::memory_order_relaxed) && g_heavy.HeavyIn(number);
-    const char* kind = own ? "the ghosts' own strike" : "swing";
-    int made = 0, tried = 0;
-    for (int i = 0; i < g_ghost.count; ++i) {
-        const uintptr_t foe = g_ghost.foes[i];
-        if (!Strikable(foe) || LifeOf(foe) != 0) continue;
-        if (!own && BladeMetIn(number, foe)) {
-            if (c.dry) {
-                Log("%s DRY: swing %u: %llX skipped (Jin's own blade met him)", ghosthost::kName,
-                    number, static_cast<unsigned long long>(foe));
-            }
-            continue;
-        }
-        ++tried;
-        float anchor[3], apart = 0.0f;
-        if (!GhostAnchor(jin, foe, c.anchor, anchor, &apart)) continue;
-        Hit hit;
-        float plain = 25.0f;
-        groundray::BladeHit met;
-        const char* why = RayHitOn(jin, ignore, foe, &hit, &plain, anchor, &met);
-        const bool guarding = (g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(foe)) ||
-                              (g_soloOn.load(std::memory_order_relaxed) && SoloReactingNow(foe));
-        const float health = Health(foe);
-        hit.amount = ghosthost::EchoAmount(plain, c.echo);
-        hit.throughGuard = heavy;
-        if (c.dry || why) {
-            Log("%s%s: %s %u on %llX, %.1f m from Jin: %s; %s, %.1f damage (%.0f%% of %.1f) "
-                "into %.2f health%s",
-                ghosthost::kName, c.dry ? " DRY" : "", kind, number, static_cast<unsigned long long>(foe),
-                apart / 100.0f, why ? why : "the ray from his ghost reaches him",
-                guarding ? (heavy ? "he guards, a heavy swing: through it" : "he guards: blocked")
-                         : "not guarding",
-                hit.amount, c.echo * 100.0f, plain, health, c.dry ? " (no hit: dry)" : ": no hit");
-            continue;
-        }
-        if (!MakeHit(hit)) {
-            Log("%s: %s %u on %llX: the game's hit was NOT made", ghosthost::kName, kind, number,
-                static_cast<unsigned long long>(foe));
-            continue;
-        }
-        ++made;
-        GhostSparks(met.at, 0.8f);
-        float feet[3] = {};
-        if (Read(foe + 0x180, feet, sizeof(feet))) {
-            GhostShow(jin, g_ghost, i, feet, c, now, "Ghost Host: a ghost strikes");
-        }
-        Log("%s: %s %u: echo hit on %llX, %.1f m away, %.1f damage into %.2f health%s",
-            ghosthost::kName, kind, number, static_cast<unsigned long long>(foe), apart / 100.0f,
-            hit.amount, health,
-            guarding ? (heavy ? " (he guards: a heavy swing goes through)" : " (he guards: blocked)")
-                     : "");
-    }
-    g_ghost.struckAt = now;
-    g_ghost.hits += made;
-    if (own) {
-        ++g_ghost.strikes;
-        g_ghost.ownHits += made;
-        if (tried == 0 && !c.dry) {
-            Log("%s: the ghosts' own strike %u: no ghosted enemy to strike (%d ghost(s))",
-                ghosthost::kName, number, g_ghost.count);
-        }
-        return;  // free: the cast paid for them
-    }
-    ++g_ghost.swings;
-    if (made > 0) {
-        char what[64];
-        std::snprintf(what, sizeof(what), "%d echo hit(s) of swing %u", made, number);
-        GhostSpend(c, g_ghost, ghosthost::Drain(c, made, 0), what);
-    } else if (tried == 0 && !c.dry) {
-        Log("%s: swing %u: no ghosted enemy to echo on (%d ghost(s))", ghosthost::kName, number,
-            g_ghost.count);
-    }
-}
-
-void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
-    const bool ask = g_ghostAsk.exchange(false, std::memory_order_relaxed);
-    if (!ask && !g_ghost.live) return;
-    const ghosthost::Config c = GhostConfig();
-    const bool may = g_ready.load(std::memory_order_relaxed) && !g_failed.load();
-    if (ask) {
-        if (!may) {
-            Log("%s: cast, but the real hits are not ready (or failed): nothing happens",
-                ghosthost::kName);
-            jutsu::Refund(jutsu::Spell::GhostHost, "the real hits are not ready");
-        } else {
-            // A cast (not the toggle's off): its power, for this host.
-            if (!g_ghost.live) {
-                g_ghostPower = g_ghostAskPower.load(std::memory_order_relaxed);
-                if (g_ghostPower != 1.0f) {
-                    Log("%s: EMPOWERED (two hands): up to %d ghosts (x%.1f)", ghosthost::kName,
-                        jutsu::Empowered(c.most, g_ghostPower, ghosthost::kMostGhosts), g_ghostPower);
-                }
-            }
-            GhostStart(jin, c, now, dead);
-        }
-    }
-    if (!g_ghost.live) return;
-    if (now - g_ghost.listedAt >= 1000) {  // newcomers to the fight get a ghost too
-        g_ghost.listedAt = now;
-        GhostList(c, g_ghost);
-    }
-    ghostclones::Step(c, jin, g_ghost.foes, g_ghost.count, now);  // "visible": the clones
-    // Hits Jin took while it lasts.
-    const uint32_t struck = g_jinStruck.load(std::memory_order_relaxed);
-    const int taken = static_cast<int>(struck - g_ghost.struckSeen);
-    g_ghost.struckSeen = struck;
-    if (taken > 0) {
-        g_ghost.taken += taken;
-        char what[48];
-        std::snprintf(what, sizeof(what), "%d hit(s) Jin took", taken);
-        GhostSpend(c, g_ghost, ghosthost::Drain(c, 0, taken), what);
-    }
-    // The player's swings: each that is a cut or a thrust, fast enough, echoes at its end.
-    const bool qualified = g_swing.active() && g_swing.peak() >= c.speed &&
-                           g_swing.Judge(100.0f, g_run).stroke != swing::Stroke::None;
-    const uint32_t echo = g_ghost.echo.Update(g_swing.number(), g_swing.active(), qualified, now);
-    if (echo != 0 && jin && ignore && may && !dead && !g_moving.load(std::memory_order_relaxed)) {
-        ghostclones::Swing(c, echo);  // "visible": each clone is asked an attack at its enemy
-        GhostEcho(jin, ignore, c, echo, false, now);
-    } else if (jin && ignore && may && !dead && !g_moving.load(std::memory_order_relaxed) &&
-               ghosthost::StrikeDue(c, g_ghost.struckAt, now, g_ghost.count)) {
-        // The ghosts' own strike (GhostHost.h `strike`): with no swing of Jin's (his sword may
-        // be sheathed), each ghosted enemy is struck by his ghost, seen and heard.
-        const uint32_t number = static_cast<uint32_t>(g_ghost.strikes + 1);
-        ghostclones::Swing(c, number);
-        GhostEcho(jin, ignore, c, number, true, now);
-    }
-    ghosthost::World w;
-    w.down = dead || g_downed.load(std::memory_order_relaxed);
-    w.riding = g_mounts.mount() != 0;
-    w.cutscene = clockslot::CutsceneNow(now);
-    w.menu = clockslot::MenuNow(now);
-    w.resolveKnown = GhostResolve(&w.resolve);
-    // Ki: the cast may take the last key; it ends when a hit's cost finds Ki empty, not at once.
-    if (ki::On() && !g_ghost.emptied) w.resolve = w.resolve > 1.0f ? w.resolve : 1.0f;
-    w.free = ki::Free();
-    w.foes = g_ghost.count;
-    const ghosthost::End end = ghosthost::EndNow(c, w, now - g_ghost.at);
-    if (end != ghosthost::End::None) GhostEnd(jin, c, end, now);
-}
-
 }  // namespace
 
 void EmptyFlash() { EmptyFlashNow(); }
-
-void SetGhostHost(bool exists, const std::string& text) {
-    const ghosthost::Config c = ghosthost::Parse(exists, text);
-    ghosthost::Config was;
-    {
-        std::lock_guard lock(g_ghostLock);
-        was = g_ghostConfig;
-        g_ghostConfig = c;
-    }
-    static bool told = false;
-    if (!told || was.on != c.on || was.dry != c.dry || was.resolveProbe != c.resolveProbe ||
-        was.echo != c.echo || was.time != c.time || was.range != c.range || was.most != c.most ||
-        was.cost != c.cost || was.perHit != c.perHit || was.perTaken != c.perTaken ||
-        was.speed != c.speed || was.anchor != c.anchor || was.strike != c.strike ||
-        was.smoke != c.smoke || was.visible != c.visible ||
-        was.visibleProbe != c.visibleProbe || was.attackKey != c.attackKey) {
-        told = true;
-        Log("%s: ghost_host.txt %s: %s%s%s; echo %.2f of the weapon's damage, %.0f s, within %.0f m, "
-            "at most %d ghosts %.0f cm in front of each, cost %.2f, %.2f a hit dealt, %.2f a hit "
-            "taken, swings from %.0f cm/s; the ghosts' own strike every %.1f s (0: none), the spirit "
-            "smoke at most every %.1f s a ghost (0: none)%s%s%s",
-            ghosthost::kName, exists ? "there" : "not there", c.on ? "ON" : "OFF",
-            c.dry ? ", DRY (P2: logs, no hits, no Resolve)" : "",
-            c.resolveProbe ? ", RESOLVE PROBE (P3)" : "", c.echo, c.time, c.range, c.most,
-            c.anchor, c.cost, c.perHit, c.perTaken, c.speed, c.strike, c.smoke,
-            c.visible ? "; VISIBLE: real clones of the game's (the echo where none is made)" : "",
-            c.visibleProbe ? "; VISIBLE PROBE (read only)" : "",
-            c.badLines ? " (some lines not understood)" : "");
-        if (c.attackKey) {
-            Log("%s: each clone is asked the attack %016llX", ghosthost::kName,
-                static_cast<unsigned long long>(c.attackKey));
-        }
-    }
-}
-
-void CastGhostHost(float power) {
-    g_ghostAskPower.store(power, std::memory_order_relaxed);
-    g_ghostAsk.store(true, std::memory_order_relaxed);
-}
-
-bool GhostHostUp() { return g_ghostUp.load(std::memory_order_relaxed); }
 
 void AskChainDash(uintptr_t target, bool sure) {
     g_chainSure.store(sure, std::memory_order_relaxed);
@@ -13000,10 +12551,6 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
 
 void GenjutsuStrike(uintptr_t target) { g_genjutsuAsk.store(target, std::memory_order_relaxed); }
 
-void NoteJinStruck(float amount) {
-    if (amount > 0.0f) g_jinStruck.fetch_add(1, std::memory_order_relaxed);
-}
-
 std::atomic<uintptr_t> g_rayIgnore{0};
 uintptr_t RayIgnore() { return g_rayIgnore.load(std::memory_order_relaxed); }
 
@@ -13602,8 +13149,6 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
     KageStep(jin, ignore, out, now,
              g_ready.load(std::memory_order_relaxed) && !g_failed.load());
-    // Ghost Host (GhostHost.h): the cast, the echo of each swing, the drain and the end.
-    GhostHostStep(jin, ignore, out, now);
     // Kemuri (JutsuGame.h): the smoke a hand sign asked for, at Jin's feet.
     jutsu::GameStep(jin, out, now);
     float model[swing::kPoints][3], world[swing::kPoints][3];
@@ -13914,8 +13459,8 @@ public:
                 break;
             }
             case feature::SwitchPoint::AfterKageKubi: {
-                // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
-                // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+                // ghost_host.txt: Bunshin, the shadow double (jutsu/ShadowDouble.h, cast by a hand sign,
+                // its words echoes, seconds, reach, strikes, rank; "off").
                 {
                     switches::Stream file(v.Dir(), L"ghost_host.txt");
                     const bool exists = static_cast<bool>(file);
@@ -13926,7 +13471,7 @@ public:
                             text.resize(4096);
                         }
                     }
-                    realhit::SetGhostHost(exists, text);
+                    shadowdouble::SetSettings(exists, text);
                 }
                 break;
             }

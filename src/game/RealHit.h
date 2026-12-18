@@ -159,13 +159,6 @@ bool StrikableNow(uintptr_t target);
 // flags; the game's own (GameMove.h GameOwnHit) is its move landing.
 void NoteGameHit(uintptr_t target, uint32_t flags);
 
-// Ghost Host (GhostHost.h), the hand signs' first spell. ghost_host.txt's words (CameraProbe
-// reads it); the cast (any thread: the camera update starts it); a hit with damage on Jin
-// (HitLog's damage hook: it drains Resolve while the spell is up).
-void SetGhostHost(bool exists, const std::string& text);
-void CastGhostHost(float power = 1.0f);  // power: Jutsu.h PowerOf (more ghosts)
-// Any thread: Ghost Host is up now (a cast then turns it off: the toggle, 2026-12-11).
-bool GhostHostUp();
 // Hachiman's Fury (Hachiman.h) from a hand sign (any thread): the camera update plans the chain;
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
@@ -197,7 +190,6 @@ bool IsBoss(uintptr_t person);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);
-void NoteJinStruck(float amount);
 // The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
 // `target` (0: none): the dive's ask started it.
 void NoteJinMoveStart(uint64_t key, uintptr_t target);

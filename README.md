@@ -256,7 +256,7 @@ There are three ways to cast them:
 
 | Jutsu | Two-hand sign (the clap) | One-hand seal and fist seal | What it does | Ki | Empowered (two hands) |
 |---|---|---|---|---|---|
-| **Ghost Host** | Right hand forward | Forward | A toggle: ghostly echoes fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
+| **Bunshin** (分身) | Right hand forward | Forward | A shadow double steps out beside you for 8 s. Your next 3 strikes that land echo on the nearest other enemy within 6 m: the double flies to them and strikes. Skill tree: II 4 echoes and 10 s, III each echo staggers (never a boss) | 2 | One echo more |
 | **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | 1 | Three bombs: a wall of smoke |
 | **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. | 1 | Twice the heal |
 | **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab them in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
@@ -265,7 +265,8 @@ There are three ways to cast them:
 | **Guide** (the VR menu) | Left hand back | Out, then out | Opens the mod's VR menu | free | — |
 | ⛩ **Shuradō: Kanashibari** (修羅道・金縛り) | A secret sign. Find it | — | A secret jutsu (preview): the onryō takes its enemies to the realm they sent it to. They freeze, and one strike kills | ? | — |
 
-A spell that is still running (Ghost Host up, Chi-Homura burning) is turned off by casting it again. The signs are
+A spell that is still running (Chi-Homura burning) is turned off by casting it again; Bunshin's sign while the
+double is out does nothing (nothing spent). The signs are
 in `hand_signs.txt` and the costs in `ki.txt` ([how jutsu work](docs/JUTSU.md)).
 
 The settings files, and what each one does, are in [mod settings](docs/MOD-SETTINGS.md) and the

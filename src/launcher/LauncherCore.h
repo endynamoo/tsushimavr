@@ -623,7 +623,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
         L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
-        L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
+        L"ghost_host.txt",  // Bunshin, the shadow double (jutsu/ShadowDouble.h): off, echoes <n>, seconds <s>, reach <m>, strikes <x>, rank <1..3>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)

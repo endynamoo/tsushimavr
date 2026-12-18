@@ -121,7 +121,7 @@ void TestTable() {
         if (row.spell != js::Spell::Guide) every = every && NodeOfSpell(row.spell) != nullptr;
     }
     Check("table: every spell but the guide is a node", every);
-    Check("table: 26 nodes, 86 Tama", nodes == 26 && Near(cost, 86.0));
+    Check("table: 26 nodes, 91 Tama (Bunshin II and III, 2026-12-18)", nodes == 26 && Near(cost, 91.0));
     // Every school can reach its tier 3: what its tiers 1 and 2 cost is enough.
     for (const SchoolInfo& school : kSchoolTable) {
         double sum = 0.0;
@@ -235,7 +235,7 @@ void TestNotBuilt() {
         }
     }
     Check("built: the arts' upgrades in this build: " + sold,
-          sold == "urami II; urami III; onibi II; ikazuchi II; gofu II; hitodama II; hitodama III; tsukumo II; sumigakure II; ");
+          sold == "urami II; urami III; onibi II; ikazuchi II; gofu II; hitodama II; hitodama III; tsukumo II; ghost_host II; ghost_host III; sumigakure II; ");
     State rich = With(50.0);
     Check("built: Urami II waits for 3 spent, then is learned",
           Learn(&rich, s, "urami").why == Why::NeedSpent && Learn(&rich, s, "hara").why == Why::Ok &&
@@ -717,7 +717,7 @@ void TestPage() {
     PageState loadout;
     loadout.view = View::Loadout;
     p = Build(loadout, in);
-    Check("loadout: every slot listed", Says(p, "1. Ghost Host") && Says(p, "6. Genjutsu"));
+    Check("loadout: every slot listed", Says(p, "1. Bunshin") && Says(p, "6. Genjutsu"));
     Check("loadout: ticked when equipped", RowOf(p, "node:urami") && RowOf(p, "node:urami")->ticked);
     Check("loadout: arts that are coming later are not offered", !RowOf(p, "node:gofu") && !RowOf(p, "node:onibi"));
     bool secret = false;

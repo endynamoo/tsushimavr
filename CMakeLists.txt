@@ -173,6 +173,7 @@ add_library(tsushimavr SHARED
     src/game/UramiGame.cpp
     src/game/SumigakureGame.cpp
     src/game/jutsu/GofuGame.cpp
+    src/game/jutsu/ShadowDoubleGame.cpp
     src/game/jutsu/HitodamaGame.cpp
     src/game/IkazuchiGame.cpp
     src/game/KiGame.cpp
@@ -4196,6 +4197,10 @@ tsv_selftest(sumigakure_selftest)
 # the talismans' looks and their burst, its sounds.
 #   build\bin\gofu_selftest.exe
 tsv_selftest(gofu_selftest)
+# Bunshin, the shadow double (src/game/jutsu/ShadowDouble.h): ghost_host.txt's words, the ranks, the
+# echoes counted one a swing, the other enemy picked, the time and the end, its look. Run:
+#   build\bin\shadow_double_selftest.exe
+tsv_selftest(shadow_double_selftest)
 # Gofu's paper talismans drawn (src/render/Paper.cpp, shaders/paper.hlsl) on the software device: the
 # paper, its letter, the burn, the depth's cut, the made frame's hold. PAPER_DUMP=<file.ppm> writes the
 # picture to look at.
