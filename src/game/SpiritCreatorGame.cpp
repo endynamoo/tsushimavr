@@ -89,7 +89,7 @@ void ReadSwitch(const std::wstring& dir) {
             c.bad ? " (some words not known or out of range: the defaults there)" : "");
     }
     // Stage B's words (DeadSamuraiGame.h): the body's mesh read once it is asked for.
-    deadsamurai::Configure(dir, c.on && c.body, c.pose, c.on && c.weapons, c.distanceCm);
+    deadsamurai::Configure(dir, c.on && c.body, c.pose, c.on && c.weapons, c.distanceCm, c.ragdoll);
     if (!c.on) {
         // Nothing of the menu read while off; the moment is dropped if it ran.
         Act a;

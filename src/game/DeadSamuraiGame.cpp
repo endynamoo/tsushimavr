@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include "game/DeadSamurai.h"
 #include "game/ChiHomuraGame.h"
 #include "game/EffectCatalogue.h"
+#include "game/FallenRagdoll.h"
 #include "game/GroundRay.h"
 #include "game/HeroBody.h"
 #include "game/HeroBodyIndex.h"
@@ -48,6 +50,7 @@ bool g_body = false;
 int g_pose = 0;
 bool g_weapons = false;
 int g_distance = 260;
+bool g_ragdoll = true;
 std::wstring g_dir;
 // The mesh: the pose loaded or loading (-1: none), whether the painter has its vertices.
 int g_meshPose = -1;
@@ -58,7 +61,9 @@ float g_half = kDefaultHalfCm;
 bool g_wantPlace = false;
 uint64_t g_wantedAt = 0;
 bool g_bladesWanted = false;  // asked once the place is known
+bool g_bladesAsked = false;   // the blades' asks made (their places taken from the layout then)
 Layout g_layout;
+uint32_t g_placeGen = 0;      // each place chosen, and each reset, a new one
 // The blades' asks.
 struct Ask {
     bool has = false;
@@ -70,6 +75,25 @@ Ask g_lay[2];
 uint64_t g_censusAt = 0;
 int g_shown = 0;
 float g_nearest = 1.0e30f;
+
+// The ground around the chosen place for the ragdoll (FallenRagdoll.h): a grid of rays straight down, a few
+// each camera update (g_mu), handed to the worker that reads Jin's model.
+constexpr int kFieldRaysAnUpdate = 12;
+constexpr float kFieldAboveCm = 120.0f, kFieldBelowCm = 160.0f;  // from over and under the place's ground
+constexpr uint64_t kFieldWaitMs = 10000;  // the worker waits this long for it, then lays the body out
+struct FieldState {
+    bool asked = false;  // rays wanted for the place of `gen`
+    bool done = false;   // the grid complete (`ok`), or given up
+    bool ok = false;
+    uint32_t gen = 0;
+    int next = 0;        // the next ray
+    int answered = 0;
+    float slope = 0.0f;
+    const char* why = "";
+    fallen::Field field;
+};
+FieldState g_field;
+std::atomic<bool> g_wantField{false};
 
 // Jin's feet and the gaze, from the game's thread while a place is wanted.
 std::atomic<bool> g_wantGround{false};
@@ -94,11 +118,13 @@ uint64_t g_lookAskedAt = 0;  // g_mu
 // falls back to this when that cannot be read. The shoulder is the hanging one (`_anim`): the other
 // stands out sideways in this pose (checked in a mock-up from the install). No arrows: they go through
 // him, so lying down they reach 85 cm under him and lift the body off the ground (hero_body_selftest).
+// His bare forearms (`hero_body_*_lower_arm`): the broken shirt's sleeves end at the elbow and the hands
+// mesh starts at the wrist, so without them a hand lay apart from its arm (seen in the ragdoll's mock-up).
 const char* const kDefaultLook[] = {
     "hero_head", "hero_hair_beard", "hero_hair_sakai_rank1", "hero_body_hands",
     "hero_samurai_armor_broken", "hero_samurai_armor_broken_rank_1_shirt",
     "hero_samurai_armor_broken_shoulder_anim",
-    "hero_samurai_armor_footwear_all_ranks"};
+    "hero_samurai_armor_footwear_all_ranks", "hero_body_l_lower_arm", "hero_body_r_lower_arm"};
 bool OwnLook(int pose) { return std::strcmp(spiritcreator::kPoses[pose].word, "own") == 0; }
 
 bool ReadFeet(uintptr_t jin, float out[3]) {
@@ -121,6 +147,7 @@ bool Seen(float feet[3], float* gaze, uint64_t now) {
 // The blades asked, from the layout (g_mu held).
 void AskBladesLocked(uint64_t now) {
     g_bladesWanted = false;
+    g_bladesAsked = true;
     for (int w = 0; w < 2; ++w) {
         g_lay[w].has = true;
         std::memcpy(g_lay[w].m, w == kKatana ? g_layout.katana : g_layout.tanto, sizeof(g_lay[w].m));
@@ -131,11 +158,24 @@ void AskBladesLocked(uint64_t now) {
         kName, kWeaponDropCm, kLayWaitMs / 1000.0);
 }
 
-// The place chosen (g_mu held).
-void CommitLocked(const Layout& l, uint64_t now) {
+// The place chosen (g_mu held). `rays`: the camera's thread casts (the ragdoll's ground is asked there).
+void CommitLocked(const Layout& l, uint64_t now, bool rays) {
     g_layout = l;
     g_wantPlace = false;
     g_wantGround.store(false, std::memory_order_relaxed);
+    ++g_placeGen;
+    g_field = FieldState{};
+    g_field.gen = g_placeGen;
+    if (g_body && g_ragdoll && spiritcreator::kPoses[g_pose].mesh == nullptr) {
+        if (rays) {
+            g_field.asked = true;
+            g_field.field = fallen::GameGrid();
+            g_wantField.store(true, std::memory_order_relaxed);
+        } else {
+            g_field.done = true;
+            g_field.why = "no ray answered on the camera's thread";
+        }
+    }
     if (g_bladesWanted) AskBladesLocked(now);
 }
 
@@ -331,33 +371,95 @@ void LoadJin(std::wstring dir, std::vector<std::string> names, std::string sourc
     const std::vector<herobody::M4> pose = herobody::DeadPose(pkg.joints, rest);
     std::vector<herobody::M4> skin(rest.size());
     for (size_t j = 0; j < rest.size(); ++j) skin[j] = herobody::Mul(pose[j], herobody::Inverse(rest[j]));
-    std::vector<herobody::Part> parts;
-    std::vector<bool> cut;
-    int meshesRead = 0, unskinned = 0;
+    // The meshes' bytes first (skinned once the pose is known).
+    std::vector<std::vector<uint8_t>> bytes(names.size());
     std::string missing;
-    for (const std::string& name : names) {
+    for (size_t k = 0; k < names.size(); ++k) {
         const herobody::index::File* f = nullptr;
         for (int i = 0; i < herobody::index::kMeshCount; ++i) {
-            if (name == herobody::index::kMeshes[i].name) f = &herobody::index::kMeshes[i];
+            if (names[k] == herobody::index::kMeshes[i].name) f = &herobody::index::kMeshes[i];
         }
-        std::vector<uint8_t> x;
-        herobody::MeshInfo info;
         const char* mwhy = "not in the index";
+        if (!f || !ReadEntry(&archives, "gapack_meshes.psarc", f->md5, f->size, &bytes[k], &mwhy)) {
+            bytes[k].clear();
+            missing += (missing.empty() ? "" : ", ") + names[k] + " (" + mwhy + ")";
+        }
+    }
+    // The ragdoll (FallenRagdoll.h): the ground around the place from the camera's rays, then the fall.
+    const uint64_t waitFrom = GetTickCount64();
+    FieldState field;
+    Layout place;
+    bool ragdoll = false;
+    {
+        std::lock_guard lock(g_mu);
+        ragdoll = g_ragdoll;
+    }
+    while (ragdoll) {
+        {
+            std::lock_guard lock(g_mu);
+            if (g_field.done) {
+                field = g_field;
+                place = g_layout;
+                break;
+            }
+        }
+        if (GetTickCount64() - waitFrom > kFieldWaitMs) {
+            field.why = "the ground's rays did not come in 10 s";
+            break;
+        }
+        Sleep(50);
+    }
+    fallen::Result settled;
+    const char* notSettled = !ragdoll ? "ragdoll off in spirit_creator.txt" : field.why;
+    double settleMs = 0.0;
+    if (ragdoll && field.done && field.ok && place.known) {
+        const uint64_t t0 = GetTickCount64();
+        // Each place its own fall: the seed from where it lies.
+        const uint32_t seed = static_cast<uint32_t>(static_cast<int32_t>(place.origin[0]) * 73856093) ^
+                              static_cast<uint32_t>(static_cast<int32_t>(place.origin[1]) * 19349663);
+        if (fallen::Settle(pkg.joints, rest, pose, field.field, seed, &settled)) {
+            skin = fallen::ForSkinMesh(settled.skin);
+        } else {
+            notSettled = settled.why;
+        }
+        settleMs = static_cast<double>(GetTickCount64() - t0);
+    }
+    std::vector<herobody::Part> parts;
+    std::vector<bool> cut;
+    int meshesRead = 0, unskinned = 0, cloth = 0;
+    for (size_t k = 0; k < names.size(); ++k) {
+        if (bytes[k].empty()) continue;
+        herobody::MeshInfo info;
+        const char* mwhy = "";
         const size_t before = parts.size();
-        if (f && ReadEntry(&archives, "gapack_meshes.psarc", f->md5, f->size, &x, &mwhy) &&
-            herobody::SkinMesh(x.data(), x.size(), pkg, skin, kMostTrianglesAMesh, &parts, &info, &mwhy)) {
+        if (herobody::SkinMesh(bytes[k].data(), bytes[k].size(), pkg, skin, kMostTrianglesAMesh, &parts, &info, &mwhy,
+                               &rest)) {
             ++meshesRead;
             unskinned += info.unskinned;
-            const bool hair = name.find("hair") != std::string::npos || name.find("beard") != std::string::npos;
+            cloth += info.cloth;
+            const bool hair = names[k].find("hair") != std::string::npos || names[k].find("beard") != std::string::npos;
             cut.resize(parts.size(), hair);
         } else {
             parts.resize(before);
-            missing += (missing.empty() ? "" : ", ") + name + " (" + mwhy + ")";
+            missing += (missing.empty() ? "" : ", ") + names[k] + " (" + mwhy + ")";
         }
+        bytes[k].clear();
+        bytes[k].shrink_to_fit();
     }
     float extent[3] = {};
     bool turned = false;
-    herobody::Centre(&parts, extent, &turned);
+    float shift = 0.0f, under = 0.0f;
+    if (settled.ok) {
+        // In the place's own frame already: set on the ground the rays found.
+        fallen::OnGround(&parts, field.field, 2.0f, &shift, &under, extent);
+        Log("%s: ragdoll settled in %d steps (%.0f ms): on its %s, hips at %.0f cm over the ground, ground from %d rays "
+            "(slope %.0f deg)%s; the mesh moved %+.1f cm onto it, %.1f%% of it more than 3 cm under (straps and plates)",
+            kName, settled.steps, settleMs, fallen::LyingName(settled.lying), settled.hipsAbove, field.answered,
+            field.slope, settled.tries > 1 ? " (fallen again with another seed)" : "", shift, under * 100.0f);
+    } else {
+        herobody::Centre(&parts, extent, &turned);
+        Log("%s: ragdoll NOT settled (%s): the laid-out pose", kName, notSettled && *notSettled ? notSettled : "?");
+    }
     // The textures, each once, in the order the parts first name them.
     gm::RuntimeModel model;
     std::unordered_map<uint64_t, int> textureOf;
@@ -407,12 +509,13 @@ void LoadJin(std::wstring dir, std::vector<std::string> names, std::string sourc
     const uint64_t ms = GetTickCount64() - start;
     if (ok) {
         Log("%s: Jin's own model read from the install in %llu ms (%s look): %d of %zu mesh(es), %zu part(s), %d "
-            "triangles (%.1f MB), %d of %d colour texture(s) (%.1f MB, block-compressed as stored), %d joints, posed "
-            "dead (arms down, head fallen) and laid on his back, box %.0f x %.0f x %.0f cm%s",
+            "triangles (%.1f MB), %d of %d colour texture(s) (%.1f MB, block-compressed as stored), %d joints (%d of the "
+            "cloth's own on the nearest), %s, box %.0f x %.0f x %.0f cm%s",
             kName, static_cast<unsigned long long>(ms), source.c_str(), meshesRead, names.size(), parts.size(),
             triangles, vertexBytes / 1048576.0, textures, texturesWanted, textureBytes / 1048576.0,
-            static_cast<int>(pkg.joints.size()), extent[0], extent[1], extent[2],
-            unskinned ? " (some vertices had no joints: left at rest)" : "");
+            static_cast<int>(pkg.joints.size()), cloth,
+            settled.ok ? "fallen by the ragdoll" : "posed dead (arms down, head fallen) and laid on his back", extent[0],
+            extent[1], extent[2], unskinned ? " (some vertices had no joints: left at rest)" : "");
         if (!missing.empty()) Log("%s: meshes NOT drawn: %s", kName, missing.c_str());
         if (!badTextures.empty()) Log("%s: textures NOT read (their parts in flat grey): %s", kName, badTextures.c_str());
     } else {
@@ -421,8 +524,22 @@ void LoadJin(std::wstring dir, std::vector<std::string> names, std::string sourc
     }
     std::lock_guard lock(g_mu);
     g_meshBusy = false;
+    if (ok && settled.ok && (g_placeGen != field.gen || !g_layout.known)) {
+        // Fallen onto the ground of a place that is no longer the body's: read again at the next moment.
+        Log("%s: the place changed while the body fell: it is read again at the next moment", kName);
+        ok = false;
+        gadgetmesh::SetRuntimeShape(gm::kDeadBody, {});
+    }
     g_meshReady = ok;
     if (ok && extent[0] > 10.0f) g_half = 0.5f * extent[0];
+    if (ok && settled.ok && g_weapons && !g_bladesAsked) {
+        // The blades clear of the fallen body, each over its own ground (the grid's, where it reaches).
+        const float ky = std::min(-75.0f, settled.lo[1] - 25.0f), ty = std::min(-65.0f, settled.lo[1] - 20.0f);
+        LayBlades(&g_layout, settled.lo[1], g_layout.origin[2] + field.field.At(25.0f, ky),
+                      g_layout.origin[2] + field.field.At(-45.0f, ty));
+        Log("%s: the blades will lie clear of the fallen body (its edge %.0f cm toward the samurai)", kName,
+            -settled.lo[1]);
+    }
 }
 
 void StartJin(const std::wstring& dir, std::vector<std::string> names, const char* source) {
@@ -437,9 +554,10 @@ void StartJin(const std::wstring& dir, std::vector<std::string> names, const cha
 
 // --- The control thread -------------------------------------------------------------------------------
 
-void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm) {
+void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm, bool ragdoll) {
     std::lock_guard lock(g_mu);
     g_dir = dir;
+    g_ragdoll = ragdoll;
     g_body = body;
     g_pose = pose >= 0 && pose < spiritcreator::kPoseCount ? pose : 0;
     g_weapons = weapons;
@@ -508,6 +626,10 @@ void Reset(const char* why) {
     std::lock_guard lock(g_mu);
     const bool had = g_layout.known || g_wantPlace || g_lay[0].has || g_lay[1].has;
     g_layout = Layout{};
+    ++g_placeGen;
+    g_field = FieldState{};
+    g_wantField.store(false, std::memory_order_relaxed);
+    g_bladesAsked = false;
     g_beatAt = 0;
     g_beatSound.store(false, std::memory_order_relaxed);
     // Jin's own model: his look read again at the next moment (a new game's samurai).
@@ -537,7 +659,7 @@ void Tick() {
     }
     if (g_wantPlace && now - g_wantedAt >= kGroundWaitMs && seen) {
         // No ray answered on the camera's thread: the gaze's way, at his feet's height.
-        CommitLocked(Lay(feet, gaze, static_cast<float>(g_distance), feet[2]), now);
+        CommitLocked(Lay(feet, gaze, static_cast<float>(g_distance), feet[2]), now, false);
         Log("%s: NO ray on the camera's thread in %.0f s: the body lies %.1f m the way the samurai looks, at the "
             "feet's height (%.0f, %.0f, %.0f) (a guess: it may float or sink on a slope)",
             kName, kGroundWaitMs / 1000.0, g_distance / 100.0, g_layout.origin[0], g_layout.origin[1],
@@ -621,10 +743,66 @@ void OnBody(const feature::BodyCtx& c) {
 
 // --- The camera update ----------------------------------------------------------------------------------
 
-bool WantsGround() { return g_wantGround.load(std::memory_order_relaxed); }
+bool WantsGround() {
+    return g_wantGround.load(std::memory_order_relaxed) || g_wantField.load(std::memory_order_relaxed);
+}
+
+namespace {
+// The ragdoll's ground (the camera's thread): a few of the grid's rays each update, straight down at each
+// grid point of the place's frame; the grid made whole once all are cast (FallenRagdoll.h Complete).
+void FieldRays(uintptr_t ignore) {
+    Layout l;
+    int from = 0;
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_field.asked || g_field.done || !g_layout.known) return;
+        l = g_layout;
+        from = g_field.next;
+    }
+    const int total = fallen::kFieldNx * fallen::kFieldNy;
+    const fallen::Field grid = fallen::GameGrid();
+    float h[kFieldRaysAnUpdate] = {};
+    bool has[kFieldRaysAnUpdate] = {};
+    const int to = std::min(total, from + kFieldRaysAnUpdate);
+    for (int k = from; k < to; ++k) {
+        float x = 0.0f, y = 0.0f;
+        fallen::Spot(grid, k, &x, &y);
+        const float at[2] = {l.origin[0] + l.x[0] * x + l.y[0] * y, l.origin[1] + l.x[1] * x + l.y[1] * y};
+        const float a[3] = {at[0], at[1], l.groundZ + kFieldAboveCm};
+        const float b[3] = {at[0], at[1], l.groundZ - kFieldBelowCm};
+        float hit[3], normal[3];
+        int surface = -1;
+        const bool met = groundray::CastSolid(a, b, ignore, groundray::kGroundFlags, hit, normal, &surface);
+        has[k - from] = met && std::isfinite(hit[2]) && surface != kWater && surface != kPuddle;
+        h[k - from] = hit[2] - l.origin[2];
+    }
+    std::lock_guard lock(g_mu);
+    if (!g_field.asked || g_field.done || g_field.next != from) return;
+    for (int k = from; k < to; ++k) {
+        g_field.field.h[k] = h[k - from];
+        g_field.field.has[k] = has[k - from];
+    }
+    g_field.next = to;
+    if (to < total) return;
+    g_field.done = true;
+    g_wantField.store(false, std::memory_order_relaxed);
+    g_field.ok = fallen::Complete(&g_field.field, l.groundZ - l.origin[2], &g_field.answered, &g_field.why);
+    g_field.slope = g_field.ok ? fallen::SlopeDegrees(g_field.field) : 0.0f;
+    if (g_field.ok) {
+        Log("%s: the ground under the body: %d of %d rays met it (%.1f x %.1f m), slope %.0f deg", kName, g_field.answered,
+            total, (fallen::kFieldNx - 1) * fallen::kFieldDx / 100.0, (fallen::kFieldNy - 1) * fallen::kFieldDy / 100.0,
+            g_field.slope);
+    } else {
+        Log("%s: the ground under the body NOT known (%s: %d of %d rays): it will be laid out", kName, g_field.why,
+            g_field.answered, total);
+    }
+}
+}  // namespace
 
 void FindGround(uintptr_t ignore) {
-    if (!WantsGround() || !ignore || !groundray::CanCast()) return;
+    if (!ignore || !groundray::CanCast()) return;
+    FieldRays(ignore);
+    if (!g_wantGround.load(std::memory_order_relaxed)) return;
     const uint64_t now = GetTickCount64();
     float feet[3];
     float gaze = 0.0f;
@@ -665,14 +843,14 @@ void FindGround(uintptr_t ignore) {
     std::lock_guard lock(g_mu);
     if (!g_wantPlace) return;
     if (chosen >= 0) {
-        CommitLocked(Lay(feet, headings[chosen], distance, groundZ), now);
+        CommitLocked(Lay(feet, headings[chosen], distance, groundZ), now, true);
         Log("%s: lies %.1f m from the samurai, %+.0f deg from the gaze (try %d of %d), on %s %+.0f cm from the "
             "feet, at (%.0f, %.0f, %.0f)",
             kName, distance / 100.0, (headings[chosen] - gaze) * 57.29578f, chosen + 1, kCandidates,
             nativedrop::SurfaceName(surface), groundZ - feet[2],
             g_layout.origin[0], g_layout.origin[1], g_layout.origin[2]);
     } else {
-        CommitLocked(Lay(feet, gaze, distance, feet[2]), now);
+        CommitLocked(Lay(feet, gaze, distance, feet[2]), now, true);
         Log("%s: NO usable ground in %d tries (the gaze's way: %s): it lies the way the samurai looks at the feet's "
             "height (a guess)",
             kName, kCandidates, whys[0] ? whys[0] : "?");

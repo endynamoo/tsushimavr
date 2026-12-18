@@ -43,6 +43,11 @@ void TestParse() {
     Check("parse: a broken number", c.delayMs == kDefaultDelayMs && c.bad == 1);
     c = Parse("# off\non", true);
     Check("parse: a comment is not a word", c.on);
+    Check("parse: the ragdoll on by default, `ragdoll off` lays the body out",
+          Parse("", true).ragdoll && !Parse("ragdoll off", true).ragdoll && Parse("ragdoll on", true).ragdoll &&
+              Parse("ragdoll maybe", true).bad == 1);
+    Check("describe: the ragdoll", Describe(Parse("body jin", true)).find("ragdoll") != std::string::npos &&
+                                       Describe(Parse("body jin\nragdoll off", true)).find("laid out") != std::string::npos);
     Check("describe: off", Describe(Parse("off", true)).rfind("off", 0) == 0);
     Check("describe: on", Describe(Parse("", true)).find("Rise") != std::string::npos);
 }

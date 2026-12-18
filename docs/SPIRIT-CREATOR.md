@@ -366,6 +366,20 @@ times the rest's inverse), then the body is laid on its back (his up along the g
 samurai, his face to the sky), its box centred and its lowest point on the ground. Checked offline: the
 hips at 100.7 cm in the rest pose, the left hand lowered below the hips, lying 182 x 78 x 46 cm.
 **A guess:** a body lying straight with the arms at its sides is a laid-out body, not a sprawled fall.
+That is now only the fallback: by default the body **falls** there (6.9, the owner: "You should ragdoll
+it so it lays down correctly").
+
+**Two fixes found in the ragdoll's mock-up (they show in the laid-out pose too):**
+- *His forearms were missing.* The broken shirt's sleeves end at the elbow and `hero_body_hands` starts at
+  the wrist, so a hand lay apart from its arm. The fallen look now has `hero_body_l_lower_arm` and
+  `hero_body_r_lower_arm` (his bare forearms; [guess] the pair the game shows under this armour, the
+  `_fore_arm` pair is shorter).
+- *The cloth's own joints.* A vertex's joint id under -1 is one of the game's cloth joints (the hair's
+  strands, the armour's hanging plates and cords, the boots' straps: 1041 in the Sakai hair, 204 in the
+  broken armour); `SkinMesh` sent them all to the root, so they stayed where the rest pose had them while
+  the body moved. Now (`SkinMesh` given the rest pose) each follows the skeleton joint nearest its vertices,
+  of the joints its own submesh uses (a strap its own leg, a strand the head); a submesh of cloth only (a
+  plate) follows one joint rigidly, the nearest of all (no stretching between joints).
 
 ### 6.4 Drawn [code]
 
@@ -412,8 +426,72 @@ from the install (why)`, `meshes NOT drawn: ...`, `textures NOT read (their part
 
 `hero_body_selftest` (the matrices, the rest pose and the turns, the laying, a texture's header and
 chain, the index); `--install <game>` reads the default look from a real install: 655 joints, 5366
-records, 13 of 13 meshes skinned, 15 of 15 textures. `dead_samurai_selftest` adds the wake's tongues.
-Not tested: anything in the game.
+records, 13 of 13 meshes skinned, 15 of 15 textures, and (6.9) the ragdoll settled on the game's grid of
+flat ground and two 15-degree slopes, skinned and set on it (`--dump <prefix>` writes each body for a
+mock-up, `--seed` another fall). `fallen_ragdoll_selftest`: flat ground, a 15-degree slope and a 12 cm
+step (every bone on or over the ground, resting on it, lying low, the bones' lengths within 1%), the same
+seed the same body, 40 seeds all settled, the grid made whole, every joint's skin rigid and on its point.
+`dead_samurai_selftest` adds the wake's tongues and the blades clear of a fallen body;
+`spirit_creator_selftest` the `ragdoll` word. Not tested: anything in the game.
+
+### 6.9 The fall: a ragdoll (2026-12-18; untested in the headset) [code, install]
+
+`spirit_creator.txt` word `ragdoll on|off` (on by default; `off`: the laid-out pose of 6.3). The body is not
+a game entity (the mod draws it), so the game's own ragdoll cannot act on it: the mod settles its own,
+once, on the CPU (`game/FallenRagdoll.h`, pure; no game memory written).
+
+- **The ground:** once the place is chosen (5.2), the camera's thread casts a grid of 7 x 5 rays straight
+  down (2.64 m along the body, 1.6 m across, more of it toward the samurai where the blades lie), 12 an
+  update, with the place's own ray (`groundray::CastSolid`, the ground flags, water and puddles not
+  ground). A ray more than 80 cm above or below the place's ground, or 45 cm over all its neighbours (a
+  bush or a branch), is dropped; a missing one takes its neighbours' mean; fewer than 70% answered: the
+  laid-out pose. The heights in the body's frame make a height field (bilinear); its plane's slope is logged.
+- **The bones:** 27 points on Jin's own joints (the hips, the spine, the chest, the neck, the head, the
+  shoulders, elbows, wrists and hands, the hips' sockets, knees, ankles and toes) and beside them (the
+  belly's and the chest's fronts, the crown, the face, the ears), each with a radius from the default
+  look's mesh (the torso 18-20 cm: its armour). The pelvis, the chest and the head are rigid sets; the spine
+  and the neck are ball joints between them; the limbs are sticks.
+- **The limits:** cones at the waist (40 deg), the neck, the shoulders (110 deg about out-down-forward), the
+  hips (55 deg), the wrists and the ankles; the knees bend back only (up to 125 deg, with 75 deg of play
+  for the hip's twist); the elbows up to 145 deg, not backwards. Limbs are kept out of the torso, the head
+  and the thighs, and each leg out of the other. A limit never pushes a point into the ground.
+- **The fall:** Verlet with position-based constraints, 120 steps a second, 20 passes a step. Standing at
+  the place, arms down (6.3's pose), facing along the body's line either way, tipped back 25-45 deg (up to
+  40 deg to a side) and pushed, the arms flung, the knees giving way a little, the body turning: all
+  seeded by the place (each place its own fall, the same one every time there). From the 2nd second a
+  knee left standing up falls outward and every point is stirred a little (nothing stays propped on a limb
+  like a strut); the damping then grows until it rests (at most 4 s). Then it is moved so its middle is the
+  place and let rest there for up to 1 s. A fall that does not come to rest is run again with the next
+  seed (up to 3).
+- **Back to the skeleton:** each rigid set's turn from its points, each limb's the least turn from its
+  parent's, with the upper arm and the thigh twisted so the elbow and the knee bend their own way. All
+  655 joints follow their bone (fingers, armour, cloth), the spine's, the neck's and the shoulders'
+  helpers blended between the two bones they join; each skin is that turn after the dead pose's.
+  Skinned once (`SkinMesh`), then the whole mesh is moved so the lowest 4% of its vertices (the back or
+  side that lies on the ground) sit 2 cm into the field: a strap or plate that pokes deeper stays under
+  the ground (the game's depth hides it) and the body does not float on it.
+- **The blades:** if the body reaches past their usual places toward the samurai, they move clear of it,
+  each dropped over its own ground (`DeadSamurai.h LayBlades`).
+- **Cost:** 30-50 ms on the worker (lowest priority) plus up to 3 camera updates of 12 rays.
+
+Checked offline (`hero_body_selftest --install`, the default look on the game's grid): on flat ground and
+on 15-degree slopes, on its back (sometimes its side or front), the hips' joint 18-22 cm over the ground,
+the mesh moved under 3 cm onto it with 2-3% of its vertices (straps, plates) more than 3 cm under. The
+mock-up renders (`--dump`) were looked at. **Guesses:** the radii and limits are tuned by eye in a mock-up;
+the knees are often bent (a crumpled fall more than a toppled one); on rough ground smaller than the grid
+(44 x 40 cm) the body follows the grid, not each root.
+
+Logs:
+```
+dead samurai: the ground under the body: 35 of 35 rays met it (2.6 x 1.6 m), slope 4 deg
+dead samurai: ragdoll settled in N steps (X ms): on its back, hips at H cm over the ground, ground from R rays (slope D deg); the mesh moved +S cm onto it, U% of it more than 3 cm under (straps and plates)
+dead samurai: ragdoll NOT settled (why): the laid-out pose
+dead samurai: the blades will lie clear of the fallen body (its edge E cm toward the samurai)
+```
+`why`: `ragdoll off in spirit_creator.txt`, `no ray answered on the camera's thread`, `too few of the
+ground's rays met ground`, `the ground's rays did not come in 10 s`, `the skeleton is not the grown Jin's
+(655 joints)`, `still moving after 3.5 s`. `the place changed while the body fell: it is read again at the
+next moment` after a reset during the fall.
 
 ## Sources
 
