@@ -26,6 +26,7 @@
 #include "game/InGameMenuGame.h"
 #include "game/AppearanceGame.h"
 #include "game/RigMapGame.h"
+#include "game/SamuraiArt.h"
 #include "game/SamuraiCreator.h"
 #include "game/SpiritCreatorGame.h"
 #include "xr/HeadTracking.h"
@@ -258,6 +259,7 @@ ingamemenu::PageContent Content() {
     }
     s.headView = g_headView;
     ingamemenu::PageContent page = Page(g_saved.current, g_config, s);
+    samuraiart::AddGrid(&page, g_saved.current, g_config, s);  // what is worn as pictures (SamuraiArt.h)
     spiritcreator::DecoratePage(&page);  // the spirit start's "Create your samurai": its line and Rise
     return page;
 }

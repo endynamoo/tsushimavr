@@ -381,16 +381,19 @@ inline std::string RowIcon(const std::string& id, const std::string& label) {
         {"card", "tips"},             {"dir:forward", "next"},     {"dir:back", "previous"},
         {"tip:forward", "next"},      {"tip:back", "previous"},        {"hand:L", "clap"},
         {"hand:R", "clap"},           {"hand:B", "clap"},          {"hand:T", "clap"},
-        {"link:Equipment", "armour"},
+        {"link:Equipment", "armour"}, {"tip:in", "tip_in"},        {"tip:out", "tip_out"},
+        {"list", "previous"},         {"spirit:rise", "rise"},
     };
     for (const Map& m : kIds) {
         if (id == m.id) return m.art;
     }
     // Ids with a value after their word.
-    if (Starts(id, "node:") || Starts(id, "replace:")) {
-        const std::string n = Starts(id, "node:") ? After(id, "node:") : After(id, "replace:");
+    if (Starts(id, "node:") || Starts(id, "replace:") || Starts(id, "pick:")) {
+        const std::string n = Starts(id, "node:") ? After(id, "node:") : Starts(id, "pick:") ? After(id, "pick:")
+                                                                                           : After(id, "replace:");
         return Has(n) ? n : std::string("seal");
     }
+    if (Starts(id, "takeoff:")) return "unequip";
     if (Starts(id, "school:")) return "school_" + After(id, "school:");
     if (Starts(id, "learn:")) return "learn";
     if (Starts(id, "equip:") || Starts(id, "swap:") || Starts(id, "wear:")) return "equip";
@@ -458,6 +461,30 @@ inline std::string LineIcon(const std::string& line) {
     if (detail::Starts(line, "Tama ") || detail::Starts(line, "Tama:")) return "tama";
     return "";
 }
+
+// The boot menu's (VrMainMenuPanel.h) buttons by their word, its pages' paintings by their seal.
+inline std::string BootIcon(const std::string& word) {
+    struct Map {
+        const char* word;
+        const char* art;
+    };
+    static const Map kMap[] = {
+        {"Continue", "resume"}, {"Load", "load"},         {"New", "new"},           {"Fresh", "fresh"},
+        {"Training", "dummy"},  {"Settings", "settings"}, {"Recalibrate", "recalibrate"}, {"Quit", "quit"},
+        {"Back", "previous"},   {"Yes", "done"},          {"No", "previous"},
+    };
+    for (const Map& m : kMap) {
+        if (word == m.word) return m.art;
+    }
+    return "";
+}
+inline std::string BootHeader(const std::string& seal) {
+    if (seal == "Load") return "head_load";
+    if (seal == "New") return "head_new";
+    return "head_home";
+}
+inline constexpr const char* kSaveIcon = "save";
+inline constexpr const char* kRealmScene = "scene_realm";
 
 // The first page's own buttons.
 inline constexpr const char* kResumeIcon = "resume";
