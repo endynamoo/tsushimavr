@@ -73,6 +73,7 @@ add_library(tsushimavr SHARED
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp
+    src/game/ItemModelGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/ItemGrantsGame.cpp
     src/game/HudNoticesGame.cpp
@@ -4153,6 +4154,13 @@ tsv_selftest(war_table_selftest)
 # (src/game/HeroVoice.h: the hero's lines to a class voice or silence).
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
+# Inventory v2, the items' own game models (src/game/ItemModel.h, ItemModelLoad.h, ItemInk.h, ItemShelf.h,
+# ItemModelTable.h, docs/INVENTORY-3D.md): the mesh and record parsing, the pose, the ink picture, the
+# cells, the item-to-mesh table against the index, the Equipment page's v2 views. `--install <game dir>`
+# reads every indexed mesh from a real install; `--preview <dir>` writes their pictures (PPM).
+#   build\bin\item_model_selftest.exe
+tsv_selftest(item_model_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(item_model_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # The female samurai's data (src/game/HeroineLooks.h, HeroineView.h, HeroineVoice.h;
 # docs/FEMALE-SAMURAI.md section 7): her groups against the package's counts, her creator rows,
 # the plan of her groups, her head-hide list and eye offset, the voice pairing and the Masako probe.

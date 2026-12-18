@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "game/ItemCell.h"
 #include "game/VrMainMenu.h"
 
 namespace tsv::ingamemenu {
@@ -331,6 +332,9 @@ struct PageContent {
     std::vector<std::string> lineIcons;
     // A strip of pictures in the plate's place (a side page; drawn in place of `art`).
     std::vector<ArtTile> tiles;
+    // Inventory v2 (game/ItemCell.h, docs/INVENTORY-3D.md): the items' models (or icons) in boxes of
+    // the picture, drawn over the page (ItemShelf.h DrawCells); the page leaves its lines blank there.
+    std::vector<itemshelf::Cell> models;
 };
 
 // Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.

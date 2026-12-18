@@ -418,6 +418,11 @@ inline const std::vector<Default>& All() {
         // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
         // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
         {L"inventory.txt", "on\n"},
+        // Inventory v2 (ItemModelGame.h, docs/INVENTORY-3D.md; the owner, 2026-12-18: "inventory and
+        // equipment v2 now with 3d models", "directly draw the model from the game model"): the
+        // Equipment page shows each piece as its own game model, read from the player's install at
+        // runtime and drawn in the menu's ink look, its icon where it has none. `off` keeps the words.
+        {L"item_models.txt", "on\n"},
         // The samurai creator, its page "Samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
         // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
         // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
