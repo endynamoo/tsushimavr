@@ -1,13 +1,16 @@
 > **⛩ Out now: v0.3.6, Stairway to Beta Day 4.** ✅ Perfect parries and dodges end in finishers, ✅ an air dash that assassinates, ✅ blades that stop in bodies, ✅ solid shields, ✅ bamboo that falls where you cut it, ✅ an archer crash fixed. Plus 🧪 a two-handed beheading, 🧪 varied finishers and 🧪 gadgets that run on Ki. [Release notes](docs/release-notes/v0.3.6.md)
 
 <p align="center">
+  <img src="assets/woman-finisher.gif" width="66%" alt="The woman samurai: two finishers seen from behind her, long hair and blue robes over the fallen Mongols, then a fight with a shieldman, all with your own hands">
+</p>
+<p align="center">
   <img src="assets/legends-gear.gif" width="49%" alt="The Samurai page in single player: the onryō in Legends class armour with a bow and white-and-red hair, trying on one Legends mask after another">
   <img src="assets/finisher.gif" width="49%" alt="A cut drops a bloodied Mongol shieldman; the view steps back behind the onryō in Legends armour for the finishing blow">
   <img src="assets/jutsu.gif" width="49%" alt="Jutsu: a hand seal sets off Sumigakure's smoke, then spirit kunai streak at a Mongol and a one-hand seal raises Gofu's paper talismans">
   <img src="assets/iai-flash.gif" width="49%" alt="Iai Flash: the hand on the hilt, one draw from the scabbard, and the world slows as each fast stroke dashes the onryō to the next Mongol in a flash of light">
 </p>
 
-*Legends armour and masks in single player, a finisher, jutsu cast with your hands, and the Iai Flash: all with your own hands, in the headset (2026-12-18, beta day, bouts 388 and 389). More clips [below](#clips).*
+*The woman samurai's finishers and combat (bout 403), Legends armour and masks in single player, a finisher, jutsu cast with your hands, and the Iai Flash: all with your own hands, in the headset (2026-12-18, beta day, bouts 388, 389 and 403). More clips [below](#clips).*
 
 # Genkō: Fallen Tsushima
 
