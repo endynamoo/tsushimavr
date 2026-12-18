@@ -67,7 +67,7 @@ std::atomic<int> g_archetype{-1};  // hero_legends_archetype's (-1 the game's), 
 std::atomic<int> g_voiceOption{0};
 std::atomic<int> g_voiceScope{static_cast<int>(herovoice::Scope::Off)};
 std::atomic<int> g_grunts{static_cast<int>(herogrunts::Mode::On)};  // creator.txt `grunts` (HeroGrunts.h)
-std::atomic<bool> g_classSounds{false};  // creator.txt `classsounds on` (ClassSounds.h, development)
+std::atomic<int> g_classSounds{0};  // creator.txt `classsounds` (ClassSounds.h Mode, development)
 // The options not on the hero's model (Click skips them), read once a model on the game's thread.
 std::mutex g_missingMu;
 Missing g_missingOptions;  // g_missingMu
@@ -91,7 +91,7 @@ void Replan() {
     g_voiceOption.store(VoiceOption(g_saved.current, g_config));
     g_voiceScope.store(static_cast<int>(VoiceScope(g_config)));
     g_grunts.store(static_cast<int>(GruntsMode(g_config)));
-    g_classSounds.store(ClassSoundsOn(g_config));
+    g_classSounds.store(ClassSoundsMode(g_config));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -901,8 +901,9 @@ void ReadSwitch(const std::wstring& dir) {
                 g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale,
                 !g_config.sounds ? "off" : g_config.soundsTest ? "live, with the hero_outfit test" : "live",
                 herovoice::ScopeName(VoiceScope(g_config)), herogrunts::ModeName(GruntsMode(g_config)),
-                ClassSoundsOn(g_config) ? "ON (development: the Legends sound package asked for with a class)"
-                                        : "off (silence in place of the hero's efforts)",
+                ClassSoundsMode(g_config) == 1   ? "ON (development: our own bank of the class efforts, with a class)"
+                : ClassSoundsMode(g_config) == 2 ? "pack (development: the Legends sound package asked for, with a class)"
+                                                 : "off (silence in place of the hero's efforts)",
                 g_config.sets.size(),
                 g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();

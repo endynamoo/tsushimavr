@@ -170,6 +170,13 @@ package, 8 for characters), and drops it to unload.
   (`+0x1CF3E82`) leaves a second category-0x23 slot, and only from a request with a priority above the
   audio manager's 3: the resolver is all-or-nothing per request and counts the lowest priority first,
   so a priority-1 request could starve the audio manager's (init, common and story sound packages).
+  **The sound bridge without the pack system (2026-12-18, SAMURAI-CREATOR-RESEARCH.md 11.5-11.9):** a
+  Wwise bank goes in through the exe's own export `AK::SoundEngine::LoadBankMemoryView` (`+0xF1FFB0`,
+  what the bank handler `+0x5B3A60` calls), whatever the mode. The bytes come from the player's own
+  `cache_pc/psarc/gapack_misc_l.psarc` (DSAR with LZ4 chunks > PSARC entry by MD5, stored raw > KCAP
+  package, resource records `{u64 name hash, u32 offset from the data start +0x28, u32 0, u32 size}` >
+  v135 banks). `classsounds on` builds a 290 KB bank of the class effort's 58 objects and 22 media from
+  them and loads only that: no package request, no mode byte, no object id shared with story.
 - **`m_lm_hwacha`, `m_lm_tengu`, `m_lm_spirit_arrow`, `m_lm_radial_boon`, `m_lm_shieldman`** are
   small feature missions (hwacha, the tengu, the spirit arrow; `m_lm_shieldman` holds the
   `s_lm_shieldman_intro` scene) [data]. Good later candidates (the hwacha as a siege piece).

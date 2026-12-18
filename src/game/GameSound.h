@@ -83,6 +83,8 @@ bool ResetRtpcNow(uint32_t id, uint64_t object);
 // event not loaded, the object unknown) or the code is not this build's. The post passes the
 // PostEvent hook like the game's own. Any thread (Wwise's API is thread-safe).
 uint32_t PostEventNow(uint32_t event, uint64_t object);
+// Whether the game's sound engine is up (the game's own flag, checked by every game sender). Any thread.
+bool AudioUp();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // the game's own sounds, every image.

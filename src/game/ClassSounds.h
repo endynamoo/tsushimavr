@@ -5,7 +5,7 @@
 // in LegendsBridgeGame.cpp (legendsbridge::SetClassSounds), the switches and the post in
 // HeroVoiceGame.cpp (herogrunts::SetClassSounds, herogrunts::PostPending).
 //
-// creator.txt `classsounds on` (development, shipped absent: off). With a class picked on the Samurai
+// creator.txt `classsounds pack` (round 1; `on` is now ClassBank.h). Development, shipped off. With a class on the Samurai
 // page's Sounds row:
 // 1. The Legends sound package `legends_mode_sound.sprig` is asked for beside the story's own
 //    `single_player_sound.sprig`, through a pack request of the mod's own (the Legends bridge's
@@ -41,6 +41,19 @@
 #include <string>
 
 namespace tsv::classsounds {
+
+// creator.txt `classsounds`: off; on (the class efforts' own small bank, ClassBank.h: no package
+// request); pack (round 1's path, kept for comparison: legends_mode_sound asked for through a pack
+// request, only with a free category-0x23 slot).
+enum class Mode : uint8_t { Off, Bank, Pack };
+
+inline const char* ModeName(Mode m) {
+    switch (m) {
+        case Mode::Bank: return "on (the class efforts' own bank, built from the install, handed to Wwise)";
+        case Mode::Pack: return "pack (legends_mode_sound asked for through a pack request; comparison only)";
+        default: return "off (silence in place of the hero's efforts)";
+    }
+}
 
 // The packages (the game's name hash, h = h*101 + c, of "<name>.sprig").
 inline constexpr uint64_t kPackHash = 0x394B4DE1C683CEA9ull;       // legends_mode_sound.sprig
@@ -132,7 +145,7 @@ inline const char* StateName(State s) {
 }
 
 struct Input {
-    bool wanted = false;      // creator.txt `classsounds on` and a class on the Sounds row
+    bool wanted = false;      // creator.txt `classsounds pack` and a class on the Sounds row
     bool playing = false;     // the samurai is played
     bool guardOk = false;     // the Legends bridge's guard (every piece of the pack request found)
     bool found = false;       // the limits, the audio manager and its request found by their bytes

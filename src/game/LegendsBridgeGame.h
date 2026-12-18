@@ -43,11 +43,12 @@ void Tick(const Words& words, bool playing, uint64_t nowMs);
 // The mod is unloading (not the game's thread): a held request is only logged, never touched.
 void Remove();
 
-// The class sounds (game/ClassSounds.h; creator.txt `classsounds on`, development, shipped off): the
-// Legends sound package asked for beside the story's while `wanted` (the creator's control thread,
-// any time; the request itself is made and dropped on the game's thread, in Tick).
-void SetClassSounds(bool wanted);
-// Whether our request for the Legends sound package is held now (any thread).
+// The class sounds (game/ClassSounds.h; creator.txt `classsounds`, development, shipped off): `mode`
+// is classsounds::Mode as an int, 0 when no class is chosen (the creator's control thread, any time).
+// Bank (`on`): our own small bank (ClassBankGame.h), wanted while the mode byte reads story. Pack
+// (`pack`): the Legends sound package asked for beside the story's (made and dropped in Tick).
+void SetClassSounds(int mode);
+// Whether the class effort can play now: our bank loaded, or the package request held (any thread).
 bool ClassSoundsHeld();
 
 // Whether a request is held or was dropped less than a minute ago (roster starts are counted).
