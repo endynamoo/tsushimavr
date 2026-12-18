@@ -1,5 +1,7 @@
 #include "game/GameWriteGame.h"
 
+#include <windows.h>
+
 #include "common/Log.h"
 #include "core/GameWrite.h"
 #include "game/JinState.h"
@@ -10,6 +12,7 @@ namespace tsv::game {
 namespace {
 
 WorldWatch g_watch;  // the game's thread only
+constexpr uintptr_t kLocalHero = 0x34DBC30;  // the exe's local hero pointer (StandoffWatch.h)
 
 HeroLife LifeNow() {
     bool healthRead = false, lifeRead = false;
@@ -24,6 +27,12 @@ HeroLife LifeNow() {
 }
 
 }  // namespace
+
+bool IsHeroNow(uintptr_t pawn) {
+    static const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uintptr_t hero = 0;
+    return pawn && base && RawRead(base + kLocalHero, &hero, sizeof(hero)) && hero == pawn;
+}
 
 void NoteWorld(uintptr_t jin, bool menu, uint64_t nowMs) {
     const WorldChange c = g_watch.Update(jin, menu, LifeNow(), nowMs);

@@ -7709,13 +7709,6 @@ bool StillCarried(uintptr_t item) {
     return false;
 }
 
-// A remembered carried thing of the hero's (the memory gate, core/GameWrite.h): a write into it
-// goes through only while its vtable is the one taken and StillCarried finds it.
-class CarriedThingRef final : public game::ListedRef<&StillCarried> {
-public:
-    const char* Kind() const override { return "carried thing"; }
-};
-
 // The katana's thing is on 637 for the thumb's koiguchi (RaiseKatana), not the game's draw.
 std::atomic<bool> g_katanaRaised{false};
 
@@ -8184,7 +8177,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static bool offsetKnown = false;
     static float rootWas[16] = {};
     static LARGE_INTEGER lastTime{};
-    static CarriedThingRef attachedItem;  // the memory gate (core/GameWrite.h): bout 394
+    static game::CarriedThingRef attachedItem;  // the memory gate (GameWriteGame.h): bout 394
     static uint32_t attachedFrom = 0;
     static tanto::AttachLatch latch;  // its joint while out, chosen as it leaves its sheath
     static bool sharedSaid = false;
@@ -32317,6 +32310,11 @@ void ControlThread() {
 }
 
 }  // namespace
+
+// The memory gate (GameWriteGame.h CarriedThingRef): StillCarried for the other files.
+bool HeroCarries(uintptr_t item) {
+    return StillCarried(item);
+}
 
 bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
     const float palm = g_palmLength.load(std::memory_order_relaxed);

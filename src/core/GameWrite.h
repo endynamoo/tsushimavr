@@ -115,6 +115,10 @@ public:
     // Its kind, for the refusal line.
     virtual const char* Kind() const { return "object"; }
 
+    // Valid(), with a refusal logged at `site` when not: for a game call on the object (a write by
+    // proxy) or a block of writes that must go all together.
+    bool Allow(const char* site) const;
+
     // Through Valid(): `size` bytes at +`offset`. A refusal writes nothing and is logged at `site`.
     bool Write(size_t offset, const void* bytes, size_t size, const char* site) const;
     template <typename T>
@@ -155,6 +159,35 @@ public:
         }
         return true;
     }
+};
+
+// A part of a remembered object that the object points to (a pawn's comp, a holder): valid while
+// its owner is valid AND the owner's pointer at +`link` still names this part (read again). The
+// part may have no vtable of its own. The owner must outlive the part ref (both statics, say).
+class PartRef : public GameObjectRef {
+public:
+    bool TakePart(uintptr_t part, const GameObjectRef& owner, size_t link) {
+        owner_ = &owner;
+        link_ = link;
+        return TakePlain(part);
+    }
+    bool Valid(const char** why = nullptr) const override {
+        if (!owner_ || !owner_->Valid(why)) {
+            if (why && !owner_) *why = "no owner taken";
+            return false;
+        }
+        uintptr_t now = 0;
+        if (!Address() || !owner_->Read(link_, &now, sizeof(now)) || now != Address()) {
+            if (why) *why = "its owner no longer points to it";
+            return false;
+        }
+        return true;
+    }
+    const char* Kind() const override { return "part of a remembered object"; }
+
+private:
+    const GameObjectRef* owner_ = nullptr;
+    size_t link_ = 0;
 };
 
 }  // namespace tsv::game

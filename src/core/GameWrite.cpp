@@ -206,6 +206,13 @@ bool GameObjectRef::Valid(const char** why) const {
     return Live(why) && SameGeneration(why);
 }
 
+bool GameObjectRef::Allow(const char* site) const {
+    const char* why = nullptr;
+    if (Valid(&why)) return true;
+    NoteRefusal(site, Kind(), address_, vtable_, generation_, why);
+    return false;
+}
+
 bool GameObjectRef::Write(size_t offset, const void* bytes, size_t size, const char* site) const {
     const char* why = nullptr;
     if (!Valid(&why)) {
