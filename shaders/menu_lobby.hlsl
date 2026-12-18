@@ -49,6 +49,10 @@ static const float kIvory = 7.0;
 static const float kLacquer = 8.0;
 static const float kStraw = 9.0;
 static const float kInk = 10.0;
+// The realm's atmosphere (2026-12-18), all in the glowing draw.
+static const float kMist = 11.0;  // ground mist: wisps from two sliding noises
+static const float kRay = 12.0;   // a ray from the eclipse: it pulses (its phase in u)
+static const float kWisp = 13.0;  // a spirit wisp: it drifts and bobs (its phase in u)
 
 struct VSIn {
     float3 position : POSITION;
@@ -189,6 +193,10 @@ VSOut VSMain(VSIn v) {
     float3 local = v.position * keep + flakeP * fs + emberP * es2;
     float3 localN = v.normal * (keep + es2) + flakeN * fs;
     float3 raw = v.color * (keep + es2) + flakeC * fs;
+    // A spirit wisp drifts and bobs on its own (all its vertices share its phase).
+    float wispPhase = v.uvm.x * 6.2831853;
+    local += Is(v.uvm.z, kWisp) * keep *
+             float3(0.55 * sin(t * 0.13 + wispPhase), 0.22 * sin(t * 0.41 + wispPhase * 1.7), 0.55 * cos(t * 0.11 + wispPhase * 2.3));
     float gloss = lerp(v.extra.w, 0.6, ink * fs);  // ink scraps are glossy
 
     // The lobby's space (x right of the heading, y up from the floor, -z ahead) to the world.
@@ -312,13 +320,17 @@ VSOut VSMain(VSIn v) {
 
     // The glowing draws: how strong here: the glow, soft at a cylinder's or a halo's edge (where
     // it turns from the eye), less through the haze, an ember's flicker.
-    float softGlow = Is(material, kSoft);
+    float softGlow = Is(material, kSoft) + Is(material, kWisp);
+    float rayM = Is(material, kRay), mistM = Is(material, kMist), wispM = Is(material, kWisp);
     float layer = v.extra.w > 0.01 ? 1.0 : 0.0;
     float facingV = abs(dot(normal, V));
     float soft = lerp(1.0, facingV * facingV, saturate(layer + softGlow));
     soft *= lerp(1.0, facingV * facingV * facingV * facingV, softGlow);
     float flicker = lerp(1.0, 0.55 + 0.45 * sin(t * 9.0 + h1 * 40.0), es2);
-    float strength = v.extra.z * soft * exp(-dist * c13.y * 0.5 * (1.0 - sky)) * flicker * c13.x * (1.0 + 0.05 * sin(t * 0.55) * layer);
+    float strength = v.extra.z * soft * exp(-dist * c13.y * 0.5 * (1.0 - sky - rayM)) * flicker * c13.x * (1.0 + 0.05 * sin(t * 0.55) * layer);
+    // The atmosphere's own life: a ray pulses slowly, a wisp breathes, the mist thins near the eye.
+    strength *= lerp(1.0, 0.55 + 0.45 * sin(t * 0.33 + wispPhase), rayM) * lerp(1.0, 0.8 + 0.2 * sin(t * 2.3 + wispPhase * 3.0), wispM) *
+                lerp(1.0, saturate((dist - 1.2) / 2.5), mistM);
 
     VSOut o;
     float4 p = float4(world, 1.0);
@@ -332,9 +344,12 @@ VSOut VSMain(VSIn v) {
     float2 sp = lp + height * float2(0.37, 0.71);                    // (it follows a thing up its sides)
     float2 own = lerp(lp + height * float2(0.61, 0.23), v.position.xy * 0.12, fs);
     float2 along = float2((lp.x + lp.y * 0.7) * 90.0, height * 2.5);  // streaks running up and down
-    float2 coarse = sp * 5.0 * stone + (lp * 2.9 + 11.0) * earth + own * 14.0 * paperM + P.xy * 0.22 * ivoryM +
+    // The mist's wisps: two noises in the lobby's space, sliding at their own speeds and ways.
+    float2 mistCoarse = lp * 0.22 + float2(t * 0.030, t * 0.012) + v.uvm.x;
+    float2 mistFine = lp * 0.70 + float2(-t * 0.050, t * 0.025) + v.uvm.x * 1.7;
+    float2 coarse = mistCoarse * mistM + sp * 5.0 * stone + (lp * 2.9 + 11.0) * earth + own * 14.0 * paperM + P.xy * 0.22 * ivoryM +
                     sp * 2.6 * lacquer + sp * 9.0 * straw + lp * 1.7 * inkM;
-    float2 fine = sp * 41.0 * stone + lp * 27.0 * earth + own * float2(420.0, 60.0) * paperM + P.xy * 1.15 * ivoryM +
+    float2 fine = mistFine * mistM + sp * 41.0 * stone + lp * 27.0 * earth + own * float2(420.0, 60.0) * paperM + P.xy * 1.15 * ivoryM +
                   along * lacquer + sp * float2(300.0, 45.0) * straw + lp * float2(2.6, 17.0) * inkM;
     float near = saturate(1.6 - dist / 9.0) * (1.0 - ivoryM) + ivoryM;
     float mid = saturate(1.5 - dist / 34.0) * (1.0 - ivoryM) + ivoryM;
@@ -395,7 +410,10 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float bands = lerp(1.0, 0.62 + 0.38 * sin(height * 0.9 - t * 2.2 + i.extra.w * 3.0) * sin(height * 0.23 + t * 0.4 + i.extra.w),
                        layer);
     float fade = lerp(1.0, saturate(1.0 - height / 62.0) * smoothstep(-0.2, 2.5, height + 0.2), layer);
-    float3 glow = i.color * i.extra.z * bands * fade;
+    // The ground mist: only where its two noises are high, in soft wisps.
+    float mistP = Is(material, kMist);
+    float wisps = smoothstep(0.40, 0.82, n1 * 0.62 + NoiseP(i.grain.zw) * 0.38);
+    float3 glow = i.color * i.extra.z * bands * fade * lerp(1.0, wisps * 1.8, mistP);
 
     return float4(lerp(col, glow, c10.w), 1.0);
 }

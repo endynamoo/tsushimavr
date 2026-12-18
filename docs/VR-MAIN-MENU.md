@@ -332,6 +332,25 @@ low-poly copies would need textures and light worked out a pixel (the lobby has 
 big lever left is the ground (95,240 triangles, dense only for its per-vertex light): its light
 baked into a small lightmap would cut it to a few hundred.
 
+**The ground's light stays per vertex** (measured): the earth at a quarter of its density benched
+1.07 ms against 1.09 (its geometry costs ~0.03 ms; the lobby is pixel-bound: MSAA 1x 1.00 ms, 4x
+1.20 ms, the layer at 80% 0.76 ms). The owner: "It's good where it is."
+
+### 3.2.4 The realm's atmosphere (2026-12-18)
+
+The owner: "add shaders to the lobby that give it more of a realm atmosphere". All in the glowing
+draw (added to the image), made once at load; what moves, moves in the shader:
+- **Ground mist** (`kMist`): two flat sheets (16 cm and 62 cm over the ground, rings from the dais'
+  edge out to 32 m, faded in and out at their edges); the pixel cuts them into drifting wisps from
+  two value noises sliding at their own speeds; thinner within 2.5 m of the eye.
+- **Rays from the eclipse** (`kRay`): 18 thin tapering rays on the dome, bright along their middle,
+  each pulsing on its own phase; not hazed (the dome's).
+- **Spirit wisps** (`kWisp`): 14 soft pale lights round the dais (0.7 to 2.9 m up), each drifting
+  and bobbing on its own phase, breathing.
+The earth's rings went from 160 to 128 segments round to pay for them (the budget). Bench (owner's
+PC, one eye 2150x2304, MSAA 2x): 1.23 to 1.29 ms for both eyes facing the mask (the mist's
+overdraw), 1.08 ms facing the gates.
+
 ### 3.3 The panel
 
 - **One quad layer** (`XrCompositionLayerQuad`), a new `xr/MenuPanelLayer` cloned from
