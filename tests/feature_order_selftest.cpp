@@ -258,7 +258,8 @@ void Same(const char* name, const std::vector<std::string>& got, const std::vect
     }
 }
 
-const std::vector<std::string> kSkip = {"std", "safetyhook", "switches", "shipped", "runoverride"};
+// `game`: the memory gate (core/GameWrite.h): the hub's world generation (game::NoteWorld), not a feature.
+const std::vector<std::string> kSkip = {"std", "safetyhook", "switches", "shipped", "runoverride", "game"};
 // Start() keeps the hub's own hooks (safetyhook::create_mid) in its sequence: the table's
 // installs must stay at the same points among them.
 const std::vector<std::string> kStartSkip = {"std", "switches", "shipped", "runoverride"};
