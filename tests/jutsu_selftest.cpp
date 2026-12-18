@@ -287,6 +287,8 @@ void TestTable() {
 
 bool CastA(const js::CastIn&) { return true; }
 bool CastB(const js::CastIn&) { return false; }
+bool g_switch = false;
+bool SwitchOn() { return g_switch; }
 
 void TestRegistry() {
     js::Registry r;
@@ -310,6 +312,21 @@ void TestRegistry() {
               r.Of(js::Spell::Gofu)->cast == CastA);
     Check("arts: the castable ones", js::CastableMask(r) == ((1u << static_cast<int>(js::Spell::Gofu)) |
                                                              (1u << static_cast<int>(js::Spell::Urami))));
+    // An art behind its own switch file (ki levels' Ki sense standing in for Reigan): as if not built
+    // while `available` says no, so the loadout cannot equip it; used as soon as it says yes.
+    {
+        js::Registry gated;
+        Check("arts: behind its switch, registered",
+              gated.Add({.id = "reigan", .cast = CastA, .interim = true, .available = SwitchOn}) == js::Added::New);
+        g_switch = false;
+        Check("arts: its switch off: not built", !gated.Of(js::Spell::Reigan) && js::CastableMask(gated) == 0);
+        g_switch = true;
+        Check("arts: its switch on: used", gated.Of(js::Spell::Reigan) && gated.Of(js::Spell::Reigan)->cast == CastA &&
+                                               js::CastableMask(gated) == (1u << static_cast<int>(js::Spell::Reigan)));
+        Check("arts: the art's own replaces it, ungated",
+              gated.Add({.id = "reigan", .cast = CastB}) == js::Added::Replaced &&
+                  (g_switch = false, gated.Of(js::Spell::Reigan) && gated.Of(js::Spell::Reigan)->cast == CastB));
+    }
     std::string missing;
     const std::string have = js::Describe(testarts::Today(), &missing);
     Check("arts: said at start", have.find("urami (stand-in: the old spell)") != std::string::npos &&

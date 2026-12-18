@@ -107,6 +107,12 @@ inline std::string StatsText(const gear::Inventory& inv) {
     return "Stats: " + (out.empty() ? std::string("your own") : out);
 }
 
+// ki levels (ki_levels.txt, docs/KI-LEVELS.md 2): your Ki level before the stats, on one line (the
+// page holds kMaxLines); `ki` "" (ki levels off): the stats alone, as before.
+inline std::string StatsLine(const gear::Inventory& inv, const std::string& ki) {
+    return ki.empty() ? StatsText(inv) : ki + ". " + StatsText(inv);
+}
+
 namespace equip {
 
 enum class View : uint8_t { Worn, Inventory, Item, TakeOff, Ammo, Materials, Game };
@@ -150,6 +156,8 @@ struct In {
     // only with one of its type), and what the back slot holds ("" nothing).
     std::vector<int32_t> present;
     std::string onBack;
+    // ki levels: "Your Ki 34 (gear 32.4, Hara +2)" (KiLevelGame.h MenuText); "" while off.
+    std::string kiLine;
 };
 
 // What a row asks for (its id).
@@ -340,7 +348,7 @@ inline PageContent Build(const State& st, const In& in) {
                                                                                   : std::string("your own tanto"));
             if (g && g->slot[gameinv::kSlotBow] >= 0) also += "; Bow: " + gameinv::WornText(*g, gameinv::kSlotBow);
             p.lines.push_back(also);
-            p.lines.push_back(StatsText(inv));
+            p.lines.push_back(StatsLine(inv, in.kiLine));
             if (g && g->countsRead) {
                 p.lines.push_back("Supplies " + std::to_string(g->count[gameinv::kSupplies]) + ", flowers " +
                                   std::to_string(g->count[gameinv::kFlowers]));
@@ -404,6 +412,7 @@ inline PageContent Build(const State& st, const In& in) {
             p.lines.push_back(std::string(item.fresh ? "NEW " : "") + ItemText(item));
             const std::string perk = PerkText(item);
             if (!perk.empty()) p.lines.push_back("Perk: " + perk);
+            if (item.kiSlots) p.lines.push_back("Ki slot: you hold one more Ki while it is worn (+2 at most from gear).");
             const gear::Slot to = gear::SlotFor(inv, item);
             const char* refused = nullptr;
             if (item.kind == gear::Kind::Taken) {

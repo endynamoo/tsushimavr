@@ -100,25 +100,59 @@ reads without colour. The marks are drawn by the highlight's own pipeline, like 
 finder's markers (`WeaponFinder.h`): nearly constant in size, through grass, in each eye with its camera.
 
 **When:** `sense focus` (the default) while the focused hearing is held by the grip at the right ear
-(`FocusGrip.h`); `sense always` for tests; `sense off`. Stage 2: Ki sense as a jutsu of its own (the
-skill tree's Spirit school, `JutsuArts.h` Register), with a cost in keys and a minute's duration; the
-focused-hearing path stays as the free, always-available form.
+(`FocusGrip.h`); `sense always` for tests; `sense off` (the free form off; the jutsu below still works).
 
-## 6. Ki slots (the keys' most) from gear (design, not built)
+**As a jutsu (stage 2, built):** Ki sense stands in for **Reigan** 霊眼, the spirit eye (Stealth, tier 1,
+earned; its own art, the glow through walls, is not built: docs/JUTSU-TREE.md). Its signs (`L-90R+90`
+then `L+90`; one hand out, in, in), its Ki row (1 key, x1.25 with two hands) and its loadout place cast
+Ki sense's marks for `sense_jutsu` (15 s within 40 m), x the row's power with two hands (1.5: 22 s,
+60 m, the most the enemies are met at). The sign again ends it. It is registered `interim`, so
+Reigan's own code replaces it; and `available` only while `ki_levels.txt` is on (`JutsuArts.h`
+Art::available, new): without the word Reigan stays "coming later" and cannot be equipped, exactly
+as before. The focused hearing stays the free, always-available form.
 
-The keys stay at 5 by default; Hara raises them today (`SkillTree.h`). Gear adds a new perk, **Ki slot**:
-+1 key, only on Epic and Legendary charms and chests, at most +2 from gear (7 keys in all, 10 with Hara:
-`Ki.h` `kMostKeys`). Wiring: a `Stat::KiSlot` in `Gear.h`, summed in `TotalsOf`, read by `KiGame.cpp` as
-`most`. Left for the owner's go: it touches the Ki and gear saves.
+**An enemy's level, close:** while the marks show, the nearest marked enemy within `sense_close`
+(8 m) puts his number on the banner over the Ki readout, once each time he changes: "Ki 47:
+stronger (yours 32)". The marks themselves stay shapes: the highlight's pipeline draws 9 glowing dots
+a mark (`GlowMath.h` kPoints), too few for digits; numbers in the world need a text renderer we do not
+have yet.
+
+**Your level:** on the Equipment page (the paper doll) and the Inventory page's top, before the
+stats: "Your Ki 34 (gear 32.4, Hara +2); +1 Ki slot from your gear. Stats: ...". When it changes
+(a piece put on or off, a Hara rank) the banner says "Your Ki: 32 -> 36".
+
+## 6. Ki slots (the keys' most) from gear (stage 2, built)
+
+The keys stay at 5 by default; Hara raises them (`SkillTree.h`: 6, then 7). Gear adds a second perk,
+**Ki slot**: +1 key while worn, only on Epic and Legendary charms and chest armour
+(`Gear.h` `KiSlotFits`), at most +2 from gear (`KiLevel.h` `kMostGearSlots`): 7 keys, 9 with Hara.
+
+- **Rolled** on a drop while `ki_levels.txt` is on: an Epic at `ki_slot`'s first chance (25 %), a
+  Legendary at its second (50 %) [guess]. It is a second perk beside the piece's own (`Item::kiSlots`),
+  so no piece loses its stat for it.
+- **Applied** through the Ki pool: `Ki.h` `Pool::SetGearMost` (beside the challenge's extra slot;
+  `most` = ki.txt's + the extra + the gear's), set by `KiLevelGame.cpp` once a second when the worn
+  count changes (`ki: the gear's Ki slots +N (the worn gear): most 5 -> 6`). Taken off full: the Ki
+  over the new most is trimmed. `ki_levels.txt` off: the slots go (0).
+- **Saved** in `tsushimavr_gear.json` as `"ki_slots": 1`, only on a piece that has it (older saves and
+  pieces without it are byte for byte as before); read back only where it may be (a hand-edited
+  Common is refused).
+- **Shown** on the item's page ("Ki slot: you hold one more Ki while it is worn (+2 at most from gear).")
+  and in the log's description (`..., +1 Ki slot`).
 
 ## 7. Drops
 
-Today a piece's Ki is `Gear.h` `BaseLevel(class) + 10 x rarity + 0..9`, whoever dropped it. Proposed
-(`KiLevel.h` `DropLevel`, tested, **not wired**): **the enemy's level**, plus a rarity step (Common -6,
-Uncommon -3, Rare 0, Epic +3, Legendary +6) and -2..+2, at most the chapter's cap + 5. Rarity odds stay
-`Gear.h`'s (60/25/10/4/1 %, a tier better from Oni and bosses). So the onryō climbs by fighting slightly
-stronger enemies: an Izuhara normal (about 20) drops 14-28 pieces, a Kamiagata stronghold boss (about 125)
-drops at the cap. Wiring is one call in `GearGame.cpp`'s drop roll, behind the same word.
+Without the word a piece's Ki is `Gear.h` `BaseLevel(class) + 10 x rarity + 0..9`, whoever dropped it.
+With `ki_levels.txt` on (stage 2, **wired**: `GearGame.cpp` OnDeath calls `KiLevelGame.cpp` OnDrop after
+`Loot.h` RollLoot): **the enemy's level**, plus a rarity step (Common -6, Uncommon -3, Rare 0, Epic +3,
+Legendary +6) and -2..+2, at most `cap` + 5 (`KiLevel.h` `DropLevel`). His level is the one he was met
+at; an enemy never met (killed from beyond 60 m) is levelled from where he fell. Rarity odds stay
+`Loot.h`'s (60/25/10/4/1 %, a tier better from Oni and bosses and strong fortresses). So the onryō climbs
+by fighting slightly stronger enemies: an Izuhara normal (about 20) drops 14-28 pieces, a Kamiagata
+stronghold boss (about 125) drops at the cap. `drops off` keeps Gear.h's levels (the Ki-slot perk still
+rolls). Without the word nothing changes, not even the generator's sequence (no rolls are drawn).
+Log: `ki levels: <who>'s drop (Rare charm), his Ki 34: the piece's Ki 35` and, when it differs, the
+level the old table would have given.
 
 ## 8. The story path
 
@@ -150,6 +184,10 @@ even 10                     # Ki sense's dash band
 dealt 0.85 0.35             # per 10 above, least; dealt_down 1.08 1.25 (per 10 below, most)
 taken 1.15 2.5              # per 10 above, most; taken_down 0.92 0.6 (per 10 below, least)
 opening 2.5                 # s after a perfect parry or dodge
+drops off                   # stage 2: drops keep Gear.h's levels (default: at the enemy's Ki)
+ki_slot 0.25 0.5            # the Ki-slot perk's chance on an Epic, a Legendary charm or chest
+sense_jutsu 15 40           # Ki sense as a jutsu (Reigan's signs): s and m with one hand
+sense_close 8               # m: a marked enemy this near puts his Ki on the banner (0 none)
 ```
 
 ## 10. The prototype (what is built, what is a guess)
@@ -166,10 +204,22 @@ the marks while the focused hearing is held; a summary every 10 s.
 own damage step lands more than our scaled least on some strikes (then the scale is partly lost: watch
 the `hits to kill:` line next to the `ki levels:` line); the mark's size and height (185 cm over the feet).
 
+**Stage 2 (built, 2026-12-18, `feat/ki-levels-2`):** drops at the enemy's Ki (section 7); the Ki-slot
+perk rolled, saved, shown and applied through the Ki pool (section 6); Ki sense as a jutsu standing in
+for Reigan, the close enemy's level and your level change on the banner, your level on the Equipment
+and Inventory pages (section 5). Tests: `ki_level_selftest` (the words, the perk's roll and cap, the
+lines), `ki_selftest` (the pool's gear slots), `gear_selftest` (the perk's save), `in_game_menu_selftest`
+(the pages' lines), `jutsu_selftest` (an art behind its switch). **Guessed:** the perk's chances, the
+jutsu's 15 s / 40 m, the close banner's 8 m, and whether the banner over the Ki readout reads well in
+the headset. None of stage 2 has been in the headset.
+
 **Not in it:** hits-to-kill off (`damage.txt` `hits off`) or a most health not read leaves plain strikes
 unscaled; arrows and kunai are not scaled (they do not pass `StrikeFloorOwn`); a striker more than 60 m away
 (an archer) is not scaled until met; the marks are not held across frame generation's made frames (they
-keep the newer image's); no Ki sense jutsu, no Ki-slot perk, no drop wiring, no chapter caps.
+keep the newer image's); no chapter caps (one `cap` for now); no numbers drawn in the marks (the banner instead); Ki sense
+has no tree node of its own (it borrows Reigan's until Reigan's art is built: then a node, or Reigan
+showing the marks too, is the owner's call); the taken weapons kept the first time a type is taken
+(`Loot.h` MakeTaken's level-20 piece) are not drops and keep their level.
 
 **For EnemyAI (`EnemyAI.h`, proposed, not edited while its agent works):** a `level` field on `Who` or
 `Target`, filled by `kilevel` at the first meeting, so the target pick and the reactions can read it (a
@@ -186,3 +236,16 @@ much stronger enemy might press harder: fewer waits, more unblockables).
    and `your strike in a perfect parry's or dodge's opening ... x1.00`. A perfect counter kills as today.
 5. Change to `sense focus`: the marks show only while the right hand grips at the right ear.
 6. Remove the file: `ki levels: ki_levels.txt not there: off`, the marks go, damage is today's.
+
+Stage 2, three more minutes (with `on` and `skill_tree.txt` `all`, so Reigan is learned):
+
+7. Open the menu's Equipment page: the stats' line starts "Your Ki N (gear ...)". Put a piece on or off:
+   the banner "Your Ki: a -> b"; log `ki levels: yours is Ki N ...; the gear's Ki slots +0`.
+8. Kill a few enemies until one drops: `ki levels: <who>'s drop (...), his Ki N: the piece's Ki M`, then
+   gear's own `dropped by` line with the same Ki. The piece's Ki is near his (Common 6 under, Legendary 6 over).
+9. Put Reigan on the jutsu loadout (it shows as built only with `on`), make its signs: the marks for 15 s
+   with `sense off` too. Log `ki levels: Ki sense CAST (standing in for Reigan; one hand, x1.00): the marks for
+   15 s within 40 m`, then `Ki sense's jutsu ended (its time)`. Walk within 8 m of a marked enemy: the banner
+   "Ki 47: stronger (yours 32)".
+10. An Epic or Legendary charm or chest with "Ki slot" on its item page (a Legendary has 1 in 2): wear it,
+    the Ki readout shows one more key; log `ki: the gear's Ki slots +1 (the worn gear): most 5 -> 6`.

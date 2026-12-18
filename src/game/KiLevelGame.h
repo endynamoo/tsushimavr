@@ -30,4 +30,15 @@ float StrikeScale(uintptr_t target, int32_t archetype, uint32_t flags, hitskill:
 // The render thread: Ki sense's marks now (at most `most`), for the highlight's pipeline.
 int Marks(kisense::Mark* out, int most);
 
+// Stage 2 (docs/KI-LEVELS.md 6, 7, 5).
+
+// GearGame.cpp OnDeath (gear's lock held; this takes only its own): the drop `item` of `who` (his
+// archetype, where he fell, cm) gets his Ki level (DropLevel, by `levelUnit`) unless `drops off`,
+// and the Ki-slot perk by `slotUnit` where it may be. False (the item untouched): ki levels off.
+// Logged.
+bool OnDrop(uintptr_t who, int32_t archetype, const float at[3], float levelUnit, float slotUnit, gear::Item* item);
+
+// The Equipment and Inventory pages' line ("Your Ki 34 (gear 32.4, Hara +2)"): "" while off.
+std::string MenuText();
+
 }  // namespace tsv::kilevel

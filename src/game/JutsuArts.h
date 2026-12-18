@@ -61,6 +61,10 @@ struct Art {
     jutsusynth::Sound sound = jutsusynth::Sound::Count;  // its own cast sound; Count: the row's
     bool interim = false;                         // a stand-in until the art's own code
     const char* what = "";                        // a few words for the log ("Chi-Homura's fire")
+    // Optional: whether its code may be used now (an art behind its own switch file: ki levels'
+    // Ki sense standing in for Reigan, KiLevelGame.cpp). False: as if not built (Of: nullptr), so
+    // the loadout cannot equip it and its signs say "coming later". Any thread, cheap.
+    bool (*available)() = nullptr;
 };
 
 enum class Added : uint8_t {
@@ -104,7 +108,8 @@ public:
     // The art registered for `s` (nullptr: none, not built yet).
     const Art* Of(Spell s) const {
         const int i = static_cast<int>(s);
-        return i >= 0 && i < kSpells && have_[i] ? &art_[i] : nullptr;
+        if (!(i >= 0 && i < kSpells && have_[i])) return nullptr;
+        return !art_[i].available || art_[i].available() ? &art_[i] : nullptr;
     }
 
     // The sound a cast of `s` plays: the art's own, else the table row's.

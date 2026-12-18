@@ -475,6 +475,23 @@ void TestEquipmentLoot() {
     p = eq::Build(st, in);
     Check("loot item: a charm, the slots full: swaps the first", Has(p, "Goes on as your Charm 1;") &&
                                                                    Has(p, "A charm: its perk acts while worn."));
+    Check("loot item: no Ki slot, no line", !Has(p, "Ki slot"));
+    // ki levels (docs/KI-LEVELS.md 2 and 6): your Ki on the stats' line; the Ki-slot perk on the item.
+    gr::Item slotted = make(gr::Kind::Charm, gr::Rarity::Epic, gr::Stat::Defence, 0.12f, "Breath charm");
+    slotted.kiSlots = 1;
+    gr::Stash(inv, slotted);
+    st.id = slotted.id;
+    p = eq::Build(st, in);
+    Check("ki levels item: the Ki-slot perk said", Has(p, "Ki slot: you hold one more Ki while it is worn"));
+    Fits(p, "ki levels item: fits");
+    eq::State doll;
+    p = eq::Build(doll, in);
+    Check("ki levels doll: no Ki line while off", Has(p, "Stats: ") && !Has(p, "Your Ki"));
+    in.kiLine = "Your Ki 34 (gear 32.4, Hara +2)";
+    p = eq::Build(doll, in);
+    Check("ki levels doll: your Ki before the stats", Has(p, "Your Ki 34 (gear 32.4, Hara +2). Stats: "));
+    Fits(p, "ki levels doll: fits");
+    NoJin(p, "ki levels doll: gender-neutral");
 }
 
 // The Inventory page (InGameMenuInventory.h, 2026-12-15): its groups, counts, rows and actions.

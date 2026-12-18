@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "game/KiLevel.h"
 #include "game/KiSense.h"
@@ -186,6 +187,66 @@ void TestDrops() {
                                                 DropLevel(150, gear::Rarity::Legendary, 1.0f, 200.0f) == 120);
 }
 
+// Stage 2 (docs/KI-LEVELS.md 6, 7, 5): the words, the Ki-slot perk, the menu's and the banner's lines.
+void TestStage2() {
+    const Config d = Parse("on\n", true);
+    Check("stage 2: defaults", d.drops && Near(d.slotEpic, 0.25f) && Near(d.slotLegendary, 0.5f) &&
+                                   Near(d.senseJutsuS, 15.0f) && Near(d.senseJutsuM, 40.0f) && Near(d.senseCloseM, 8.0f));
+    const Config w = Parse("on\ndrops off\nki_slot 0.1 0.9\nsense_jutsu 20 50\nsense_close 0\n", true);
+    Check("stage 2: the words", w.on && !w.drops && Near(w.slotEpic, 0.1f) && Near(w.slotLegendary, 0.9f) &&
+                                    Near(w.senseJutsuS, 20.0f) && Near(w.senseJutsuM, 50.0f) && Near(w.senseCloseM, 0.0f));
+    Check("stage 2: drops off keeps the file on", Parse("on\ndrops off\n", true).on);
+    const Config bad = Parse("on\nki_slot 2 0.5\nsense_jutsu 0 40\nsense_close 99\n", true);
+    Check("stage 2: out of range kept at the defaults", Near(bad.slotEpic, 0.25f) && Near(bad.senseJutsuS, 15.0f) &&
+                                                            Near(bad.senseCloseM, 8.0f));
+
+    gear::Item epic;
+    epic.id = 1;
+    epic.kind = gear::Kind::Charm;
+    epic.rarity = gear::Rarity::Epic;
+    gear::Item legend = epic;
+    legend.rarity = gear::Rarity::Legendary;
+    gear::Item rare = epic;
+    rare.rarity = gear::Rarity::Rare;
+    gear::Item katana = legend;
+    katana.kind = gear::Kind::Katana;
+    Check("ki slot: an Epic at its chance", RollKiSlot(d, epic, 0.2f) && !RollKiSlot(d, epic, 0.3f));
+    Check("ki slot: a Legendary at its", RollKiSlot(d, legend, 0.45f) && !RollKiSlot(d, legend, 0.55f));
+    Check("ki slot: never on a Rare or a katana", !RollKiSlot(d, rare, 0.0f) && !RollKiSlot(d, katana, 0.0f));
+    Check("ki slot: not a number is none", !RollKiSlot(d, legend, NAN));
+
+    gear::Inventory inv;
+    Check("ki slots: none worn", GearKiSlots(inv) == 0);
+    epic.kiSlots = 1;
+    inv.equipped[static_cast<int>(gear::Slot::Charm1)] = epic;
+    Check("ki slots: one worn", GearKiSlots(inv) == 1);
+    inv.equipped[static_cast<int>(gear::Slot::Charm2)] = epic;
+    inv.equipped[static_cast<int>(gear::Slot::Charm3)] = epic;
+    Check("ki slots: at most 2", GearKiSlots(inv) == kMostGearSlots && kMostGearSlots == 2);
+    gear::Inventory carried;
+    carried.satchel.push_back(epic);
+    Check("ki slots: the satchel's add nothing", GearKiSlots(carried) == 0);
+    gear::Inventory forged;
+    rare.kiSlots = 1;  // a perk where it may not be (a hand-edited save) is not counted
+    forged.equipped[static_cast<int>(gear::Slot::Charm1)] = rare;
+    Check("ki slots: not from a Rare", GearKiSlots(forged) == 0);
+
+    Onryo o;
+    o.level = 34;
+    o.gearAverage = 32.4f;
+    o.haraKi = 2.0f;
+    Check("menu: the line", MenuLine(o, 0) == "Your Ki 34 (gear 32.4, Hara +2)");
+    Check("menu: with the slots", MenuLine(o, 1) == "Your Ki 34 (gear 32.4, Hara +2); +1 Ki slot from your gear" &&
+                                      MenuLine(o, 2).find("+2 Ki slots") != std::string::npos);
+    o.haraKi = 0.0f;
+    o.capped = true;
+    Check("menu: no Hara, at the cap", MenuLine(o, 0) == "Your Ki 34 (gear 32.4, at the cap)");
+    Check("banner: a change", ChangeLine(32, 36) == "Your Ki: 32 -> 36");
+    Check("banner: close, stronger", CloseLine(d, 47, 32) == "Ki 47: stronger (yours 32)");
+    Check("banner: close, weaker and even", CloseLine(d, 20, 32) == "Ki 20: weaker (yours 32)" &&
+                                                CloseLine(d, 40, 32) == "Ki 40: even (yours 32)");
+}
+
 void TestMarks() {
     // An eye at the origin looking along +x (rows forward, left, up, position).
     float camera[16] = {};
@@ -242,6 +303,7 @@ int main() {
     TestEnemy();
     TestDelta();
     TestDrops();
+    TestStage2();
     TestMarks();
     std::printf("ki_level_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

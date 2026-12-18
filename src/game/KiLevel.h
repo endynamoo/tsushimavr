@@ -42,6 +42,13 @@
 //   taken_down <x> <least>      per 10 he is below you (0.92, at least 0.6)
 //   opening <s>                 after a perfect parry or dodge on him, your strikes on him ignore
 //                               the delta this long (2.5)
+// Stage 2 (docs/KI-LEVELS.md 6, 7 and 5):
+//   drops off                   the drops keep Gear.h's levels (default: at the enemy's Ki, DropLevel)
+//   ki_slot <epic> <legendary>  the chance an Epic / a Legendary charm or chest piece dropped
+//                               carries the Ki-slot perk (0.25 0.5); +2 slots at most from gear
+//   sense_jutsu <s> <m>         Ki sense cast as a jutsu (Reigan's signs, a stand-in): this long
+//                               and this far with one hand, x the row's power with two (15 40)
+//   sense_close <m>             a marked enemy this near: his Ki on the banner (8; 0 none)
 //
 // Pure: no game or Windows code (tests/ki_level_selftest.cpp). The game side is KiLevelGame.cpp.
 
@@ -59,6 +66,7 @@ namespace tsv::kilevel {
 
 inline constexpr const char* kName = "ki levels";
 inline constexpr int kLeast = 1, kMost = 150;
+inline constexpr int kMostGearSlots = 2;  // the Ki slots gear may add (docs/KI-LEVELS.md 6)
 
 // --- The island's regions (docs/WAR-TABLE.md "Which way is north": +y is north, cm) ---------
 
@@ -105,6 +113,11 @@ struct Config {
     float taken = 1.15f, takenMost = 2.5f;
     float takenDown = 0.92f, takenLeast = 0.6f;
     float openingS = 2.5f;
+    // Stage 2.
+    bool drops = true;
+    float slotEpic = 0.25f, slotLegendary = 0.5f;
+    float senseJutsuS = 15.0f, senseJutsuM = 40.0f;
+    float senseCloseM = 8.0f;
 };
 
 namespace detail {
@@ -231,6 +244,21 @@ inline Config Parse(const std::string& text, bool present) {
             }
         } else if (k == "opening") {
             detail::Num(at(i + 1), 0.0f, 10.0f, &c.openingS);
+        } else if (k == "drops") {
+            if (at(i + 1) == "off") c.drops = false, ++i;  // its word is not the file's own on/off
+            else if (at(i + 1) == "on") c.drops = true, ++i;
+        } else if (k == "ki_slot") {
+            if (detail::Num(at(i + 1), 0.0f, 1.0f, &a) && detail::Num(at(i + 2), 0.0f, 1.0f, &b)) {
+                c.slotEpic = a;
+                c.slotLegendary = b;
+            }
+        } else if (k == "sense_jutsu") {
+            if (detail::Num(at(i + 1), 1.0f, 120.0f, &a) && detail::Num(at(i + 2), 2.0f, 60.0f, &b)) {
+                c.senseJutsuS = a;
+                c.senseJutsuM = b;
+            }
+        } else if (k == "sense_close") {
+            detail::Num(at(i + 1), 0.0f, 30.0f, &c.senseCloseM);
         }
     }
     return c;
@@ -466,7 +494,7 @@ inline float StrikesToKill(int n, float scale) {
     return scale > 0.0f && std::isfinite(scale) ? static_cast<float>(n) / scale : static_cast<float>(n);
 }
 
-// --- Drops (docs/KI-LEVELS.md "Drops"; not wired yet: Gear.h RollKind keeps its BaseLevel) ---
+// --- Drops (docs/KI-LEVELS.md 7; wired in GearGame.cpp OnDeath through KiLevelGame.cpp OnDrop) ---
 
 // A piece he drops: his level, a rarity step (Common -6, Uncommon -3, Rare 0, Epic +3, Legendary
 // +6) and -2..+2 by `unit` (0 to 1), at most `cap` + 5 (a chapter's drops stay near its cap, as
@@ -479,6 +507,57 @@ inline int DropLevel(int enemy, gear::Rarity r, float unit, float cap) {
     if (std::isfinite(cap) && v > cap + 5.0f) v = cap + 5.0f;
     const int l = static_cast<int>(std::lround(v));
     return l < gear::kLeastLevel ? gear::kLeastLevel : l > gear::kMostLevel ? gear::kMostLevel : l;
+}
+
+// --- Ki slots from gear (docs/KI-LEVELS.md 6) -----------------------------------------------
+
+// Whether a dropped `item` carries the Ki-slot perk, by `unit` (0 to 1): an Epic or Legendary
+// charm or chest piece (gear::KiSlotFits), at the rarity's chance.
+inline bool RollKiSlot(const Config& c, const gear::Item& item, float unit) {
+    if (!gear::KiSlotFits(item) || !std::isfinite(unit)) return false;
+    const float chance = item.rarity == gear::Rarity::Legendary ? c.slotLegendary : c.slotEpic;
+    return unit < chance;
+}
+
+// The Ki slots the worn pieces add: one per piece with the perk where it may be, at most
+// kMostGearSlots (the satchel's add nothing).
+inline int GearKiSlots(const gear::Inventory& inv) {
+    int n = 0;
+    for (int s = 0; s < gear::kSlots; ++s) {
+        const gear::Item& i = inv.equipped[s];
+        if (i.Valid() && i.kiSlots && gear::KiSlotFits(i)) ++n;
+    }
+    return n > kMostGearSlots ? kMostGearSlots : n;
+}
+
+// --- What the player reads -------------------------------------------------------------------
+
+// The Equipment page's (and the Inventory page's) line: "Your Ki 34 (gear 32.4, Hara +2); +1 Ki
+// slot from your gear". Gender-neutral, no internal names.
+inline std::string MenuLine(const Onryo& o, int slots) {
+    char b[160];
+    char hara[24] = "";
+    if (o.haraKi > 0.0f) std::snprintf(hara, sizeof(hara), ", Hara +%.0f", o.haraKi);
+    std::snprintf(b, sizeof(b), "Your Ki %d (gear %.1f%s%s)", o.level, o.gearAverage, hara, o.capped ? ", at the cap" : "");
+    std::string out = b;
+    if (slots > 0) out += "; +" + std::to_string(slots) + " Ki slot" + (slots == 1 ? "" : "s") + " from your gear";
+    return out;
+}
+
+// The banner when your level changes: "Your Ki: 32 -> 36".
+inline std::string ChangeLine(int was, int now) {
+    char b[48];
+    std::snprintf(b, sizeof(b), "Your Ki: %d -> %d", was, now);
+    return b;
+}
+
+// The banner for a marked enemy close by: "Ki 47: stronger (yours 32)".
+inline std::string CloseLine(const Config& c, int his, int mine) {
+    const Sense s = SenseOf(c, his - mine);
+    char b[64];
+    std::snprintf(b, sizeof(b), "Ki %d: %s (yours %d)", his,
+                  s == Sense::Up ? "stronger" : s == Sense::Down ? "weaker" : "even", mine);
+    return b;
 }
 
 // --- The log ---------------------------------------------------------------------------------
