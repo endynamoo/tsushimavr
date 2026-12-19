@@ -29,7 +29,7 @@
 //   launcher's development switches list it).
 // - classes (2026-12-18, game/Classes.h, docs/CLASSES.md): the onryō's paths, a class per jutsu school
 //   (the Samurai page's Class row, the school's costs and power, a passive, the class's look and voice);
-//   a first version the owner tries in the headset first (the launcher's development switches list it).
+//   tried in the headset by the owner and SHIPPED ON for v0.4.0 (2026-12-18: "Classes work").
 // - reinforce (2026-12-18, game/Reinforce.h, docs/MACRO-LOOP.md 3, WP3): heat and the relief director
 //   (organic waves at a contested place: no alarm, no relief); shipped once the owner has seen a stealth
 //   clear and a loud assault in the headset (the launcher's development switches list it).
@@ -435,6 +435,10 @@ inline const std::vector<Default>& All() {
         // by rarity, and the item pages offer the smith's work (upgrade, reroll, salvage), paid from the
         // mod's own stock of materials in the gear save. `off` keeps one perk a drop and no smith's work.
         {L"perks.txt", "on\n"},
+        // The onryō's paths (Classes.h, docs/CLASSES.md): a class per jutsu school on the Samurai page's
+        // Class row (the school's jutsu cheaper and stronger, a passive, the class's look and voice). The
+        // owner, 2026-12-18: "Classes work"; shipped on with v0.4.0. `off` hides the row and its effects.
+        {L"classes.txt", "on\n"},
         // "Create your samurai" at the spirit start (SpiritCreator.h, docs/SPIRIT-CREATOR.md): the
         // Samurai page opens once at a new game's spirit start, the world held, Rise to play. Seen
         // working in the headset 2026-12-18 (bouts 396-398; the owner: "That worked good"), shipped on.

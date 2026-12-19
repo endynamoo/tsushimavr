@@ -103,8 +103,9 @@ void TestNotices() {
     bool all = true;
     for (int k : stamped) all = all && d.Has(k);
     Check("notice: item, unlock and tutorial kinds stamped", all);
-    Check("notice: default count", d.Count() == 17);
-    Check("notice: loot tickers kept", !d.Has(26) && !d.Has(27) && !d.Has(30));
+    Check("notice: default count", d.Count() == 23);
+    // Bout 407 (the owner: the big white resource banner blocks the view): the pick-up tickers are stamped.
+    Check("notice: pick-up tickers stamped", d.Has(26) && d.Has(27) && d.Has(28) && d.Has(29) && d.Has(30) && d.Has(52));
     Check("notice: objectives kept", !d.Has(35) && !d.Has(36) && !d.Has(34));
     Check("notice: prompts and dialog kept", !d.Has(0) && !d.Has(9) && !d.Has(10) && !d.Has(15));
     Check("notice: a place's name: kept, and known while it is up",
@@ -121,7 +122,7 @@ void TestNotices() {
                                     hn::KindFromWord("") == -1 && hn::KindFromWord("Tutorials") == -1);
     // items.txt's notice words.
     const ig::Config none = ig::Parse("");
-    Check("notice parse: no file stamps", none.notices == hn::Mode::Stamp && none.kinds.Count() == 17);
+    Check("notice parse: no file stamps", none.notices == hn::Mode::Stamp && none.kinds.Count() == 23);
     Check("notice parse: shipped text", !ig::Parse("grants block\nnotices stamp\n").unknown &&
                                             ig::Parse("grants block\nnotices stamp\n").mode == ig::Mode::Block);
     Check("notice parse: keep", ig::Parse("notices keep").notices == hn::Mode::Keep);
