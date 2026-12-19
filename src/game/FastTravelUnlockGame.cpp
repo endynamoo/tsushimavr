@@ -172,6 +172,8 @@ SafetyHookInline g_abilityHook;
 std::atomic<uintptr_t> g_base{0};
 std::atomic<bool> g_lockHook{false};        // the getter's hook is in
 std::atomic<bool> g_locksOpen{false};       // the getter answers the locks open now
+std::atomic<bool> g_islandOpen{false};      // the story stamp's: the two island locks only (AnswerIslandLocks)
+std::atomic<bool> g_locksTried{false};      // the getter's hook tried (once a launch)
 std::atomic<uint32_t> g_lockAnswers[kLockCount];  // answers the mod changed, per lock
 std::atomic<bool> g_lockSaid[kLockCount];         // its first changed answer logged
 
@@ -272,7 +274,11 @@ void OnScriptSet(safetyhook::Context& ctx) {
 // The game's getter zero-extends its byte into eax (movzx): so does this.
 uint32_t __fastcall AbilityDetour(uintptr_t set, int ability) {
     const uint8_t real = static_cast<uint8_t>(g_abilityHook.unsafe_call<uint32_t>(set, ability));
-    if (!g_locksOpen.load(std::memory_order_relaxed)) return real;
+    const bool all = g_locksOpen.load(std::memory_order_relaxed);
+    // The story stamp's (StoryHideGame.cpp): the exile and the Iki intro only.
+    const bool island = g_islandOpen.load(std::memory_order_relaxed) &&
+                        (ability == kAbilityExileKamiagata || ability == kAbilityIkiIntro);
+    if (!all && !island) return real;
     const int i = LockIndex(ability);
     if (i < 0) return real;
     const uintptr_t hero = *reinterpret_cast<const volatile uintptr_t*>(g_base.load(std::memory_order_relaxed) + kLocalHero);
@@ -284,9 +290,10 @@ uint32_t __fastcall AbilityDetour(uintptr_t set, int ability) {
         char b[220];
         std::snprintf(b, sizeof(b),
                       "fast travel: the story's lock %s (0x%X) is %s by the game: answered %s, so %s is open "
-                      "(the first such answer; the 10 s line counts them)",
+                      "(the first such answer%s)",
                       kLocks[i].name, ability, real ? "HELD" : "NOT held", answer ? "held" : "not held",
-                      kLocks[i].what);
+                      kLocks[i].what,
+                      all ? "; the 10 s line counts them" : "; for the story stamp, story.txt (no exile after the beach)");
         Say(b);
     }
     return answer;
@@ -294,6 +301,7 @@ uint32_t __fastcall AbilityDetour(uintptr_t set, int ability) {
 
 // The getter's hook, apart from the discovery hooks (either works without the other).
 void InstallLocks() {
+    if (g_locksTried.exchange(true, std::memory_order_relaxed)) return;  // once a launch
     const uintptr_t base = Base();
     g_base.store(base, std::memory_order_relaxed);
     if (std::memcmp(reinterpret_cast<const void*>(base + kAbilityGet), kAbilityGetCode, sizeof(kAbilityGetCode)) != 0) {
@@ -601,5 +609,21 @@ void NoteImage(bool gameplay, bool menu) {
             ", answers changed so far: " + (answers.empty() ? "none" : answers));
     }
 }
+
+bool AnswerIslandLocks(bool open) {
+    if (open) InstallLocks();
+    const bool in = g_lockHook.load(std::memory_order_acquire);
+    if (open != g_islandOpen.exchange(open && in, std::memory_order_relaxed)) {
+        // The next answer that differs from the game's says so again.
+        for (int i = 0; i < kLockCount; ++i) {
+            if (kLocks[i].ability == kAbilityExileKamiagata || kLocks[i].ability == kAbilityIkiIntro) {
+                g_lockSaid[i].store(false, std::memory_order_relaxed);
+            }
+        }
+    }
+    return !open || in;
+}
+
+std::string StoryLocksNow() { return LockBytes(); }
 
 }  // namespace tsv::fasttravel

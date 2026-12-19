@@ -46,9 +46,12 @@
 // hand's; by default the mirror of the right's, 180 less shield_spin: "L hand round needs a
 // symmetrical flip").
 // The shield bash (2026-12-16, ShieldBash.h): "shield_bash_hit 150" (cm/s: a held shield's face
-// driven into an enemy this fast bumps him), "shield_bash_launch 450" (cm/s: this fast it sends him
-// flying), "shield_bash_force 1" (how hard), "shield_bash_damage 0.1" (of the katana's hit), and
-// "noshield_bash" (the shield guards only: no recoil after its parry, no bash).
+// driven into an enemy this fast bumps him), "shield_bash_launch 200" (cm/s: this fast it sends him
+// flying), "shield_bash_force 1" (how hard), "shield_bash_damage 0.1" (of the katana's hit),
+// "shield_bash_run 1" (2026-12-18: how much of the body's own run counts in the push), and
+// "noshield_bash" (the shield guards only: no recoil after its parry, no bash). The brace
+// (2026-12-18, ShieldBrace.h): "shield_brace_push 40" (cm: an enemy's bash met by the held shield's
+// face shoves the player back this far) and "noshield_brace" (no brace: his bash lands as before).
 //
 // Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
 // weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
@@ -253,6 +256,9 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "shield_bash_launch" && number(shieldbash::kSlowest, shieldbash::kMostLaunch)) s.bash.launch = v;
         else if (word == "shield_bash_force" && number(0.0f, shieldbash::kMostForce)) s.bash.force = v;
         else if (word == "shield_bash_damage" && number(0.0f, shieldbash::kMostDamage)) s.bash.damage = v;
+        else if (word == "shield_bash_run" && number(0.0f, shieldbash::kMostRun)) s.bash.run = v;
+        else if (word == "noshield_brace") s.bash.brace = false;
+        else if (word == "shield_brace_push" && number(0.0f, 150.0f)) s.bash.bracePush = v;
     }
     if (!leftRoll) s.shieldRollLeft = s.shieldRoll;
     if (!leftPitch) s.shieldPitchLeft = s.shieldPitch;

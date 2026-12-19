@@ -254,12 +254,21 @@ inline float GripDistance(const torsogadgets::Pose& pose, const float grip[3]) {
 // ---------------------------------------------------------------------------------------
 // The left grip on the scroll (the input thread).
 
+// The take waits this long with the grip held (2026-12-18, docs/GESTURES.md): Ibuki's chamber at the
+// right ribs took the scroll as the right hand closed into a fist (bout 380, 08:03:04.386), on the
+// one image before the fist gate kept that grip from everything. A fist forming lets go of the
+// pad's grip (or the gesture guard holds the take off) within it; a real take holds on.
+inline constexpr uint64_t kTakeDwellMs = 100;
+
 struct GrabInput {
     bool grip = false;         // the taking hand's grip (TakingHand)
     float distance = -1.0f;    // cm from that grip to the scroll, -1 not known (stale)
     float gadgetCm = -1.0f;    // cm to the nearest torso gadget for that hand, -1 none
     bool busy = false;         // that hand is the sword's, the bow's or holds a gadget
     float reach = kReachCm;
+    uint64_t now = 0;
+    uint64_t dwellMs = 0;      // the take waits this long (kTakeDwellMs in the game; 0: at once)
+    bool heldOff = false;      // the gesture guard holds the take off now (GestureGuard.h)
 };
 
 struct GrabOutput {
@@ -267,6 +276,9 @@ struct GrabOutput {
     bool letGo = false;    // the grip opened now: the scroll goes back, close the map
     bool held = false;     // the scroll is in the left hand after this update
     bool nearby = false;    // a free left hand in reach (a light tick when it comes)
+    bool pending = false;  // the grip closed on it and the take waits (dwellMs)
+    bool refused = false;  // a take held off now (the gesture guard, or busy during the wait)
+    bool kept = false;     // the grip is the scroll's (pending, or refused until it opens): not LB/RB
 };
 
 class Grab {
@@ -283,25 +295,65 @@ public:
             wasGrip_ = in.grip;
             return out;
         }
+        if (refusedGrip_) {
+            refusedGrip_ = in.grip;  // a refused grip takes nothing else until it opens
+            out.kept = in.grip;
+            wasGrip_ = in.grip;
+            return out;
+        }
+        if (pending_) {
+            pending_ = false;
+            if (!in.grip) {
+                // Let go within the wait (a fist's grip kept from the pad, or a tap): nothing.
+            } else if (in.heldOff || in.busy) {
+                out.refused = true;
+                out.kept = true;
+                refusedGrip_ = true;
+            } else if (in.now >= pendingAt_ && in.now - pendingAt_ < in.dwellMs) {
+                pending_ = true;
+                out.pending = true;
+                out.kept = true;
+            } else {
+                held_ = true;
+                out.took = true;
+                out.held = true;
+            }
+            wasGrip_ = in.grip;
+            return out;
+        }
         // Nearest wins against the torso gadgets (the sticky bomb on his right chest).
         const bool inReach = in.distance >= 0.0f && in.distance <= in.reach &&
                              (in.gadgetCm < 0.0f || in.distance <= in.gadgetCm);
-        out.nearby = inReach && !in.busy && !in.grip;
+        out.nearby = inReach && !in.busy && !in.grip && !in.heldOff;
         // Only a grip that closes there: one already closed elsewhere (LB) takes nothing.
         if (in.grip && !wasGrip_ && inReach && !in.busy) {
-            held_ = true;
-            out.took = true;
-            out.held = true;
+            if (in.heldOff) {
+                out.refused = true;
+                out.kept = true;
+                refusedGrip_ = true;
+            } else if (in.dwellMs == 0) {
+                held_ = true;
+                out.took = true;
+                out.held = true;
+            } else {
+                pending_ = true;
+                pendingAt_ = in.now;
+                out.pending = true;
+                out.kept = true;
+            }
         }
         wasGrip_ = in.grip;
         return out;
     }
     bool held() const { return held_; }
-    void Reset() { held_ = wasGrip_ = false; }
+    void Reset() { held_ = wasGrip_ = pending_ = refusedGrip_ = false; }
 
 private:
     bool held_ = false;
     bool wasGrip_ = false;
+    bool pending_ = false;
+    bool refusedGrip_ = false;
+    uint64_t pendingAt_ = 0;
 };
 
 // ---------------------------------------------------------------------------------------

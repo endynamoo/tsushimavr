@@ -15,7 +15,8 @@
 //            the block itself: the attack cooldown after a block (BlockCooldown.h) never holds it
 //            (CounterWhyNot asks nothing of it).
 //   BUMP     Its face driven into an enemy's body at `hit` cm/s or more (the push: its speed
-//            along its own outer face, against the player's root, Jin's own run left out): a HIT.
+//            toward him, against the player's root, plus `run` x the body's own speed on the
+//            ground: a run into him with the shield forward bashes too; RUN below): a HIT.
 //            `damage` of the katana's hit, his guard worn by kHitWear of its points (a bump that
 //            leaves too little breaks it, the game's guard break), and the game's Stumble along
 //            the push (a boss: a stagger).
@@ -25,7 +26,8 @@
 //            motion (RoomMove.h Launch); an elite his guard broken, his Break and half the
 //            launch; a boss a stagger. How far: the push's impulse, the push times the shield's
 //            mass (the tall shield 2.2, the round 1.3, the buckler 0.6; ForeignWeapon.h) against
-//            the tall shield's at `launch` (Impulse), times `force`. ragdoll.txt `live` adds a
+//            the tall shield's at kImpulseRef cm/s (Impulse; 2026-12-18: no longer at `launch`, so
+//            a low `launch` sends far no more than a high one), times `force`. ragdoll.txt `live` adds a
 //            moment of the mod's ragdoll over it, as a head punch's (LiveRagdoll.h).
 // Only the face drives a bash (FaceInto): its motion within kConeDeg of its outer face (its -Y;
 // its +Y is the handle's side), and what it met not behind it. A rim or the back leading is none.
@@ -34,11 +36,23 @@
 //
 // enemy_weapons.txt's words (read live; EnemyWeaponProbe.h ParseSwitch), with its `take`:
 //   shield_bash_hit <cm/s>      the slowest push that bumps (150; 20 to 2000)
-//   shield_bash_launch <cm/s>   the slowest that sends flying (450; 20 to 3000; at or below
+//   shield_bash_launch <cm/s>   the slowest that sends flying (200; 20 to 3000; at or below
 //                               shield_bash_hit every bash sends flying)
+//   shield_bash_run <x>         how much of the body's own speed counts (1; 0 to 3; 0: the
+//                               hand's motion alone, as before 2026-12-18)
 //   shield_bash_force <x>       how hard it sends them (1; 0 to 5; 0: a hard hit, no flight)
 //   shield_bash_damage <x>      its damage, of the katana's hit (0.1; 0 to 3)
 //   noshield_bash               the shield guards only: no recoil, no bash
+//   shield_brace_push <cm>      how far an enemy's bash met by the held shield's face shoves the
+//                               player back (40; 0 to 150; ShieldBrace.h)
+//   noshield_brace              a held shield's face does not brace against enemies' bashes
+//
+// RUN (2026-12-18, the owner: "Hard shield bash should happen easily when running to send enemies
+// flying and the threshold to launch an enemy is too high we need to lower it to make it easy and
+// then tune it up"): the live log of 09:32 had three bashes at 227, 376 and 535 cm/s that only
+// bumped (launch then 700), and the push left the player's own run out. Now the body's motion on
+// the ground (the root's: the stick, room-scale steps, the arm-swing sprint; the game's run is 270 to
+// 550 cm/s) counts `run` times, so a run with the shield forward launches at the default 200.
 // No game or Windows code here (shield_bash_selftest).
 
 #include <cmath>
@@ -48,9 +62,15 @@
 namespace tsv::shieldbash {
 
 inline constexpr float kHitDefault = 150.0f;     // cm/s, the owner's "normal swing"
-// cm/s, the owner's "super hard": 700 since the push is measured toward the person, not along the
-// face (2026-12-17; bout 369's swings met people at 213 to 989).
-inline constexpr float kLaunchDefault = 700.0f;
+// cm/s, the owner's "super hard": 700 from 2026-12-17 (bout 369's swings met people at 213 to 989),
+// 200 from 2026-12-18 (the owner: "lower it to make it easy and then tune it up"; with the run
+// counted, a run into him launches).
+inline constexpr float kLaunchDefault = 200.0f;
+inline constexpr float kRunDefault = 1.0f;       // of the body's speed on the ground
+inline constexpr float kMostRun = 3.0f;
+// cm/s: a body faster than this on the ground is no run (a teleport, a load, a horse, a dash's
+// pull): its speed does not count.
+inline constexpr float kMostBody = 1000.0f;
 inline constexpr float kForceDefault = 1.0f;
 inline constexpr float kDamageDefault = 0.1f;    // of the katana's hit
 inline constexpr float kSlowest = 20.0f;         // cm/s: the least either word takes
@@ -65,6 +85,9 @@ struct Config {
     float launch = kLaunchDefault;  // shield_bash_launch
     float force = kForceDefault;    // shield_bash_force
     float damage = kDamageDefault;  // shield_bash_damage
+    float run = kRunDefault;        // shield_bash_run
+    bool brace = true;              // noshield_brace: false (ShieldBrace.h)
+    float bracePush = 40.0f;        // shield_brace_push, cm (ShieldBrace.h kPushDefault)
     bool operator==(const Config&) const = default;
 };
 
@@ -82,7 +105,23 @@ inline Config Valid(const Config& c) {
     if (v.launch < v.hit) v.launch = v.hit;
     v.force = Clamp(c.force, 0.0f, kMostForce, kForceDefault);
     v.damage = Clamp(c.damage, 0.0f, kMostDamage, kDamageDefault);
+    v.run = Clamp(c.run, 0.0f, kMostRun, kRunDefault);
+    v.bracePush = Clamp(c.bracePush, 0.0f, 150.0f, 40.0f);
     return v;
+}
+
+// The body's share of a bash's motion (cm/s, world): its motion on the ground (`body`, the root's;
+// its height left out, so a fall or a jump is no bash) times `run`, or nothing when it is faster
+// than kMostBody or not a number. Returns the share's speed.
+inline float BodyShare(const float body[3], float run, float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    if (!body) return 0.0f;
+    const float flat = std::sqrt(body[0] * body[0] + body[1] * body[1]);
+    const float r = Clamp(run, 0.0f, kMostRun, kRunDefault);
+    if (!(std::isfinite(flat) && flat <= kMostBody) || !(r > 0.0f)) return 0.0f;
+    out[0] = body[0] * r;
+    out[1] = body[1] * r;
+    return flat * r;
 }
 
 // One line for the log.
@@ -91,12 +130,21 @@ inline int Describe(const Config& c, char* out, size_t size) {
         return std::snprintf(out, size, "noshield_bash: a held shield guards only (no recoil, no bash)");
     }
     const Config v = Valid(c);
+    char brace[128];
+    if (v.brace) {
+        std::snprintf(brace, sizeof(brace),
+                      "; its face toward an enemy's bash or kick blocks it, the player shoved back %.0f cm "
+                      "(shield_brace_push)",
+                      v.bracePush);
+    } else {
+        std::snprintf(brace, sizeof(brace), "; noshield_brace: enemies' bashes are not braced");
+    }
     return std::snprintf(out, size,
                          "a held shield bashes: its face driven into an enemy at %.0f cm/s bumps him "
                          "(shield_bash_hit), at %.0f sends him flying (shield_bash_launch, force x%.2f), "
-                         "x%.2f of the katana's hit (shield_bash_damage); swung into a strike it "
-                         "counters (he recoils)",
-                         v.hit, v.launch, v.force, v.damage);
+                         "the body's own run counted x%.2f (shield_bash_run), x%.2f of the katana's hit "
+                         "(shield_bash_damage); swung into a strike it counters (he recoils)%s",
+                         v.hit, v.launch, v.force, v.run, v.damage, brace);
 }
 
 // --- The grade ---------------------------------------------------------------------------------
@@ -179,7 +227,7 @@ struct Facing {
 };
 
 // Whether its face drives into what a ray met at `at` (null: not asked): `normal` its outer face
-// (OuterFace), `velocity` the point's motion (cm/s, the player's run left out), `centre` its
+// (OuterFace), `velocity` the point's motion (cm/s, with the body's share: BodyShare), `centre` its
 // middle now.
 inline Facing FaceInto(const float normal[3], const float velocity[3], const float centre[3], const float* at,
                        float coneDeg = kConeDeg) {
@@ -300,8 +348,11 @@ private:
 // --- What a launch does --------------------------------------------------------------------------
 
 inline constexpr float kRefMass = 2.2f;          // the tall shield's (ForeignWeapon.h kClasses)
-inline constexpr float kLeastImpulse = 0.5f;
-inline constexpr float kMostImpulse = 2.5f;
+// cm/s: the push of impulse 1 with the tall shield (the launch's old 450; 2026-12-18: fixed, not
+// shield_bash_launch, so the flight stays bounded however low the launch is set).
+inline constexpr float kImpulseRef = 450.0f;
+inline constexpr float kLeastImpulse = 0.5f;     // 2 m: a launch is always a clear flight
+inline constexpr float kMostImpulse = 2.0f;      // 8 m at force 1
 inline constexpr float kLaunchCm = 400.0f;       // at impulse 1: the parry kick's 4 m (ParryKick.h)
 inline constexpr float kMostLaunchCm = 1000.0f;
 inline constexpr float kLaunchSeconds = 0.5f;    // the parry kick's launch_time
@@ -312,13 +363,12 @@ inline constexpr float kThrowLiftLeast = 200.0f;
 inline constexpr float kThrowLiftMost = 300.0f;
 inline constexpr float kHitWear = 0.25f;         // a bump wears this share of his guard's points
 
-// The push's impulse against the tall shield's at `launch` (1): the push times the shield's mass.
-// Held between kLeastImpulse and kMostImpulse; a mass not known is the tall shield's.
-inline float Impulse(float push, float mass, const Config& c) {
-    const Config v = Valid(c);
+// The push's impulse against the tall shield's at kImpulseRef (1): the push times the shield's
+// mass. Held between kLeastImpulse and kMostImpulse; a mass not known is the tall shield's.
+inline float Impulse(float push, float mass, const Config&) {
     const float m = std::isfinite(mass) && mass > 0.0f ? mass : kRefMass;
     const float p = std::isfinite(push) && push > 0.0f ? push : 0.0f;
-    return Clamp(p * m / (v.launch * kRefMass), kLeastImpulse, kMostImpulse, 1.0f);
+    return Clamp(p * m / (kImpulseRef * kRefMass), kLeastImpulse, kMostImpulse, 1.0f);
 }
 
 // How far the mod's launch pushes him (cm): kLaunchCm at impulse 1, times `force`.

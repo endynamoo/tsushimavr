@@ -614,6 +614,18 @@ public:
         Wake();
         return true;
     }
+    // A turn of the whole body (2026-12-18, the dramatic death): every body gets the velocity of a rigid
+    // turn `omega` (rad/s) about `centre`, and the spin itself, capped as any impulse.
+    bool ApplySpin(Vec3 omega, Vec3 centre) {
+        if (!ready_ || !Finite(omega) || !Finite(centre)) return false;
+        for (Body& b : body_) {
+            b.v += Cross(omega, b.x - centre);
+            b.w += omega;
+            CapVelocity(b);
+        }
+        Wake();
+        return true;
+    }
     // The killing blow: KillImpulse at `at`, with the tuning's spread. Returns the impulse.
     Vec3 ApplyHit(Vec3 at, Vec3 bladeVelocity, float power, const HitTuning& t = {}) {
         const Vec3 j = KillImpulse(bladeVelocity, power, t);

@@ -24,6 +24,15 @@
 // - ui_window (2026-12-14, render/UiCapture.h, vr-ui-capture): the UI captured alone for the VR
 //   window; experimental until seen in the headset with the window layer (feat/vr-ui-layer,
 //   xr/UiWindow.h; the launcher's Picture page lists it with a test tube).
+// - ki_levels (2026-12-18, game/KiLevel.h, docs/KI-LEVELS.md): the gear's Ki as a level against each
+//   enemy's, the delta's damage and Ki sense; a prototype the owner tunes in the headset first (the
+//   launcher's development switches list it).
+// - classes (2026-12-18, game/Classes.h, docs/CLASSES.md): the onryō's paths, a class per jutsu school
+//   (the Samurai page's Class row, the school's costs and power, a passive, the class's look and voice);
+//   tried in the headset by the owner and SHIPPED ON for v0.4.0 (2026-12-18: "Classes work").
+// - reinforce (2026-12-18, game/Reinforce.h, docs/MACRO-LOOP.md 3, WP3): heat and the relief director
+//   (organic waves at a contested place: no alarm, no relief); shipped once the owner has seen a stealth
+//   clear and a loud assault in the headset (the launcher's development switches list it).
 // - unlock_fast_travel (2026-12-15, FastTravelUnlock.h): a development switch for walk-past bouts, never
 //   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
@@ -66,6 +75,9 @@ inline const std::vector<Default>& All() {
         // Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6; the owner, 2026-12-09: the system now).
         {L"head_view.txt", "on\n"},
         {L"blade_wipe.txt", ""},
+        // ridge-draw (2026-12-18, RidgeDraw.h): the katana stays in the hand on a roof's ridge, and
+        // can be drawn there (the same with no file).
+        {L"ridge_draw.txt", "on\n"},
         // forearm-twist (2026-12-14, ForearmTwist.h): the hand's roll spread along the forearm.
         {L"forearm_twist.txt", ""},
         {L"physical_sword.txt", ""},
@@ -88,20 +100,44 @@ inline const std::vector<Default>& All() {
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
-        // The beta's spells (docs/JUTSU.md; HandSigns.h kBetaTable, the same text): x-axis signs,
-        // hold 0.2 s, the quick clap opens the menu.
+        // The beta's spells (docs/JUTSU.md, docs/JUTSU-TREE.md 2.1: the onryō's arts, 2026-12-16;
+        // HandSigns.h kBetaTable, the same text): x-axis signs, hold 0.15 s, the quick clap opens
+        // the menu, the school's sign, the clasp (settle 0.1 s), the art's sign.
         {L"hand_signs.txt",
-         "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
-         "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
-         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
-         "spell kanashibari L+90R-90 out in\n"},
+         "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nsettle 0.1\n"
+         "spell ghost_host R+90\nspell guide L-90\nspell genjutsu L+90R+90\n"
+         "spell kanashibari L+90R-90 out in\n"
+         "spell onibi L+90 R+90\nspell ikazuchi L+90 L+90\n"
+         "spell tsukumo R-90 R+90\nspell hitodama R-90 L-90\nspell gofu R-90 L+90\n"
+         "spell urami L-90R-90 L+90R+90\n"
+         "spell sumigakure L-90R+90 R-90\nspell kagefumi L-90R+90 R+90\nspell reigan L-90R+90 L+90\n"
+         "spell nukegara L-90R+90 L-90\nspell shijima L-90R+90 L-90R+90\n"},
         // The secret jutsu Shuradō: Kanashibari (Kanashibari.h, 2026-12-14): its own file, empty
         // for the defaults (the realm's reach, ring, Ki per kill, the red sky).
         {L"kanashibari.txt", ""},
-        {L"ghost_host.txt", "visible\n"},
+        // Urami and Sumigakure (Urami.h, Sumigakure.h, 2026-12-17): empty, the defaults; read live.
+        {L"urami.txt", ""},
+        {L"sumigakure.txt", ""},
+        // The Spirit school's shield and heal (game/jutsu/Gofu.h, Hitodama.h; 2026-12-17): empty for
+        // their defaults. Without its file an art is not cast.
+        {L"gofu.txt", ""},
+        {L"hitodama.txt", ""},
+        // The onryō's thrown arts (Onibi.h, Tsukumo.h, 2026-12-17): empty, the defaults; read live.
+        {L"onibi.txt", ""},
+        {L"tsukumo.txt", ""},
+        // 雷 Ikazuchi, the lightning jutsu (Ikazuchi.h, 2026-12-16): its own file, empty for the
+        // defaults (range, cone, aim, strikes, splash, rank, where the bolt comes from).
+        {L"ikazuchi.txt", ""},
+        // 分身 Bunshin, the shadow double (jutsu/ShadowDouble.h, 2026-12-18: Ghost Host reworked): empty,
+        // the defaults (3 echoes in 8 s, II 4 in 10 s, III staggers; within 6 m); read live.
+        {L"ghost_host.txt", ""},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
-        // Jutsu page cast; 6 slots, every jutsu equipped on the first run.
+        // Skills page cast; 6 slots, the first arts that can be cast equipped on the first run.
         {L"jutsu_loadout.txt", "on\n"},
+        // The skill tree (SkillTree.h, the owner 2026-12-16 and 12-17): Tama from deeds, spent on the
+        // VR menu's Skills page. Off (or no file): every art is the player's and the page is the
+        // Jutsu page, as before the tree.
+        {L"skill_tree.txt", "on\n"},
         // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
         // like KI key"): empty is the defaults (on); the file is there to be tuned.
         {L"ki.txt", ""},
@@ -126,6 +162,11 @@ inline const std::vector<Default>& All() {
         // The owner, 2026-12-15: "make enemies dodge/block you 33% more": the chance is already
         // 1 a swing, so each enemy's cooldown 1200 -> 900 ms (a third more dodges).
         {L"enemy_dodge.txt", "1 900 0\n"},
+        // Enemy reactions (EnemyAIReact.h, docs/ENEMY-REACTIONS.md; the owner, 2026-12-18: "I hit enemies
+        // and hear them guard but reaction is dodge, hurt, or disconnected guard"): one answer and one
+        // outcome a swing, the enemies' soft parry, the chase, the sidestep's reach. Empty: the code's
+        // defaults; its words are live.
+        {L"enemy_react.txt", ""},
         // The guard rework (2026-12-15, the owner: ship it on): an enemy's raised guard (the
         // game's guard window) stops the blade where it meets his weapon or shield; no forced
         // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).
@@ -153,7 +194,13 @@ inline const std::vector<Default>& All() {
         // flies at the pace the first headset looks settled on. No `row ... head`: that was an arm.
         {L"dismember.txt",
          "power 0.8\nhead_push 0.6\nhead_push_most 1000\nhead_lift 450\nfly_most 350\nhead_across 15\nhead_power 0.4\n"},
-        {L"ragdoll.txt", "probe live\n"},
+        // The owner's setup (2026-12-18): the ragdoll writes the corpse's pose, the head punch's live
+        // moment, a harder blow and heavier falls; the dramatic death and the live corpse need no words
+        // (RagdollAlive.h: impulse 1.35, lift 0.45, spin 1, push 1, corpse_cut 350, keep 15).
+        {L"ragdoll.txt", "on\nlive\nhit 2\ngravity 16\n"},
+        // A hit on a corpse heard and felt (CorpseHit.h; 2026-12-18, the owner: "I slashed at dead
+        // enemys they are missing a slash sound and reaction"). Empty: on, with its defaults.
+        {L"corpse_hits.txt", ""},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
         // on, with its defaults.
@@ -170,12 +217,15 @@ inline const std::vector<Default>& All() {
         {L"iai.txt", ""},
         {L"vr_bow.txt", ""},
         // The owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
-        // budget and the crowd 8 -> 11.
-        {L"more_attackers.txt", "11 8 0 1 11 3 8 4\n"},
+        // budget and the crowd 8 -> 11. 2026-12-18 (docs/ENEMY-AI.md): `archers join`, the archers
+        // shoot in the script's melee waves again; `archers apart` is the 12-03 to 12-17 behaviour.
+        {L"more_attackers.txt", "11 8 0 1 11 3 8 4\narchers join\n"},
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.
-        {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},  // person 0: the spawner off for the release (2026-12-10, crashes being fixed)
+        // `person` on again (the owner, 2026-12-18, the macro loop's gate G0: "Yes"): the mod's added
+        // members get bodies (relief waves need them; docs/MACRO-LOOP.md). Off since 2026-12-10 for crashes.
+        {L"more_enemies.txt", "48 24 12 size 3 garrison 3\n"},
         // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
         // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
         // Empty: the code's defaults, among them the start gesture's (2026-12-15: `rest 0.4`,
@@ -196,8 +246,10 @@ inline const std::vector<Default>& All() {
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
         // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
-        // rare, telegraphed, a lost camp retaken on the map only into the mod's own save.
-        {L"raids.txt", "on\nno_alert\n"},  // 2026-12-11: no pop-ups (the owner: the war table shows raids)
+        // rare, telegraphed, a lost camp retaken on the map only into the mod's own save; the place
+        // picked by threat (docs/MACRO-LOOP.md 2.2). 2026-12-11 shipped `no_alert` (no pop-ups);
+        // 2026-12-18 (the owner, gate G0): raids are warned on the mod's ink banner, not a pop-up.
+        {L"raids.txt", "on\n"},
         // The big jump (BigJump.h; the owner, 2026-12-10: "make Jin jump about 2.5 times higher,
         // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
         // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.
@@ -232,8 +284,13 @@ inline const std::vector<Default>& All() {
         // (runtime only, nothing saved). `pin` (3a): the guiding wind at the quest picked on the war
         // table, through the map's own follow setter; let go when the quest ends, and a load lets go
         // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
-        // The dev words `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
-        {L"quests.txt", "on no_banner pin\n"},
+        // `tales` (2026-12-18, docs/TALES-BRIDGE.md) comes with `on`: the game's own tales read
+        // (counted, their moves and the followed tale logged) and the player's track of a camp in
+        // the game's journal taken as our pick; `hide_game_tales` comes with `on` too (the game's
+        // main, side and mythic tales kept off its journal, display only). `tales_follow` (owner
+        // 2026-12-18: shipped): the picked camp followed as the game's own tale. The dev words
+        // `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
+        {L"quests.txt", "on no_banner pin tales_follow\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
@@ -243,7 +300,12 @@ inline const std::vector<Default>& All() {
         // once, woken 60..150 m away out of view; every JapaneseDead proxy opened. Ctrl+F7 marks one.
         {L"zones.txt",
          "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\n"
-         "auto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
+         "auto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"
+         // The open world (docs/WORLD-SPAWNS.md, 2026-12-18): never in view, Mongols on the roads,
+         // up to 3 animal groups, a third of the spacing between the Mongols' groups.
+         "# The open world (docs/WORLD-SPAWNS.md): nothing appears within 100 degrees of the gaze; Mongols on the\n"
+         "# roads; up to 3 animal groups; a third of the spacing between the Mongols' groups.\n"
+         "view 100\nview_los on\nview_near 10\nroads 75\nroad_steer on\nanimals 3\nmongols 3\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
         // What Jin had and where, recorded beside each game save and applied when it loads
@@ -293,12 +355,14 @@ inline const std::vector<Default>& All() {
         // call, the heal, the assassination, the horse mount, the mod's own X and Y moves and the
         // game's guard (block and parry) asked of the game by key, the crouch asked of its own
         // toggle, the old button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the
-        // same with no file or no word).
+        // same with no file or no word). `gesture_guard` (2026-12-18, game/GestureGuard.h,
+        // docs/GESTURES.md): the jutsu clap, the seals and both free fists hold off the horse call,
+        // the map scroll, the focus grip and the belt gadgets; the same with no word.
         {L"vr_input.txt",
          "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
          "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"
-         "crouch_direct on\n"},
+         "crouch_direct on\ngesture_guard on\n"},
         // The peripheral cues (2026-12-16, xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md; the
         // owner: "an FPS-style blur around your peripheral"): seen, targeted and hit at the view's
         // edge, and the low-health beat. Empty: every kind, at full strength; not headset-tested yet.
@@ -361,12 +425,32 @@ inline const std::vector<Default>& All() {
         // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
         // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
         {L"inventory.txt", "on\n"},
+        // Inventory v2 (ItemModelGame.h, docs/INVENTORY-3D.md; the owner, 2026-12-18: "inventory and
+        // equipment v2 now with 3d models", "directly draw the model from the game model"): the
+        // Equipment page shows each piece as its own game model, read from the player's install at
+        // runtime and drawn in the menu's ink look, its icon where it has none. `off` keeps the words.
+        {L"item_models.txt", "on\n"},
+        // Equipment v2 (GearGame.h PerksOn, GearForge.h, docs/MACRO-LOOP.md 4; the owner, 2026-12-18: "a way
+        // for a player to reroll requipment or upgrade it ... perk systems and stats"): drops roll 1 to 3 perks
+        // by rarity, and the item pages offer the smith's work (upgrade, reroll, salvage), paid from the
+        // mod's own stock of materials in the gear save. `off` keeps one perk a drop and no smith's work.
+        {L"perks.txt", "on\n"},
+        // The onryō's paths (Classes.h, docs/CLASSES.md): a class per jutsu school on the Samurai page's
+        // Class row (the school's jutsu cheaper and stronger, a passive, the class's look and voice). The
+        // owner, 2026-12-18: "Classes work"; shipped on with v0.4.0. `off` hides the row and its effects.
+        {L"classes.txt", "on\n"},
+        // "Create your samurai" at the spirit start (SpiritCreator.h, docs/SPIRIT-CREATOR.md): the
+        // Samurai page opens once at a new game's spirit start, the world held, Rise to play. Seen
+        // working in the headset 2026-12-18 (bouts 396-398; the owner: "That worked good"), shipped on.
+        {L"spirit_creator.txt", "on\n"},
         // The samurai creator, its page "Samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
         // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
         // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
         // while it is shown, the look kept per save slot in tsushimavr_look.json. Never the
         // game's save.
-        {L"creator.txt", "on\n"},
+        // `classsounds on` (the owner, 2026-12-18: "Class attack sounds goes on"): the class's own
+        // efforts from the bank the mod builds from the install (ClassBank.h).
+        {L"creator.txt", "on\nclasssounds on\n"},
         // Jin's appearance probe (Appearance.h), read only and logging only, shipped for the beta
         // (2026-12-14) so the testers' logs say whether the Legends heroine's model is loaded in
         // story and what the pawn's three group sets hold: the woman option's question.

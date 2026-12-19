@@ -153,6 +153,12 @@ struct Settings {
     bool terror = true;                       // "terror on|off|<m>"
     float terrorCm = kTerrorDefault;
     uint64_t terrorMs = kTerrorTimeDefaultMs; // "terror_time <s>"
+    // 2026-12-18 (the owner: "Challenge at this point can be just a thumbrest trigger to call all
+    // enemies toward you and give you one extra ki and fill it for the iai flash, after the flash max
+    // ki goes back to what it was before"): `mode call` (the default) is the start's alert and Ki's
+    // extra slot, filled, for the Iai Flash's own chain (IaiGame.cpp), and no run of its own;
+    // `mode classic` the challenge as it was (its flashes, chain-slash, beat and terror).
+    bool call = true;
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -164,7 +170,7 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.sure == b.sure && a.horn == b.horn && a.hornM == b.hornM &&
            a.hornEveryMs == b.hornEveryMs && a.oni == b.oni && a.oniPerLevel == b.oniPerLevel &&
            a.leader == b.leader && a.terror == b.terror && a.terrorCm == b.terrorCm &&
-           a.terrorMs == b.terrorMs;
+           a.terrorMs == b.terrorMs && a.call == b.call;
 }
 
 // Words on any line: "off", "radius 15" (m), "window 1.2" (s: the chain-slash's window),
@@ -202,7 +208,9 @@ inline Settings Parse(bool exists, const std::string& text) {
             return v >= least && v <= most;
         };
         const bool toggle = i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off");
-        if ((w == "horn" || w == "oni" || w == "leader" || w == "terror") && toggle) {
+        if (w == "mode" && i + 1 < count && (words[i + 1] == "call" || words[i + 1] == "classic")) {
+            s.call = words[++i] == "call";
+        } else if ((w == "horn" || w == "oni" || w == "leader" || w == "terror") && toggle) {
             const bool on = words[++i] == "on";
             (w == "horn" ? s.horn : w == "oni" ? s.oni : w == "leader" ? s.leader : s.terror) = on;
         } else if (w == "horn") {

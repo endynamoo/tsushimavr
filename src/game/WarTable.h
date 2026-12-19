@@ -2,7 +2,9 @@
 
 // The war table's page in the in-game VR menu (Big Crunch 0.2d, docs/WAR-TABLE.md): the MVP
 // panel, before the physical table in the hub. Two views on one page (InGameMenu.h AddPage):
-//   - the map: the counts, the upgrades, the class worn, the places under raid, lost and held,
+//   - the map: the places by phase (docs/MACRO-LOOP.md 2.1: the Mongols' held and dug in, yours
+//     freed, restored and thriving), the upgrades, the class worn, the freed place most at risk of
+//     a raid (its threat, Raids.h ThreatOf), the places under threat, retaken and dug in,
 //     and a little top-down map of every known place coloured by its state (north up, east
 //     right, the player a white ring), its legend the last line; rows Loadouts, Mark (a zone
 //     here) (with fortress_react.txt `dev`: a "Test:" line and two test rows, Fortify and Win,
@@ -25,6 +27,7 @@
 #include "game/FortressReact.h"
 #include "game/InGameMenu.h"
 #include "game/QuestBook.h"
+#include "game/Raids.h"
 #include "game/Territory.h"
 #include "game/WarUpgrades.h"
 
@@ -51,6 +54,9 @@ struct TableIn {
     You you;             // the "you are here" ring
     bool fortDev = false;  // fortress_react.txt `dev`: the nearest place's line and two test rows
     quests::Journal journal;  // quests.txt journal: the tales (QuestsGame.h JournalNow)
+    // Rows the other packages add to the map view (WarTableGame.h AddMapRows: the economy's Collect,
+    // WP4), before Loadouts.
+    std::vector<im::PageRow> extraRows;
 };
 
 // The map view's lines: kMapLines, so its two rows sit under the map's box. The last is the
@@ -114,14 +120,53 @@ inline std::string PlaceName(const tt::Place& p) {
     return b;
 }
 
-// "raided 3 min" (the time since, while the raid's own clock is not exposed by 0.2c).
-inline std::string Since(const tt::Place& p, uint64_t nowMs) {
-    std::string s = tt::StateName(p.state);
-    if (p.changedMs && nowMs >= p.changedMs && nowMs - p.changedMs < 24ull * 3600 * 1000) {
-        const uint64_t min = (nowMs - p.changedMs) / 60000;
-        s += " " + std::to_string(min) + " min";
+// A place's phase for its line: "Under threat 3 min", "Dug in 2", "Thriving" (the minutes since
+// the move for the phases a move starts: under threat, retaken, contested).
+inline std::string PhaseLabel(const tt::Place& p, uint64_t nowMs) {
+    const tt::Phase ph = tt::PhaseOf(p);
+    std::string s = tt::PhaseName(ph);
+    const bool timed = ph == tt::Phase::UnderThreat || ph == tt::Phase::Retaken || ph == tt::Phase::Contested;
+    if (timed && p.changedMs && nowMs >= p.changedMs && nowMs - p.changedMs < 24ull * 3600 * 1000) {
+        s += " " + std::to_string((nowMs - p.changedMs) / 60000) + " min";
     }
     return s;
+}
+
+// The two phase lines: "Mongols: held 40, dug in 5 (2/2/1)", "Yours: freed 3, restored 1, thriving 0".
+inline std::string MongolLine(const tt::PhaseCount& c) {
+    char b[96];
+    std::snprintf(b, sizeof(b), "Mongols: held %d, dug in %d (%d/%d/%d)", c.Of(tt::Phase::Held) + c.Of(tt::Phase::Retaken),
+                  c.DugIn(), c.Of(tt::Phase::DugIn1), c.Of(tt::Phase::DugIn2), c.Of(tt::Phase::DugIn3));
+    return b;
+}
+inline std::string YoursLine(const tt::PhaseCount& c) {
+    char b[96];
+    std::snprintf(b, sizeof(b), "Yours: freed %d, restored %d, thriving %d", c.Of(tt::Phase::Freed),
+                  c.Of(tt::Phase::Restored), c.Of(tt::Phase::Thriving));
+    return b;
+}
+
+// The freed place a raid would pick now (Raids.h: the highest threat), for the map's risk line:
+// "Raid risk: Farmstead (threat 6)", "Raid risk: none, their lands are clear". Empty: nothing freed.
+inline std::string RiskLine(const std::vector<tt::Place>& places, uint64_t nowMs, float threatM = 1500.0f) {
+    const tt::Place* best = nullptr;
+    float bestT = 0.0f;
+    bool any = false;
+    for (const tt::Place& p : places) {
+        if (p.state != tt::State::Freed) continue;
+        any = true;
+        const float t = raids::ThreatOf(p, places, threatM, nowMs).total;
+        if (t > bestT) {
+            bestT = t;
+            best = &p;
+        }
+    }
+    if (!any) return {};
+    if (!best) return "Raid risk: none, their lands are clear";
+    char b[96];
+    std::snprintf(b, sizeof(b), "Raid risk: %s (threat %.0f)", fortressreact::ShortName(best->name).substr(0, 20).c_str(),
+                  bestT);
+    return b;
 }
 
 // fortress_react.txt `dev`: the book's place nearest the player, for the two test rows.
@@ -148,20 +193,16 @@ inline im::PageContent MapPage(const TableIn& in) {
     page.title = "War table";
     const Tally t = Count(in.places);
     char b[160];
-    std::snprintf(b, sizeof(b), "Freed %d  Occupied %d  Raided %d  Lost %d", t.freed, t.occupied + t.clearing,
-                  t.raided, t.lost);
-    page.lines.push_back(b);
-    // fortress_react.txt: how dug in the Mongols are (levels 1/2/3), and the places restored.
-    page.lines.push_back(fortressreact::TallyLine(fortressreact::Count(in.places)));
+    // The phases (MACRO-LOOP.md 2.1): the Mongols' places, then yours.
+    const tt::PhaseCount phases = tt::CountPhases(in.places);
+    page.lines.push_back(MongolLine(phases));
+    page.lines.push_back(YoursLine(phases));
     if (in.fortDev) page.lines.push_back(TestLine(in));
     const Upgrades u = UpgradesFor(t, in.raidsHeld);
     if (!in.sw.upgrades) {
         page.lines.push_back("Upgrades: off (wartable.txt no_upgrades)");
     } else {
-        std::snprintf(b, sizeof(b), "Upgrades +%d: %d villages, %d forts, %d raids", u.points, u.villages,
-                      u.fortresses, u.raidsHeld);
-        page.lines.push_back(b);
-        std::snprintf(b, sizeof(b), " damage x%.2f health x%.2f Resolve x%.2f", u.damageTaken, u.maxHealth,
+        std::snprintf(b, sizeof(b), "Upgrades +%d: dmg x%.2f hp x%.2f Res x%.2f", u.points, u.damageTaken, u.maxHealth,
                       u.resolveGain);
         page.lines.push_back(b);
     }
@@ -170,16 +211,17 @@ inline im::PageContent MapPage(const TableIn& in) {
         page.lines.push_back("No places known yet: freeing camps");
         page.lines.push_back("and villages fills the map.");
     }
-    // The places that need the player first: raided, then lost, then the strongest held by the
-    // Mongols, then villages held. Each with its fortify level or restore stage.
+    const std::string risk = RiskLine(in.places, in.nowMs);
+    if (!risk.empty()) page.lines.push_back(risk);
+    // The places that need the player first: under threat (a raid), then retaken, then the most
+    // dug in, then villages held. Each with its phase.
     const auto add = [&](tt::State s, bool settlementsOnly, int minFort, int maxFort = 99) {
         for (const tt::Place& p : in.places) {
             if (page.lines.size() >= kMapLines - 1) return;
             if (p.state != s || (settlementsOnly && !Settlement(p.kind)) || p.fort < minFort || p.fort > maxFort) {
                 continue;
             }
-            page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + Since(p, in.nowMs) +
-                                 fortressreact::Mark(p));
+            page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + PhaseLabel(p, in.nowMs));
         }
     };
     add(tt::State::Raided, false, 0);
@@ -201,6 +243,7 @@ inline im::PageContent MapPage(const TableIn& in) {
     }
     // quests.txt journal: the tales first (Mark is on the tales' view then).
     if (in.journal.on) page.rows.push_back({"view:tales", TalesRowLabel(in.journal), true, false, false});
+    for (const im::PageRow& r : in.extraRows) page.rows.push_back(r);  // the other packages' (AddMapRows)
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
     if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here

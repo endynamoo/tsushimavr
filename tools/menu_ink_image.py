@@ -35,6 +35,28 @@ PAGES = [
     ('tales', 'War > Tales: a tale just picked (TRACKED, the confirmation)'),
     ('samurai', 'Samurai: the creator, a row pointed at'),
     ('settings', 'Settings, Controls pointed at'),
+    ('samurai-head', 'Samurai > Head'),
+    ('inventory', 'Inventory: the groups, Weapons pointed at'),
+    ('inventory-weapons', 'Inventory > Weapons'),
+    ('inventory-item', 'Inventory > a Legendary katana'),
+    ('equipment', 'Equipment: what is worn'),
+    ('equipment-item', 'Equipment > an Epic helmet'),
+    ('training', 'Training'),
+    ('samurai-grid', 'Phase 2: Samurai, what is worn as pictures (Mask pointed at)'),
+    ('samurai-head-grid', 'Phase 2: Samurai > Head'),
+    ('inventory-weapons-grid', 'Phase 2: Inventory > Weapons as pictures'),
+    ('inventory-weapons-models', 'Phase 2: Inventory > Weapons, item_models.txt on (models not read here)'),
+    # `skill_tree_selftest.exe --preview DIR`, then this with --raw DIR.
+    ('skills', 'Skills: the first view, Combat pointed at'),
+    ('skills-combat', 'Skills > Combat'),
+    ('skills-spirit', 'Skills > Spirit'),
+    ('skills-stealth', 'Skills > Stealth, the first page'),
+    ('skills-art', 'Skills > Combat > Urami, equipped'),
+    ('skills-learn', 'Skills > Combat > Hara, the next rank'),
+    ('skills-later', 'Skills > Stealth > Kagefumi, not in this build'),
+    ('skills-replace', 'Skills > Spirit > Gofu > Equip with every slot full: which one to replace'),
+    ('skills-loadout', 'Skills > Loadout'),
+    ('skills-respec', 'Skills > Respec'),
 ]
 
 

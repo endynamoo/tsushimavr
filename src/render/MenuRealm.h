@@ -1,6 +1,7 @@
 #pragma once
 
-// The realm behind the VR main menu (docs/VR-MAIN-MENU.md 3.2): the mod's own space in the
+// The flat realm behind the VR main menu (docs/VR-MAIN-MENU.md 3.2; what `lobby flat` shows, and
+// the fallback when the 3D lobby of render/MenuLobby.h could not be made): the mod's own space in the
 // style of Legends' spirit realm, drawn by shaders/menu_realm.hlsl into each eye with that eye's
 // rays, where the seamless boot showed black. No game files: a sky from black to a deep red
 // with a faint haze, a dark red ground at the player's real floor fading toward a horizon, a
@@ -34,7 +35,7 @@ struct Constants {
     float pillarX, pillarZ;
     float anchorX, anchorZ;  // the menu's spot on the floor (the flakes' rings round it)
     float glow;              // the pillar's strength (1; up to 2 while a load runs)
-    float pad;
+    float unused;
 };
 static_assert(sizeof(Constants) == kConstants * sizeof(float));
 

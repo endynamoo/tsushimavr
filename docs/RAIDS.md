@@ -12,7 +12,15 @@ A place you freed is raided now and then. The design rule is "raids must not bec
   that), none in the first 8 minutes after a load, none on a place freed less than 10 minutes ago,
   and never while Jin is in a fight.
 - **Within reach, never on top of you.** Only a freed place 250 m to 1.5 km from Jin.
-- **Telegraphed.** A message in the headset ("RAID: Mongols gather to raid ..., 900 m north-east")
+- **Picked by threat** (2026-12-18, docs/MACRO-LOOP.md 2.2), not at random: a freed place's threat
+  is the Mongol-held places (occupied, being cleared, retaken) within 1.5 km (`threat <m>`), times its
+  worth (1 + its restore stage: a thriving village is a richer target), plus the heat left there by a
+  loud fall in the last 30 minutes. The highest threat is raided; a place whose surroundings are
+  cleared is left alone. The War page shows the place most at risk. `random_pick` brings the old
+  pick back.
+- **Telegraphed.** The mod's ink banner ("Raid on Farmstead, 926 m north-east: defend it within 6
+  min"; shipped on since 2026-12-18, the owner's gate G0: before, `no_alert` was shipped and raids
+  were lost unseen)
   and a smoke column at the place (the game's own smoke bombs, a silent column of three, made again
   every 20 s while Jin is 120 to 800 m away and never nearer; docs/EFFECTS.md). The attackers arrive after a 90 s warning.
 - **Answerable by choice.** Go there (within 150 m): the attackers come in waves (the fortress
@@ -51,13 +59,16 @@ Shipped `on` (pre-beta). Off without the file.
 | `no_retake` | A lost camp stays free on the map (the book still says lost). |
 | `allow_original_save` | The retake may write the game's own save (else only the mod's save). |
 | `no_smoke`, `smoke_ammo <n>`, `smoke_range <m>`, `smoke_near <m>` | The signal (on, 19 the smoke bomb, 800 m, none nearer than 120 m). |
-| `no_alert` | No headset message. |
+| `no_alert` | No ink banner. |
+| `random_pick` | The raided place picked at random, as before 2026-12-18. |
+| `threat <m>` | The threat's reach (1500). |
 | `test` | For trying it: start 0, first 0, every 3 min, warn 30 s, answer 90 s. |
 
 ## What it writes to the log
 
 Lines start `raids:`: `raids: <place> (0x...) raid warned / attackers arrived / held / fizzled /
-lost (why), N m from Jin`; the first smoke column of each raid (made or not); the retake
+lost (why), N m from Jin` (the warning's why gives the pick: `threat 6 (3 Mongol place(s) within 1.5
+km, worth 2, heat 0)`); `raids: banner: "..."` for each ink banner; the first smoke column of each raid (made or not); the retake
 (`retaking the camp` or `NOT retaken (why)`); an `idle` line at most every 10 minutes (freed
 places, raids so far, the next look). The fight's own lines are the fortress loop's
 (`fortress: raid on ...`, `fortress: counter-attack on ..., wave 1 of 2: 4 of 4 Mongols made`).
@@ -67,7 +78,7 @@ places, raids so far, the next look). The fight's own lines are the fortress loo
 - `src/game/Raids.h`: the director (pure, `raids_selftest`): the pick, the warning, the waiting,
   held, fizzled, lost, and the book's moves.
 - `src/game/RaidsGame.cpp`: the game side: play time, Jin's place, `roommove::InFight()`, the
-  smoke (`smokeatpoint::Spawn`), the headset message (`debugpanellayer::ShowAlert`), and the hand
+  smoke (`smokeatpoint::Spawn`), the ink banner (`quests::ShowBanner`), and the hand
   over to the fortress loop.
 - `src/game/FortressGame.cpp`: `StartRaid` starts a counter-attack with the raid's own numbers
   (`Fortress.h` `Counter::StartRaid`, `ForCounter`), for real whatever fortress.txt says (it ships

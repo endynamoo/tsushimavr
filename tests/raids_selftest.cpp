@@ -42,9 +42,17 @@ territory::Place Freed(uint64_t id, float xM, float yM) {
     return p;
 }
 
+// A freed place, and a Mongol camp 100 m north of it (id + 1000): since 12-18 raids pick by threat
+// (docs/MACRO-LOOP.md 2.2), and a place whose surroundings are cleared is left alone.
 void Know(Book& b, const territory::Place& p) {
     b.Know(p);
     b.Move(p.id, State::Freed, "camp cleared", 0);
+    territory::Place m = p;
+    m.id = p.id + 1000;
+    m.name = "camp " + std::to_string(m.id);
+    m.y = p.y + 10000.0f;
+    m.state = State::Occupied;
+    b.Know(m);
 }
 
 raids::Input At(uint64_t ms, float xM, float yM, bool fight = false, uint32_t rnd = 0) {
@@ -88,6 +96,75 @@ void TestParse() {
     s = raids::Parse("away 3000 reach 1000", true);
     Check("parse: away under reach", s.awayM < s.reachM);
     Check("describe", raids::Describe(raids::Parse("", true)).find("every ~25 min") != std::string::npos);
+}
+
+// The pick by threat (MACRO-LOOP.md 2.2).
+void TestThreat() {
+    std::vector<territory::Place> all;
+    const auto add = [&](uint64_t id, State s, float xM, float yM, int restore = 0) {
+        territory::Place p = Freed(id, xM, yM);
+        p.state = s;
+        p.restore = restore;
+        all.push_back(p);
+    };
+    add(1, State::Freed, 0, 0);
+    add(2, State::Freed, 3000, 0, 3);     // a thriving village
+    add(10, State::Occupied, 500, 0);     // near 1
+    add(11, State::Lost, 0, 1400);        // near 1 (retaken counts)
+    add(12, State::Clearing, 3100, 0);    // near 2
+    add(13, State::Freed, 200, 0);        // yours: not a threat
+    add(14, State::Occupied, 9000, 0);    // far from both
+    raids::Threat t = raids::ThreatOf(all[0], all, 1500.0f, 0);
+    Check("threat: the Mongol places near, x its worth", t.held == 2 && t.worth == 1 && t.total == 2.0f);
+    t = raids::ThreatOf(all[1], all, 1500.0f, 0);
+    Check("threat: a thriving village is worth 4", t.held == 1 && t.worth == 4 && t.total == 4.0f);
+    Check("threat: the reach", raids::ThreatOf(all[0], all, 1000.0f, 0).held == 1);
+    Check("threat: text", raids::ThreatText(t, 1500.0f) == "threat 4 (1 Mongol place(s) within 1.5 km, worth 4, heat 0)");
+    // The heat left there fades over 30 min of the mod's clock.
+    all[0].heatMilli = 30000;
+    all[0].lastVisitMs = 1000;
+    Check("threat: fresh heat", raids::ThreatOf(all[0], all, 1500.0f, 1000).heat == 30.0f);
+    const float half = raids::ThreatOf(all[0], all, 1500.0f, 1000 + raids::kHeatKeepMs / 2).heat;
+    Check("threat: half faded", half > 14.9f && half < 15.1f);
+    Check("threat: gone after 30 min", raids::ThreatOf(all[0], all, 1500.0f, 1000 + raids::kHeatKeepMs).heat == 0.0f);
+    Check("threat: no clock, no heat", raids::ThreatOf(all[0], all, 1500.0f, 0).heat == 0.0f);
+    Check("threat: a clock from before (a restart), no heat", raids::ThreatOf(all[0], all, 1500.0f, 500).heat == 0.0f);
+    // The pick: the highest, ties at random, none above 0: none.
+    Check("pick: the highest", raids::PickByThreat({1.0f, 4.0f, 2.0f}, 7) == 1);
+    Check("pick: ties by the random", raids::PickByThreat({3.0f, 1.0f, 3.0f}, 0) == 0 &&
+                                          raids::PickByThreat({3.0f, 1.0f, 3.0f}, 1) == 2);
+    Check("pick: nothing threatened: none", raids::PickByThreat({0.0f, 0.0f}, 3) == -1 && raids::PickByThreat({}, 0) == -1);
+
+    // The director: the threatened one is raided, the cleared one left alone.
+    const raids::Settings s = raids::Parse("test", true);
+    Check("words: threat, random_pick", !s.randomPick && s.threatM == 1500.0f && raids::Parse("random_pick threat 800", true).randomPick &&
+                                            raids::Parse("threat 99999", true).threatM == 5000.0f);
+    Book b;
+    territory::Place calm = Freed(1, 600, 0);
+    b.Know(calm);
+    b.Move(1, State::Freed, "camp cleared", 0);
+    raids::Director d;
+    auto a = d.Tick(b, At(1000, 0, 0), s);
+    Check("director: a place with no Mongols near is left alone", a.empty() && d.phase == raids::Phase::Idle &&
+                                                                     d.leftAlone == 1);
+    Know(b, Freed(2, 1400, 0));  // and its Mongol camp 100 m north (800 m from the calm one)
+    const raids::Settings near = raids::Parse("test threat 300", true);
+    a = d.Tick(b, At(1000 + raids::Director::kRetryMs, 0, 0), near);
+    Check("director: the threatened one raided", Has(a, raids::Act::Warned) && d.id == 2);
+    bool why = false;
+    for (const raids::Action& x : a) why = why || x.why.find("threat 1 (1 Mongol place(s)") != std::string::npos;
+    Check("director: its threat in the log", why);
+    // random_pick: the old pick, the calm one may be taken.
+    Book c;
+    c.Know(calm);
+    c.Move(1, State::Freed, "camp cleared", 0);
+    raids::Director r;
+    a = r.Tick(c, At(1000, 0, 0), raids::Parse("test random_pick", true));
+    Check("director: random_pick ignores the threat", Has(a, raids::Act::Warned) && r.id == 1);
+    // The ink banner's words.
+    Check("banner: the warning", raids::WarnText("Farmstead", 926.0f, "north-east", 6) ==
+                                     "Raid on Farmstead, 926 m north-east: defend it within 6 min");
+    Check("banner: far", raids::WarnText("Azamo", 1500.0f, "south", 0) == "Raid on Azamo, 1.5 km south: defend it within 1 min");
 }
 
 void TestBearing() {
@@ -317,6 +394,7 @@ void TestFortressRaidCounter() {
 
 int main() {
     TestParse();
+    TestThreat();
     TestBearing();
     TestRare();
     TestPickRules();

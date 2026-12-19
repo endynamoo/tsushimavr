@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "game/ItemCell.h"
 #include "game/VrMainMenu.h"
 
 namespace tsv::ingamemenu {
@@ -236,10 +237,14 @@ inline constexpr const char* kPageWar = "War";              // the war table, Wa
 inline constexpr const char* kPageEquipment = "Equipment";  // InGameMenuEquipment.h
 inline constexpr const char* kPageSamurai = "Samurai";      // the samurai creator, SamuraiCreator.h
 inline constexpr const char* kPageSettings = "Settings";    // xr/HeadTracking.cpp
-inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout, JutsuLoadout.h
+// The skill tree and the loadout in it (SkillTree.h, 2026-12-16): it took the Jutsu page's place, and its
+// name (the owner, 2026-12-18: "Instead of skills can we actually call it jutsus so it's inline with what we
+// are describing"; one word: Jutsu).
+inline constexpr const char* kPageSkills = "Jutsu";
+inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout's page before the Skills page
 inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
-inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,   kPageEquipment, kPageSamurai,
-                                             kPageSettings,  kPageJutsu, kPageTraining};
+inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,    kPageEquipment, kPageSamurai,
+                                             kPageSettings,  kPageSkills, kPageTraining};
 
 // The Settings page's rows (xr/HeadTracking.cpp; the controls card's are ControlsCard.h's).
 inline constexpr const char* kSettingsControls = "Controls";  // the controls guide (VrMenu.h)
@@ -256,7 +261,7 @@ inline constexpr OldPageName kOldPageNames[] = {
     {"War table", kPageWar},
     {"Training yard", kPageTraining},
     {"Make your samurai", kPageSamurai},
-    {"Jutsu loadout", kPageJutsu},
+    {"Jutsu loadout", kPageSkills},
 };
 
 inline std::string PageNameNow(const std::string& name) {
@@ -279,6 +284,9 @@ struct PageRow {
     // left, a brush check in its box, the row a warmer red) with `tag` at its right ("Tracked").
     bool chosen = false;
     std::string tag;
+    // Its picture at its left (game/MenuArt.h; the owner, 2026-12-18: "We need artwork in our VR menu
+    // in game for everything"): a picture's name, or "" for the one its id gives (menuart::RowIcon).
+    std::string icon;
 };
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
@@ -294,6 +302,31 @@ struct MapDot {
     float yaw = 0.0f;
 };
 
+// A tile of a page's strip of pictures (PageContent::tiles): the Equipment page's worn slots, the
+// loadout's arts. `frame` a rarity's frame (0..4, -1 none); `dim` an empty place.
+struct ArtTile {
+    std::string icon;
+    int frame = -1;
+    bool dim = false;
+};
+
+// A cell of a page's grid of pictures (PageContent::grid; the owner, 2026-12-18: "it's too much text
+// and we need images"): a large picture with a short caption under it, standing for one of the page's
+// lines (`line`: that line is not drawn while the grid is, the picture says it) or for nothing but
+// itself (-1). `row`: the row it stands for (lit with it); `detail`: the line shown under the grid
+// while it is lit. `mesh`: a game model drawn in its place (ItemShelf.h cells, item_models.txt).
+struct GridCell {
+    std::string icon;
+    std::string caption;
+    std::string badge;   // at its top right: a rank, a price, "NEW"
+    int frame = -1;      // a rarity's frame (0..4)
+    bool dim = false;    // not learned, empty, locked
+    int line = -1;
+    std::string row;
+    std::string detail;
+    std::string mesh;
+};
+
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
@@ -305,9 +338,37 @@ struct PageContent {
     // it, as the first page's pages (the Equipment page's views: a list of what is worn on the
     // left, where to go on the right). Not with dots.
     bool side = false;
+    // The art (game/MenuArt.h, InGameMenuPanel.h Compose). `art`: the picture of what the page is about
+    // (a jutsu, a piece of gear), drawn large under the lines on a side page, with `artCaption` (its
+    // kanji, its rarity) and `artNote` beside it; `artFrame` a rarity's frame round it (0..4, -1 none).
+    // `lineIcons`: a picture for line i ("" or missing: the one its first words give, menuart::LineIcon).
+    std::string art;
+    int artFrame = -1;
+    std::string artCaption;
+    std::string artNote;
+    std::vector<std::string> lineIcons;
+    // A strip of pictures in the plate's place (a side page; drawn in place of `art`).
+    std::vector<ArtTile> tiles;
+    // Inventory v2 (game/ItemCell.h, docs/INVENTORY-3D.md): the items' models (or icons) in boxes of
+    // the picture, drawn over the page (ItemShelf.h DrawCells); the page leaves its lines blank there.
+    std::vector<itemshelf::Cell> models;
+    // Pictures before words (a side page; InGameMenuPanel.h Compose, GridPlan below). `hero`: `art` at
+    // the top left with its caption, `artNote` and `artSub` beside it, standing for line 0 (the page's
+    // heading, kept in `lines` for the More paging, not drawn). `grid`: large pictures under the lines.
+    bool hero = false;
+    std::string artSub;
+    std::vector<GridCell> grid;
+    bool gridModels = false;  // `models` are the grid's own (AddGridModels), not the page's cells
 };
 
+// Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
+inline void SetLineIcon(PageContent* p, size_t line, const std::string& icon) {
+    if (p->lineIcons.size() <= line) p->lineIcons.resize(line + 1);
+    p->lineIcons[line] = icon;
+}
+
 inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
+
 inline constexpr int kSideX0 = 640, kSideX1 = 920;
 inline constexpr int kSideRows = 8;      // rows in the right column (the last ends at 536)
 inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
@@ -319,7 +380,7 @@ using vrmainmenu::kHeight;
 using vrmainmenu::kWidth;
 
 // The first page's right column: 7 pages (kPageNames: Inventory first, then War, Equipment,
-// Samurai, Settings, Jutsu and Training). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
+// Samurai, Settings, Skills and Training). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
 // the seventh still ends above Quit (540).
 inline constexpr int kMaxPages = 7;
 inline constexpr int kRoomyPages = 5;
@@ -328,6 +389,108 @@ inline constexpr int kMaxLines = 10;  // a page's text lines
 inline constexpr int kMaxRows = 6;
 inline constexpr int kLineH = 28;     // a text line (scale 2)
 inline constexpr int kRowsBottom = 500;  // the status line under them (506)
+
+// --- Pictures before words: the hero and the grid's places (pure; the panel and the pages agree) --
+
+inline constexpr int kHeroSize = 96;           // the hero's picture, at (40, 96)
+inline constexpr int kHeroLinesTop = 96 + kHeroSize + 14;
+inline constexpr int kGridLeft = 40, kGridRight = 624;
+inline constexpr int kGridW = 108, kGridH = 112, kGridGapX = 8, kGridGapY = 6;
+inline constexpr int kGridCols = (kGridRight - kGridLeft + kGridGapX) / (kGridW + kGridGapX);  // 5
+inline constexpr int kGridBottom = 500;        // above the status line (506)
+inline constexpr int kGridDetailH = 26;        // the lit cell's line under the grid
+
+struct GridPlan {
+    bool hero = false;                // the hero is drawn (line 0 stands under it)
+    bool grid = false;                // the grid is drawn (its cells' lines stand under it)
+    int linesTop = 96;
+    std::vector<size_t> shown;        // the lines drawn, in order (at most kMaxLines)
+    int gridTop = 0;
+    struct Box {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    };
+    std::vector<Box> boxes;           // the grid's cells
+    int detailTop = 0;                // the lit cell's line (0: no room)
+};
+
+// Where a side page's hero, lines and grid go. The grid is drawn only when all its cells fit above
+// kGridBottom under the lines left (else the page is words, as before).
+inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
+    GridPlan g;
+    if (!c.side || !c.dots.empty() || (!c.models.empty() && !c.gridModels)) {
+        for (size_t i = 0; i < c.lines.size() && i < static_cast<size_t>(kMaxLines); ++i) g.shown.push_back(i);
+        return g;
+    }
+    g.hero = c.hero && heroArt && !c.lines.empty();
+    g.linesTop = g.hero ? kHeroLinesTop : 96;
+    const auto lines = [&](bool grid) {
+        std::vector<size_t> out;
+        for (size_t i = 0; i < c.lines.size(); ++i) {
+            if (g.hero && i == 0) continue;
+            bool under = false;
+            for (const GridCell& cell : c.grid) under = under || (grid && cell.line == static_cast<int>(i));
+            if (!under) out.push_back(i);
+        }
+        if (out.size() > static_cast<size_t>(kMaxLines)) out.resize(kMaxLines);
+        return out;
+    };
+    if (!c.grid.empty()) {
+        const std::vector<size_t> left = lines(true);
+        const int top = g.linesTop + static_cast<int>(left.size()) * kLineH + (left.empty() ? 0 : 10);
+        const int n = static_cast<int>(c.grid.size());
+        const int rows = (n + kGridCols - 1) / kGridCols;
+        const int bottom = top + rows * kGridH + (rows - 1) * kGridGapY;
+        if (bottom <= kGridBottom) {
+            g.grid = true;
+            g.shown = left;
+            g.gridTop = top;
+            for (int i = 0; i < n; ++i) {
+                GridPlan::Box b;
+                b.x0 = kGridLeft + (i % kGridCols) * (kGridW + kGridGapX);
+                b.y0 = top + (i / kGridCols) * (kGridH + kGridGapY);
+                b.x1 = b.x0 + kGridW;
+                b.y1 = b.y0 + kGridH;
+                g.boxes.push_back(b);
+            }
+            g.detailTop = bottom + 4 + kGridDetailH <= kGridBottom + 4 ? bottom + 4 : 0;
+            return g;
+        }
+    }
+    g.shown = lines(false);
+    return g;
+}
+
+// The grid's picture box inside cell box `b` (its caption under it).
+inline constexpr int kGridPicture = 72;
+inline void GridPicture(const GridPlan::Box& b, int* x, int* y, int* size) {
+    *size = kGridPicture;
+    *x = b.x0 + (b.x1 - b.x0 - kGridPicture) / 2;
+    *y = b.y0 + 6;
+}
+
+// The grid's game models (GridCell::mesh) as ItemShelf cells in their pictures' places: call when the
+// page is built (the models are drawn over the composed page). `heroArt`: the hero's picture exists.
+inline void AddGridModels(PageContent* p, bool heroArt = true) {
+    const GridPlan g = PlanOf(*p, heroArt);
+    if (!g.grid) return;
+    for (size_t i = 0; i < p->grid.size() && i < g.boxes.size(); ++i) {
+        const GridCell& cell = p->grid[i];
+        if (cell.mesh.empty()) continue;
+        int x = 0, y = 0, size = 0;
+        GridPicture(g.boxes[i], &x, &y, &size);
+        itemshelf::Cell m;
+        m.mesh = cell.mesh;
+        m.icon = cell.icon;
+        m.x0 = x;
+        m.y0 = y;
+        m.x1 = x + size;
+        m.y1 = y + size;
+        m.rarity = cell.frame;
+        m.dim = cell.dim;
+        p->models.push_back(m);
+        p->gridModels = true;
+    }
+}
 
 enum class Page { Main, Added, ConfirmQuit };
 

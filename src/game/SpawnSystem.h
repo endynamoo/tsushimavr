@@ -37,6 +37,7 @@
 #include <cstring>
 
 #include "game/AnimalKind.h"
+#include "game/SpawnView.h"
 
 namespace tsv::spawnsys {
 
@@ -98,7 +99,10 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 
 // --- Callers ----------------------------------------------------------------------------------
 
-enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Count };
+// Relief (2026-12-18, Reinforce.h, docs/MACRO-LOOP.md 3.2): the relief director's members, added out
+// of view to a contested place's rosters or far out. Unlike the fortress's one-off wave it answers
+// to every limit (the cap, the frame-rate guard, the budget): its waves are made a few at a time.
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Relief, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
 inline const char* CallerName(Caller c) {
@@ -112,6 +116,7 @@ inline const char* CallerName(Caller c) {
         case Caller::Spirit: return "spirit";  // the Spirit Dog (SpiritDog.h), an ally
         case Caller::Overrun: return "overrun";  // overrun.txt towns: the garrisons (Overrun.h)
         case Caller::Yard: return "yard";  // the practice yard's dummies (PracticeYard.h)
+        case Caller::Relief: return "relief";  // the relief director's waves (Reinforce.h)
         default: return "?";
     }
 }
@@ -125,6 +130,14 @@ struct Policy {
     bool fps = true;     // the frame-rate guard
     bool budget = true;  // the token bucket
 };
+
+// Whether a caller's people must appear out of the onryō's view (SpawnView.h, 2026-12-18): every
+// hostile one. The allies (the clones, the Spirit Dog) and the yard's dummies appear where the
+// player asked for them, in view.
+inline bool MustHide(Caller c, Faction f) {
+    if (c == Caller::Clones || c == Caller::Spirit || c == Caller::Yard) return false;
+    return Hostile(f);
+}
 
 inline Policy PolicyOf(Caller c) {
     // The practice yard's three dummies are asked one at a time, by the player's pick.
@@ -257,6 +270,7 @@ enum class Ask : uint8_t {
     NotOwnKind,  // its kind is none of its roster's own entries' (an Oni in a Mongol host)
     NoTemplate,  // its kind's character is not loaded (the game's record has no template)
     Banned,    // its kind or roster made no person or faulted before, or the call faulted twice
+    ViewWait,  // no spot near its group out of the onryō's view: waits (asked again at the next looks)
     Count,
 };
 
@@ -279,6 +293,8 @@ inline const char* AskName(Ask a) {
             return "no person asked (its kind or roster failed before, or the person call faulted)";
         case Ask::EncounterWait:
             return "no person asked (its encounter had a roster not loaded all the while)";
+        case Ask::ViewWait:
+            return "no person asked (no spot near its group out of the onryō's view all the while)";
         default: return "?";
     }
 }
@@ -353,8 +369,9 @@ inline void PersonMatrix(const float* donor, const float at[3], float m[16]) {
 inline constexpr int kMostPersonsPerLook = 2;
 inline bool MayAskPerson(int askedThisLook) { return askedThisLook < kMostPersonsPerLook; }
 
-// Whether a member's person may be asked now: never asked, or waiting for its encounter.
-inline bool WantsPerson(Ask a) { return a == Ask::NotAsked || a == Ask::EncounterWait; }
+// Whether a member's person may be asked now: never asked, or waiting for its encounter or for a
+// spot out of view.
+inline bool WantsPerson(Ask a) { return a == Ask::NotAsked || a == Ask::EncounterWait || a == Ask::ViewWait; }
 
 // The crash of 2026-12-10 14:49:18 (test/combined-2026-12-10b): the encounter's combat director
 // (+0xA60DB0 -> +0xA62500 -> +0xA4B5A0) walks its encounter's rosters ([encounter+0x740], count
@@ -955,7 +972,14 @@ struct Member {
     int settled = 0;          // looks in a row its person was sound, before it appeared
     bool unsound = false;     // its person was seen unsound (told once, never defeated for it)
     uint64_t cleanSinceMs = 0;  // its encounter whole since (0: not now); a person waits kStableMs
+    uint64_t viewWaitMs = 0;    // how long it waited for a spot out of view (SpawnView.h AppearLimitMs)
+    uint64_t viewLookMs = 0;    // its last look while waiting so
 };
+
+// Its time to appear has run out: kAppearMs from its making, plus its wait for a hidden spot.
+inline bool AppearDue(const Member& m, uint64_t nowMs) {
+    return nowMs >= m.madeMs && nowMs - m.madeMs >= spawnview::AppearLimitMs(kAppearMs, m.viewWaitMs);
+}
 
 // Why a member had no person when its time ran out: what was asked, and what came of it.
 inline const char* NeverReason(const Member& m) {
@@ -1010,7 +1034,7 @@ inline Event Step(Member& m, const Look& l, uint64_t nowMs) {
         const bool first = !m.unsound;
         m.unsound = true;
         if (m.life == Life::Alive && (!l.person || !l.alive)) return Event::Died;
-        if (m.life == Life::Waiting && nowMs >= m.madeMs && nowMs - m.madeMs >= kAppearMs) {
+        if (m.life == Life::Waiting && AppearDue(m, nowMs)) {
             return Event::NeverAppeared;
         }
         return first ? Event::Unsound : Event::None;
@@ -1024,8 +1048,7 @@ inline Event Step(Member& m, const Look& l, uint64_t nowMs) {
             return l.alive ? Event::Appeared : Event::Died;
         }
         m.settled = 0;
-        return nowMs >= m.madeMs && nowMs - m.madeMs >= kAppearMs ? Event::NeverAppeared
-                                                                   : Event::None;
+        return AppearDue(m, nowMs) ? Event::NeverAppeared : Event::None;
     }
     if (!l.person || !l.alive) return Event::Died;
     if (l.person != m.person) m.person = l.person;
@@ -1384,6 +1407,13 @@ void ForgetRoster(uintptr_t roster);
 // (MadePeople), and it is taken out of every encounter of ours that lists it (WeakTakeOut, crash
 // 12). The game's thread.
 void RosterEnded(uintptr_t roster);
+
+// Never in view (SpawnView.h): the rule (zones.txt `view`, `view_los`, `view_near`; the defaults
+// with no file), and the headset's view each look (enemies::HordeTick's caller: the centre eye,
+// the gaze heading, and the ray filter's `ignore`, 0 if none). The game thread.
+void SetViewRule(const spawnview::Rule& rule);
+spawnview::Rule ViewRule();
+void NoteView(const float eye[3], float gaze, uintptr_t ignore);
 
 // The game's MaySpawn for a kind (read only). False when not ready.
 bool MaySpawn(uint64_t kind, bool* answer);

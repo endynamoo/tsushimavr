@@ -12,16 +12,31 @@
 #include <string>
 #include <vector>
 
+#include <safetyhook.hpp>
+
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/BodyBridge.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/EquipmentGame.h"
 #include "game/GameSound.h"
 #include "game/Gear.h"
 #include "game/HeadwearGame.h"
+#include "game/HeroineVoice.h"
+#include "game/HeroVoiceGame.h"
 #include "game/InGameMenuGame.h"
+#include "game/AppearanceGame.h"
+#include "game/ClassesGame.h"
+#include "game/MainMenu.h"
+#include "game/MainMenuGame.h"
+#include "game/PlaceJinGame.h"
+#include "game/RealHit.h"
+#include "game/RigMapGame.h"
+#include "game/SamuraiArt.h"
 #include "game/SamuraiCreator.h"
+#include "game/SpiritCreatorGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::creator {
@@ -36,6 +51,7 @@ bool g_read = false;       // creator.txt read once
 std::string g_configText;  // as last read ("\x01": no file)
 std::wstring g_dir;        // the game folder
 Saved g_saved;             // tsushimavr_look.json
+heroine::SoundsMemory g_soundsMemory;  // the Sounds pick before the Woman was chosen (this run)
 bool g_loaded = false;     // the save read (or found missing)
 bool g_pageAdded = false;
 std::atomic<bool> g_soundHooked{false};
@@ -61,6 +77,12 @@ std::atomic<uint32_t> g_planVersion{1};
 std::vector<GroupWant> g_plan;  // g_mu
 std::atomic<uint32_t> g_sound{0};  // hero_outfit's forced value (0 the game's)
 std::atomic<int> g_archetype{-1};  // hero_legends_archetype's (-1 the game's), `sounds test` only
+// The voice (HeroVoice.h): the class voice's option and creator.txt's `voice`, handed to
+// herovoice::Set outside g_mu (ApplyVoice: its first call puts the line resolver's hook in).
+std::atomic<int> g_voiceOption{0};
+std::atomic<int> g_voiceScope{static_cast<int>(herovoice::Scope::Off)};
+std::atomic<int> g_grunts{static_cast<int>(herogrunts::Mode::On)};  // creator.txt `grunts` (HeroGrunts.h)
+std::atomic<int> g_classSounds{0};  // creator.txt `classsounds` (ClassSounds.h Mode, development)
 // The options not on the hero's model (Click skips them), read once a model on the game's thread.
 std::mutex g_missingMu;
 Missing g_missingOptions;  // g_missingMu
@@ -69,6 +91,13 @@ Missing g_missingOptions;  // g_missingMu
 std::atomic<int> g_shown{0}, g_hidden{0}, g_missing{0};
 std::atomic<bool> g_faulted{false};
 std::atomic<bool> g_previewOn{false};
+bool g_headView = false;                 // g_mu: the page's Head view is shown
+std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
+std::atomic<bool> g_wornKnown{false};    // a model has been read in this run (g_heroineWorn says which)
+std::atomic<bool> g_heroineWanted{false};  // the Body row's Woman, or creator.txt `body heroine`
+std::atomic<uintptr_t> g_wornPawn{0};      // the hero object whose model g_heroineWorn describes
+std::atomic<bool> g_bodyLive{false};       // creator.txt `body_live` (the body bridge, BodyBridge.h)
+void HookPick();  // the game's model pick (below)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream file(path, std::ios::binary);
@@ -81,7 +110,56 @@ void Replan() {
     g_plan = Plan(g_saved.current, g_config);
     g_sound.store(SoundValue(g_saved.current, g_config));
     g_archetype.store(ArchetypeValue(g_saved.current, g_config));
+    g_voiceOption.store(VoiceOption(g_saved.current, g_config));
+    g_voiceScope.store(static_cast<int>(VoiceScope(g_config)));
+    g_grunts.store(static_cast<int>(GruntsMode(g_config)));
+    g_classSounds.store(ClassSoundsMode(g_config));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
+    classes::Set(ClassOf(g_saved.current));  // the class follows the look (Classes.h): logged when it changes
+}
+
+// Under g_mu: the body the game's next model pick gives (the Body row's choice, else creator.txt's
+// `body`), logged when it changes. True when it is hers (the pick's hook then goes in).
+bool UpdateWantedLocked(const char* why) {
+    const bool her = g_config.on && WantsHer(g_saved.current, g_config.heroine);
+    if (g_heroineWanted.exchange(her) != her) {
+        Log("%s: BODY CHOSEN (%s): %s (the %s); the game gives it at its next model pick (a load: a death or a "
+            "loaded save), the VR body on its rig by name",
+            kName, why, BodyLabel(her), g_saved.current.want.empty() ? "creator.txt `body`" : "Body row");
+    }
+    return her;
+}
+
+// Under g_mu: the body CHOSEN became hers (`her`) or his: the Body row, or creator.txt's `body` edited
+// while the game runs (HeroineVoice.h SoundsAfterChoice; the owner, 2026-12-18: "if you pick woman body
+// the hunter voice is the default voice so it matches but players can change it if they want"). Hers:
+// the Hunter's voice whatever the row was on; his: the pick from before hers if the Hunter's voice is
+// still the pick. The caller saves and applies the voice.
+void ChoiceSoundsLocked(bool her, const char* why) {
+    if (!g_config.sounds) return;  // no Sounds row (creator.txt): nothing chosen there
+    const int row = static_cast<int>(creator::Row::Sounds);
+    const int was = g_saved.current.pick[row];
+    const int now = heroine::SoundsAfterChoice(her, was, &g_soundsMemory);
+    const char* speaker = now >= 0 && now < herovoice::kClassCount ? herovoice::kClassSpeakers[now] : "?";
+    if (now == was) {
+        Log("%s: BODY CHOSEN (%s): the Sounds row stays on %s (`%s`)", kName, why,
+            PickedOption(g_saved.current, creator::Row::Sounds).label, speaker);
+        return;
+    }
+    const char* before = PickedOption(g_saved.current, creator::Row::Sounds).label;
+    g_saved.current.pick[row] = now;
+    Log("%s: BODY CHOSEN (%s): the Sounds row from %s to %s (`%s`; %s, HeroineVoice.h; the row can be "
+        "changed after, and that stays)",
+        kName, why, before, PickedOption(g_saved.current, creator::Row::Sounds).label, speaker,
+        her ? "the Woman's voice" : "the pick from before the Woman, the Hunter's voice unchanged since");
+    Replan();
+}
+
+// Not under g_mu: the voice to the line resolver's hook (it logs only a change).
+void ApplyVoice() {
+    herovoice::Set(g_voiceOption.load(), static_cast<herovoice::Scope>(g_voiceScope.load()));
+    herogrunts::Set(static_cast<herogrunts::Mode>(g_grunts.load()), g_voiceOption.load());
+    herogrunts::SetClassSounds(g_classSounds.load(), g_voiceOption.load());  // ClassSounds.h
 }
 
 // Under g_mu: the file's text to write (FlushSave writes it, outside g_mu).
@@ -113,6 +191,36 @@ void FlushSave() {
     } else {
         Log("%s: saving %s FAILED (%s): %s", kName, kSaveName, why.c_str(), error.c_str());
     }
+}
+
+// Under g_mu: the look moved to the body worn (docs/FEMALE-SAMURAI.md 7.4), once the game's thread
+// has read a model in this run (before that the saved body stays, so a save made on her is not
+// re-picked on his lists at the boot). Each row re-picked by its key in the other body's list, the
+// Sounds row by HeroineVoice.h (hers with none: the Hunter's voice). True when it changed (the
+// caller flushes the save and the voice outside g_mu).
+bool SyncBodyLocked(const char* why) {
+    if (!g_wornKnown.load(std::memory_order_relaxed)) return false;
+    const heroine::Body worn =
+        g_heroineWorn.load(std::memory_order_relaxed) ? heroine::Body::Heroine : heroine::Body::Hero;
+    const Look before = g_saved.current;
+    if (!heroine::ChangeBody(&g_saved.current, worn)) return false;
+    if (classes::On() && KeepClassLook(before, &g_saved.current, classes::SettingsNow().look)) {
+        Log("%s: BODY CHANGE: the class %s keeps its own look on this body: %s", kName,
+            classes::NameOf(ClassOf(g_saved.current)), PickedOption(g_saved.current, creator::Row::Look).label);
+    }
+    Log("%s: BODY CHANGE (%s): the look moved to the %s model's lists, each row by its key (a key that "
+        "body has not: the game's own): %s (was %s)",
+        kName, why, worn == heroine::Body::Heroine ? "Legends heroine's" : "hero's",
+        Describe(g_saved.current).c_str(), Describe(before).c_str());
+    if (before.at(creator::Row::Sounds) != g_saved.current.at(creator::Row::Sounds)) {
+        Log("%s: BODY CHANGE: the Sounds row from none to the %s's voice (`%s`; her body's default, "
+            "HeroineVoice.h)",
+            kName, PickedOption(g_saved.current, creator::Row::Sounds).label,
+            herovoice::kClassSpeakers[g_saved.current.at(creator::Row::Sounds)]);
+    }
+    Replan();
+    SaveLocked("the body changed");
+    return true;
 }
 
 // Under g_mu: tsushimavr_look.json, once.
@@ -186,6 +294,11 @@ ingamemenu::PageContent Content() {
     s.missing = g_missing.load(std::memory_order_relaxed);
     s.faulted = g_faulted.load(std::memory_order_relaxed);
     s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
+    s.headHidden = headwear::SkipsReady();  // the head left out of the player's own view
+    s.heroine = g_heroineWorn.load(std::memory_order_relaxed);
+    s.classes = classes::On();  // classes.txt: the Class row (Classes.h)
+    s.classSettings = classes::SettingsNow();
+    if (g_config.on) SyncBodyLocked("the page");  // the rows read the worn body's lists (saved at the next tick)
     if (!g_config.on) {
         ingamemenu::PageContent off;
         off.title = kPageName;
@@ -198,26 +311,74 @@ ingamemenu::PageContent Content() {
         // The quick fade of the steps out and back (Comfort.h SnapFade): its pipeline made now.
         if (g_config.preview) xr::WantViewSnapFade();
         g_flickReset.store(true, std::memory_order_relaxed);
+        g_headView = false;  // every opening starts at the first view
     }
-    return Page(g_saved.current, g_config, s);
+    s.headView = g_headView;
+    ingamemenu::PageContent page = Page(g_saved.current, g_config, s);
+    samuraiart::AddGrid(&page, g_saved.current, g_config, s);  // what is worn as pictures (SamuraiArt.h)
+    spiritcreator::DecoratePage(&page);  // the spirit start's "Create your samurai": its line and Rise
+    return page;
 }
 
 bool Row(const std::string& id, std::string* status) {
+    if (spiritcreator::RiseClicked(id, status)) return true;  // the spirit start's Rise (SpiritCreatorGame.h)
+    bool wantsHer = false, bodyClicked = false;
     {
         std::lock_guard lock(g_mu);
         if (!g_config.on) return false;
-        const Look before = g_saved.current;
-        Missing missing;
-        {
-            std::lock_guard lockMissing(g_missingMu);
-            missing = g_missingOptions;
+        if (BodyClick(id, &g_saved.current, g_config.heroine, status)) {
+            bodyClicked = true;
+            Log("%s: row \"%s\": %s (worn now: %s)", kName, id.c_str(), BodyRowLabel(g_saved.current, g_config.heroine).c_str(),
+                g_heroineWorn.load(std::memory_order_relaxed) ? "Woman" : "Man");
+            const bool herBefore = g_heroineWanted.load();
+            wantsHer = UpdateWantedLocked("the Body row");
+            if (wantsHer != herBefore) ChoiceSoundsLocked(wantsHer, "the Body row");
+            SaveLocked("the Body row");
         }
-        if (!Click(id, &g_saved.current, status, &missing)) return false;
-        Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
-            Describe(before).c_str());
-        Replan();
-        SaveLocked("a choice on the page");
     }
+    if (bodyClicked) {
+        if (wantsHer) HookPick();
+        ApplyVoice();  // the Sounds row the choice gave (ChoiceSoundsLocked)
+        FlushSave();
+        return true;
+    }
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_config.on) return false;
+        bool head = g_headView;
+        if (ViewClick(id, &head)) {
+            if (head == g_headView) return false;
+            g_headView = head;
+            Log("%s: the %s view (%s)", kName, head ? "Head" : "first", Describe(g_saved.current).c_str());
+            if (status) *status = head ? "Head" : "Samurai";
+            return true;
+        }
+        SyncBodyLocked("a row clicked");
+        const Look before = g_saved.current;
+        // The Class row (Classes.h, docs/CLASSES.md): the next path, its look and voice.
+        const classes::Settings cs = classes::SettingsNow();
+        if (cs.on && ClassClick(id, &g_saved.current, cs.look, cs, status)) {
+            Log("%s: CLASS: %s (the look %s, the voice %s%s; was %s): %s", kName, classes::NameOf(ClassOf(g_saved.current)),
+                PickedOption(g_saved.current, creator::Row::Look).label,
+                PickedOption(g_saved.current, creator::Row::Sounds).label,
+                cs.look ? "" : "; classes.txt `look off`: left as they were",
+                classes::NameOf(ClassOf(before)), Describe(g_saved.current).c_str());
+            Replan();
+            SaveLocked("the Class row");
+        } else {
+            Missing missing;
+            {
+                std::lock_guard lockMissing(g_missingMu);
+                missing = g_missingOptions;
+            }
+            if (!Click(id, &g_saved.current, status, &missing)) return false;
+            Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
+                Describe(before).c_str());
+            Replan();
+            SaveLocked("a choice on the page");
+        }
+    }
+    ApplyVoice();
     FlushSave();
     return true;
 }
@@ -413,16 +574,15 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
     std::vector<uint64_t> keys;
     std::vector<headwear::Part> what;
     int groups = 0, missing = 0;
-    for (int i = 0; i < kHeroMeshCount; ++i) {
-        const headwear::Part part = HeadHidePart(HeadHideOf(kHeroMeshes[i]));
-        if (part == headwear::Part::None) continue;
-        const intptr_t record = GroupOf(pawn, def, GroupHash(kHeroMeshes[i]));
+    // One group's parts' draw keys, as the part `part` of the head.
+    const auto take = [&](uint64_t hash, headwear::Part part) {
+        const intptr_t record = GroupOf(pawn, def, hash);
         if (record <= 0) {
             ++missing;
-            continue;
+            return;
         }
         uint16_t range[2] = {0, 0};
-        if (!Read(static_cast<uintptr_t>(record), range, sizeof(range))) continue;
+        if (!Read(static_cast<uintptr_t>(record), range, sizeof(range))) return;
         ++groups;
         for (int p = range[0]; p < range[1] && p < partCount; ++p) {
             const uintptr_t mesh = Get<uintptr_t>(parts + static_cast<uintptr_t>(p) * kPartSize, 0);
@@ -431,15 +591,192 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
             keys.push_back(key);
             what.push_back(part);
         }
+    };
+    // The heroine's model (her face a group of it): her own list of head pieces (HeroineView.h
+    // kHeadPieces, 67: her face, brows, hairs, masks, helmets, hats, bands, blindfolds); his name
+    // rule would miss 11 of them. Else his meshes, then her face, brows and hairs (not on his).
+    const bool her = GroupOf(pawn, def, GroupHash(kHeroineFace)) > 0;
+    if (her) {
+        for (const heroine::HeadPiece& p : heroine::kHeadPieces) {
+            const headwear::Part part = p.part == heroine::HidePart::Face   ? headwear::Part::Face
+                                        : p.part == heroine::HidePart::Hair ? headwear::Part::Hair
+                                        : p.part == heroine::HidePart::Mask ? headwear::Part::Mask
+                                                                            : headwear::Part::Helmet;
+            take(heroine::GroupHash(p.group), part);
+        }
+    } else {
+        for (int i = 0; i < kHeroMeshCount + kHeroineMeshCount; ++i) {
+            const char* mesh = i < kHeroMeshCount ? kHeroMeshes[i] : kHeroineMeshes[i - kHeroMeshCount];
+            const headwear::Part part = HeadHidePart(HeadHideOf(mesh));
+            if (part == headwear::Part::None) continue;
+            take(GroupHash(mesh), part);
+        }
     }
     const int unknown = headwear::SetWornKeys(keys.data(), what.data(), static_cast<int>(keys.size()));
-    Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d hair, beard, mask and head-piece "
-        "group(s) of his model (%d not on it); %d of the keys NOT in its built-in table (hidden through the eyes "
-        "only from now)",
+    if (her) {
+        Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d of the heroine's %d head pieces "
+            "(her face, brows, hairs, masks, helmets, hats and bands; %d not on the model); %d of the keys NOT in "
+            "its built-in table (hidden through the eyes only from now)",
+            kName, keys.size(), groups, heroine::kHeadPieceCount, missing, unknown);
+        return;
+    }
+    Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d face, hair, beard, mask and "
+        "head-piece group(s) of the model (%d not on it); %d of the keys NOT in its built-in table (hidden through "
+        "the eyes only from now)",
         kName, keys.size(), groups, missing, unknown);
 }
 
 void PublishMissing(uintptr_t pawn, uintptr_t def);  // below, with the sounds
+
+// A list of names in as many lines as it takes (a log line holds 2048 characters).
+constexpr size_t kLogPiece = 1700;
+void LogList(const char* head, const std::vector<std::string>& names) {
+    const std::vector<std::string> pieces = JoinChunks(names, kLogPiece);
+    if (pieces.empty()) {
+        Log("%s: %s: none", kName, head);
+        return;
+    }
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        char part[32] = "";
+        if (pieces.size() > 1) std::snprintf(part, sizeof(part), " (%zu of %zu)", i + 1, pieces.size());
+        Log("%s: %s%s: %s", kName, head, part, pieces[i].c_str());
+    }
+}
+
+// Every group of the look by name, as it is put on (the owner, 2026-12-18: "look at the looks and
+// wire the missing looks"): shown, hidden that the game showed, already removed (a count), and
+// not on this model. Before the first Put, so "that were shown" is the state the look found.
+uint64_t g_ownSig = 0;  // the game's thread: the game's own pieces last logged (WatchOwn)
+void LogPlanGroups(uintptr_t pawn) {
+    if (g_entries.empty()) return;
+    std::vector<std::string> shows, hidesNow, missing;
+    int alreadyRemoved = 0;
+    for (const Entry& e : g_entries) {
+        const std::string name = ShortName(e.want.mesh);
+        const bool show = e.want.want == Want::Show;
+        if (!e.record) {
+            missing.push_back(name + (show ? " (to show)" : ""));
+            continue;
+        }
+        if (show) {
+            shows.push_back(name);
+            continue;
+        }
+        if (Removed(pawn, e.record) == 0) {
+            hidesNow.push_back(name);
+        } else {
+            ++alreadyRemoved;
+        }
+    }
+    Log("%s: the look's groups: %zu shown, %zu hidden that were shown, %d hidden already removed, %zu not on this "
+        "model (lists follow)",
+        kName, shows.size(), hidesNow.size(), alreadyRemoved, missing.size());
+    LogList("  shown by the look", shows);
+    LogList("  hidden by the look (they were shown)", hidesNow);
+    LogList("  NOT on this model", missing);
+}
+
+// The game's own pieces (every group no row of the look decides), logged when they change, at most
+// every 2 s: with the Look row on "Current armour" this is the game's own set for the worn armour
+// and rank, so wearing each armour once in the game's menu names its true set (research 8.4).
+constexpr uint64_t kOwnEveryMs = 2000;
+uint64_t g_ownAt = 0;
+void WatchOwnHer(uintptr_t pawn, uintptr_t def);  // below: the census of her model's groups
+
+void WatchOwn(uintptr_t pawn, uintptr_t def, uint64_t now) {
+    if (now - g_ownAt < kOwnEveryMs) return;
+    g_ownAt = now;
+    if (g_heroineWorn.load(std::memory_order_relaxed)) {
+        WatchOwnHer(pawn, def);
+        return;
+    }
+    std::vector<std::string> outfit, head, body;
+    uint64_t sig = 1469598103934665603ull;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        const creator::Part part = PartOf(kHeroMeshes[i]);
+        if (part == creator::Part::Prop) continue;
+        const uint64_t hash = GroupHash(kHeroMeshes[i]);
+        bool planned = false;
+        for (const Entry& e : g_entries) planned = planned || e.want.hash == hash;
+        if (planned) continue;
+        const intptr_t record = GroupOf(pawn, def, hash);
+        if (record <= 0) continue;
+        const int removed = Removed(pawn, static_cast<uintptr_t>(record));
+        if (removed < 0) continue;
+        sig = (sig ^ (hash + static_cast<uint64_t>(removed))) * 1099511628211ull;
+        if (part == creator::Part::Body) {
+            if (removed == 1) body.push_back(ShortName(kHeroMeshes[i]));
+        } else if (removed == 0) {
+            (part == creator::Part::Outfit ? outfit : head).push_back(ShortName(kHeroMeshes[i]));
+        }
+    }
+    if (sig == g_ownSig) return;
+    g_ownSig = sig;
+    Log("%s: the game's own pieces now (no row of the look decides them): %zu outfit group(s) shown, %zu hair, "
+        "beard, mask and head piece(s) shown, %zu body group(s) removed",
+        kName, outfit.size(), head.size(), body.size());
+    LogList("  the outfit the game shows", outfit);
+    LogList("  the hair, beard, mask and head pieces the game shows", head);
+    LogList("  the body's groups the game removed", body);
+}
+
+// The heroine's model (docs/FEMALE-SAMURAI.md stage 2, 7.4): every group of the model that no row
+// of the look decides, read from the model's own group index (its hash and record), logged when
+// the shown set changes (after a spawn and after each gear refresh: what the game puts on her with
+// the story's gear on). Named by HeroineLooks.h's table (its kind), else by hash: one of her 93
+// unnamed rows, or a hash not in her table at all (another model than hers).
+void WatchOwnHer(uintptr_t pawn, uintptr_t def) {
+    const uintptr_t groups = Get<uintptr_t>(def + kGroups, 0);
+    const int32_t n = Get<int32_t>(def + kGroupCount, -1);
+    if (!groups || n <= 0 || n > kMostGroups) return;
+    const uintptr_t index = groups + static_cast<uintptr_t>(n) * kGroupSize;
+    std::vector<std::string> named, unnamed, unknown;
+    int shown = 0, removed = 0, planned = 0, notRead = 0;
+    uint64_t sig = 1469598103934665603ull;
+    for (int32_t i = 0; i < n; ++i) {
+        uint64_t hash = 0, record = 0;
+        if (!Read(index + static_cast<uintptr_t>(i) * 16, &hash, sizeof(hash)) ||
+            !Read(index + static_cast<uintptr_t>(i) * 16 + 8, &record, sizeof(record)) || record < 0x10000) {
+            ++notRead;
+            continue;
+        }
+        bool decided = false;
+        for (const Entry& e : g_entries) decided = decided || e.want.hash == hash;
+        if (decided) {
+            ++planned;
+            continue;
+        }
+        const int r = Removed(pawn, static_cast<uintptr_t>(record));
+        if (r < 0) {
+            ++notRead;
+            continue;
+        }
+        sig = (sig ^ (hash + static_cast<uint64_t>(r))) * 1099511628211ull;
+        if (r == 1) {
+            ++removed;
+            continue;
+        }
+        ++shown;
+        char hex[24];
+        std::snprintf(hex, sizeof(hex), "#%016llX", static_cast<unsigned long long>(hash));
+        if (const heroine::Group* g = heroine::GroupOf(hash)) {
+            named.push_back(std::string(g->name) + " (" + heroine::KindName(g->kind) + ")");
+        } else {
+            bool hers = false;
+            for (const heroine::Unnamed& u : heroine::kUnnamed) hers = hers || u.hash == hash;
+            (hers ? unnamed : unknown).push_back(hex);
+        }
+    }
+    if (sig == g_ownSig) return;
+    g_ownSig = sig;
+    Log("%s: the heroine's model: %d group(s) (her package's index has %d); the game shows %d no row decides "
+        "(%zu named, %zu of her unnamed rows, %zu NOT in her table), %d removed, %d decided by the look, %d not read",
+        kName, n, heroine::kIndexRows, shown, named.size(), unnamed.size(), unknown.size(), removed, planned,
+        notRead);
+    LogList("  her groups the game shows", named);
+    LogList("  her unnamed groups the game shows (by hash)", unnamed);
+    LogList("  groups shown that are NOT in her table (by hash)", unknown);
+}
 
 void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     std::vector<GroupWant> plan;
@@ -453,6 +790,7 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     if (!samePawn) old.clear();  // another body (a load, a model swap): nothing of the old to give back
     int shown = 0, hidden = 0, missing = 0;
     std::string missed;
+    if (!samePawn) g_ownSig = 0;  // another body: the game's own pieces said again
     for (const GroupWant& w : plan) {
         Entry e;
         e.want = w;
@@ -502,6 +840,7 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
         "%d joints (%s)",
         kName, static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
         missed.c_str(), joints, RigVerdict(joints));
+    LogPlanGroups(pawn);
 }
 
 uint64_t g_soundObject = 0;  // the game's thread: the object the last apply went to
@@ -542,7 +881,8 @@ void ApplySound() {
         archetype >= 0 ? std::to_string(archetype).c_str() : "the default again", rtpc ? "" : " (NOT reached)");
 }
 
-// The rows' options none of whose meshes is a group of this model (Click skips them), once a model.
+// The rows' options none of whose meshes is a group of this model (Click skips them), and those
+// only part of whose meshes are, once a model; with which of the hero's 311 meshes are on it.
 void PublishMissing(uintptr_t pawn, uintptr_t def) {
     static uintptr_t s_pawn = 0, s_def = 0;
     if (pawn == s_pawn && def == s_def) return;
@@ -553,28 +893,98 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
         std::lock_guard lock(g_mu);
         c = g_config;
     }
+    const bool heroine = GroupOf(pawn, def, GroupHash(kHeroineFace)) > 0;
+    // Her lists' words are her groups' names or `#<hash>` (HeroineLooks.h); his are his meshes.
+    const auto onModel = [&](const std::string& mesh) {
+        return GroupOf(pawn, def, heroine ? heroine::WordGroupHash(mesh) : GroupHash(mesh)) > 0;
+    };
+    g_heroineWorn.store(heroine);
+    g_wornKnown.store(true);
+    g_wornPawn.store(pawn);
+    int herOn = 0;
+    for (int i = 0; i < kHeroineMeshCount; ++i) herOn += onModel(kHeroineMeshes[i]) ? 1 : 0;
+    Log("%s: the model worn: %s (the heroine's face, brows and hairs on it: %d of %d); the Head view shows %s", kName,
+        heroine ? "the Legends heroine's" : "the hero's", herOn, kHeroineMeshCount,
+        heroine ? "her Hair and Brows (her lists: HeroineLooks.h)" : "his Hair, Beard and Band");
+    if (heroine) {
+        // Her rows' options (HeroineLooks.h) none of whose groups is on the model: skipped by Click.
+        const heroine::Body body = heroine::Body::Heroine;
+        int herGroups = 0;
+        for (const heroine::Group& g : heroine::kGroups) herGroups += GroupOf(pawn, def, g.hash) > 0 ? 1 : 0;
+        Missing m;
+        std::vector<std::string> none, partly;
+        for (const creator::Row r : kMeshRows) {
+            const Options o = heroine::OptionsFor(body, r);
+            for (int i = 1; i < o.count && i < 64; ++i) {
+                const Coverage cov = CoverageOf(heroine::HerMeshesOf(r, i, c), onModel);
+                if (!cov.meshes) continue;
+                if (cov.None()) {
+                    m.bits[static_cast<int>(r)] |= 1ull << i;
+                    none.push_back(std::string(heroine::HerRowKey(r)) + " " + o.list[i].key);
+                } else if (cov.Partly()) {
+                    std::string what = std::string(heroine::HerRowKey(r)) + " " + o.list[i].key + " (";
+                    for (size_t k = 0; k < cov.missing.size(); ++k) what += (k ? " " : "") + cov.missing[k];
+                    partly.push_back(what + ")");
+                }
+            }
+        }
+        {
+            std::lock_guard lock(g_missingMu);
+            g_missingOptions = m;
+        }
+        Log("%s: her named groups on the model: %d of %d (the model has %d group(s)); %zu of her options not on it, "
+            "skipped by their rows; %zu shown in part",
+            kName, herGroups, heroine::kGroupCount, Get<int32_t>(def + kGroupCount, -1), none.size(), partly.size());
+        LogList("  her options skipped (none of their groups on the model)", none);
+        LogList("  her options shown in part (the groups not on the model)", partly);
+        return;
+    }
+    int on = 0;
+    std::vector<std::string> notOn;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        if (onModel(kHeroMeshes[i])) {
+            ++on;
+        } else {
+            notOn.push_back(ShortName(kHeroMeshes[i]));
+        }
+    }
+    Log("%s: the hero's meshes on his model: %d of %d (the model has %d group(s); the others are groups the mod has "
+        "no name for)",
+        kName, on, kHeroMeshCount, Get<int32_t>(def + kGroupCount, -1));
+    LogList("  the hero's meshes NOT on his model", notOn);
     Missing m;
-    std::string names;
-    int count = 0;
-    for (const creator::Row r : {creator::Row::Hair, creator::Row::Look, creator::Row::Mask}) {
+    std::vector<std::string> none, partly;
+    int otherBody = 0;  // the other model's rows' options (not on this one: expected, a count only)
+    for (const creator::Row r : kMeshRows) {
         const Options o = OptionsOf(r);
+        const bool otherRow = HeroineRow(r) != heroine && (HeroineRow(r) || r == creator::Row::Hair ||
+                                                           r == creator::Row::Beard);
         for (int i = 1; i < o.count && i < 64; ++i) {
-            const std::vector<std::string> meshes = detail::Words(MeshesOf(r, i, c));
-            if (meshes.empty()) continue;  // shows nothing of its own (a "none"): never skipped
-            bool any = false;
-            for (const std::string& mesh : meshes) any = any || GroupOf(pawn, def, GroupHash(mesh)) > 0;
-            if (any) continue;
-            m.bits[static_cast<int>(r)] |= 1ull << i;
-            ++count;
-            if (names.size() < 200) names += std::string(names.empty() ? "" : ", ") + RowKey(r) + " " + o.list[i].key;
+            const Coverage cov = CoverageOf(MeshesOf(r, i, c), onModel);
+            if (!cov.meshes) continue;  // shows nothing of its own (a "none"): never skipped
+            if (cov.None()) {
+                m.bits[static_cast<int>(r)] |= 1ull << i;
+                if (otherRow) {
+                    ++otherBody;
+                    continue;
+                }
+                none.push_back(std::string(RowKey(r)) + " " + o.list[i].key);
+            } else if (cov.Partly()) {
+                std::string what = std::string(RowKey(r)) + " " + o.list[i].key + " (";
+                for (size_t k = 0; k < cov.missing.size(); ++k) what += (k ? " " : "") + ShortName(cov.missing[k]);
+                partly.push_back(what + ")");
+            }
         }
     }
     {
         std::lock_guard lock(g_missingMu);
         g_missingOptions = m;
     }
-    Log("%s: %d option(s) not on the hero's model, skipped by their rows%s%s", kName, count, count ? ": " : "",
-        names.c_str());
+    Log("%s: %zu option(s) not on the hero's model, skipped by their rows; %zu shown in part (pieces not on it); %d "
+        "of the other body's rows (hidden on this one's page)",
+        kName, none.size(), partly.size(), otherBody);
+    LogList("  options skipped (none of their pieces on the model)", none);
+    LogList("  options shown in part (the pieces not on the model)", partly);
 }
 
 // --- Each shown piece, a second after a look is put on (the owner, 2026-12-16 11:00: "We need that
@@ -670,6 +1080,8 @@ void OnImageGame(uintptr_t pawn, uint64_t now) {
     if (!pawn || !CodeReady()) return;
     const uintptr_t def = Get<uintptr_t>(pawn + kDefAt, 0);
     if (!def) return;
+    // The worn model's rig: his names kept, another's mapped for the VR body (RigMapGame.h).
+    if (!Get<uintptr_t>(pawn + kOtherModel, 0)) rigmap::NoteWorn(def, g_heroineWanted.load(std::memory_order_relaxed));
     const uint32_t version = g_planVersion.load(std::memory_order_relaxed);
     if (pawn != g_pawn || def != g_def || version != g_version) {
         Resolve(pawn, def, version);
@@ -679,6 +1091,7 @@ void OnImageGame(uintptr_t pawn, uint64_t now) {
         g_checkAt = 0;
         CheckPieces(pawn);
     }
+    if (g_def == def && !Get<uintptr_t>(pawn + kOtherModel, 0)) WatchOwn(pawn, def, now);
     for (Entry& e : g_entries) {
         const bool wasTouched = e.touched;
         bool changed = false;
@@ -752,8 +1165,95 @@ void KeepTime(uint64_t now) {
     }
 }
 
+// --- The body (creator.txt `body heroine`; research 10.4 (a), 10.5 step 2) ---------------------------
+// [static, v1053.9.1110.1020] +0x79C140() returns the hero model's package hash; its three callers
+// (the hero's spawn +0x7072BD, the respawn path +0xA6C46F and the hero refresh state +0x91A8C0) take
+// the registered model of it (+0x79C280). The hook returns the heroine's package instead of the
+// hero's while `body heroine` is set, her model is registered in this session, and the VR body can
+// run on her rig (RigMapGame.h SwapReady: the hero's own rig read first, no refusal of hers in this
+// run). So she appears at the next load or respawn, never live; the flashback's young_hero and
+// anything else the game picks are never changed. Nothing is written to the game's save.
+constexpr uint32_t kPickModel = 0x79C140;
+// push rbx; sub rsp,20h; lea rcx,[rip+..]; call +0x59A960; test al,al; je ..
+constexpr uint8_t kPickCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x0D};
+constexpr uint8_t kPickCode2[] = {0x84, 0xC0, 0x74, 0x2C, 0x48, 0x8D, 0x0D};  // at +0x12
+safetyhook::InlineHook g_pickHook;
+std::atomic<int> g_pickState{-1};  // -1 not tried, 0 refused, 1 in
+std::atomic<int> g_pickSaid{-1};   // the last decision logged (a Pick value)
+enum Pick : int { kGameOwn = 0, kSwapped, kNoRig, kNotRegistered, kNotHero };
+
+// The first load of a run (the owner, 2026-12-18: the first spawn was always the hero's): his rig
+// names, needed to map hers, were read only from his model worn. Before that, they are read from
+// his registered model (+0x79C280's list, appearance::RegisteredModel), if it reads as his
+// 655-joint rig (RigMapGame.h NoteHisRigEarly checks the count and the names).
+bool ReadHisRigEarly() {
+    static std::atomic<bool> tried{false};
+    if (tried.exchange(true)) return false;
+    const uintptr_t node = appearance::RegisteredModel(appearance::kHeroPackage);
+    const bool ok = node && rigmap::NoteHisRigEarly(node);
+    Log("%s: BODY: the hero's rig read early from his registered model (%llX): %s", kName,
+        static_cast<unsigned long long>(node),
+        ok ? "read (the first spawn can be hers)" : "NOT read (the first spawn stays the hero's; hers from the next load)");
+    return ok;
+}
+
+uint64_t OnPickModel() {
+    const uint64_t game = g_pickHook.call<uint64_t>();
+    if (!g_heroineWanted.load(std::memory_order_relaxed)) return game;
+    Pick pick = kSwapped;
+    const char* why = "";
+    if (game != appearance::kHeroPackage) {
+        pick = kNotHero;  // young_hero (the flashback), her own already, or another
+    } else if (!rigmap::SwapReady(&why) && !(ReadHisRigEarly() && rigmap::SwapReady(&why))) {
+        pick = kNoRig;
+    } else if (!appearance::ModelRegistered(appearance::kHeroinePackage)) {
+        pick = kNotRegistered;
+    }
+    if (g_pickSaid.exchange(pick) != pick) {
+        switch (pick) {
+            case kSwapped:
+                Log("%s: BODY: the game asked for the hero's model: the Legends heroine's given instead (creator.txt "
+                    "body heroine or the Body row's Woman); the VR body runs on her rig by name (rigmap lines)",
+                    kName);
+                break;
+            case kNoRig:
+                Log("%s: BODY REFUSED: the heroine's model NOT given (%s): the hero's own model", kName, why);
+                break;
+            case kNotRegistered:
+                Log("%s: BODY REFUSED: the heroine's model is not loaded in this session: the hero's own model", kName);
+                break;
+            default:
+                Log("%s: BODY: the game picks a model that is not the hero's (%llX): left as it is", kName,
+                    static_cast<unsigned long long>(game));
+                break;
+        }
+    }
+    return pick == kSwapped ? appearance::kHeroinePackage : game;
+}
+
+// The control thread, once `body heroine` is first read.
+void HookPick() {
+    if (g_pickState.load() >= 0) return;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uint8_t a[sizeof(kPickCode)] = {}, b[sizeof(kPickCode2)] = {};
+    if (!Read(base + kPickModel, a, sizeof(a)) || !Read(base + kPickModel + 0x12, b, sizeof(b)) ||
+        std::memcmp(a, kPickCode, sizeof(a)) != 0 || std::memcmp(b, kPickCode2, sizeof(b)) != 0) {
+        g_pickState.store(0);
+        Log("%s: BODY: the game's model pick (+0x%X) is NOT as expected (another game build?): body heroine "
+            "refused, the hero's own model",
+            kName, kPickModel);
+        return;
+    }
+    g_pickHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kPickModel), reinterpret_cast<void*>(&OnPickModel));
+    g_pickState.store(g_pickHook ? 1 : 0);
+    Log("%s: BODY: the game's model pick (+0x%X) %s", kName, kPickModel,
+        g_pickHook ? "hooked: the heroine's model from the next load or respawn, if her rig maps (body heroine)"
+                   : "NOT hooked: body heroine refused, the hero's own model");
+}
+
 // creator.txt (the control thread): the config, the page, the save, the slots, the sound hook.
 void ReadSwitch(const std::wstring& dir) {
+    classes::ReadSwitch(dir);  // classes.txt (the Class row on this page; ClassesGame.h)
     bool present = false;
     const std::string text = switches::SwitchText(dir, kSwitchFile, &present);
     const std::string key = present ? text : std::string("\x01");
@@ -762,23 +1262,33 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mu);
         g_dir = dir;
         if (!g_read || key != g_configText) {
+            // creator.txt's `body` edited while the game runs (no Body row choice): a choice of the body.
+            const bool reread = g_read;
+            const bool herBefore = WantsHer(g_saved.current, g_config.heroine);
             g_read = true;
             g_configText = key;
             g_config = ParseConfig(text, present);
             Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, %.0f deg round from the front, the body %.0f "
-                "deg %s of the view; the VR menu's pause x%.3f while the page is shown); class sounds %s; %zu mesh "
-                "set(s) from the file%s",
+                "deg %s of the view; the VR menu's pause x%.3f while the page is shown); the Sounds row %s; the "
+                "game's hero voice: %s; the game hero's grunts: %s; the class efforts (classsounds): %s; %zu mesh "
+                "set(s) from the file; the body: %s%s",
                 kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
                 g_config.preview ? "on" : "off", g_config.distanceCm, g_config.orbitDeg, std::fabs(g_config.sideDeg),
                 g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale,
-                !g_config.sounds ? "off" : g_config.soundsTest ? "test (the row live)" : "greyed (soon)",
-                g_config.sets.size(), g_config.unknown ? "; some lines not understood" : "");
+                !g_config.sounds ? "off" : g_config.soundsTest ? "live, with the hero_outfit test" : "live",
+                herovoice::ScopeName(VoiceScope(g_config)), herogrunts::ModeName(GruntsMode(g_config)),
+                ClassSoundsMode(g_config) == 1   ? "ON (development: our own bank of the class efforts, with a class)"
+                : ClassSoundsMode(g_config) == 2 ? "pack (development: the Legends sound package asked for, with a class)"
+                                                 : "off (silence in place of the hero's efforts)",
+                g_config.sets.size(),
+                g_config.heroine ? "the Legends heroine's (from the next load, if her rig maps)" : "the hero's",
+                g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();
             Replan();
-            if (g_config.on && g_config.sounds && !g_config.soundsTest) {
-                Log("%s: class sounds: the row greyed, \"Sounds: soon\" (%s); creator.txt `sounds test` makes it "
-                    "live for a headset try",
-                    kName, kSoundsWhy);
+            if (g_config.on && g_config.sounds) Log("%s: the Sounds row: %s", kName, kSoundsWhy);
+            if (reread && g_config.on && WantsHer(g_saved.current, g_config.heroine) != herBefore) {
+                ChoiceSoundsLocked(!herBefore, "creator.txt's `body`");
+                SaveLocked("creator.txt's body");
             }
         }
         if (g_config.on && !g_pageAdded) {
@@ -787,12 +1297,25 @@ void ReadSwitch(const std::wstring& dir) {
         }
         hook = g_config.on && g_config.sounds && g_config.soundsTest && !g_soundHooked.load();
         if (g_config.on) FollowSlotsLocked();
+        UpdateWantedLocked("creator.txt or a loaded slot");
+        if (g_config.on) SyncBodyLocked("the model worn");
         g_previewEnabled.store(g_config.on && g_config.preview);
+        g_bodyLive.store(g_config.on && g_config.bodyLive);
         g_previewDistance.store(g_config.distanceCm);
         g_previewSide.store(g_config.sideDeg);
         g_previewOrbit.store(g_config.orbitDeg);
     }
+    if (g_heroineWanted.load()) HookPick();
+    bool probe = false;
+    {
+        std::lock_guard lock(g_mu);
+        probe = g_config.masakoProbe;
+    }
+    herovoice::SetMasakoProbe(probe);  // creator.txt `masako_probe`: log only (HeroineVoice.h)
     KeepTime(GetTickCount64());
+    ApplyVoice();
+    herovoice::Tick(GetTickCount64());
+    herogrunts::Tick(GetTickCount64());
     FlushSave();
     if (hook) {
         // Watch hero_outfit from now on (the hero's sound object is learned at the game's next
@@ -805,6 +1328,153 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+// --- The body bridge (creator.txt `body_live`; BodyBridge.h, research 13) ----------------------------
+// [static, v1053.9.1110.1020] AutoSaveGameState's native (+0xD08F40) jumps to +0x987250 ("lea rcx,
+// [the flow +0x1CF52B0]; jmp +0x525AA0"), which is "mov r8b, 1; xor edx, edx; jmp +0x525AB0": the
+// game's autosave request (EquipmentGame.cpp hooks +0x525AB0 read only, so only these two are
+// byte-checked). No argument; it queues the flow's save request when the flow allows a save, else
+// nothing (the bridge then sees no auto.sav written and refuses).
+constexpr uint32_t kAutoSaveAsk = 0x987250;
+constexpr uint8_t kAutoSaveAskCode[] = {0x48, 0x8D, 0x0D, 0x59, 0xE0, 0x36, 0x01, 0xE9, 0x44, 0xE8, 0xB9, 0xFF};
+constexpr uint32_t kAutoSaveFlag = 0x525AA0;
+constexpr uint8_t kAutoSaveFlagCode[] = {0x41, 0xB0, 0x01, 0x33, 0xD2, 0xE9, 0x06, 0x00, 0x00, 0x00};
+constexpr uintptr_t kHeroMatrix = 0x150;  // the hero's world matrix: x axis, y axis, z axis, place (cm)
+constexpr uintptr_t kHeroMount = 0xAE8;   // the horse he rides, or 0 (AnimalKind.h kMount)
+constexpr float kFightRadiusCm = 3500.0f;
+constexpr uint64_t kFightLookMs = 1000;
+
+bodybridge::Bridge g_bridge;  // the game's thread
+int g_saveAskState = -1;      // -1 not checked, 0 not as expected, 1 checked
+
+using AutoSaveFn = void(__fastcall*)();
+bool CallAutoSave(uintptr_t fn) {
+    __try {
+        reinterpret_cast<AutoSaveFn>(fn)();
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's autosave asked (the game's thread). False with `why`.
+bool AskAutoSave(std::string* why) {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (g_saveAskState < 0) {
+        uint8_t a[sizeof(kAutoSaveAskCode)] = {}, b[sizeof(kAutoSaveFlagCode)] = {};
+        const bool same = Read(base + kAutoSaveAsk, a, sizeof(a)) && Read(base + kAutoSaveFlag, b, sizeof(b)) &&
+                          std::memcmp(a, kAutoSaveAskCode, sizeof(a)) == 0 &&
+                          std::memcmp(b, kAutoSaveFlagCode, sizeof(b)) == 0;
+        g_saveAskState = same ? 1 : 0;
+        Log("%s: body bridge: the game's autosave request (+0x%X -> +0x%X) %s", kName, kAutoSaveAsk, kAutoSaveFlag,
+            same ? "found" : "NOT as expected (another game build?): the bridge cannot swap in play");
+    }
+    if (g_saveAskState != 1) {
+        *why = "the game's autosave request is not as expected";
+        return false;
+    }
+    if (!CallAutoSave(base + kAutoSaveAsk)) {
+        *why = "the call faulted";
+        return false;
+    }
+    return true;
+}
+
+// The creator's record of auto.sav is the look now (so the load brings this look and body back).
+bool AutoKept() {
+    std::lock_guard lock(g_mu);
+    for (const SlotLook& sl : g_saved.slots) {
+        if (sl.slot == "auto.sav") return sl.look == g_saved.current;
+    }
+    return false;
+}
+
+void BridgeTick(const feature::ImageCtx& c) {
+    bodybridge::In in;
+    in.now = c.nowMs;
+    in.live = g_bodyLive.load(std::memory_order_relaxed);
+    if (!in.live && g_bridge.phase() == bodybridge::Phase::Off) return;
+    const bodybridge::Phase phase = g_bridge.phase();
+    in.hero = c.jin;
+    in.wantHer = g_heroineWanted.load(std::memory_order_relaxed);
+    in.wornKnown = g_wornKnown.load(std::memory_order_relaxed) && c.jin &&
+                   g_wornPawn.load(std::memory_order_relaxed) == c.jin;
+    in.wornHer = g_heroineWorn.load(std::memory_order_relaxed);
+    const bool differs = in.wornKnown && in.wantHer != in.wornHer;
+    if (phase == bodybridge::Phase::Idle && !differs) {
+        (void)g_bridge.Tick(in);  // nothing to do: no reads of the game
+        return;
+    }
+    if (in.wantHer && differs) {
+        const char* why = "";
+        in.herReady = g_pickState.load() == 1 && rigmap::SwapReady(&why) &&
+                      appearance::ModelRegistered(appearance::kHeroinePackage);
+        in.herWhy = g_pickState.load() != 1                                       ? "the game's model pick is not hooked"
+                    : *why                                                        ? why
+                    : !appearance::ModelRegistered(appearance::kHeroinePackage) ? "her model is not loaded in this session"
+                                                                                  : "";
+    }
+    if (c.jin) {
+        float m[16] = {};
+        if (Read(c.jin + kHeroMatrix, m, sizeof(m)) && std::isfinite(m[12]) && std::isfinite(m[13]) &&
+            std::isfinite(m[14])) {
+            in.at[0] = m[12];
+            in.at[1] = m[13];
+            in.at[2] = m[14];
+            in.yawDeg = std::atan2(m[1], m[0]) * 57.2957795f;
+            in.atKnown = true;
+        }
+        in.mounted = Get<uintptr_t>(c.jin + kHeroMount, 0) != 0;
+    }
+    in.play = c.gameplay && !c.cutscene && !c.menu;
+    in.vrMenu = ingamemenu::Shown();
+    in.gameMenu = mainmenu::GameMenuUp();
+    in.down = realhit::JinIsDead() || realhit::JinIsDowned();
+    in.placing = placejin::Busy();
+    if (phase == bodybridge::Phase::Waiting) {
+        static uint64_t looked = 0;
+        static bool fight = false;
+        if (c.nowMs - looked >= kFightLookMs) {
+            looked = c.nowMs;
+            debugtools::NearFoe listed[32];
+            debugtools::FoeCount count;
+            debugtools::AllFoesNear(listed, 32, kFightRadiusCm, &count);
+            fight = count.aware > 0;
+        }
+        in.fight = fight;
+    }
+    if (phase == bodybridge::Phase::Waiting || phase == bodybridge::Phase::Saving) {
+        static uint32_t autoWrites = 0;
+        const equipment::SlotFeed feed = equipment::SlotFeedNow();
+        if (feed.lastWritten == "auto.sav") autoWrites = feed.writes;
+        in.autoWrites = autoWrites;
+        in.saveWatched = feed.hooked;
+    }
+    if (phase == bodybridge::Phase::Keeping) in.kept = AutoKept();
+    const bodybridge::Out o = g_bridge.Tick(in);
+    if (!o.line.empty()) Log("%s: body bridge: %s", kName, o.line.c_str());
+    std::string why;
+    switch (o.act) {
+        case bodybridge::Act::AskSave: {
+            const std::string said = g_bridge.Done(AskAutoSave(&why), why);
+            if (!said.empty()) Log("%s: body bridge: %s", kName, said.c_str());
+            break;
+        }
+        case bodybridge::Act::QueueLoad: {
+            bool lasting = false;
+            const bool ok = mainmenu::MenuQueueLoad(mainmenu::kSlotAuto, &why, &lasting);
+            if (ok) Log("%s: body bridge: %s", kName, why.c_str());
+            const std::string said = g_bridge.Done(ok, why);
+            if (!said.empty()) Log("%s: body bridge: %s", kName, said.c_str());
+            break;
+        }
+        case bodybridge::Act::PlaceBack:
+            placejin::Request(o.placeAt[0], o.placeAt[1], o.placeAt[2], o.placeYawDeg, true, "the body bridge");
+            break;
+        default:
+            break;
+    }
+}
+
 class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "creator"; }
@@ -812,6 +1482,7 @@ public:
     void ReadSwitch(const feature::SwitchView& v) override { creator::ReadSwitch(v.Dir()); }
     void OnImage(const feature::ImageCtx& c) override {
         if (!c.menu) OnImageGame(c.jin, c.nowMs);
+        BridgeTick(c);
     }
 };
 TableRowFeature g_tableRow;

@@ -17,7 +17,7 @@
 
 namespace tsv::controls {
 
-enum class Group : uint8_t { Basics, Sword, Defence, Bow, Gadgets, Horse, Standoffs, Comfort, Menus, Count };
+enum class Group : uint8_t { Basics, Sword, Defence, Bow, Gadgets, Horse, Standoffs, Comfort, Jutsu, Menus, Count };
 
 inline const wchar_t* GroupName(Group g) {
     switch (g) {
@@ -29,6 +29,7 @@ inline const wchar_t* GroupName(Group g) {
         case Group::Horse: return L"Horse";
         case Group::Standoffs: return L"Challenge";
         case Group::Comfort: return L"Comfort";
+        case Group::Jutsu: return L"Jutsu";
         case Group::Menus: return L"Menus";
         default: return L"";
     }
@@ -37,7 +38,8 @@ inline const wchar_t* GroupName(Group g) {
 // The launcher's Controls page shows the groups in five contexts, one tab each: where the
 // player is, not what the code calls it. One word a tab (the in-headset guide has them too; the
 // owner, 2026-12-16: one word per button, game/InGameMenu.h OneWord): Movement is on foot, Gear
-// the bow and the gadgets.
+// the bow and the gadgets, Menus the VR menu and the jutsu's hands (2026-12-18: the signs are set in the
+// VR menu's Skills page, so they share its tab).
 enum class Context : uint8_t { OnFoot, Sword, Riding, BowGadgets, Menus, Count };
 
 inline Context ContextOf(Group g) {
@@ -50,6 +52,7 @@ inline Context ContextOf(Group g) {
         case Group::Horse: return Context::Riding;
         case Group::Bow:
         case Group::Gadgets: return Context::BowGadgets;
+        case Group::Jutsu:
         case Group::Menus: return Context::Menus;
         default: return Context::Count;
     }
@@ -129,12 +132,20 @@ inline constexpr Control kControls[] = {
     // The focus grip (game/FocusGrip.h, 2026-12-16: the right ear only, for now) has the row that
     // "Look: turn your head" had: the VR guide's first page is full, and nobody needs that told.
     {Group::Basics, L"Focused hearing", L"Grip at right ear, hold", L"View",
-     Hand::Either, Part::Grip, Spot::None, Motion::None, L"map_scroll.txt", Status::Tested, Default::On, nullptr},
+     Hand::Right, Part::Grip, Spot::None, Motion::None, L"map_scroll.txt", Status::Tested, Default::On, nullptr},
+    // Ki sense (game/KiSense.h, docs/KI-LEVELS.md 5, 2026-12-18): while the focused hearing is held, an up,
+    // down or even mark over each enemy near (his Ki level against yours), the Ki written over the close
+    // ones. ki_levels.txt ships off (the owner tunes it first): Off by default.
+    {Group::Basics, L"Ki sense", L"Focus at right ear: Ki marks", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::None, nullptr, Status::New, Default::Option, L"ki-sense.gif"},
+    // L3 is the run's alone since Mushin moved to its stance (2026-12-18, docs/MUSHIN.md).
     {Group::Basics, L"Run", L"Press left stick in", L"L3",
      Hand::Left, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"run.gif"},
     {Group::Basics, L"Jump, climb", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
-    {Group::Basics, L"Interact", L"Right trigger", L"RT",
+    // The right trigger is the auto-interact's (xr/HeadTracking.cpp, docs/AUTO-INTERACT.md) and the left
+    // Y is still the game's interact (Intents.h); the drawing shows the Y (controls_guide_selftest).
+    {Group::Basics, L"Interact", L"Right trigger or Y button", L"RT",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
     // Or a tap of the right stick click (the owner, 2026-12-06), through the crouch's one decision
     // (game/Crouch.h), which presses the game's toggle through its own pad object.
@@ -164,10 +175,20 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"draw-sword.gif"},
     {Group::Sword, L"Hold scabbard", L"Left grip on the scabbard", L"None",
      Hand::Left, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"hold-scabbard.gif"},
-    {Group::Sword, L"Thumb push", L"Left stick in, at scabbard", L"None",
+    // The koiguchi (docs/KOIGUCHI.md): the hilt pushed up; in combat Ki fills twice as fast while it is up
+    // and 1 s after (ki.txt koiguchi_regen, 2026-12-18).
+    {Group::Sword, L"Thumb push", L"Scabbard, left stick in: +Ki", L"None",
      Hand::Left, Part::StickClick, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"thumb-push.gif"},
-    {Group::Sword, L"Mushin", L"Hold scabbard, push hilt up", L"None",
-     Hand::Left, Part::Stick, Spot::LeftHip, Motion::Push, L"mushin.txt", Status::New, Default::On, L"mushin.gif"},
+    // Mushin (game/MushinStance.h, 2026-12-18): Raiken's chamber with a weapon held; the old
+    // scabbard + L3 kick is gone (L3 is the run's, and with the scabbard held the thumb push's).
+    // Its clip showed the old kick: none until a new one is recorded.
+    {Group::Sword, L"Mushin", L"Weapon held, fists at ribs", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"mushin.txt", Status::New, Default::On, nullptr},
+    // The Iai Flash (game/Iai.h, docs/IAI-FLASH.md, 2026-12-18): a fast draw from the scabbard only (the
+    // pull in hand is off); a kill by it pays 1 Ki and slows the world 2 s, where every fast stroke
+    // flashes again (the chain). iai.txt is a development switch (on without the file).
+    {Group::Sword, L"Iai Flash", L"Fast draw, slow-motion chain", L"None",
+     Hand::Either, Part::Grip, Spot::Hilt, Motion::Pull, nullptr, Status::New, Default::On, L"iai-flash.gif"},
     {Group::Sword, L"Sheathe", L"Slide the blade in, let go", L"D-pad right",
      Hand::Right, Part::Grip, Spot::LeftHip, Motion::None, L"no_sword_draw.txt", Status::Tested, Default::On, L"sheathe.gif"},
     {Group::Sword, L"Light attack", L"Swing", L"X",
@@ -197,6 +218,10 @@ inline constexpr Control kControls[] = {
     // kage_kubi.txt is a development switch (on with no file), not one the launcher writes.
     {Group::Sword, L"Kage-Kubi", L"Unseen, tanto, tap stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
+    // Corpse hits (game/CorpseHit.h, corpse_hits.txt, 2026-12-18): a cut or a blow on the fallen is heard,
+    // felt and moves them (a development switch, on without the file).
+    {Group::Sword, L"Hit the fallen", L"Cut or strike a corpse", L"None",
+     Hand::Either, Part::Grip, Spot::None, Motion::Swing, nullptr, Status::New, Default::On, L"corpse-hits.gif"},
     // --- Defence -----------------------------------------------------------------------------
     {Group::Defence, L"Block", L"Blade across the attack", L"LB",
      Hand::Right, Part::Grip, Spot::None, Motion::Still, L"game_parry.txt", Status::Tested, Default::On, L"block.gif"},
@@ -211,10 +236,9 @@ inline constexpr Control kControls[] = {
     // --- The challenge (it replaced the scripted standoff, 2026-12-08: docs/CHALLENGE.md) ------
     {Group::Standoffs, L"Start challenge", L"Grip scabbard, left thumb rest", L"None",
      Hand::Left, Part::ThumbRest, Spot::LeftHip, Motion::None, L"challenge.txt", Status::Changing, Default::On, L"start-standoff.gif"},
-    {Group::Standoffs, L"Flash", L"Any draw or pull, foe ahead", L"None",
-     Hand::Either, Part::Grip, Spot::None, Motion::Pull, L"challenge.txt", Status::Changing, Default::On, nullptr},
-    {Group::Standoffs, L"Chain-slash", L"Slash again right after a kill", L"None",
-     Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"challenge.txt", Status::Changing, Default::On, nullptr},
+    // The challenge's own Flash and Chain-slash rows are gone (2026-12-18, challenge.txt `mode call`, the
+    // default: the start calls the enemies and gives one more Ki, filled; the Iai Flash, Sword above,
+    // is the flash, with its chain).
     // --- Horse -------------------------------------------------------------------------------
     {Group::Horse, L"Call horse", L"Thumb rest or stick, at mouth", L"D-pad left",
      Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On, L"call-horse.gif"},
@@ -285,13 +309,36 @@ inline constexpr Control kControls[] = {
      Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Pull, L"back_slot.txt", Status::New, Default::On, nullptr},
     {Group::Gadgets, L"Put back", L"Let go slowly", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"torso_gadgets.txt", Status::Tested, Default::On, L"put-back.gif"},
+    // A taken shield (game/ShieldBash.h, ShieldBrace.h; enemy_weapons.txt), on the Gear page with the back slot
+    // where it is slung (the Sword page of the VR guide is full): its face to a kick or a bash
+    // braces (no damage, a shove back); swung or run shield-first into an enemy it bashes him, hard
+    // enough and he flies.
+    {Group::Gadgets, L"Shield", L"Brace a blow, or bash with it", L"None",
+     Hand::Either, Part::Grip, Spot::None, Motion::Push, nullptr, Status::New, Default::On, L"shield.gif"},
     // No "Chosen tool" row: an empty right grip is no RB any more (2026-12-14, it threw a kunai
     // at every press; SwordButtons.h). Gadgets come only from the body.
+    // --- Jutsu (docs/JUTSU.md 2.3, JUTSU-SIGNS.md, GESTURES.md) ---------------------------------
+    {Group::Jutsu, L"Seal stance", L"Clap at chest, tip the hands", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, nullptr, Status::Tested, Default::On, L"seal-stance.gif"},
+    {Group::Jutsu, L"One-hand seal", L"Fist at chest, thumb rest, tip", L"None",
+     Hand::Either, Part::GripTrigger, Spot::None, Motion::Still, nullptr, Status::New, Default::On, L"one-hand-seal.gif"},
+    {Group::Jutsu, L"Fist seal", L"Fists knuckle to knuckle, tip", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, nullptr, Status::New, Default::On, L"fist-seal.gif"},
+    // A jutsu's level is the number of its signs made (1 to 3), up to the rank learned (JUTSU-SIGNS.md).
+    {Group::Jutsu, L"Jutsu level", L"1, 2 or 3 signs in a row", L"None",
+     Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, nullptr, Status::New, Default::On, L"jutsu-level.gif"},
+    // The signs are the player's: the VR menu's Skills page, an art, Signs, Clap or Seal, then make them.
+    {Group::Jutsu, L"Sign picker", L"Skills, an art, Signs: record", L"None",
+     Hand::Right, Part::Trigger, Spot::None, Motion::None, nullptr, Status::New, Default::On, L"sign-picker.gif"},
+    // The gesture guard (game/GestureGuard.h, GESTURES.md 3): a stance held (the clap, a seal, both fists,
+    // Mushin) keeps the horse call, the map, the focus grip and the belt off its hands.
+    {Group::Jutsu, L"Gesture guard", L"A stance keeps its hands", L"None",
+     Hand::Both, Part::None, Spot::None, Motion::Still, nullptr, Status::New, Default::On, L"gesture-guard.gif"},
     // --- Menus -------------------------------------------------------------------------------
-    // Since the hand signs (2026-12-07) the prayer clap is the seal stance's (hand_signs.txt):
-    // the guide opens by itself once, and the launcher's Controls page has it any time; B (or
-    // the clap) closes it.
-    {Group::Menus, L"Motion guide", L"Opens once, B closes", L"None",
+    // Since the hand signs (2026-12-07) the prayer clap is the seal stance's (hand_signs.txt): the guide
+    // opens by itself once, and with the guide seal (`guide`: out, out with one hand); B (or the clap)
+    // closes it. The launcher's Controls page has it any time.
+    {Group::Menus, L"Motion guide", L"Guide seal opens, B closes", L"None",
      Hand::Right, Part::B, Spot::None, Motion::None, L"no_vr_menu.txt", Status::Changing, Default::On, nullptr},
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::Option, L"skip-cutscene.gif"},
@@ -304,6 +351,10 @@ inline constexpr Control kControls[] = {
     // menu starts it where you stand, with dummies and a lesson strip.
     {Group::Menus, L"Training yard", L"Menu button, Training", L"None",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
+    // The Samurai page's Body row (Head view, 2026-12-18; docs/FEMALE-SAMURAI.md): Man or Woman, worn from
+    // the next load (a Woman pick sets the hunter's voice, which stays the player's to change).
+    {Group::Menus, L"Body", L"Man or Woman, from next load", L"None",
+     Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     {Group::Menus, L"Back", L"B button", L"B",
@@ -322,7 +373,7 @@ inline constexpr int kControlCount = static_cast<int>(sizeof(kControls) / sizeof
 
 // --- Controllers without a thumb rest (game/ThumbSense.h, thumb_rest.txt, 2026-12-12) ---------
 //
-// Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, the challenge, the
+// Every "thumb rest" above (the horse call, the one-hand seal, Raiken, Ibuki, Mushin, the challenge, the
 // map at the quiver) is, on controllers without one (PSVR2 Sense, Valve Index, Pico 4, Quest 1 /
 // Rift S...), the thumb resting on the stick: touched, not pressed, not pushed. The Controls page
 // says so under its tabs, beside the Thumb rest pick (Yes or No), which writes
@@ -331,12 +382,17 @@ inline constexpr const wchar_t* kThumbRestLabel = L"\U0001F9EA Thumb rest";
 inline constexpr const wchar_t* kThumbRestNote =
     L"No thumb rest on your controllers? Pick No and rest your thumb on the stick: touched, not pressed.";
 inline constexpr const wchar_t* kThumbRestTip =
-    L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, start challenge, "
+    L"Gestures that use the thumb rest (call horse, the one-hand seal, Raiken, Ibuki, Mushin, start challenge, "
     L"the map at the quiver) use the thumb resting on the stick on controllers without one.\n"
     L"Yes: your controllers have a thumb rest (Quest Touch).\n"
     L"No: they don't (PSVR2 Sense, Index, WMR, Vive wands); rest your thumb on the stick (touched, not pressed, "
     L"not pushed).\nThe mod never switches by itself; the launcher warns under Play when your controllers say "
     L"otherwise.";
+
+// The line under the page's title (not on the first view, where the start line is).
+inline constexpr const wchar_t* kIntroLine =
+    L"L is the left controller, R the right; grip is the side button. In the headset the same guide opens "
+    L"with the guide seal (one hand: out, out) or by itself once.";
 
 // --- The first launch ------------------------------------------------------------------------
 //
@@ -352,11 +408,11 @@ inline bool ShowOnStart(bool seen, bool forced, bool skipping) {
 }
 
 // The first view: the page opened by itself (ShowOnStart, the flag not set) shows one more line
-// in its header, a Got it button that leads home, and a "Don't show again" tick
+// in its header, an Understood button (Got it until 2026-12-18) that leads home, and a "Don't show again" tick
 // (docs/FIRST-RUN-PLAN.md step 1). Opened from Settings or home, it is the plain page.
 inline constexpr const wchar_t* kStartLine =
     L"Start here: how to play with your hands. You can open this again from Settings > Controls.";
-inline constexpr const wchar_t* kGotIt = L"Got it";
+inline constexpr const wchar_t* kGotIt = L"Understood";  // one word a button (the VR guide's too)
 inline constexpr const wchar_t* kDontShow = L"Don't show again";
 
 inline bool FirstView(bool seen, bool byItself) { return !seen && byItself; }

@@ -18,6 +18,8 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
 #include "game/InGameMenuInventory.h"
+#include "game/ItemModelGame.h"
+#include "game/KiLevelGame.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -265,11 +267,49 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
         in.gameWhy = "inventory.txt off";
     }
     // The links' pages by name (InGameMenu.h kPageNames), the old names after (HasPage knows them too).
-    in.jutsuPage = FirstPage({ingamemenu::kPageJutsu, "Jutsu loadout"});
+    in.jutsuPage = FirstPage({ingamemenu::kPageSkills, ingamemenu::kPageJutsu});  // the Skills page has the loadout
     in.loadoutPage = FirstPage({"Loadout", ingamemenu::kPageWar, "War table"});
     in.last = gear::LastMenuResult();
     gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
+    in.kiLine = tsv::kilevel::MenuText();      // ki levels: "" while ki_levels.txt is off
+    // Inventory v2 (item_models.txt, ItemModelGame.h): the pieces as their game models; "Look" opens
+    // the creator's preview (the samurai's own body wearing it all).
+    in.models = !dir.empty() && tsv::itemmodels::Enabled(dir);
+    in.lookPage = in.models ? FirstPage({ingamemenu::kPageSamurai}) : "";
+    // Equipment v2 (perks.txt, GearForge.h): the smith's work, the forge's purse and the gear cap.
+    in.forge = in.gearOn && gear::PerksOn();
+    in.purseKnown = in.gearOn && gear::MenuPurse(&in.purse, &in.bank);
+    in.gearCap = gear::GearCap();
     return in;
+}
+
+// Equipment v2: the smith's asks (Upgrade, Reroll, Revalue, Salvage confirmed) to the gear's queue,
+// from either page (`page` for the log). True when asked; `*status` the page's line.
+bool AskForge(const char* page, gear::MenuAction what, uint32_t id, int perk, std::string* status) {
+    const Mode mode = Current();
+    if (!Acts(mode)) {
+        *status = std::string("Read only (inventory.txt ") + ModeName(mode) + ").";
+        return false;
+    }
+    if (!gear::PerksOn()) {
+        *status = "The smith's work is off (perks.txt).";
+        Log("inventory: the %s page's %s of #%u NOT asked: perks.txt is off", page, gear::MenuActionName(what), id);
+        return false;
+    }
+    gear::Inventory inv;
+    const bool found = gear::MenuInventory(&inv) && eq::Find(inv, id, nullptr, nullptr, nullptr);
+    if (!found || !gear::RequestFromMenu(what, id, perk)) {
+        *status = !gear::On() ? "The mod's gear is off (gear.txt)." : !found ? "That piece is no longer there." : "Busy: try again.";
+        Log("inventory: the %s page's %s of #%u NOT asked: %s", page, gear::MenuActionName(what), id, status->c_str());
+        return false;
+    }
+    *status = what == gear::MenuAction::Upgrade   ? "Upgrading..."
+              : what == gear::MenuAction::Salvage ? "Breaking it down..."
+                                                  : "Rerolling...";
+    Log("inventory: the %s page asks the smith to %s #%u%s", page, gear::MenuActionName(what), id,
+        what == gear::MenuAction::Reroll || what == gear::MenuAction::Revalue ? (" perk " + std::to_string(perk + 1)).c_str()
+                                                                               : "");
+    return true;
 }
 
 ingamemenu::PageContent Content() {
@@ -289,6 +329,33 @@ bool Row(const std::string& id, std::string* status) {
     const eq::RowAsk a = eq::ParseRow(id);
     const Mode mode = Current();
     switch (a.what) {
+        case eq::RowAsk::What::Smith:  // equipment v2: the smith's views
+        case eq::RowAsk::What::Rerolls:
+        case eq::RowAsk::What::Salvage: {
+            std::lock_guard lock(g_mu);
+            eq::Navigate(&g_state, a);
+            Log("inventory: the Equipment page: the %s view of #%u%s", eq::ViewName(g_state.view), a.id,
+                a.what == eq::RowAsk::What::Salvage ? " (salvage asked once: Confirm shown)" : "");
+            return true;
+        }
+        case eq::RowAsk::What::Upgrade:
+        case eq::RowAsk::What::Reroll:
+        case eq::RowAsk::What::Revalue:
+        case eq::RowAsk::What::Scrap: {
+            const gear::MenuAction what = a.what == eq::RowAsk::What::Upgrade  ? gear::MenuAction::Upgrade
+                                          : a.what == eq::RowAsk::What::Reroll ? gear::MenuAction::Reroll
+                                          : a.what == eq::RowAsk::What::Revalue ? gear::MenuAction::Revalue
+                                                                                : gear::MenuAction::Salvage;
+            if (!AskForge("Equipment", what, a.id, a.perk, status)) return false;
+            std::lock_guard lock(g_mu);
+            g_state.confirm = 0;
+            if (what == gear::MenuAction::Salvage) {  // the piece goes: back to the inventory
+                g_state.view = eq::View::Inventory;
+                g_state.id = 0;
+                g_state.part = 0;
+            }
+            return true;
+        }
         case eq::RowAsk::What::Go:
         case eq::RowAsk::What::Open:
         case eq::RowAsk::What::Next:
@@ -380,6 +447,23 @@ bool InvRow(const std::string& id, std::string* status) {
     const ip::RowAsk a = ip::ParseRow(id);
     const Mode mode = Current();
     switch (a.what) {
+        case ip::RowAsk::What::Upgrade:  // equipment v2: the smith's work
+        case ip::RowAsk::What::Reroll:
+        case ip::RowAsk::What::Revalue:
+        case ip::RowAsk::What::Scrap: {
+            const gear::MenuAction what = a.what == ip::RowAsk::What::Upgrade  ? gear::MenuAction::Upgrade
+                                          : a.what == ip::RowAsk::What::Reroll ? gear::MenuAction::Reroll
+                                          : a.what == ip::RowAsk::What::Revalue ? gear::MenuAction::Revalue
+                                                                                : gear::MenuAction::Salvage;
+            if (!AskForge("Inventory", what, a.id, a.perk, status)) return false;
+            std::lock_guard lock(g_mu);
+            g_invState.confirm = 0;
+            if (what == gear::MenuAction::Salvage) ip::AfterAction(&g_invState);
+            return true;
+        }
+        case ip::RowAsk::What::Smith:
+        case ip::RowAsk::What::Rerolls:
+        case ip::RowAsk::What::Salvage:
         case ip::RowAsk::What::Group:
         case ip::RowAsk::What::Open:
         case ip::RowAsk::What::Next:

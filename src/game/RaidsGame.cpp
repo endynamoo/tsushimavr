@@ -134,10 +134,16 @@ bool RetakeAllowed(const Settings& s, const char** why) {
     return false;
 }
 
-// `native`: the game's own banner's short line (quests.txt banner; QuestBook.h NativeRaid*).
-void Alert(const Settings& s, const std::string& title, const std::string& body, uint64_t ms,
-           const std::string& native = std::string()) {
-    if (s.alert && s.Real()) quests::ShowAlert("raids", title, body, ms, native);  // the one voice (QuestsGame.h)
+// The mod's ink banner (the strip fortress_react's levels use, commit 196f2a483; the owner 12-18: raids
+// are warned on it, never a debug-panel pop-up). `native`: the game's own banner's short line when
+// quests.txt asks for it (QuestBook.h NativeRaid*).
+constexpr float kBannerYawDeg = 20.0f;  // the item banner's strip (ResolveHud.h), as fortress_react's
+constexpr float kBannerPitchDeg = -26.0f;
+
+void Alert(const Settings& s, const std::string& text, uint64_t ms, const std::string& native = std::string()) {
+    if (!s.alert || !s.Real()) return;
+    quests::ShowBanner("raids", text, ms, kBannerYawDeg, kBannerPitchDeg, native);  // the one voice (QuestsGame.h)
+    Say("raids: banner: \"" + text + "\"");
 }
 
 std::string Short(const std::string& name) { return fortressreact::ShortName(name); }
@@ -169,11 +175,9 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
         case Act::Warned: {
             g_signalSaid = false;
             Say(Line(a, probe));
-            const char* bearing = in.jinKnown ? Bearing(in.jin, a.pos) : "?";
-            Alert(s, "RAID",
-                  "Mongols gather to raid " + a.name + ", " + Meters(a.distM) + " " + bearing + ". Watch for the smoke. "
-                  "Ride there within " + std::to_string((s.warnMs + s.answerMs) / 60000) + " min to defend it.",
-                  9000, quests::NativeRaidWarned(Short(a.name)));
+            const char* bearing = in.jinKnown ? Bearing(in.jin, a.pos) : "away";
+            Alert(s, WarnText(Short(a.name), a.distM, bearing, (s.warnMs + s.answerMs) / 60000), 9000,
+                  quests::NativeRaidWarned(Short(a.name)));
             break;
         }
         case Act::Arrived: {
@@ -189,7 +193,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             o.gapMs = s.gapMs;
             o.holdM = s.nearM + 50.0f;
             if (fortress::StartRaid(o)) {
-                Alert(s, "RAID", "The raiders are here. Beat every wave to hold " + a.name + ".", 5000,
+                Alert(s, "Raiders at " + Short(a.name) + ": beat every wave to hold it", 5000,
                       quests::NativeRaidArrived(Short(a.name)));
             } else {
                 for (const Action& b : g_director.Hear(territory::Global(), News::NoPlace, 0, in, s)) Handle(s, b, in);
@@ -199,7 +203,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
         case Act::Held:
             Say(Line(a, probe));
             fortress::EndRaid(a.id);
-            Alert(s, "RAID BEATEN", a.name + " is held.", 5000, quests::NativeRaidHeld(Short(a.name)));
+            Alert(s, Short(a.name) + " held: the raid is beaten", 5000, quests::NativeRaidHeld(Short(a.name)));
             break;
         case Act::Fizzled:
             Say(Line(a, probe));
@@ -211,7 +215,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             const bool real = RetakeAllowed(s, &why);
             Say(Line(a, probe) + "; the map: " + (real ? "retaking the camp" : "NOT retaken") + " (" + why + ")");
             if (s.retake) fortress::RetakeForRaid(a.id, a.pos, real);
-            Alert(s, "RAID LOST", a.name + " has fallen to the Mongols.", 6000, quests::NativeRaidLost(Short(a.name)));
+            Alert(s, Short(a.name) + " retaken by the Mongols", 6000, quests::NativeRaidLost(Short(a.name)));
             break;
         }
         case Act::Reset:
@@ -264,6 +268,7 @@ void NoteImage(bool gameplay, bool menu) {
     in.jinKnown = occupation::PlaceOf(jin, in.jin);
     in.inFight = roommove::InFight();
     in.random = Random();
+    in.tickMs = tick;  // the book's lastVisitMs clock (TerritoryGame.cpp): the heat's age
     const Phase before = g_director.phase;
     for (const Action& a : g_director.Tick(book, in, s)) Handle(s, a, in);
     for (const fortress::RaidNews& n : fortress::TakeRaidNews()) {
@@ -275,11 +280,13 @@ void NoteImage(bool gameplay, bool menu) {
         g_play >= s.startMs) {
         // Nothing raided for a while: say why, rarely.
         g_nextQuiet = g_play + 10u * 60000u;
-        char b[200];
+        char b[260];
         std::snprintf(b, sizeof(b), "raids: idle: %d freed place(s) in the book, %d raided, %d lost; %d raid(s), %d held, "
-                      "%d lost this session; the next look in %.0f s",
+                      "%d lost this session; %d left alone at the last look (no Mongol place within %.0f m); the next "
+                      "look in %.0f s",
                       book.Count(territory::State::Freed), book.Count(territory::State::Raided),
                       book.Count(territory::State::Lost), g_director.raids, g_director.held, g_director.lost,
+                      g_director.leftAlone, s.threatM,
                       g_director.nextAt > g_play ? (g_director.nextAt - g_play) / 1000.0 : 0.0);
         Say(b);
     }

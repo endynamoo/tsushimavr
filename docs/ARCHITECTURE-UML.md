@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11** (sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update; section 6 adds the pre-beta's new modules). The diagrams below are kept current with each
+**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11 and for v0.4.0, Kuji 九字 (the beta), on 2026-12-18** (section 9 adds the beta: jutsu, classes, the woman body, the fallen samurai, the enemy defence, memory safety and the war for the island; sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update; section 6 adds the pre-beta's new modules). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -959,6 +959,56 @@ flowchart LR
     SS --> SO["ShieldSound: the game's shield impacts"]
     BB --> HR["HitReactBody: the body gives"]
     GK["GadgetKi: what a gadget costs"] --> KI["Ki"]
+```
+
+## 9. Added in v0.4.0, Kuji 九字, the beta (2026-12-18)
+
+### 9.1 Jutsu, classes and the body
+
+```mermaid
+flowchart LR
+    HS["HandSigns: clap and seal"] --> JS["JutsuSigns: the sign chain"]
+    JS --> JG["JutsuGame: cast"]
+    ST["SkillTree: learned, levels"] --> JG
+    CL["Classes: the school's cost and power, a passive"] --> KI["Ki"]
+    CL --> JG
+    JG --> FX["Bolt, Flame, Paper, IaiFx: drawn by the mod"]
+    SC["SamuraiCreator: Body row"] --> BBR["BodyBridge: calm, autosave, reload"]
+    BBR --> RM["RigMap: the 658-joint rig mapped by name"]
+    RM --> WJ["WeaponJoint: her bones for the blades"]
+    SPC["SpiritCreator: the spirit start"] --> DS["DeadSamurai: the fallen samurai"]
+    DS --> HB["HeroBody: Jin's model read from the install"]
+    DS --> FR["FallenRagdoll: settled on the ground's rays"]
+    HB --> GMS["GadgetMesh: runtime model"]
+```
+
+### 9.2 Combat and memory safety
+
+```mermaid
+flowchart LR
+    RH["RealHit: a swing"] --> EAR["EnemyAIReact: one answer per swing"]
+    EAR -->|"out of reach: not told"| RH
+    EAR --> ER["EnemyReaction: his own Blocked or Reversed"]
+    RH --> HRR["HurtReact: the stumble's way, the flesh cue"]
+    HL["HitLog: the damage hook"] --> HRR
+    GO["GameObjectRef: ListedRef, PartRef, HeroRef, CarriedThingRef, AmmoRef, MenuRowRef"] --> GW["GameWrite: one gate for remembered writes"]
+    NW["NoteWorld: the world's generation"] --> GO
+```
+
+### 9.3 The war for the island (the macro loop's first packages)
+
+```mermaid
+flowchart LR
+    FG["FortressGame: garrisons by mission"] --> TG["TerritoryGame: the book, phases, falls"]
+    TG --> FRR["FortressReact: relief by region, the death cap"]
+    TG --> RD["Raids: by threat, the ink banner"]
+    HT["Heat: per contested place"] --> RF["Reinforce: the relief director"]
+    RF -->|"spotted, relief arrived"| TG
+    RF -->|"HandOffWaves"| FG
+    RF --> SS["SpawnSystem: the Relief caller"]
+    TG --> WT["WarTable: the phases page"]
+    GR["Gear: perks by rarity"] --> GF["GearForge: upgrade, reroll, salvage"]
+    GF --> MEN["InGameMenuEquipment: the Smith row"]
 ```
 
 ## How to update this diagram with each release

@@ -159,13 +159,6 @@ bool StrikableNow(uintptr_t target);
 // flags; the game's own (GameMove.h GameOwnHit) is its move landing.
 void NoteGameHit(uintptr_t target, uint32_t flags);
 
-// Ghost Host (GhostHost.h), the hand signs' first spell. ghost_host.txt's words (CameraProbe
-// reads it); the cast (any thread: the camera update starts it); a hit with damage on Jin
-// (HitLog's damage hook: it drains Resolve while the spell is up).
-void SetGhostHost(bool exists, const std::string& text);
-void CastGhostHost(float power = 1.0f);  // power: Jutsu.h PowerOf (more ghosts)
-// Any thread: Ghost Host is up now (a cast then turns it off: the toggle, 2026-12-11).
-bool GhostHostUp();
 // Hachiman's Fury (Hachiman.h) from a hand sign (any thread): the camera update plans the chain;
 // `spend`: `resolve` Resolve is taken when it begins (nothing, and the cooldown refunded, if no
 // enemy is in reach or Jin is busy).
@@ -174,10 +167,29 @@ void CastHachiman(bool spend, float resolve, float power = 1.0f);  // power: mor
 // camera update asks the game's stealth kill at him, else makes the mod's own killing hit, and
 // answers by genjutsu::Struck.
 void GenjutsuStrike(uintptr_t target);
+// A jutsu's strike (Ikazuchi's bolt, game/Ikazuchi.h), the camera update only (Ikazuchi's game step
+// runs in it): the game's own hit request on `target` (found as the Iai Flash's cut is: a fan of rays,
+// else his own collision part), through his guard, for `strikes` of his hits-to-kill floor
+// (HitsToKill.h: his most health / N by his class), else of the lent weapon's amount when the floor
+// is not known. His reaction and death are the game's; a kill gives Ki. `why` a literal for the log.
+// True when the hit was made; `out` says what it did, or why none was made.
+struct SpellStrike {
+    bool made = false;
+    bool killed = false;   // the amount was his health or more
+    bool boss = false;     // a boss or duelist (EliteBoss.h Rank::Boss): never stunned
+    bool floored = false;  // by his hits-to-kill floor (else the weapon's amount)
+    float amount = 0.0f;
+    float before = 0.0f;   // his health before it
+    const char* how = nullptr;  // which ray found him (IaiCut), a literal
+    const char* why = nullptr;  // no hit: why, a literal
+};
+bool SpellHit(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, const char* why,
+              SpellStrike* out);
+// Any thread: a boss or a duelist (EliteBoss.h Rank::Boss), by his class now.
+bool IsBoss(uintptr_t person);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);
-void NoteJinStruck(float amount);
 // The game's thread (HitLog.cpp, SetMoveState state 0): Jin starts a move, key `key`, at
 // `target` (0: none): the dive's ask started it.
 void NoteJinMoveStart(uint64_t key, uintptr_t target);
@@ -195,6 +207,10 @@ bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
 // break's damage step (LockBreak.h). `lock` a number of the move's own (when its X went in),
 // never 0 while it runs.
 bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock);
+// A kill move asked of the game (its X, or its ask by key) that has not started yet: the lock break
+// shields the samurai's health in it too (the owner, 2026-12-18, bout 383: a rescuer's full blow in a
+// counter's kill that was still starting took 37.4 to 1.0, then the next one downed him). Lock-free.
+bool MoveAskedNow(gamemove::Kind* kind, uintptr_t* target);
 // The lock break (LockBreak.h): the game's move that has Jin's body is over for the mod now, as if
 // it had ended: his body, arms, guard, blade and the camera go back to the player at once (the
 // move's view fades back). Past its kill point (it landed) with the enemy still standing, the
@@ -297,6 +313,18 @@ struct ShieldFeed {
     shieldbash::Config bash;
 };
 void SetShield(const ShieldFeed& feed);
+// 2026-12-18, the shield brace (ShieldBrace.h): the shield held in `side`'s hand now (fed within
+// the last 150 ms): its face's middle and outer face in the world, its mass, name and
+// enemy_weapons.txt's words. Any thread; false when that hand holds none.
+struct HeldShieldNow {
+    int side = -1;
+    float centre[3] = {};
+    float normal[3] = {};
+    float mass = 0.0f;
+    const char* name = "a shield";  // a literal
+    shieldbash::Config bash;
+};
+bool HeldShield(int side, HeldShieldNow* out);
 // The bare hands (Unarmed.h, hand_to_hand.txt, hand-to-hand H1 and H2): from the pose, in each
 // image, in the world (cm). A closed fist's knuckles punch (through the held scabbard's blunt
 // path, with the katana's weapon object, so it works sheathed); each forearm that guards goes to
@@ -345,6 +373,9 @@ RightHand RightHandNow();
 // leaves Jin out of rays, as for his hands. `jin` is 0 when he is not the one to show.
 // twoHands: for physical blocks, which get the same blade.
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands);
+// What leaves Jin out of rays, as the last camera update was given it (the arts' walls and spell
+// hits, ArtFlightGame.cpp); 0 before the first. The camera update.
+uintptr_t RayIgnore();
 // The player crouches for real (the legs' drop): only then can a katana kill on an unaware
 // enemy become the game's assassination, so only then is it kept from the game's move.
 void SetCrouched(bool crouched);

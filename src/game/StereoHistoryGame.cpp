@@ -42,6 +42,7 @@ std::atomic<uint64_t> g_keyCounts[5];        // by Key
 std::atomic<uint64_t> g_ordinals[3];         // presents at place 0, 1, 2+
 std::atomic<int64_t> g_idMinusNewest{0};     // the last present id - the newest record's frame
 std::atomic<uint64_t> g_paceSkips{0};
+std::atomic<uint64_t> g_paceSkipsSecond{0};  // of them the second render's wait on the game's thread
 std::atomic<uint64_t> g_hangs{0};
 std::atomic<uint64_t> g_worstHangMs{0};
 std::atomic<bool> g_historyEyes{false};
@@ -342,12 +343,14 @@ void Summary(uint64_t now) {
         "right-eye copies skipped, %llu left temporal updates given the left eye's own camera; "
         "present_key=%s: presents at place 0/1/2+ %llu/%llu/%llu, %s %llu, %s %llu, %s %llu, %s "
         "%llu (the last id - the newest record %lld); pace=%s: %llu right-eye presents not "
-        "paced; hang_guard=%d: %llu hangs logged (worst %llu ms)",
+        "paced (%llu of them the second render's wait on the game's thread); hang_guard=%d: %llu "
+        "hangs logged (worst %llu ms)",
         g_keepLeft.load() ? "left" : "off", x(g_taaLeftWrites), x(g_taaSkipped),
         x(g_leftOwnPrev), g_keyFrame.load() ? "frame" : "count", o0, o1, o2, KeyName(1), keys[1],
         KeyName(2), keys[2], KeyName(3), keys[3], KeyName(4), keys[4],
         static_cast<long long>(g_idMinusNewest.load(std::memory_order_relaxed)),
-        g_pacePair.load() ? "pair" : "present", x(g_paceSkips), g_hangGuard.load() ? 1 : 0,
+        g_pacePair.load() ? "pair" : "present", x(g_paceSkips), x(g_paceSkipsSecond),
+        g_hangGuard.load() ? 1 : 0,
         x(g_hangs), static_cast<unsigned long long>(g_worstHangMs.exchange(0)));
     Log("sync stereo: B12-C 10 s: history_eyes=%d: %llu right renders with their own targets "
         "(TAA %s, screen effect %s), %llu swaps that FAULTED",
@@ -534,13 +537,24 @@ void KeyedView(capture::RenderedView* view, bool pairsPerTick) {
     if (key == Key::Keyed) *view = keyed;
 }
 
-bool PaceSkipsThisPresent(bool pairsPerTick) {
-    if (!g_presentHooked.load(std::memory_order_relaxed)) return false;
+bool PaceSkipsThisPresent(bool pairsPerTick, bool secondRender) {
+    // The game-thread wait (secondRender) needs no present id: it is known without the hook.
+    if (!secondRender && !g_presentHooked.load(std::memory_order_relaxed)) return false;
+    const bool byId = t_presentHasId && t_presentOrdinal >= 1;
     if (!PaceSkips(g_pacePair.load(std::memory_order_relaxed), pairsPerTick, t_presentHasId,
-                   t_presentOrdinal)) {
+                   t_presentOrdinal, secondRender)) {
         return false;
     }
     g_paceSkips.fetch_add(1, std::memory_order_relaxed);
+    if (!byId) {
+        g_paceSkipsSecond.fetch_add(1, std::memory_order_relaxed);
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true, std::memory_order_relaxed)) {
+            Log("fps cap: pace=pair: the cap waits on the game's thread (its frame-generation call): a "
+                "pair's second render goes at once, so a pair takes one slot of the headset's rate (it "
+                "took two: the pairs ran at half the cap)");
+        }
+    }
     return true;
 }
 

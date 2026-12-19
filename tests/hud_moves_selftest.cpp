@@ -53,6 +53,16 @@ bool Overlap(const hm::Rect& a, const hm::Rect& b) {
     return a.u0 < b.u1 && b.u0 < a.u1 && a.v0 < b.v1 && b.v0 < a.v1;
 }
 
+// Where a point of the game's image (inside m.src) shows once moved and scaled.
+float MovedU(const hm::Move& m, float u) {
+    const float cs = 0.5f * (m.src.u0 + m.src.u1);
+    return cs + m.du + (u - cs) * m.scale;
+}
+float MovedV(const hm::Move& m, float v) {
+    const float cs = 0.5f * (m.src.v0 + m.src.v1);
+    return cs + m.dv + (v - cs) * m.scale;
+}
+
 void TestPlaces() {
     // The pick-ups [snap 14:36:20-14:37:10]: "26x Supplies" u 0.74-0.85, its ring u 0.87-0.97, v 0.30-0.40;
     // the UI's map at 14:31:16: u 0.69-1.00 (cells), v 0.28-0.39.
@@ -63,12 +73,16 @@ void TestPlaces() {
     // from the 16:9 layout before that, and the first rectangle, v 0.00-0.20, never reached it.)
     Check("area name: the title and its rule inside the band", InRect(hm::kTopBand, 0.055f, 0.223f, 0.945f, 0.247f));
     Check("area name: too high where the game draws it (over 20 deg up)", DegUnderEyeLine(0.235f) < -20.0f);
-    // What stays: the quest tracker at the top left (UI-AUDIT.md I-13: u 0.007-0.26, v 0.02-0.13),
-    // "Saving..." at the top right (u 0.93-0.99, v 0.03), and every health rectangle.
-    Check("the quest tracker stays", !Overlap(hm::kTopBand, {0.007f, 0.02f, 0.26f, 0.13f}) &&
-                                              !Overlap(hm::kTopRight, {0.007f, 0.02f, 0.26f, 0.13f}));
-    Check("Saving... stays", !Overlap(hm::kTopBand, {0.93f, 0.02f, 0.99f, 0.05f}) &&
-                                 !Overlap(hm::kTopRight, {0.93f, 0.02f, 0.99f, 0.05f}));
+    // 2026-12-18: the quest tracker at the top left reaches u 0.47 and v 0.17 with its objectives (the UI's
+    // map, 09:30: '#' rows 0-4 cols 0-14, row 5 in part; the old band lit at u 0.03-0.44 v 0.17-0.25 with a
+    // spill of 30 cells): it moves whole with the band, never cut in two. "Saving..." (u 0.93-0.99, v 0.03)
+    // goes with it. Every health rectangle stays.
+    Check("the quest tracker inside the band, whole", InRect(hm::kTopBand, 0.0f, 0.0f, 0.47f, 0.17f) &&
+                                                          !Overlap(hm::kTopRight, {0.0f, 0.0f, 0.47f, 0.17f}));
+    Check("the old band cut the tracker (so the test means something)",
+          Overlap(hm::Rect{0.04f, 0.155f, 0.96f, 0.25f}, {0.0f, 0.0f, 0.47f, 0.17f}) &&
+              !InRect(hm::Rect{0.04f, 0.155f, 0.96f, 0.25f}, 0.0f, 0.0f, 0.47f, 0.17f));
+    Check("Saving... inside the band", InRect(hm::kTopBand, 0.93f, 0.02f, 0.99f, 0.05f));
     Check("the two rectangles apart", !Overlap(hm::kTopBand, hm::kTopRight));
     for (const hh::Rect& k : hh::kKeep) {
         float v0 = 0.0f, v1 = 0.0f;
@@ -84,14 +98,26 @@ void TestDefaults() {
     const hm::Move& band = ms.m[0];
     const hm::Move& right = ms.m[1];
     Check("defaults: both moved", band.on && right.on && ms.Any());
-    // The band: the same size, straight down.
-    Check("band: 0.22 lower", Near(band.dv, 0.22f, 1e-6f) && band.du == 0.0f);
-    Check("band: to v 0.375-0.47", Near(band.dst.v0, 0.375f, 1e-6f) && Near(band.dst.v1, 0.47f, 1e-6f));
-    Check("band: above the prompt line's keep rectangle (v 0.54)", band.dst.v1 < 0.54f);
-    const float n0 = 0.223f + band.dv, n1 = 0.247f + band.dv;
-    std::printf("the area's name in the eyes: %.1f to %.1f deg under the eye line (was %.1f to %.1f)\n",
-                DegUnderEyeLine(n0), DegUnderEyeLine(n1), DegUnderEyeLine(n0 - band.dv), DegUnderEyeLine(n1 - band.dv));
-    Check("band: the name comes under the eye line, within 15 deg", DegUnderEyeLine(n0) > 0.0f && DegUnderEyeLine(n1) < 15.0f);
+    // The band: its middle straight down, at title_scale of its size.
+    Check("band: 0.29 lower, 0.75 of its size", Near(band.dv, 0.29f, 1e-6f) && band.du == 0.0f && Near(band.scale, 0.75f, 1e-6f));
+    Check("band: to v 0.32-0.51", Near(band.dst.v0, 0.415f - 0.09375f, 1e-5f) && Near(band.dst.v1, 0.415f + 0.09375f, 1e-5f));
+    Check("band: above the prompt line's keep rectangle (v 0.55)", band.dst.v1 < 0.55f);
+    const float n0 = MovedV(band, 0.223f), n1 = MovedV(band, 0.247f);
+    std::printf("the area's name in the eyes: %.1f to %.1f deg under the eye line (was %.1f to %.1f; 0.22 with no scale: "
+                "%.1f to %.1f)\n",
+                DegUnderEyeLine(n0), DegUnderEyeLine(n1), DegUnderEyeLine(0.223f), DegUnderEyeLine(0.247f),
+                DegUnderEyeLine(0.443f), DegUnderEyeLine(0.467f));
+    Check("band: the name lower than before (7 to 9 deg), 10 to 16 deg under the eye line",
+          DegUnderEyeLine(n0) > 10.0f && DegUnderEyeLine(n1) < 16.0f && DegUnderEyeLine(n0) > DegUnderEyeLine(0.467f));
+    Check("band: the name smaller", (n1 - n0) < 0.8f * (0.247f - 0.223f));
+    // The quest tracker (u 0.00-0.47, v 0.00-0.17): in the lenses, no longer at their top rim.
+    const float t0 = MovedV(band, 0.0f), t1 = MovedV(band, 0.17f);
+    std::printf("the quest tracker in the eyes: u %.3f-%.3f, %.1f to %.1f deg under the eye line (was %.1f to %.1f)\n",
+                MovedU(band, 0.0f), MovedU(band, 0.47f), DegUnderEyeLine(t0), DegUnderEyeLine(t1), DegUnderEyeLine(0.0f),
+                DegUnderEyeLine(0.17f));
+    Check("band: the tracker's top within 15 deg over the eye line (was 44)", DegUnderEyeLine(t0) > -15.0f);
+    Check("band: the tracker in from the left edge", MovedU(band, 0.0f) > 0.12f);
+    Check("band: the tracker over the area's name", t1 < n0);
     // The pick-ups: their middle 3 times nearer the view's middle (the middle column, the eye line).
     const float eyeLine = 0.966f / (0.966f + 1.428f);
     Check("the eye line: Quest 3's row", Near(hm::kEyeLineV, eyeLine, 1e-6f) && Near(hm::EyeLineV(0.966f, 1.428f), eyeLine, 1e-6f));
@@ -108,8 +134,8 @@ void TestDefaults() {
     other.eyeLineV = 0.5f;
     const hm::Move level = hm::Make(other).m[1];
     Check("pick-ups: to the headset's own eye line", Near(0.5f * (level.dst.v0 + level.dst.v1) - 0.5f, (cv - 0.5f) / 3.0f, 1e-5f));
-    Check("pick-ups: the same size", Near(right.dst.u1 - right.dst.u0, right.src.u1 - right.src.u0, 1e-6f) &&
-                                         Near(right.dst.v1 - right.dst.v0, right.src.v1 - right.src.v0, 1e-6f));
+    Check("pick-ups: at title_scale of their size", Near(right.dst.u1 - right.dst.u0, 0.75f * (right.src.u1 - right.src.u0), 1e-5f) &&
+                                                        Near(right.dst.v1 - right.dst.v0, 0.75f * (right.src.v1 - right.src.v0), 1e-5f));
     // The measured ring's right end (u 0.97: 53 deg right of the image's middle column, eye 0 spanning
     // tan 2.215) comes within about 30 deg of it.
     const auto degRight = [](float u) { return std::atan((u - 0.5f) * 2.215f) * 57.29578f; };
@@ -124,17 +150,34 @@ void TestDefaults() {
               DegUnderEyeLine(0.34f) < -8.0f);
     Check("pick-ups: still right of the middle", 0.74f + right.du > 0.5f);
     // Both up at once (an area's name on a ride while looting): the moved name (u 0.39-0.61) and the
-    // moved pick-up (its text u 0.74-0.85 v 0.34-0.36, its ring u 0.87-0.97 v 0.30-0.40) apart.
-    const hm::Rect name = {0.39f, n0, 0.61f, n1};
-    const hm::Rect text = {0.74f + right.du, 0.34f + right.dv, 0.85f + right.du, 0.36f + right.dv};
-    const hm::Rect ringBox = {0.87f + right.du, 0.30f + right.dv, 0.97f + right.du, 0.40f + right.dv};
+    // moved pick-up (its text u 0.74-0.85 v 0.34-0.36, its ring u 0.87-0.97 v 0.30-0.40) apart; the moved
+    // tracker (u 0.00-0.47 v 0.00-0.17) and the pick-up too.
+    const hm::Rect name = {MovedU(band, 0.39f), n0, MovedU(band, 0.61f), n1};
+    const hm::Rect text = {MovedU(right, 0.74f), MovedV(right, 0.34f), MovedU(right, 0.85f), MovedV(right, 0.36f)};
+    const hm::Rect ringBox = {MovedU(right, 0.87f), MovedV(right, 0.30f), MovedU(right, 0.97f), MovedV(right, 0.40f)};
+    const hm::Rect tracker = {MovedU(band, 0.0f), t0, MovedU(band, 0.47f), t1};
     Check("both up: the moved name and the moved pick-up apart", !Overlap(name, text) && !Overlap(name, ringBox));
+    Check("both up: the moved tracker and the moved pick-up apart", !Overlap(tracker, text) && !Overlap(tracker, ringBox));
+    // title_scale 1: the game's size, as before.
+    hm::Settings whole;
+    whole.titleScale = 1.0f;
+    const hm::Moves w = hm::Make(whole);
+    Check("title_scale 1: the source's own size", Near(w.m[0].dst.v1 - w.m[0].dst.v0, 0.25f, 1e-6f) && w.m[0].scale == 1.0f);
+    Check("title_scale: held to 0.4..1", hm::TitleScale(0.1f) == hm::kLeastScale && hm::TitleScale(3.0f) == 1.0f &&
+                                             Near(hm::TitleScale(NAN), hm::kTitleScale, 1e-6f));
+    hm::Settings still;
+    still.topBandDown = 0.0f;
+    still.topRightIn = 1.0f;
+    Check("title_scale alone moves (smaller in place)", hm::Make(still).m[0].on && hm::Make(still).m[1].on);
+    still.titleScale = 1.0f;
+    Check("title_scale 1 and no moves: nothing", !hm::Make(still).Any());
 }
 
 void TestNumbers() {
     hm::Settings s;
     s.topBandDown = 0.0f;
     s.topRightIn = 1.0f;
+    s.titleScale = 1.0f;
     Check("0 and 1: nothing moved", !hm::Make(s).Any());
     Check("down: held to the most", Near(hm::BandDown(0.9f), hm::kMostDown, 1e-6f) && hm::BandDown(-1.0f) == 0.0f);
     Check("down: not a number is the default", Near(hm::BandDown(NAN), hm::kBandDown, 1e-6f));
@@ -151,7 +194,9 @@ void TestNumbers() {
 }
 
 void TestPlace() {
-    const hm::Moves ms = hm::Make(hm::Settings{});
+    hm::Settings sharp;
+    sharp.titleScale = 1.0f;  // whole pixels: the checks below are for the game's size
+    const hm::Moves ms = hm::Make(sharp);
     const hm::Viewport eye{0.0f, 0.0f, 2688.0f, 2880.0f};
     for (const hm::Move& m : ms.m) {
         const hm::Viewport p = hm::Place(m, eye);
@@ -163,12 +208,29 @@ void TestPlace() {
         Check("place: within a pixel of the new place", Near(p.x, m.dst.u0 * eye.w, 0.51f) && Near(p.y, m.dst.v0 * eye.h, 0.51f));
         Check("place: inside the image", p.x >= -0.5f && p.y >= -0.5f && p.x + p.w <= eye.w + 0.5f && p.y + p.h <= eye.h + 0.5f);
     }
+    // At title_scale (the default): the viewport is the shown rectangle, within a pixel, and its middle
+    // samples the source's middle.
+    const hm::Moves small = hm::Make(hm::Settings{});
+    for (const hm::Move& m : small.m) {
+        const hm::Viewport p = hm::Place(m, eye);
+        Check("place scaled: the shown rectangle", Near(p.x, m.dst.u0 * eye.w, 0.51f) && Near(p.y, m.dst.v0 * eye.h, 0.51f) &&
+                                                       Near(p.w, (m.dst.u1 - m.dst.u0) * eye.w, 0.01f) &&
+                                                       Near(p.h, (m.dst.v1 - m.dst.v0) * eye.h, 0.01f));
+        const float mid = 0.5f;  // the viewport's middle maps to src's middle (shaders/hud.hlsl)
+        Check("place scaled: its middle is the source's", Near(m.src.u0 + mid * (m.src.u1 - m.src.u0), MovedU(m, 0.5f * (m.src.u0 + m.src.u1)) - m.du, 1e-5f));
+        Check("place scaled: inside the image", p.x >= -0.5f && p.y >= -0.5f && p.x + p.w <= eye.w + 0.5f && p.y + p.h <= eye.h + 0.5f);
+    }
+    const hm::Move region = hm::RegionMove(hm::kRegionU, hm::kRegionV, hm::kTitleScale);
+    const hm::Viewport rp = hm::Place(region, eye);
+    Check("place scaled: a place's name too", Near(rp.w, (region.src.u1 - region.src.u0) * eye.w * 0.75f, 0.01f) &&
+                                                  Near(rp.x, region.dst.u0 * eye.w, 0.51f));
     // Native stereo moves the eyes' viewport (NativeStereo.h FixedDepthShiftPx); the moved draws go with it.
     const hm::Viewport shifted{7.25f, -3.0f, 2688.0f, 2880.0f};
     const hm::Viewport a = hm::Place(ms.m[0], eye), b = hm::Place(ms.m[0], shifted);
     Check("place: goes with the eyes' moved viewport", Near(b.x - a.x, 7.25f, 1e-3f) && Near(b.y - a.y, -3.0f, 1e-3f));
     // The shader maps the viewport's 0..1 to src: a target pixel of the moved draw samples the image at
-    // its own place less the whole-pixel shift, a pixel's middle (sharp; the UI image is the eye's size).
+    // its own place less the whole-pixel shift, a pixel's middle (sharp at title_scale 1; the UI image is
+    // the eye's size).
     for (const hm::Move& m : ms.m) {
         const hm::Viewport p = hm::Place(m, eye);
         const float px = std::floor(p.x) + 100.5f, py = std::floor(p.y) + 40.5f;  // target pixels' middles
@@ -186,6 +248,7 @@ void TestShown() {
     hm::Settings bandOnly, rightOnly;
     bandOnly.topRightIn = 1.0f;
     rightOnly.topBandDown = 0.0f;
+    bandOnly.titleScale = rightOnly.titleScale = 1.0f;  // one at a time: nothing scaled in place
     const hm::Moves band = hm::Make(bandOnly), right = hm::Make(rightOnly);
     Check("shown: one at a time", band.m[0].on && !band.m[1].on && !right.m[0].on && right.m[1].on);
     bool own = true;
@@ -194,13 +257,15 @@ void TestShown() {
     int over = hm::ShownAt(ms, 0.5f, 0.235f, &own, &su, &sv);
     Check("shown: the name's own place is left out", !own && over == 0);
     // Its new place shows it.
-    over = hm::ShownAt(band, 0.5f, 0.235f + 0.22f, &own, &su, &sv);
-    Check("shown: the new place shows the name", over == 1 && Near(su, 0.5f, 1e-6f) && Near(sv, 0.235f, 1e-5f));
+    over = hm::ShownAt(band, 0.5f, MovedV(band.m[0], 0.235f), &own, &su, &sv);
+    Check("shown: the new place shows the name", over == 1 && Near(su, 0.5f, 1e-5f) && Near(sv, 0.235f, 1e-5f));
+    over = hm::ShownAt(band, MovedU(band.m[0], 0.2f), MovedV(band.m[0], 0.05f), &own, &su, &sv);
+    Check("shown: the new place shows the tracker, through the scale", over == 1 && Near(su, 0.2f, 1e-5f) && Near(sv, 0.05f, 1e-5f));
     Check("shown: the world's UI there stays under it", own);
     // The ring: left out where it was, shown lower and further left.
     over = hm::ShownAt(ms, 0.92f, 0.35f, &own, &su, &sv);
     Check("shown: the ring's own place is left out", !own);
-    over = hm::ShownAt(right, 0.92f + right.m[1].du, 0.35f + right.m[1].dv, &own, &su, &sv);
+    over = hm::ShownAt(right, MovedU(right.m[1], 0.92f), MovedV(right.m[1], 0.35f), &own, &su, &sv);
     Check("shown: the ring's new place shows it", over == 1 && Near(su, 0.92f, 1e-5f) && Near(sv, 0.35f, 1e-5f));
     // The two new places may share rows (empty pixels draw nothing): both draws there.
     over = hm::ShownAt(ms, 0.65f, 0.40f, &own, &su, &sv);
@@ -209,11 +274,12 @@ void TestShown() {
     over = hm::ShownAt(ms, 0.1f, 0.8f, &own, &su, &sv);
     Check("shown: elsewhere as before", own && over == 0);
     over = hm::ShownAt(ms, 0.05f, 0.05f, &own, &su, &sv);
-    Check("shown: the quest tracker's corner as before", own && over == 0);
+    Check("shown: the quest tracker left out where the game drew it (moved with the band)", !own && over == 0);
     // Nothing moved: everything as before.
     hm::Settings none;
     none.topBandDown = 0.0f;
     none.topRightIn = 1.0f;
+    none.titleScale = 1.0f;
     over = hm::ShownAt(hm::Make(none), 0.5f, 0.235f, &own, &su, &sv);
     Check("shown: with nothing moved, as before", own && over == 0);
 }
@@ -232,6 +298,23 @@ void TestMap() {
                                          Near(band.v0, 8.0f / 36.0f, 1e-5f) && Near(band.v1, 9.0f / 36.0f, 1e-5f));
     const hm::MapFit right = hm::MapOver(map, hm::kTopRight);
     Check("map: UI just outside the pick-ups' rectangle is spill", right.lit == 0 && right.spill == 1 && right.ring > 0);
+    Check("map: the spill's side (under)", right.side[1] == 1 && right.side[0] == 0 && right.side[2] == 0 && right.side[3] == 0);
+    char sides[80];
+    hm::SpillSides(right, sides, sizeof(sides));
+    Check("map: the sides said", std::strcmp(sides, "under 1") == 0);
+    hm::SpillSides(band, sides, sizeof(sides));
+    Check("map: no spill said", std::strcmp(sides, "none") == 0);
+    // The old band (u 0.04-0.96 v 0.155-0.25) with the tracker over its top edge: spill above.
+    hud::UiMap tracker;
+    float t[hud::kMapRows * hud::kMapCols] = {};
+    for (int r = 0; r <= 6; ++r) {  // its bonus lines into the old band's rows (lit at v 0.17-0.25 that day)
+        for (int c = 0; c <= 14; ++c) t[r * hud::kMapCols + c] = 1.0f;
+    }
+    tracker.Add(t, hud::kMapCols);
+    const hm::MapFit old = hm::MapOver(tracker, {0.04f, 0.155f, 0.96f, 0.25f});
+    const hm::MapFit now = hm::MapOver(tracker, hm::kTopBand);
+    Check("map: the tracker spilled over the old band's edge", old.spill > 0 && old.lit > 0);
+    Check("map: the tracker inside the new band", now.spill == 0 && now.lit == 7 * 15);
     Check("map: no UI, no box", right.u0 < 0.0f && right.v1 < 0.0f);
 }
 
@@ -262,6 +345,16 @@ void TestWords() {
     Check("words: a rectangle short of numbers: flagged, kept", h.unknown && Near(h.moves.topBand.v1, hm::kTopBand.v1, 1e-6f));
     const gamehud::Config i = gamehud::Parse("top_band_down 0.4x\n");
     Check("words: not a number: flagged", i.unknown && Near(i.moves.topBandDown, hm::kBandDown, 1e-6f));
+    Check("words: the cut and scale defaults", Near(none.moves.titleScale, hm::kTitleScale, 1e-6f) &&
+                                                   Near(none.cutInk, hh::kCutInk, 1e-6f) && Near(none.cutBar, hh::kCutBar, 1e-6f));
+    const gamehud::Config j = gamehud::Parse("title_scale 0.6\ncut_ink 0.5 cut_bar 0\n");
+    Check("words: title_scale, cut_ink, cut_bar", !j.unknown && Near(j.moves.titleScale, 0.6f, 1e-6f) &&
+                                                      Near(j.cutInk, 0.5f, 1e-6f) && j.cutBar == 0.0f);
+    const gamehud::Config k = gamehud::Parse("title_scale 9 cut_ink 3 cut_bar -1\n");
+    Check("words: held to their ranges (0 or under: no gate)", !k.unknown && k.moves.titleScale == 1.0f &&
+                                                                   Near(k.cutInk, hh::kMostCut, 1e-6f) && k.cutBar == 0.0f);
+    const gamehud::Config l = gamehud::Parse("cut_ink\nhealth\n");
+    Check("words: cut_ink's number missing: flagged, kept", l.unknown && Near(l.cutInk, hh::kCutInk, 1e-6f) && l.mode == gamehud::Mode::Health);
 }
 
 std::string ReadFile(const char* rel) {
@@ -273,8 +366,17 @@ std::string ReadFile(const char* rel) {
 void TestRegion() {
     const hudmoves::Move m = hudmoves::RegionMove(hudmoves::kRegionU, hudmoves::kRegionV);
     Check("region: moved", m.on && m.src.u0 < 0.445f && m.src.u1 > 0.843f && m.src.v0 < 0.926f && m.src.v1 > 0.956f);
-    Check("region: clear of the pips, the health bar and the corner", m.src.u0 > 0.30f && m.src.v1 < 0.972f && m.src.u1 < 0.85f);
-    Check("region: to the titles' rows", m.dst.v0 > 0.40f && m.dst.v1 < 0.50f && m.dst.u0 > 0.2f && m.dst.u1 < 0.7f);
+    Check("region: clear of the pips, the health bar and the corner", m.src.u0 > 0.21f && m.src.v1 < 0.972f && m.src.u1 < 0.85f);
+    Check("region: room for a name longer than the four seen (from u 0.445)", m.src.u0 <= 0.25f);
+    Check("region: to the titles' rows", m.dst.v0 > 0.45f && m.dst.v1 < 0.55f && m.dst.u0 > 0.1f && m.dst.u1 < 0.8f);
+    const hm::Move scaled = hudmoves::RegionMove(hudmoves::kRegionU, hudmoves::kRegionV, hudmoves::kTitleScale);
+    const hm::Move band = hm::Make(hm::Settings{}).m[0];
+    const float name = 0.5f * (MovedV(band, 0.223f) + MovedV(band, 0.247f));
+    Check("region: at title_scale, on the area name's rows", Near(0.5f * (scaled.dst.v0 + scaled.dst.v1), name, 0.02f) &&
+                                                                 Near(scaled.scale, 0.75f, 1e-6f));
+    Check("region: at title_scale, in the middle of the view", scaled.dst.u0 > 0.2f && scaled.dst.u1 < 0.7f);
+    std::printf("a place's name in the eyes: u %.3f-%.3f v %.3f-%.3f (%.1f deg under the eye line)\n", scaled.dst.u0,
+                scaled.dst.u1, scaled.dst.v0, scaled.dst.v1, DegUnderEyeLine(0.5f * (scaled.dst.v0 + scaled.dst.v1)));
     Check("region: 0 0 leaves it", !hudmoves::RegionMove(0.0f, 0.0f).on && !hudmoves::RegionMove(NAN, 0.4f).on);
 }
 

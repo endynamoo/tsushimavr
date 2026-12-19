@@ -37,6 +37,10 @@
 // sprite kind is a new case in realm.hlsl's Shape and a spawner here), Scene::edge (the ink bleed),
 // and the realm's sound (a low drone: not made yet).
 //
+// Sumigakure's ink cloak (game/Sumigakure.h, 2026-12-16) draws with this painter too: only the
+// onryō's own (step 4) with Look::inkEdge's black rim and mottle, the ink at the view's edges
+// (`dark` 0, `edge`; with `edge` 0 too Realm.cpp skips step 2) and wisps of black smoke.
+//
 // Pure: no Windows or D3D12 code (tests/kanashibari_selftest.cpp).
 
 #include <cmath>
@@ -319,6 +323,9 @@ struct Look {
     float red[3] = {1.0f, 0.08f, 0.05f};      // kana_enemy_red
     float edge = 0.6f;                        // the ink bleed at the edges (0 none; 11:45: lighter)
     float dim = 0.8f;                         // the onryō's own hands and blade: kept at this
+    // The onryō's own as ink (Sumigakure's cloak, game/Sumigakure.h; 0 for the realm): their rim
+    // goes to black where the game's depth leaves them, and they are mottled like wet ink.
+    float inkEdge = 0.0f;
     int crows = 24;                           // kana_crows
     int leaves = 64;                          // kana_leaves (the disc 10 times wider: more of them)
     bool smoke = true;                        // kana_smoke
@@ -336,6 +343,7 @@ struct Scene {
     Particle particle[kMostParticles];
     float sun[3] = {};      // toward the sun (or the moon), unit (SceneLight.h Toward)
     bool sunKnown = false;
+    bool ink = false;       // Sumigakure's ink (the log's)
 };
 
 // The sprites for `scene` round `center` at `t` s (the realm's own time) into scene->particle:
@@ -362,6 +370,8 @@ struct Shown {
     float time = 0.0f;
     float dark = 0.55f, edge = 0.6f, dim = 0.8f;
     float grade[3] = {1.0f, 0.7f, 0.68f};
+    float inkEdge = 0.0f;  // Look::inkEdge
+    bool ink = false;      // Scene::ink
     float red[3] = {1.0f, 0.08f, 0.05f};
     float sun[4] = {};  // the black sun: X, Y, radius (image units), 1 shown (0 not)
     int capCount = 0;
@@ -409,6 +419,8 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
     out->dark = Clamp01(scene.look.dark);
     out->edge = Clamp01(scene.look.edge);
     out->dim = Clamp01(scene.look.dim);
+    out->inkEdge = Clamp01(scene.look.inkEdge);
+    out->ink = scene.ink;
     for (int k = 0; k < 3; ++k) out->red[k] = Clamp01(scene.look.red[k]);
     for (int k = 0; k < 3; ++k) out->grade[k] = Clamp01(scene.look.grade[k]);
     SunAt(scene, camera, tanV, out->sun);

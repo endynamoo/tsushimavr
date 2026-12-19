@@ -30,6 +30,10 @@ void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DX
 bool RealmWanted();
 // The realm's pipeline (MakePipelines, named "menu_realm").
 bool MakeRealm();
+// The 3D lobby in the realm (render/MenuLobby.h; main_menu.txt `lobby 3d|flat`, 3d with no line):
+// its pipelines and meshes (MakePipelines, named "menu_lobby", made before the realm's).
+bool LobbyWanted();
+bool MakeLobby();
 
 // Each frame while the seamless boot holds (where the black quad went): the layers to send
 // instead, in `out` (`room` at most): the realm, or `black` (the caller's black quad, or null)

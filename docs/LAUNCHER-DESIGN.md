@@ -8,6 +8,33 @@ the screens, the look, the words, and the code behind them. What is built is mar
 
 Screenshots of the built version: `build\shots\*.png` (not committed; see "Testing" below).
 
+## The ink look (2026-12-18, `feat/launcher-art`)
+
+The owner: "Have a sub also start updating our launcher with the same art style and we need to update the
+controls and any other stale information." The launcher now wears the VR menu's sumi-e look
+([MenuInk.h](../src/game/MenuInk.h), the previews in `captures/menu-art/`):
+
+- **Colours**: dark warm ink pages (24, 16, 14), a darker side bar, light paper ink for text, vermilion for
+  what is lit, a gold brush rule under each header (Launcher.cpp `color`).
+- **Headers**: each settings page has a seal (a kanji in a vermilion square: 操 Controls, 画 Graphics, 機
+  System, 助 Help, 改 Mod; 設 over the side bar), its title in spaced Palatino Linotype capitals, the gold rule,
+  and a painting at the right (`LauncherArt.h HeaderOf`). Home: the seal 元, "GENKŌ · FALLEN TSUSHIMA", the
+  rule, and two paintings (the moon and a pine at the left, a torii before the red sun with the onryō at the
+  right), clear of Play, its line and its cards.
+- **Buttons**: an ink stroke each (soft start, frayed end, fibres; `LauncherArt.h Stroke`, MenuInk.h
+  RowWash's look): lacquer red, lit vermilion with a gold line when pointed at or focused, deeper while
+  pressed, dull brown when it cannot be used; Play and Install / Update always lit. Each has its icon and
+  **one word** (Updates, Log, Report, Folder, Saves, Browse, OpenXR, Safe, Flat, Understood...; the
+  longer meaning is the hover tip). The side bar's pages and the Controls tabs have icons too.
+- **Pictures**: painted by `tools/launcher_art_bake.py` with the VR menu's brush (it imports
+  `tools/menu_art_bake.py`), baked into `src/launcher/LauncherArtData.h` (5 bits ink, 3 accent, run-length,
+  base64); no game image. Made once at the size drawn (the Windows scale included) and blended with
+  AlphaBlend. `launcher_selftest` decodes every picture and checks every name the launcher asks for.
+- **Legacy**: the System page's ViGEmBus button shows only when `vr_input.txt` asks for the old pad and the
+  driver is missing.
+- Previews: `captures/launcher-art/` (made with `--game <a scratch folder with an empty
+  GhostOfTsushima.exe> --page N --no-update-check` and a window capture).
+
 ## Principles
 
 1. **One line says whether you can play.** At the top of the first page, in green or red.
@@ -77,11 +104,11 @@ bottom bar with **Skip launcher**, **Save** and **Done** (Done is Back; Play sav
 | Section | `--page` | Players | With `launcher_dev.txt` | What is on it |
 |---|---|---|---|---|
 | (Home) | 0 | yes | yes | above |
-| Controls | 7 | yes | yes | every control in five tabs (On foot, Sword, Riding, Bow, gadgets, Menus), a card each: a looping clip of the action (or a drawing of the controller) over the name and one short line ([CONTROL-CLIPS.md](CONTROL-CLIPS.md)); opens by itself at the start, with a "Start here" line, Got it and a "Don't show again" tick, until that tick is ticked (`controls_seen` in the State), and from the home screen's Controls button ([CONTROLS.md](CONTROLS.md)) |
+| Controls | 7 | yes | yes | every control in five tabs (Movement, Sword, Riding, Gear, Menus), a card each: a looping clip of the action (or a drawing of the controller) over the name and one short line ([CONTROL-CLIPS.md](CONTROL-CLIPS.md)); opens by itself at the start, with a "Start here" line, Understood and a "Don't show again" tick, until that tick is ticked (`controls_seen` in the State), and from the home screen's Controls button ([CONTROLS.md](CONTROLS.md)) |
 | Graphics | 1 | yes | yes | the five preset cards, and under them the game's graphics for VR and for flat |
 | Comfort | 6 | yes | yes | turning (smooth or snap, the snap's fade) and the vignette ([COMFORT.md](COMFORT.md)) |
-| System | 4 | yes | yes | Game and Browse, This PC, Checks, Other, Copy report |
-| Help | 3 | yes | yes | Version and Check updates; Open log, Copy report, Game folder, Guide, Calibrate; the report; Uninstall |
+| System | 4 | yes | yes | Game; Details, Recheck, Browse, Report, OpenXR (ViGEmBus only for the legacy pad); This PC, Checks, Other |
+| Help | 3 | yes | yes | Version and Updates; Log, Report, Folder, Guide, Calibrate; the report; Uninstall |
 | Mod settings | 2 | no | yes | every mod setting (below) |
 | Debug | 5 | no | yes | the diagnostics (below) |
 

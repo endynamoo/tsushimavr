@@ -204,6 +204,22 @@ inline constexpr const char* kRemovedWords[] = {"dash", "hitch", "slow", "perfec
                                                 "aim",  "strong", "nodash"};
 inline constexpr int kRemovedCount = 7;
 
+inline constexpr float kFxStrengthDefault = 1.0f;
+inline constexpr float kFxStrengthMost = 2.0f;
+inline constexpr float kSoundVolumeDefault = 0.8f;
+// 2026-12-18 second round (the owner: "Any fast pull should trigger it so it's more of a sword
+// style"; "an impact frame and a bit of slowmo"; "the slomo and iai flash chain cost 1 ki per
+// kill"): the pull in hand (PullWatch), the slow motion after a paid kill and its chain.
+inline constexpr float kPullZoneDefault = 35.0f;       // cm round the hilt's place at the hip
+inline constexpr float kPullZoneMost = 100.0f;
+inline constexpr uint64_t kPullTimeMsDefault = 300;    // from leaving the hip to fast
+inline constexpr uint64_t kPullCooldownMsDefault = 1000;
+inline constexpr uint64_t kChainGapMsDefault = 300;    // between two flashes of the chain
+inline constexpr float kSlowSDefault = 2.0f;           // 0: none, else 1 to 3
+inline constexpr float kSlowDepthDefault = 0.3f;       // the world's time scale in it
+inline constexpr uint32_t kSlowReturnMs = 500;         // the last of it, back to 1
+inline constexpr float kChainCostDefault = 1.0f;       // Ki per kill (ki.txt `cost iai`)
+
 struct Settings {
     bool on = true;
     float speed = kSpeedDefault;
@@ -228,6 +244,26 @@ struct Settings {
     float farCone = kFarConeDefault;      // "far_cone <deg>": at `dash_reach`
     bool readyTick = true;                // "ready_tick on|off": the tick on the hilt when ready
     bool missPulse = false;               // "miss_pulse on|off": a weak tick when not a flash
+    // 2026-12-18 (feat/iai-feedback, IaiFx.h): the flash's own look and sound.
+    bool fx = true;                       // "fx on|off": the arc, the dash line, the cut, the edge pulse
+    bool sound = true;                    // "sound on|off": the draw's ring and the cut's shing
+    float fxStrength = kFxStrengthDefault;    // "fx_strength <0..2>": the look's brightness
+    float soundVolume = kSoundVolumeDefault;  // "sound_volume <0..1>"
+    bool impact = true;                   // "impact on|off": the impact frame at the cut
+    // The pull in hand (PullWatch): the katana already out, a fast stroke out from the hip.
+    // The owner, 2026-12-18 (bout 388, regular slashes flashed and one dash went through a house):
+    // "Make it so the Iai flash only works when you pull the sword out." and "After that first hit you
+    // can get more if you have ki": the pull in hand is off (the first flash is a draw from the
+    // scabbard); the chain stroke stays on (in the slow motion a paid kill starts).
+    bool pull = false;                            // "pull on|off"
+    float pullZone = kPullZoneDefault;            // "pull_zone <cm>" (0: any fast stroke)
+    uint64_t pullTimeMs = kPullTimeMsDefault;     // "pull_time <s>"
+    uint64_t pullCooldownMs = kPullCooldownMsDefault;  // "pull_cooldown <s>"
+    // The slow motion after a kill that paid its Ki, and the chain inside it.
+    float slowS = kSlowSDefault;                  // "slow_time <s>" (0: none, 1 to 3)
+    float slowDepth = kSlowDepthDefault;          // "slow_depth <scale>" (0.05 to 0.9)
+    bool chain = true;                            // "chain on|off": any fast stroke in it flashes
+    uint64_t chainGapMs = kChainGapMsDefault;     // "chain_gap <s>"
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -238,13 +274,20 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey &&
            a.dash == b.dash && a.dashReach == b.dashReach && a.dashCone == b.dashCone &&
            a.drawMs == b.drawMs && a.cone == b.cone && a.farCone == b.farCone &&
-           a.readyTick == b.readyTick && a.missPulse == b.missPulse;
+           a.readyTick == b.readyTick && a.missPulse == b.missPulse && a.fx == b.fx &&
+           a.sound == b.sound && a.fxStrength == b.fxStrength && a.soundVolume == b.soundVolume &&
+           a.impact == b.impact && a.pull == b.pull && a.pullZone == b.pullZone &&
+           a.pullTimeMs == b.pullTimeMs && a.pullCooldownMs == b.pullCooldownMs && a.slowS == b.slowS &&
+           a.slowDepth == b.slowDepth && a.chain == b.chain && a.chainGapMs == b.chainGapMs;
 }
 
 // Words on any line: "off", "speed 300" (cm/s), "across 10" (deg), "reach 3" (m, 1 to 10),
 // "dash on|off", "dash_reach 8" (m, 2 to 20; "dash 8" too), "dash_cone 60" (deg, 10 to 90),
 // "strike own|dive|counter", "draw_time 0.45" (s, 0 any), "cone 60" (deg), "far_cone 15" (deg),
-// "ready_tick on|off", "miss_pulse on|off",
+// "ready_tick on|off", "miss_pulse on|off", "fx on|off", "sound on|off", "fx_strength 1" (0 to 2),
+// "sound_volume 0.8" (0 to 1), "impact on|off", "pull on|off", "pull_zone 35" (cm, 0 any),
+// "pull_time 0.3" (s), "pull_cooldown 1" (s), "slow_time 2" (s, 0 none, 1 to 3), "slow_depth 0.3",
+// "chain on|off", "chain_gap 0.3" (s),
 // "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
 // "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
 // range leaves the default. The old words (hitch, slow, perfect, aim, strong, nodash) are
@@ -329,6 +372,46 @@ inline Settings Parse(bool exists, const std::string& text) {
             ++i;
             continue;
         }
+        // 2026-12-18: the flash's look and sound (IaiFx.h, IaiSynth.h). Before `off`: "fx off" is
+        // the look's, not the whole flash's.
+        if ((w == "fx" || w == "sound" || w == "impact" || w == "pull" || w == "chain") && next &&
+            (words[i + 1] == "on" || words[i + 1] == "off")) {
+            (w == "fx" ? s.fx : w == "sound" ? s.sound : w == "impact" ? s.impact : w == "pull" ? s.pull : s.chain) =
+                words[i + 1] == "on";
+            ++i;
+            continue;
+        }
+        if (w == "pull_zone") {
+            if (number(0.0, kPullZoneMost)) s.pullZone = static_cast<float>(v);
+            continue;
+        }
+        if (w == "pull_time" || w == "pull_cooldown" || w == "chain_gap") {
+            const double most = w == "pull_cooldown" ? 10.0 : 1.0;
+            if (number(w == "pull_time" ? 0.1 : 0.0, most)) {
+                const uint64_t ms = static_cast<uint64_t>(v * 1000.0 + 0.5);
+                (w == "pull_time" ? s.pullTimeMs : w == "pull_cooldown" ? s.pullCooldownMs : s.chainGapMs) = ms;
+            }
+            continue;
+        }
+        if (w == "slow_time") {  // not "slow": an old word of the first Iai Flash, ignored
+            if (next && mushin::Number(words[i + 1], &v)) {
+                ++i;
+                if (v == 0.0 || (v >= 1.0 && v <= 3.0)) s.slowS = static_cast<float>(v);
+            }
+            continue;
+        }
+        if (w == "slow_depth") {
+            if (number(0.05, 0.9)) s.slowDepth = static_cast<float>(v);
+            continue;
+        }
+        if (w == "fx_strength") {
+            if (number(0.0, kFxStrengthMost)) s.fxStrength = static_cast<float>(v);
+            continue;
+        }
+        if (w == "sound_volume") {
+            if (number(0.0, 1.0)) s.soundVolume = static_cast<float>(v);
+            continue;
+        }
         bool old = false;
         for (int k = 0; k < kRemovedCount; ++k) {
             if (k == 0) continue;  // "dash": a word again (above)
@@ -383,6 +466,141 @@ inline Settings Parse(bool exists, const std::string& text) {
         }
     }
     return s;
+}
+
+// --- The pull in hand (2026-12-18 second round) ---------------------------------------------------
+// The owner: "has some weird threshold that doesn't let you re do until you resheathe the weapon.
+// Any fast pull should trigger it so it's more of a sword style." A flash came only as the blade
+// left the scabbard (ExitWatch: Sliding -> Held). Now, with the katana already in the hand:
+//
+//   a PULL   the drawing wrist (against the samurai's body) was within `pull_zone` (35 cm) of the
+//            hilt's place at the hip (where the hand holds the sheathed hilt), and within
+//            `pull_time` (0.3 s) of last being there it moves at `speed` or more, at least half of
+//            that speed AWAY from the hip: a fast stroke out from the hip, as a draw is. Once a
+//            pull fired (or was refused), the wrist must come back into the zone to pull again.
+//   a CHAIN stroke  inside the slow motion after a paid kill (`chain on`): any fast stroke (a
+//            new one: the wrist under half of `speed` since the last flash), from anywhere.
+//   a SWING  anything else at `speed` or more (a cut from the guard, a swing that does not start
+//            at the hip): never a flash. Counted for the 10 s line.
+// `pull_cooldown` (1 s) from the last flash between pulls; `chain_gap` (0.3 s) in the chain.
+
+enum class PullWhy : uint8_t { None, Cooldown, ChainGap };
+inline const char* PullWhyName(PullWhy w) {
+    switch (w) {
+        case PullWhy::Cooldown: return "the pull's cooldown (pull_cooldown)";
+        case PullWhy::ChainGap: return "too soon after the chain's last flash (chain_gap)";
+        default: return "";
+    }
+}
+
+struct PullInput {
+    uint64_t now = 0;
+    bool held = false;       // the katana in the drawing hand (not this image's draw)
+    bool drawOpen = false;   // a draw from the scabbard is being decided (ExitWatch open)
+    bool known = false;      // the wrist and its speed are known
+    bool hipKnown = false;   // the hilt's place at the hip is known
+    float wrist[3] = {};     // the drawing wrist against the body (cm)
+    float hip[3] = {};       // the hilt's place at the hip, the same way
+    float v[3] = {};         // the wrist's velocity (cm/s)
+    uint64_t lastFlashAt = 0;  // the last flash (any trigger), 0 none
+    bool chain = false;      // the chain's slow motion is on
+};
+
+struct Pull {
+    bool fired = false;     // a flash
+    bool refused = false;   // a pull or chain stroke, too soon (why)
+    bool chain = false;     // a chain stroke (else from the hip)
+    bool swing = false;     // a fast stroke that is neither (once a stroke)
+    PullWhy why = PullWhy::None;
+    float speed = 0.0f;
+    float away = 0.0f;      // cm/s away from the hip
+    float fromHip = 0.0f;   // cm from the hip when it was last in the zone
+    uint64_t outMs = 0;     // ms from leaving the zone to fast
+};
+
+class PullWatch {
+public:
+    Pull Update(const PullInput& in, const Settings& s) {
+        Pull out;
+        if (!s.on || !in.held || !in.known || in.drawOpen) {
+            armedAt_ = 0;
+            fast_ = false;
+            return out;
+        }
+        const float speed = std::sqrt(in.v[0] * in.v[0] + in.v[1] * in.v[1] + in.v[2] * in.v[2]);
+        if (!std::isfinite(speed)) return out;
+        float away = speed;
+        float apart = 0.0f;
+        if (in.hipKnown) {
+            const float d[3] = {in.wrist[0] - in.hip[0], in.wrist[1] - in.hip[1], in.wrist[2] - in.hip[2]};
+            apart = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            away = apart > 1.0f ? (in.v[0] * d[0] + in.v[1] * d[1] + in.v[2] * d[2]) / apart : 0.0f;
+            if (s.pull && s.pullZone > 0.0f && apart <= s.pullZone) {
+                armedAt_ = in.now;
+                armedApart_ = apart;
+            }
+        }
+        // A new stroke: the wrist slowed to under half the speed since the last one.
+        if (speed < 0.5f * s.speed) {
+            fast_ = false;
+            calm_ = true;
+            return out;
+        }
+        if (speed < s.speed || fast_) return out;
+        fast_ = true;  // this stroke is decided now, once
+        out.speed = speed;
+        out.away = away;
+        const bool anyStroke = s.pull && s.pullZone <= 0.0f;
+        const bool fromHip = s.pull && (anyStroke || (armedAt_ && in.now - armedAt_ <= s.pullTimeMs &&
+                                                      away >= 0.5f * speed));
+        const bool chainStroke = in.chain && s.chain && calm_;
+        if (!fromHip && !chainStroke) {
+            out.swing = true;
+            return out;
+        }
+        out.chain = !fromHip;
+        out.fromHip = armedApart_;
+        out.outMs = armedAt_ && in.now >= armedAt_ ? in.now - armedAt_ : 0;
+        armedAt_ = 0;  // back into the zone for the next pull
+        calm_ = false;
+        const uint64_t gap = in.chain && s.chain ? s.chainGapMs : s.pullCooldownMs;
+        if (in.lastFlashAt && in.now < in.lastFlashAt + gap) {
+            out.refused = true;
+            out.why = in.chain && s.chain ? PullWhy::ChainGap : PullWhy::Cooldown;
+            return out;
+        }
+        out.fired = true;
+        return out;
+    }
+
+private:
+    uint64_t armedAt_ = 0;    // the wrist last within the zone (0: not since the last pull)
+    float armedApart_ = 0.0f;
+    bool fast_ = false;       // in a stroke already decided
+    bool calm_ = true;        // the wrist slowed since the last flash (the chain's new stroke)
+};
+
+// The slow motion's scale `ms` after the last paid kill: `depth` at once, held to kSlowReturnMs
+// before its end, then evenly back to 1 at `slowS`. 1 with slow 0.
+inline float SlowScale(uint64_t ms, float slowS, float depth) {
+    if (!(slowS > 0.0f) || !(depth < 1.0f)) return 1.0f;
+    const uint64_t total = static_cast<uint64_t>(slowS * 1000.0f + 0.5f);
+    const uint64_t back = total > kSlowReturnMs ? kSlowReturnMs : total;
+    const uint64_t hold = total - back;
+    if (ms < hold) return depth;
+    if (ms >= total) return 1.0f;
+    return depth + (1.0f - depth) * static_cast<float>(ms - hold) / static_cast<float>(back);
+}
+
+// A kill by the flash: does it pay its Ki and slow the world (the chain's link)? `free`: Ki costs
+// nothing now (ki.txt free, or `cost iai 0`). With less than the cost: no charge and no slow motion
+// (the cut killed all the same).
+enum class Link : uint8_t { Paid, Free, NotEnough, NoSlow };
+inline Link LinkFor(bool killed, bool free, float have, float cost, float slowS) {
+    (void)killed;
+    if (!(slowS > 0.0f)) return Link::NoSlow;
+    if (free || !(cost > 0.0f)) return Link::Free;
+    return have + 1e-3f >= cost ? Link::Paid : Link::NotEnough;
 }
 
 // The ability a flash asks (none with `strike own`): `key` if given, else the dive's or the
@@ -671,6 +889,7 @@ inline float AimDeg(float dx, float dy, bool headingKnown, float heading) {
 struct Foe {
     float dx = 0.0f, dy = 0.0f;  // from Jin, cm on the ground
     bool attacking = false;      // his attack is coming at Jin (the census)
+    bool walled = false;         // the dash's line to him found blocked lately (Sight)
 };
 
 // The enemy for the counter: within `reach` cm and 45 degrees either side of `heading` (radians;
@@ -727,6 +946,7 @@ struct Choice {
     float apart = 0.0f;  // cm on the ground
     float aim = 0.0f;    // degrees off the gaze (0 with no gaze)
     float cone = 0.0f;   // the cone at his distance (ConeAtDeg)
+    int walled = 0;      // dash candidates passed by: their line found blocked (Foe::walled)
 };
 
 // The cone either side of the gaze at `cm` (2026-12-15): `cone` within `reach`; beyond it, from
@@ -750,29 +970,148 @@ inline constexpr float kAttackingBonus = 0.3f;
 // `dash_reach`) and inside the cone at his distance (ConeAtDeg); the best fit wins. Within `reach`
 // it is the cut where he stands, beyond it the dash. With no gaze known: the nearest within `reach`
 // any way, never a blind dash.
-inline Choice Choose(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s) {
-    Choice c;
-    const float most = s.dash && s.dashReach > s.reach ? s.dashReach : s.reach;
-    float bestScore = 0.0f;
-    for (int i = 0; i < n; ++i) {
+//
+// Rank (2026-12-18, bout 390: READY named 3D13BF85000 at 8.0 m, the draw then chose 3D16534F000 at
+// 15.0 m behind a wall and the dash was refused): the same fit, the best `most` in order (ties: the
+// first listed, as Choose always took). With `skipWalled`, a dash candidate whose line was found
+// blocked (Foe::walled) is passed by and counted in `walled`; one within `reach` never is (the cut
+// where he stands has no line to fly). Returns how many were put in `out`.
+inline constexpr int kRankMost = 8;
+inline int Rank(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s,
+                Choice* out, int most, bool skipWalled = true, int* walled = nullptr) {
+    if (most > kRankMost) most = kRankMost;
+    if (walled) *walled = 0;
+    float scores[kRankMost];
+    int count = 0;
+    const float longest = s.dash && s.dashReach > s.reach ? s.dashReach : s.reach;
+    for (int i = 0; i < n && most > 0; ++i) {
         const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
-        if (!std::isfinite(cm) || cm > most) continue;
+        if (!std::isfinite(cm) || cm > longest) continue;
         if (!headingKnown && cm > s.reach) continue;
         const float cone = ConeAtDeg(cm, s);
         const float aim = AimDeg(foes[i].dx, foes[i].dy, headingKnown, heading);
         if (headingKnown && cm > 1.0f && aim > cone) continue;
-        float score = (cone > 0.0f ? aim / cone : 0.0f) + kDistanceWeight * cm / most;
-        if (foes[i].attacking && cm <= s.reach) score -= kAttackingBonus;
-        if (c.pick < 0 || score < bestScore) {
-            c.pick = i;
-            c.apart = cm;
-            c.aim = aim;
-            c.cone = cone;
-            bestScore = score;
+        if (skipWalled && foes[i].walled && cm > s.reach) {
+            if (walled) ++*walled;
+            continue;
         }
+        float score = (cone > 0.0f ? aim / cone : 0.0f) + kDistanceWeight * cm / longest;
+        if (foes[i].attacking && cm <= s.reach) score -= kAttackingBonus;
+        // Its place: after every one as good or better (strictly less goes before).
+        int at = count;
+        while (at > 0 && score < scores[at - 1]) --at;
+        if (at >= most) continue;
+        const int last = count < most ? count : most - 1;
+        for (int k = last; k > at; --k) {
+            out[k] = out[k - 1];
+            scores[k] = scores[k - 1];
+        }
+        Choice c;
+        c.pick = i;
+        c.apart = cm;
+        c.aim = aim;
+        c.cone = cone;
+        c.reach = cm <= s.reach ? Reach::Cut : Reach::Dash;
+        out[at] = c;
+        scores[at] = score;
+        if (count < most) ++count;
     }
-    if (c.pick >= 0) c.reach = c.apart <= s.reach ? Reach::Cut : Reach::Dash;
-    return c;
+    return count;
+}
+
+// The best fit (Rank's first), with the walled ones passed by counted in `walled`.
+inline Choice Choose(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s) {
+    Choice best;
+    int walled = 0;
+    if (Rank(foes, n, headingKnown, heading, s, &best, 1, true, &walled) < 1) best = Choice{};
+    best.walled = walled;
+    return best;
+}
+
+// The dash's line of sight (2026-12-18, bout 390). Rays can be cast only on RealHit's camera
+// update, the choice is made on the pose thread: the choice asks for its first kMostTried dash
+// candidates' lines (walls or not counted), the camera update casts one ray each and notes the
+// answer here, and the next look (the ready tick, the draw) passes the walled ones by. An answer
+// older than kSightFreshMs is not known. The dash's start still casts its own rays (at most
+// kMostTried: the first, then the next ones the draw gave it) and never flies through a wall.
+inline constexpr int kMostTried = 3;
+inline constexpr uint64_t kSightFreshMs = 600;
+// The ready tick waits this long for an unknown line before it ticks anyway (no ray cast, e.g.
+// the camera thread could not cast: the dash's own check still refuses a wall).
+inline constexpr uint64_t kSightWaitMs = 400;
+
+enum class Line : uint8_t { Unknown, Clear, Walled };
+
+inline const char* LineName(Line l) {
+    switch (l) {
+        case Line::Unknown: return "not known";
+        case Line::Clear: return "clear";
+        case Line::Walled: return "a wall between";
+    }
+    return "?";
+}
+
+// The last answers, one for each enemy (the oldest given up for a new one). Not locked: the
+// caller's lock.
+class Sight {
+public:
+    static constexpr int kMost = 8;
+    // Returns the line noted for him before (fresh or not), to log changes only.
+    Line Note(uintptr_t who, bool walled, uint64_t now) {
+        if (!who) return Line::Unknown;
+        int slot = 0;
+        for (int i = 0; i < kMost; ++i) {
+            if (e_[i].who == who) {
+                slot = i;
+                break;
+            }
+            if (e_[i].at < e_[slot].at) slot = i;
+        }
+        const Line was = e_[slot].who == who ? (e_[slot].walled ? Line::Walled : Line::Clear)
+                                             : Line::Unknown;
+        e_[slot].who = who;
+        e_[slot].walled = walled;
+        e_[slot].at = now ? now : 1;
+        return was;
+    }
+    Line Of(uintptr_t who, uint64_t now) const {
+        if (!who) return Line::Unknown;
+        for (int i = 0; i < kMost; ++i) {
+            if (e_[i].who != who) continue;
+            if (now > e_[i].at + kSightFreshMs) return Line::Unknown;
+            return e_[i].walled ? Line::Walled : Line::Clear;
+        }
+        return Line::Unknown;
+    }
+
+private:
+    struct Entry {
+        uintptr_t who = 0;
+        bool walled = false;
+        uint64_t at = 0;
+    };
+    Entry e_[kMost];
+};
+
+// The lines to ask for (pose thread): the first kMostTried DASH candidates of the fit, walls not
+// counted (so a walled one is looked at again: he may have stepped out). `out` gets their indexes
+// into `foes`; returns how many.
+inline int SightCandidates(const Foe* foes, int n, bool headingKnown, float heading,
+                           const Settings& s, int out[kMostTried]) {
+    Choice ranked[kRankMost];
+    const int count = Rank(foes, n, headingKnown, heading, s, ranked, kRankMost, false);
+    int k = 0;
+    for (int i = 0; i < count && k < kMostTried; ++i) {
+        if (ranked[i].reach == Reach::Dash) out[k++] = ranked[i].pick;
+    }
+    return k;
+}
+
+// The ready tick and an unknown line (pose thread): true while it should wait for the camera
+// update's answer on a dash's first choice (`since`: when it first was unknown, 0 not yet).
+inline bool WaitForSight(const Choice& c, Line line, uint64_t since, uint64_t now) {
+    if (c.reach != Reach::Dash || line != Line::Unknown) return false;
+    return !since || now < since + kSightWaitMs;
 }
 
 // The ready tick (2026-12-15): `ready` is whether a draw now would strike someone (the gates pass

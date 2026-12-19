@@ -53,6 +53,12 @@ std::string g_lastUpgrades;          // g_mu
 bool g_lookSaid = false;             // g_mu
 war::You g_you;                      // g_mu: the player's last place seen (the map's ring)
 uint64_t g_youMs = 0;                // g_mu: when
+struct MapRows {
+    std::string prefix;
+    MapRowsFn rows;
+    MapPickFn pick;
+};
+std::vector<MapRows> g_mapRows;      // g_mu: the other packages' rows (AddMapRows)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream f(path, std::ios::binary);
@@ -107,7 +113,23 @@ void ApplyLocked(const war::Tally& t) {
 
 tt::Book& TheBook() { return tt::Global(); }
 
-war::TableIn InLocked(const std::vector<tt::Place>& places) {
+// The other packages' rows, asked outside the war table's lock (their own may be taken inside).
+std::vector<ingamemenu::PageRow> ExtraRows() {
+    std::vector<MapRowsFn> fns;
+    {
+        std::lock_guard lock(g_mu);
+        for (const MapRows& m : g_mapRows) {
+            if (m.rows) fns.push_back(m.rows);
+        }
+    }
+    std::vector<ingamemenu::PageRow> out;
+    for (const MapRowsFn& f : fns) {
+        for (const ingamemenu::PageRow& r : f()) out.push_back(r);
+    }
+    return out;
+}
+
+war::TableIn InLocked(const std::vector<tt::Place>& places, std::vector<ingamemenu::PageRow> extra = {}) {
     war::TableIn in;
     in.places = places;
     in.raidsHeld = g_saved.raidsHeld;
@@ -117,11 +139,13 @@ war::TableIn InLocked(const std::vector<tt::Place>& places) {
     in.you = g_you;
     in.fortDev = fortressreact::DevOn();
     in.journal = quests::JournalNow(g_you.known, g_you.x, g_you.y);
+    in.extraRows = std::move(extra);
     return in;
 }
 
 ingamemenu::PageContent Content() {
     const std::vector<tt::Place> places = TheBook().Snapshot();
+    std::vector<ingamemenu::PageRow> extra = ExtraRows();
     std::lock_guard lock(g_mu);
     if (!g_sw.on) {
         ingamemenu::PageContent off;
@@ -141,9 +165,12 @@ ingamemenu::PageContent Content() {
             Log("wartable: opened (%d freed, %d occupied, %d raided); where you are is not known yet: no ring",
                 t.freed, t.occupied + t.clearing, t.raided);
         }
+        const std::string risk = war::RiskLine(places, GetTickCount64());
+        Log("wartable: the phases: %s; %s", tt::PhaseLine(tt::CountPhases(places)).c_str(),
+            risk.empty() ? "nothing freed to raid" : risk.c_str());
     }
     g_rowClicked = false;
-    const war::TableIn in = InLocked(places);
+    const war::TableIn in = InLocked(places, std::move(extra));
     if (g_view == war::View::Tales) {
         if (in.journal.on) return war::TalesPage(in);
         g_view = war::View::Map;  // the journal was turned off while it was open
@@ -152,6 +179,20 @@ ingamemenu::PageContent Content() {
 }
 
 bool Row(const std::string& id, std::string* status) {
+    // Another package's row: handed to it outside the lock.
+    MapPickFn other;
+    {
+        std::lock_guard lock(g_mu);
+        for (const MapRows& m : g_mapRows) {
+            if (!m.prefix.empty() && id.rfind(m.prefix, 0) == 0 && m.pick) {
+                other = m.pick;
+                g_view = war::View::Map;
+                g_rowClicked = true;
+                break;
+            }
+        }
+    }
+    if (other) return other(id, status);
     const std::vector<tt::Place> places = TheBook().Snapshot();
     std::lock_guard lock(g_mu);
     g_rowClicked = true;
@@ -304,5 +345,11 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 feature::Feature& TableRow() { return g_tableRow; }
+
+void AddMapRows(const std::string& prefix, MapRowsFn rows, MapPickFn pick) {
+    std::lock_guard lock(g_mu);
+    g_mapRows.push_back(MapRows{prefix, std::move(rows), std::move(pick)});
+    Log("wartable: the map view gains rows from another part (ids %s...)", prefix.c_str());
+}
 
 }  // namespace tsv::wartable

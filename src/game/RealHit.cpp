@@ -27,6 +27,7 @@
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
 #include "game/Sneak.h"
+#include "game/SkillTreeGame.h"
 #include "game/SneakNotice.h"
 #include "game/StabAnim.h"
 #include "game/BladeReach.h"
@@ -49,6 +50,7 @@
 #include "game/BladeBodyGame.h"
 #include "game/ShieldStopGame.h"
 #include "game/HitReactGame.h"
+#include "game/HurtReactGame.h"
 #include "game/DismemberGame.h"
 #include "platform/SliceProbe.h"
 #include "game/DodgeCounter.h"
@@ -60,6 +62,7 @@
 #include "game/GashGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
+#include "game/EnemyAIReactGame.h"
 #include "game/EnemyGuard.h"
 #include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
@@ -83,6 +86,7 @@
 #include "game/GuardStagger.h"
 #include "game/HeavySwing.h"
 #include "game/Hachiman.h"
+#include "game/IaiFxGame.h"
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -91,6 +95,7 @@
 #include "game/KnockDownGame.h"
 #include "game/HitRefusals.h"
 #include "game/HitsToKillGame.h"
+#include "game/KiLevelGame.h"
 #include "game/Suffering.h"
 #include "game/SufferingGame.h"
 #include "game/GearGame.h"
@@ -113,6 +118,10 @@
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
 #include "game/WalkupGame.h"
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
+#include "game/jutsu/HitodamaGame.h"
+#include "game/jutsu/ShadowDoubleGame.h"
 #include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
@@ -658,8 +667,12 @@ float Health(uintptr_t target) {
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
 
+void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* most);
+
 // Ki for a kill (Ki.h Source::Kill, KiGame.h): once per enemy (a kill seen by two paths, a
-// killing hit and the game's move after it, counts once). Any thread.
+// killing hit and the game's move after it, counts once). Any thread. The skill tree's Tama too
+// (SkillTree.h): a kill or an assassination (KillDeed), and an elite or a boss down
+// (EliteBoss.h).
 void KiKill(uintptr_t target, const char* how) {
     static std::mutex lock;
     static uintptr_t seen[16] = {};
@@ -673,9 +686,15 @@ void KiKill(uintptr_t target, const char* how) {
         seen[next] = target;
         next = (next + 1) % 16;
     }
+    hitodama::NoteSlain(target);  // Hitodama II: the souls of the slain near the onryō
     char what[96];
     std::snprintf(what, sizeof(what), "%llX, %s", static_cast<unsigned long long>(target), how);
     ki::Earn(ki::Source::Kill, what);
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    skills::EarnKill(how, eliteboss::IsEliteOrBoss(flags, archetype), what);
 }
 
 // The hit pulse of a hit landed (xr/Haptics.h Landed): by the share of his health it took,
@@ -894,7 +913,7 @@ void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* m
 // damage.txt (HitsToKill.h): a landed strike does at least his most health / N by his class (and
 // more for a stronger one), whatever the divisors before made of it; its least is kept for
 // MakeHit, which notes it for the game's damage step. Logged.
-void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
+void StrikeFloorOwn(uintptr_t target, uint32_t id, float* amount) {
     g_leastTarget = 0;
     const float factor = g_powerFactor;
     g_powerFactor = 1.0f;
@@ -908,7 +927,8 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
     ChargeClass(target, &archetype, &flags, &most);
     const int difficulty = hitskill::GameDifficulty();
     hitskill::Kind kind = hitskill::Kind::Normal;
-    const int n = hitskill::HitsFor(c, flags, archetype, difficulty, &kind);
+    const int own = hitskill::HitsFor(c, flags, archetype, difficulty, &kind);
+    const int n = urami::Hits(own, kind);  // one strike sooner while Urami burns (Urami.h)
     // gear.txt: the worn katana's perk (GearGame.h, Gear.h FloorScale) times the floor.
     const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
     if (!(floor > 0.0f)) {
@@ -917,8 +937,16 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
         return;
     }
     const float was = *amount;
-    const float least = hitskill::Least(floor, factor, c.bonus, c.least);
+    float least = hitskill::Least(floor, factor, c.bonus, c.least);
     *amount = hitskill::Strike(was, floor, factor, c.bonus, c.least);
+    // ki_levels.txt (KiLevelGame.h, docs/KI-LEVELS.md): a plain strike by the delta of his Ki and
+    // yours (1 without its word `on`; the sure kills, the spells and the game's own kills never
+    // come here). Its least with it, so the game's damage step lands the scaled amount.
+    const float ki = kilevel::StrikeScale(target, archetype, flags, kind);
+    if (ki != 1.0f && ki > 0.0f && std::isfinite(ki)) {
+        least *= ki;
+        *amount *= ki;
+    }
     g_leastTarget = target;
     g_leastId = id;
     g_least = least;
@@ -926,6 +954,45 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
         "power x%.2f (weakest x%.2f): at least %.1f; the chain's %.1f, the strike %.1f",
         static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype), n,
         difficulty, floor, most, factor, c.least, least, was, *amount);
+}
+
+// The strike's floor, then Urami's (UramiGame.h StrikeTimes): the cut is noted for its mark, and one
+// that will burst the grudge does its extra strike from here on, so what comes after (does it kill,
+// the finisher, the cut limbs) is judged with it. Its least goes up with it.
+void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
+    StrikeFloorOwn(target, id, amount);
+    const float times = urami::StrikeTimes(target);
+    if (!(times > 1.0f) || !(*amount > 0.0f)) return;
+    const float was = *amount;
+    *amount *= times;
+    if (g_leastTarget == target && g_leastId == id) g_least *= times;
+    Log("hits to kill: %llX: Urami's burst: the strike %.1f, not %.1f", static_cast<unsigned long long>(target),
+        *amount, was);
+}
+
+// The cuts that take no floor (Mushin's dash strike, the Iai Flash, a counter's dash, the challenge's
+// chain): noted for Urami's mark, with the burst's extra strike. `special` (Mushin's and Iai's): III
+// "Onryō-giri" (Urami.h OnryogiriAmount) on an enemy one mark from bursting. The camera update.
+void GrudgeCut(uintptr_t target, float* amount, bool special, const char* what) {
+    if (!(*amount > 0.0f)) return;
+    const float was = *amount;
+    if (special && urami::SpecialReady(target)) {
+        int32_t archetype = -1;
+        uint32_t flags = 0;
+        float most = NAN;
+        ChargeClass(target, &archetype, &flags, &most);
+        const hitskill::Kind kind = hitskill::KindOf(flags, archetype);
+        *amount = -urami::OnryogiriAmount(kind, most, -was);
+        urami::NoteSpecial(target);
+        Log("%s: III Onryo-giri: %s on %llX (%s %s, %.0f most health): %.1f, not %.1f", urami::kName, what,
+            static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype), most, *amount, was);
+        return;
+    }
+    *amount *= urami::StrikeTimes(target);
+    if (*amount != was) {
+        Log("%s: the burst in %s on %llX: %.1f, not %.1f", urami::kName, what, static_cast<unsigned long long>(target),
+            *amount, was);
+    }
 }
 
 // damage.txt `special` (HitsToKill.h SureAmount, 2026-12-15): a sure kill (`what`: the perfect
@@ -941,7 +1008,8 @@ float SureCap(uintptr_t target, float amount, const char* what) {
     float most = NAN;
     ChargeClass(target, &archetype, &flags, &most);
     hitskill::Kind kind = hitskill::Kind::Normal;
-    const int n = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const int own = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const int n = urami::Hits(own, kind);  // as StrikeFloor's
     const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
     const float out = hitskill::SureAmount(kind, amount, floor, c.special);
     if (out != amount) {
@@ -1780,6 +1848,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     g_toldThisSwing = true;
     const int told = count < fakeattack::kMostFoes ? count : fakeattack::kMostFoes;
     arbiter::NoteAnnounced(told);
+    // enemy_react.txt (EnemyAIReact.h): the foes whose answer is the mod's (a sidestep, or a guard or
+    // soft parry shown at once by his own reaction) are not told the swing, so the game's AI starts no
+    // guard of its own beside it (the owner, 2026-12-18: "I hit enemies and hear them guard but
+    // reaction is dodge").
+    bool untold[kFoes] = {};
     for (int i = 0; i < count; ++i) {
         const uintptr_t foe = toward[i].foe;
         // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220).
@@ -1796,18 +1869,37 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // stepped out of the strike).
         const bool dashedAt = airdash::Live().target.load(std::memory_order_relaxed) == foe;
         // Nor anybody in a perfect's slow motion: the counter is the player's.
-        const bool evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
-                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
-                                                g_tip.velocity);
-        if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
+        bool evaded = false;
+        if (enemyai::react::On()) {
+            // EnemyAI's React part: his one answer for this swing (guard, dodge, soft parry, none);
+            // EnemyDodge plays the dodge it chose, with no roll of its own.
+            const enemyai::react::Started started =
+                enemyai::react::AtSwing(foe, jin, g_swing.number(), tip, g_tip.velocity, dashedAt || PerfectSlowed(),
+                                        Broken(foe));
+            const bool dodge = started.answer == enemyai::react::Answer::Dodge;
+            evaded = dodge && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+                     enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity, true);
+            if (dodge && !evaded) {
+                enemyai::react::NotPlayed(foe, g_swing.number(), "EnemyDodge did not start the sidestep");
+            }
+            // Out of reach: not told, so the game resolves no guard of its own (bout 405 swing 142).
+            untold[i] = evaded || started.shown || started.outOfReach;
+        } else {
+            evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+                     enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity);
+        }
+        if (!evaded && !untold[i] && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
         }
     }
     if (fakeattack::On()) {
         uintptr_t coned[fakeattack::kMostFoes] = {};
-        for (int i = 0; i < told; ++i) {
-            coned[i] = toward[i].foe;
+        int conedCount = 0;
+        for (int i = 0; i < count && conedCount < fakeattack::kMostFoes; ++i) {
+            if (!untold[i]) {
+                coned[conedCount++] = toward[i].foe;
+            }
         }
         const bool heavyNow = HeavyNow();
         char words[96] = "";
@@ -1815,10 +1907,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
             HeavyWords(words, sizeof(words));
         }
         const float seconds = arbiter::ImpactSeconds(toward[0].chest, toward[0].approach);
-        if (fakeattack::Begin(jin, FindKatana(jin), coned, told, heavy::KeyFor(heavyNow), seconds,
+        if (conedCount > 0 &&
+            fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy::KeyFor(heavyNow), seconds,
                               heavyNow ? words : nullptr)) {
             std::memcpy(g_toldFoes, coned, sizeof(g_toldFoes));
-            g_toldCount = told;
+            g_toldCount = conedCount;
             g_toldHeavy = heavyNow;
             g_toldImpactMs = now + static_cast<uint64_t>(seconds * 1000.0f);
         }
@@ -2759,6 +2852,13 @@ bool MakeAsk(guardstagger::Ask ask, const StaggerAsk& a, uintptr_t jin, uintptr_
     switch (ask) {
         case Ask::Blocked:
         case Ask::BreakAnim: {
+            // enemy_react.txt started his Blocked at the swing's start (his guard, shown before the
+            // blade came): it plays already; starting it again at the contact would restart it.
+            if (ask == Ask::Blocked && enemyai::react::ShownWithin(a.who, enemyai::react::kShownMs)) {
+                std::snprintf(answer, size, "%s TAKEN (his guard plays already: enemy_react.txt started it "
+                              "at the swing's start)", guardstagger::Name(ask));
+                return true;
+            }
             const int code = ask == Ask::Blocked ? enemyreaction::kBlocked : kBreakReaction;
             char what[64];
             std::snprintf(what, sizeof(what), "guard stagger, %s", guardstagger::Name(a.grade));
@@ -2921,20 +3021,21 @@ void ReactStagger(const guardstagger::Config& c, const StaggerBlow& b, uintptr_t
 }
 
 // His raised guard stopped a swing: the wear (the game's own setter, or the breaking hit), and the
-// reaction. Not for a touch that was not meant.
-void StaggerGuarded(const guardstagger::Config& c, const Hit& hit, uintptr_t owner, uintptr_t jin,
+// reaction. Not for a touch that was not meant. The grade judged (GuardStagger.h Grade: 0 none, 1
+// light, 2 heavy, 3 break), for enemy_react.txt's outcome.
+int StaggerGuarded(const guardstagger::Config& c, const Hit& hit, uintptr_t owner, uintptr_t jin,
                     uintptr_t ignore, int point, bool thrust, bool heavyHit, float power) {
     const uintptr_t target = hit.target;
     if (owner && owner != target) {
         Log("guard stagger: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
             g_swing.number(), static_cast<unsigned long long>(owner),
             static_cast<unsigned long long>(target));
-        return;
+        return 0;
     }
     if (!MeantAfter(SinceGuard(target), Meets(point), thrust, false)) {
         Log("guard stagger: swing %u at %llX: not meant (%.0f cm/s): no wear, no reaction",
             g_swing.number(), static_cast<unsigned long long>(target), Meets(point));
-        return;
+        return 0;
     }
     const StaggerBlow b = JudgeStagger(c, target, power, heavyHit, guardstagger::Met::Guard);
     const char* also = "";
@@ -2944,12 +3045,13 @@ void StaggerGuarded(const guardstagger::Config& c, const Hit& hit, uintptr_t own
         worn.amount = 0.0f;
         worn.block = b.blow.wear;
         if (!MakeHit(worn)) {
-            return;
+            return 0;
         }
     } else if (b.blow.wear > 0.0f && !SetBlock(target, b.blow.after)) {
         also = " (his guard points could NOT be set)";
     }
     ReactStagger(c, b, target, jin, ignore, hit.at, heavyHit, also);
+    return static_cast<int>(b.blow.grade);
 }
 
 // Alive and on his feet, a person.
@@ -4400,6 +4502,55 @@ void TwoHandStep(uintptr_t jin, uint64_t now, bool dead, bool twoHands) {
     }
 }
 
+// enemy_react.txt (EnemyAIReact.h): his soft parry. The owner, 2026-12-18: "We also need to add the
+// ability for enemies to soft parry you, we had it before but it needed some work". Before, his
+// "parry" was the paired deflect (fake_guard.txt), a pair that took Jin's body for up to 800 ms;
+// the guard rework (enemy_guards.txt ai) left it out. Now he plays his own half of the game's
+// Reversed outcome (10: the defender's parry of an attack) alone, on his own body, and the blade is
+// turned aside the way the mod shows a guard (sparks, the push on the hand and blade, the clash in
+// the controller); the swing ends there. His AI is told Jin's move ended Reversed (fake_events.txt),
+// so his own response to a parried attack (his counter) is the game's. His Blocked (9) when his
+// Reversed does not start. True: the contact is his.
+bool SoftParry(uintptr_t jin, uintptr_t target, const Hit& hit, int point, int type, const char* why) {
+    if (!g_swing.Guarded(target, point)) {
+        return false;
+    }
+    g_metSwing = g_swing.number();
+    bladebody::NoteGuarded(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), target);
+    NoteBladeMet(g_swing.number(), target);
+    g_guardedTarget.store(target, std::memory_order_relaxed);
+    g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
+    constexpr int kReversed = 10;
+    const char* animation = nullptr;
+    if (enemyai::react::ShownFor(target, g_swing.number()) == enemyai::react::Answer::Parry) {
+        // Started at the swing's start (EnemyAIReactGame.cpp AtSwing): seen before the blade came.
+        animation = "his parry, his half of the game's Reversed outcome (10), started at the swing's start";
+    } else if (enemyreaction::OnAsked(target, jin, kReversed, "soft parry")) {
+        animation = "his parry, his half of the game's Reversed outcome (10): STARTED";
+    } else if (enemyreaction::OnAsked(target, jin, enemyreaction::kBlocked, "soft parry (his block instead)")) {
+        animation = "his Blocked reaction (9): his Reversed (10) did not start";
+    } else {
+        animation = "NOTHING of his: neither his Reversed (10) nor his Blocked (9) started (the reaction: lines say why)";
+    }
+    blockhit::Met met;
+    met.guard = blade::Guard::Block;
+    met.twoHands = g_twoHands;
+    met.type = type;
+    met.source = blockhit::Source::Guarded;
+    met.owner = target;
+    for (int k = 0; k < 3; ++k) {
+        met.at[k] = hit.at[k];
+        met.move[k] = -hit.speed[k];  // back the way it came: the blade turned aside
+    }
+    blockhit::Show(met);
+    fakeattack::NoteContact(target, kReversed);  // fake_events.txt: his response to a parried attack
+    arbiter::NoteContact(kReversed);
+    Log("guard: swing %u at %llX (%.2f health): his SOFT PARRY turns the blade aside (%s); the swing ends",
+        g_swing.number(), static_cast<unsigned long long>(target), Health(target), why ? why : "");
+    enemyai::react::Keep(target, g_swing.number(), enemyai::react::Outcome::Parried, why, animation);
+    return true;
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -4442,6 +4593,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     const bool suffering = !isAnimal && Suffering(target);
     if (!(Health(target) > 0.0f) && !suffering) {
         Why("no health", target, vtable);
+        // corpse_hits.txt (CorpseHit.h): the game takes no hit on the dead, the mod makes him heard and felt.
+        if (!isAnimal) ragdoll::NoteDeadHit(target, ray.at, nullptr, 0, g_trackTanto ? "tanto" : "katana");
         return false;
     }
     // The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown, the owner
@@ -4628,6 +4781,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // The guard rework (enemy_guards.txt `ai`): the blade met his weapon or shield; it stops only
     // while his guard window (the game's guard animation) is up, held kAiHoldMs so a frame of a
     // closed tag does not flip it. No paired deflect and no forced pose below: his guard is his.
+    // enemy_react.txt (EnemyAIReact.h): this swing's outcome on him, if one was kept already (a hit
+    // that landed is not followed by "his raised guard stops it" from a later image of it).
+    const uint32_t swingNo = g_swing.number();
+    const bool reactOn = !isAnimal && enemyai::react::On();
+    const enemyai::react::Outcome keptBefore =
+        reactOn ? enemyai::react::Kept(target, swingNo) : enemyai::react::Outcome::None;
+    const bool metThing = guarded;  // the blade met his weapon or shield from in front (the rays)
+    bool aiUp = false;
+    if (reactOn && enemyai::react::Landed(keptBefore)) {
+        guarded = false;
+    }
     if (guardAi) {
         enemydefend::NoteThreat(target);
         if (guarded) {
@@ -4638,6 +4802,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             const bool knocked =
                 stagger.on && guardstagger::Down(g_guardBook.Find(owner), GetTickCount64());
             const bool up = enemyguard::AiUp(w, ago) && !knocked;
+            aiUp = up;
             enemyguard::AiVerdict verdict = enemyguard::DecideAi(
                 mayGuard, true, up, guardCut != mushin::GuardCut::Kept);
             static ULONGLONG logged = 0;
@@ -4655,11 +4820,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     // shield_stop.txt (ShieldStop.h): a board is wood whatever his guard. A blow whose way goes through one
     // before it meets him is his shield's, and never cuts through; one that goes round it lands.
+    bool boardMet = false;
     if (!isAnimal && !smokeBlind && !fromDash) {
         shieldstop::Board board;
         if (shieldstop::Meets(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), hilt, from, ray.at,
                               g_swing.number(), target, &board)) {
-            guarded = shieldHolds = true;
+            guarded = shieldHolds = boardMet = true;
             guardCut = mushin::GuardCut::Kept;
             guard.type = board.type;
             guard.owner = board.bearer;
@@ -4703,6 +4869,68 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             Log("guard: guard_window_block.txt: an open guard window blocks VR hits: %s", on ? "ON" : "off");
         }
         windowBlock = on;
+    }
+    // enemy_react.txt (EnemyAIReact.h, docs/ENEMY-REACTIONS.md): the swing's ONE outcome on him, with
+    // his answer at its start: dodged (his sidestep runs: the blade misses), parried (his soft parry),
+    // guarded (the blade met his raised guard, his shield's wood, or his guard pose covers his front),
+    // cut through, or hurt; and kept for the rest of the swing.
+    enemyai::react::ContactOut react;
+    if (reactOn) {
+        enemyai::react::ContactIn rin;
+        rin.swing = swingNo;
+        rin.now = GetTickCount64();
+        rin.mayGuard = mayGuard && !kanashibari::IsBound(target);
+        rin.met = metThing;
+        rin.guardUp = aiUp;
+        rin.windowNow = mayGuard && fakeattack::GuardWindow(target) == 1;
+        rin.front = FacesFrom(target, hilt);
+        rin.cutsThrough = guardCut != mushin::GuardCut::Kept;
+        rin.board = boardMet;
+        react = enemyai::react::AtContact(target, rin);
+        using enemyai::react::Outcome;
+        if (react.caught) {
+            enemydodge::LetGo(target, "caught in his dodge (enemy_react.txt): his reaction to the blade plays");
+        }
+        if (react.outcome == Outcome::Dodged) {
+            if (!react.kept) {
+                fakeattack::Drop(target);
+                enemyai::react::Keep(target, swingNo, Outcome::Dodged, react.why,
+                                     "his sidestep, running already (no damage, no sparks)");
+            }
+            Why("he dodges it (enemy_react.txt)", target, vtable);
+            return false;
+        }
+        if (react.outcome == Outcome::Parried) {
+            if (react.kept) {
+                return false;  // turned aside already: this swing hits him no more
+            }
+            const int type = metThing && !boardMet ? guard.type : 7;  // what he parries with
+            return SoftParry(jin, target, hit, point, type, react.why);
+        }
+        if (react.outcome == Outcome::Guarded && !guarded) {
+            // His raised guard pose covers his front (no ray met his weapon): his guard takes it,
+            // so the guard the player sees and hears is what the blade gets.
+            guarded = true;
+            guard = {};
+            guard.type = 7;  // his katana
+            guard.owner = target;
+            for (int k = 0; k < 3; ++k) {
+                guard.at[k] = ray.at[k];
+            }
+        } else if (react.outcome == Outcome::CutThrough && !guarded) {
+            guarded = true;  // through the guard: the cut-through path below lands it
+            guard = {};
+            guard.type = 7;
+            guard.owner = target;
+            for (int k = 0; k < 3; ++k) {
+                guard.at[k] = ray.at[k];
+            }
+            if (guardCut == mushin::GuardCut::Kept) {
+                guardCut = mushin::GuardCut::Cut;
+            }
+        } else if (enemyai::react::Landed(react.outcome) && react.outcome != Outcome::CutThrough) {
+            guarded = false;
+        }
     }
     // The paired deflect (the combat arbiter, bout 93): it starts here, when the blade meets
     // him with his guard window open, from in front, in a swing that counts (it would hit him);
@@ -4828,10 +5056,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // when he carries one.
         const bool heavyHit = HeavyNow() && !thrust;
         bool gameReaction = false;  // WearGuard made a stagger or a break
+        int staggerGrade = 0;       // the guard stagger's (enemy_react.txt's outcome)
+        bool blockPlayed = false;
         if (stagger.on) {
             // guard_stagger.txt: his guard worn and broken, and his reaction (BRUTE-STAGGER.md).
             if (!realmParry) {
-                StaggerGuarded(stagger, hit, guard.owner, jin, ignore, point, thrust, heavyHit, guardPower);
+                staggerGrade =
+                    StaggerGuarded(stagger, hit, guard.owner, jin, ignore, point, thrust, heavyHit, guardPower);
             }
         } else if (!realmParry && (g_guardBreak.load(std::memory_order_relaxed) || heavyHit)) {
             const bool shield = enemyguard::IsShield(guard.type) ||
@@ -4842,7 +5073,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // plays for this stop and Mushin is off: his action alone, never a pair that takes Jin's
         // body (EnemyReactionGame.h; enemy_block_anim.txt).
         if (!stagger.on || realmParry) {
-            enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
+            blockPlayed = enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
                                      realmParry ? "kanashibari: bound"
                                      : guardAi ? "his own guard is up (enemy_guards.txt ai: no forced pose)"
                                                : enemyreaction::GuardSkip(deflect, gameReaction,
@@ -4850,6 +5081,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
+        if (reactOn) {
+            const enemyai::react::Outcome outcome =
+                enemyai::react::Refine(enemyai::react::Outcome::Guarded, staggerGrade);
+            const char* animation =
+                realmParry               ? "his frontal parry in Kanashibari's realm"
+                : staggerGrade == 3      ? "his guard break (the guard stagger's: its lines say what he plays)"
+                : staggerGrade == 2      ? "his stagger (the guard stagger's: its lines say what he plays)"
+                : staggerGrade == 1      ? "his Blocked reaction (the guard stagger's: its line says whether it STARTED)"
+                : blockPlayed            ? "his Blocked reaction (9): STARTED"
+                : guard.owner && guard.owner != target ? "the shield bearer's guard (he covers him)"
+                                         : "his own guard pose (the game's; no forced reaction)";
+            enemyai::react::Keep(target, swingNo, outcome,
+                                 react.why[0] ? react.why : "the blade met his guard", animation);
+        }
         return true;
     }
     // Said in the hit's line when it counts only because the guard just before (LB, or Jin's
@@ -4950,6 +5195,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     if (!isAnimal) {
         ++people;
+    }
+    // enemy_react.txt: the swing lands on him; his ring entry for it is closed, so the game's AI starts
+    // no guard of its own after the hit (his hurt is what he plays). A stagger or a break refines it.
+    if (reactOn) {
+        fakeattack::Drop(target);
+        enemyai::react::Keep(target, swingNo,
+                             wentThrough ? enemyai::react::Outcome::CutThrough : enemyai::react::Outcome::Hurt,
+                             react.why[0] ? react.why : "the blade got past his guard",
+                             "his hurt (the game's own reaction to the hit)");
     }
     g_metSwing = g_swing.number();
     NoteBladeMet(g_swing.number(), target);
@@ -5489,11 +5743,49 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             blow.blow.grade = guardstagger::Grade::None;
         }
     }
+    // enemy_react.txt hurt_way / hurt_sound (HurtReact.h, the owner after bout 401): his hurt goes the way
+    // the blow drove him, and the game's flesh cue is heard. Opened before the hit is made: his damage
+    // function, and the game's own cue, may come inside MakeHit.
+    if (jin) {
+        hurtreact::Blow hb;
+        float forward[3] = {}, feet[3] = {}, jinAt[3] = {};
+        if (Read(target + 0x150, forward, sizeof(forward))) {
+            hb.forward[0] = forward[0];
+            hb.forward[1] = forward[1];
+        }
+        Read(target + 0x180, feet, sizeof(feet));
+        Read(jin + 0x180, jinAt, sizeof(jinAt));
+        for (int k = 0; k < 3; ++k) {
+            hb.move[k] = hit.speed[k];
+            hb.at[k] = landed.at[k];
+            hb.feet[k] = feet[k];
+        }
+        hb.jin[0] = jinAt[0];
+        hb.jin[1] = jinAt[1];
+        damagepower::Swing swung;
+        swung.speed = landed.speed;
+        swung.height = landed.height;
+        swung.thrust = thrust;
+        swung.heavy = heavyCut;
+        swung.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+        const bool staggerAsked =
+            blow.on && blow.was.most > 0.0f && blow.blow.grade != guardstagger::Grade::None;
+        hurtreact::Open(target, g_swingNumber, hb, thrust, landed.speed,
+                        damagepower::Power(damagepower::Current(), swung), landed.killed, staggerAsked);
+    }
     if (!MakeHit(hit)) {
+        hurtreact::Drop(target);
         return false;
     }
     if (blow.on && blow.was.most > 0.0f) {
         ReactStagger(stagger, blow, target, jin, ignore, hit.at, heavyCut, "");
+        if (reactOn && (blow.blow.grade == guardstagger::Grade::Heavy || blow.blow.grade == guardstagger::Grade::Break)) {
+            enemyai::react::Keep(
+                target, swingNo,
+                enemyai::react::Refine(wentThrough ? enemyai::react::Outcome::CutThrough : enemyai::react::Outcome::Hurt,
+                                       static_cast<int>(blow.blow.grade)),
+                "the guard stagger: a heavy blow", "his stagger or break (the guard stagger's lines say what he plays)");
+        }
     }
     if (defend) {
         enemydefend::NoteRealHit(target);
@@ -5520,6 +5812,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     arbiter::NoteHit();
     Remember(landed);
+    shadowdouble::NoteStrike(target, false, g_swing.number());  // Bunshin: the double echoes it
     FeelHit(hit.amount, g_before, hit.target);
     ToDismember(hit, thrust, landed.speed, landed.killed, g_before, hilt, tip, "a real hit",
                 false, false);
@@ -5545,6 +5838,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
             Hit hit = *fallback;
             hit.amount = std::fmax(hit.amount,
                                    mushin::MushinHitAmount(plain, plain, health, mushin::Damage()));
+            if (urami::SpecialReady(target)) GrudgeCut(target, &hit.amount, true, "Mushin's strike");
             hit.throughGuard = true;
             const bool made = MakeHit(hit);
             const bool kills = made && !(health > hit.amount);
@@ -5897,6 +6191,8 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
             hit.amount = SureCap(target, hit.amount, "the challenge's chain-slash");
         }
     }
+    GrudgeCut(target, &hit.amount, damage == DashDamage::Mushin,
+              damage == DashDamage::Mushin ? "Mushin's dash strike" : "a dash cut");
     hit.throughGuard = true;
     t.amount = hit.amount;
     t.sent = true;
@@ -6014,6 +6310,13 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
                                    : "Mushin's strike";
     if (t.made) {
         mushin::NoteDashStrike(target, what);  // effects
+        // The Iai Flash's own cut: its shing, the slash and the glint, a pulse in the drawing hand.
+        if (iaiDash) {
+            float feet[3] = {};
+            const bool feetKnown = jin && Read(jin + 0x180, feet, sizeof(feet));
+            iaifx::Struck(t.hit.at, d.cut.known ? d.cut.move : nullptr, feetKnown ? feet : nullptr,
+                          g_iaiDash.side, kills, what);
+        }
     }
     if (d.counter) {
         CounterEffects(jin, target, t.hit, t.made, t.health, d.cut);
@@ -6407,6 +6710,7 @@ bool IaiMakeCut(Hit& hit, float plain, float damage, float exitSpeed, bool* kill
     const float health = Health(hit.target);
     *before = health;
     hit.amount = iai::HitAmount(plain, health, damage);
+    GrudgeCut(hit.target, &hit.amount, true, "a flash cut (Iai)");
     hit.throughGuard = true;
     const bool made = MakeHit(hit);
     *killed = made && !(health > hit.amount);
@@ -6691,6 +6995,10 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
             iai::kName, static_cast<unsigned long long>(k.target), apart / 100.0f, how,
             k.challenge ? (k.sure ? ", a challenge's, to kill" : ", a challenge's") : "",
             hit.amount, times, plain, health, killed ? "a kill" : "not a kill", left);
+        float feet[3] = {};
+        const bool feetKnown = jin && Read(jin + 0x180, feet, sizeof(feet));
+        iaifx::Struck(hit.at, nullptr, feetKnown ? feet : nullptr, k.side, killed,
+                      k.challenge ? "a challenge's flash cut" : "the own cut");
     } else {
         Log("%s: the own cut on %llX %.1f m: FAILED (%s)", iai::kName,
             static_cast<unsigned long long>(k.target), apart / 100.0f,
@@ -6729,14 +7037,95 @@ CounterCut CutNow(uintptr_t jin, uintptr_t target) {
     return cut;
 }
 
-void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
+// The dash's line to `target` (2026-12-18, bout 388: "It warped me through a building one time"):
+// the dash flies straight at him, so it needs the line clear. A wall, rock or house between (more
+// than 60 cm short of him) blocks it (`wall` true, `wallAt` cm out); so does a line that cannot be
+// checked now (`wall` false). Null: clear. One ray; the camera update only.
+const char* IaiLineBlocked(uintptr_t jin, uintptr_t ignore, uintptr_t target, float apart,
+                           bool* wall, float* wallAt) {
+    *wall = false;
+    *wallAt = 0.0f;
+    float jf[3] = {}, hf[3] = {};
+    if (!Read(jin + 0x180, jf, sizeof(jf)) || !Read(target + 0x180, hf, sizeof(hf))) {
+        return "the two places not read";
+    }
+    if (!groundray::CanCast()) return "no ray can be cast now (the line to him not checked)";
+    constexpr float kChest = 110.0f;  // cm over the feet: over low fences and steps
+    const float from[3] = {jf[0], jf[1], jf[2] + kChest};
+    const float to[3] = {hf[0], hf[1], hf[2] + kChest};
+    float hit[3], normal[3];
+    int surface = -1;
+    if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal, &surface)) {
+        const float d[2] = {hit[0] - jf[0], hit[1] - jf[1]};
+        *wallAt = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        if (*wallAt < apart - 60.0f) {
+            *wall = true;
+            return "a wall between";
+        }
+    }
+    return nullptr;
+}
+
+// The dash's line of sight for the pose thread's choice (Iai.h Sight): the lines it asked for,
+// one ray each (kMostTried at most), the answers noted for its next look.
+void IaiSightStep(uintptr_t jin, uintptr_t ignore, uint64_t now) {
+    iai::SightAsk ask;
+    if (!jin || !ignore || !groundray::CanCast() || !iai::TakeSightAsk(&ask)) return;
+    for (int i = 0; i < ask.n && i < iai::kMostTried; ++i) {
+        if (!ask.who[i]) continue;
+        const float apart = ApartOnGround(jin, ask.who[i]);
+        bool wall = false;
+        float wallAt = 0.0f;
+        if (IaiLineBlocked(jin, ignore, ask.who[i], apart, &wall, &wallAt) && !wall) continue;
+        iai::NoteSight(ask.who[i], wall, apart, wallAt, now);
+    }
+}
+
+void IaiDashStart(uintptr_t jin, uintptr_t ignore, const iai::Strike& first) {
     if (g_ownDash.live) {
         Log("%s: the dash on %llX: nothing (a dash is already out)", iai::kName,
-            static_cast<unsigned long long>(next.target));
-        iai::StrikeOver(next, iai::Route::Nothing, false, false);
+            static_cast<unsigned long long>(first.target));
+        iai::StrikeOver(first, iai::Route::Nothing, false, false);
         return;
     }
-    const float apart = ApartOnGround(jin, next.target);
+    // The line to him clear (IaiLineBlocked), else the next best fit the draw gave (bout 390: the
+    // first behind a wall, a reachable one in the cone): one ray each, kMostTried in all; a cut
+    // where he stands needs none. Never a dash through a wall.
+    iai::Strike next = first;
+    float apart = ApartOnGround(jin, next.target);
+    for (int tried = 0;; ++tried) {
+        const char* blocked = nullptr;
+        bool wall = false;
+        float wallAt = 0.0f;
+        if (next.dash) {
+            blocked = IaiLineBlocked(jin, ignore, next.target, apart, &wall, &wallAt);
+            if (blocked && wall) iai::NoteSight(next.target, true, apart, wallAt, GetTickCount64());
+        }
+        if (!blocked) break;
+        // The next one the draw gave that is strikable still.
+        int k = tried;
+        while (k < first.nexts && !StrikableNow(first.next[k].target)) ++k;
+        Log("%s: the dash on %llX, %.1f m away: REFUSED (%s, %.1f m out): no dash through walls%s",
+            iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f, blocked,
+            static_cast<double>(wallAt / 100.0f),
+            k < first.nexts ? "; the next best fit tried" : "");
+        if (k >= first.nexts) {
+            iai::StrikeOver(first, iai::Route::Nothing, false, false);
+            return;
+        }
+        const iai::Strike::Next& x = first.next[k];
+        next.target = x.target;
+        next.apart = x.apart;
+        next.aim = x.aim;
+        next.dash = x.dash;
+        next.attacking = x.attacking;
+        next.nexts = 0;
+        tried = k;  // the loop's ++ moves past him
+        apart = ApartOnGround(jin, next.target);
+        Log("%s: the flash's next fit: %llX, %.1f m away (%.1f m, %.0f deg off the gaze at the flash): %s",
+            iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
+            x.apart / 100.0f, x.aim, next.dash ? "the dash, its line checked" : "the cut where he stands");
+    }
     g_iaiDash = next;
     roommove::NoteFoe(next.target);
     roommove::SetDash(next.target);  // to his centre, fast; let go as the hit is made
@@ -6758,9 +7147,18 @@ void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
         iai::kName, static_cast<unsigned long long>(next.target), apart / 100.0f,
         next.apart / 100.0f, g_ownDash.cut.cut.height, g_ownDash.cut.cut.side,
         g_ownDash.cut.known ? "" : " (the blade not read: the dash's own)");
+    // The Iai Flash's look (IaiFxGame.h): the dash's line, only for a dash beyond the reach.
+    if (next.dash) {
+        float from[3] = {}, to[3] = {};
+        if (Read(jin + 0x180, from, sizeof(from)) && Read(next.target + 0x180, to, sizeof(to))) {
+            iaifx::DashLine(from, to);
+        }
+    }
 }
 
 void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool ready) {
+    iai::ChainTick(now);  // the slow motion after a paid kill (2026-12-18), each image
+    IaiSightStep(jin, ignore, now);  // the dash lines the choice asked for (Iai.h Sight)
     iai::Strike next;
     if (iai::TakeStrike(&next)) {
         if (g_iai.live) {
@@ -6786,7 +7184,7 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
         // 2026-12-11: `strike own` (the default) is the dash-kill near or far (the dash closes no
         // distance within the blade's reach: the hit comes at once).
         if (!next.challenge && (next.dash || next.settings.strike == iai::StrikeKind::Own)) {
-            IaiDashStart(jin, next);
+            IaiDashStart(jin, ignore, next);
             return;
         }
         if (next.settings.strike == iai::StrikeKind::Own) {
@@ -7295,6 +7693,71 @@ bool KageKill(uintptr_t jin, uintptr_t ignore, uintptr_t target, const char* whe
         KiKill(target, "Kage-Kubi's cut");
     }
     return made;
+}
+
+// A jutsu's strike (Ikazuchi's bolt, Ikazuchi.h; RealHit.h SpellHit): the game's own hit request
+// (MakeHit) on him, found as the Iai Flash's cut is (IaiCut: a fan of rays, else his own collision
+// part), through his guard, for `strikes` of his hits-to-kill floor (HitsToKill.h: his most health /
+// N by his class, the worn katana's perk too), else of the lent weapon's own amount when the floor
+// is not known (damage.txt off, or his most health not read). The game's damage step lands at least
+// that (NoteLeast, as StrikeFloor's). His reaction and his death are the game's own. Camera update.
+bool SpellHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, const char* why,
+                SpellStrike* out) {
+    *out = SpellStrike();
+    out->boss = BossForCut(target);
+    if (!g_ready.load(std::memory_order_relaxed) || g_failed.load()) {
+        out->why = !g_ready.load(std::memory_order_relaxed) ? "the game's hit code was not found"
+                                                            : "a hit failed earlier: hits are off until a restart";
+        return false;
+    }
+    if (!jin || !ignore) {
+        out->why = "the onryo is not known";
+        return false;
+    }
+    if (!Strikable(target) || LifeOf(target) != 0) {
+        out->why = "he is gone, dead, dying or an ally";
+        return false;
+    }
+    Hit hit;
+    float plain = 25.0f;
+    const char* how = nullptr;
+    if (const char* no = IaiCut(jin, ignore, target, &hit, &plain, &how)) {
+        out->why = no;
+        return false;
+    }
+    out->how = how;
+    const hitskill::Config c = hitskill::Current();
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    hitskill::Kind kind = hitskill::Kind::Normal;
+    const int n = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const float floor = c.on ? hitskill::Floor(most, n) * gear::FloorScale(kind) : 0.0f;
+    out->floored = floor > 0.0f;
+    out->amount = (out->floored ? floor : plain) * (strikes > 0.0f && std::isfinite(strikes) ? strikes : 1.0f);
+    out->before = Health(target);
+    hit.amount = out->amount;
+    hit.throughGuard = true;
+    if (out->floored) {
+        // The game's damage step lands at least this (its own divisors on an Oni and armour made up).
+        g_leastTarget = target;
+        g_leastId = hit.id;
+        g_least = out->amount;
+    }
+    out->made = MakeHit(hit);
+    out->killed = out->made && !(out->before > out->amount);
+    Log("%s: the spell's hit on %llX (%s, %s): %.2f strikes of %s %.1f = %.1f into %.2f health through his "
+        "guard (%s)%s",
+        why ? why : "a jutsu", static_cast<unsigned long long>(target), animal::Name(archetype), hitskill::Name(kind),
+        strikes, out->floored ? "his floor" : "the weapon's", out->floored ? floor : plain, out->amount, out->before,
+        how ? how : "?", !out->made ? ": the hit FAILED" : out->killed ? ": a kill" : "");
+    if (out->made) {
+        arbiter::NoteHit();
+        roommove::NoteFoe(target);
+        if (out->killed) KiKill(target, why ? why : "a jutsu's hit");
+    }
+    return out->made;
 }
 
 // A game move as the cut (kage_kubi.txt `pair assassinate|finisher|heavy`).
@@ -8419,7 +8882,8 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
     // From cover (sneak.txt cover_assassinate, Sneak.h AssassinArmedBy): the player's own crouch
     // as before, or the game's crouch, or its hidden stance (tall grass).
     const bool gameCrouched = sneak::CrouchRead() == 1;
-    const bool hidden = sneak::HiddenRead();
+    // In Sumigakure's ink the onryō is hidden wherever it stands (SumigakureGame.h).
+    const bool hidden = sneak::HiddenRead() || sumigakure::Cloaked();
     const bool down = sneak::AssassinArmedBy(feed.crouched, gameCrouched, hidden,
                                              sneak::CoverAssassinate());
     const bool armed = held && down && feed.config.on && feed.config.assassinate &&
@@ -8955,6 +9419,13 @@ bool KillMoveConfirmed() {
 }
 
 
+bool MoveAskedNow(gamemove::Kind* kind, uintptr_t* target) {
+    if (!Finishing() || g_moveConfirmed.load(std::memory_order_relaxed)) return false;
+    *kind = static_cast<gamemove::Kind>(g_moveKindNow.load(std::memory_order_relaxed));
+    *target = g_finishTarget.load(std::memory_order_relaxed);
+    return true;
+}
+
 bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock) {
     if (!KillMoveConfirmed()) {
         return false;
@@ -9000,6 +9471,13 @@ bool BreakMove(MoveBreak* out) {
 }
 
 bool StrikableNow(uintptr_t target) { return target && Strikable(target) && LifeOf(target) == 0; }
+
+bool SpellHit(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, const char* why, SpellStrike* out) {
+    SpellStrike none;
+    return SpellHitOn(jin, ignore, target, strikes, why, out ? out : &none);
+}
+
+bool IsBoss(uintptr_t person) { return person && BossForCut(person); }
 
 float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
@@ -9234,6 +9712,26 @@ void SetShield(const ShieldFeed& feed) {
     }
 }
 
+bool HeldShield(int side, HeldShieldNow* out) {
+    if (!out || (side != 0 && side != 1)) return false;
+    ShieldFeed feed;
+    {
+        std::lock_guard guard(g_shieldLock);
+        const uint64_t tick = g_heldShieldTick[side];
+        if (tick == 0 || GetTickCount64() - tick > 150) return false;
+        feed = g_heldShield[side];
+    }
+    if (!feed.held || !shieldbash::OuterFace(feed.frame, out->normal)) return false;
+    float local[shieldbash::kFacePoints][3];
+    shieldbash::FaceLocal(feed.face, local);
+    shieldbash::ToWorld(local[0], feed.frame, out->centre);
+    out->side = side;
+    out->mass = feed.mass;
+    out->name = feed.name && feed.name[0] ? feed.name : "a shield";
+    out->bash = feed.bash;
+    return true;
+}
+
 namespace {
 std::atomic<uint32_t> g_chargedPunches{0};
 }  // namespace
@@ -9370,6 +9868,8 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
     *before = Health(target);
     if (!(*before > 0.0f)) {
         no = "no health left (dead or downed)";
+        // corpse_hits.txt (CorpseHit.h): a blunt blow on the dead (the ragdoll checks he is dead).
+        if (!beast) ragdoll::NoteDeadHit(target, ray.at, velocity, 1, what);
         return 0;
     }
     // The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown).
@@ -9921,6 +10421,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
         }
         swing->Hit(target);
         NoteFoe(target);
+        if (!beast) shadowdouble::NoteStrike(target, true, swing->number() * 2u + (side ? 1u : 0u));  // Bunshin (one id a fist)
         xr::PunchPulse(side, weapon::StrikeFeel(hands, speed));
         const bool killed = !(before > hit.amount);
         if (where.part == damage::Part::Head && !beast && critical) {
@@ -9990,6 +10491,7 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     }
     const bool made = MakeHit(hit);
     const bool killed = made && !(before > hit.amount);
+    if (made && !beast) shadowdouble::NoteStrike(target, true, swing->number() * 2u + (side ? 1u : 0u));  // Bunshin (one id a fist)
     if (made && where.part == damage::Part::Head && !beast) {
         HeadKick(jin, target, ray.at, velocity, measured, killed);
     } else if (made && !beast) {
@@ -11060,13 +11562,15 @@ struct BashFace {
     float normal[3] = {};  // its outer face (unit)
     float centre[3] = {};  // its middle
     float root[3] = {};    // Jin's place: a push is measured away from it, toward whom it meets
+    float body[3] = {};    // the body's share of each point's motion (ShieldBash.h BodyShare), cm/s
     int side = -1;         // the hand: 0 the left, 1 the right
     float mass = 0.0f;
     const char* name = "a shield";  // a literal
     shieldbash::Config config;
 };
 
-// A ray of a held shield met something at `velocity` (that point's, cm/s, Jin's run left out): a
+// A ray of a held shield met something at `velocity` (that point's, cm/s, with the body's share of
+// Jin's run, shield_bash_run: BashFace body): a
 // person its face drives into at shield_bash_hit or more along it is BUMPED, at
 // shield_bash_launch SENT FLYING (ShieldBash.h). Through the blunt path (BluntTarget: a person,
 // alive, no ally, once a stroke; held just after a block). True if it hit.
@@ -11078,6 +11582,15 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
     const shieldbash::Grade grade = f.ok ? shieldbash::GradeOf(f.push, face.config) : shieldbash::Grade::None;
     const int side = face.side == 0 ? 0 : 1;
     const char* hand = unarmed::HandName(side);
+    // 2026-12-18: how much of that push is the body's own run (shield_bash_run), for each line.
+    char run[96];
+    {
+        const float d = std::sqrt(toward[0] * toward[0] + toward[1] * toward[1]);
+        const float bodyToward =
+            d > 1.0f ? (face.body[0] * toward[0] + face.body[1] * toward[1]) / d : 0.0f;
+        std::snprintf(run, sizeof(run), "; the body's run %.0f cm/s of it (shield_bash_run x%.2f)",
+                      std::isfinite(bodyToward) ? bodyToward : 0.0f, shieldbash::Valid(face.config).run);
+    }
     if (grade == shieldbash::Grade::None) {
         // A person met, but not by its face driving in: said once a stroke.
         static uint32_t saidStroke = 0;
@@ -11089,10 +11602,10 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
                 ++g_bashTally.edge;
             }
             Log("shield bash: %s (the %s hand) met %llX at %.0f cm/s, but NO bash: %s (%.0f cm/s toward "
-                "him, %.0f deg off that; the point %.0f cm %s it)",
+                "him, %.0f deg off that; the point %.0f cm %s it%s)",
                 face.name, hand, static_cast<unsigned long long>(who), f.speed,
                 f.ok ? "slower than shield_bash_hit toward him" : f.why, f.push, f.off, std::fabs(f.ahead),
-                f.ahead < 0.0f ? "behind" : "in front of");
+                f.ahead < 0.0f ? "behind" : "in front of", run);
         }
         return false;
     }
@@ -11176,11 +11689,11 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
                                    : StumbleOrStagger(jin, ignore, target, way, rank == eliteboss::Rank::Boss, &hit,
                                                       text, sizeof(text));
         ++g_bashTally.bumps;
-        Log("shield bash: %s (the %s hand) BUMPS %llX (%s) at %.0f cm/s along its face (%.0f cm/s, %.0f deg "
-            "off it; shield_bash_hit %.0f, shield_bash_launch %.0f)%s: %.1f into %.2f health (x%.2f of the "
+        Log("shield bash: %s (the %s hand) BUMPS %llX (%s) at %.0f cm/s toward him (%.0f cm/s, %.0f deg "
+            "off it; shield_bash_hit %.0f, shield_bash_launch %.0f%s)%s: %.1f into %.2f health (x%.2f of the "
             "katana's %.1f); his guard %.1f of %.1f, worn %.1f%s; %s%s",
             face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.hit,
-            c.launch,
+            c.launch, run,
             grade == shieldbash::Grade::Launch
                 ? " (hard enough to launch, but Mushin, a standoff, a game's move or its slow motion: a bump)"
                 : "",
@@ -11261,10 +11774,10 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
     xr::CuePulse(0.7f, 160, haptics::Category::Impact);
     BodyKick(jin, target, ray.at, velocity, measured, killed);
     ++g_bashTally.launches;
-    Log("shield bash: %s (the %s hand) SENDS %llX (%s) FLYING at %.0f cm/s along its face (%.0f cm/s, %.0f deg "
-        "off it; shield_bash_launch %.0f), impulse x%.2f (mass %.2f, force x%.2f): %.1f into %.2f health (x%.2f "
+    Log("shield bash: %s (the %s hand) SENDS %llX (%s) FLYING at %.0f cm/s toward him (%.0f cm/s, %.0f deg "
+        "off it; shield_bash_launch %.0f%s), impulse x%.2f (mass %.2f, force x%.2f): %.1f into %.2f health (x%.2f "
         "of the katana's %.1f), through his guard%s; %s%s%s; %s %.1f m in %.2f s along (%.2f %.2f); %s%s",
-        face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.launch, impulse,
+        face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.launch, run, impulse,
         face.mass, c.force, hit.amount, before, c.damage, plain, effect.guardBreak ? ", his guard BROKEN" : "",
         fall, *reaction ? "; " : "", reaction,
         distance > 0.0f ? (launched ? "launched" : "NOT launched (his place could not be read)")
@@ -11358,7 +11871,12 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     const bool timed = lastKnown && dt > 0.0f && dt <= 0.5f;
     float rootMove[3] = {};
     for (int k = 0; k < 3 && timed; ++k) {
-        rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the shield's
+        rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the hand's
+    }
+    // 2026-12-18 (the owner: "Hard shield bash should happen easily when running"): the body's run
+    // on the ground counts shield_bash_run times (ShieldBash.h BodyShare); none past kMostBody.
+    if (timed) {
+        shieldbash::BodyShare(rootMove, config.run, face.body);
     }
     float velocity[kRaysMade][3] = {};
     float best = 0.0f;
@@ -11367,7 +11885,8 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         float size = 0.0f, push = 0.0f;
         for (int k = 0; k < 3; ++k) {
             velocity[i][k] = (here[i][k] - last[i][k]) / dt - rootMove[k];
-            size += velocity[i][k] * velocity[i][k];
+            size += velocity[i][k] * velocity[i][k];  // the hand's alone, for the jump test
+            velocity[i][k] += face.body[k];
         }
         {  // away from Jin on the ground: toward whoever it can meet (PushToward)
             const float out[3] = {here[i][0] - feed.root[0], here[i][1] - feed.root[1], 0.0f};
@@ -11705,88 +12224,6 @@ void SwapTrack(Track& t) {
 }
 
 
-// --- Ghost Host (GhostHost.h): the hand-sign spell's echo strikes --------------------------
-//
-// The cast comes from the XR thread (CastGhostHost); everything else is the camera update's
-// own (GhostHostStep, in Update next to the dashes, where rays may be cast).
-std::mutex g_ghostLock;
-ghosthost::Config g_ghostConfig;  // ghost_host.txt (SetGhostHost)
-std::atomic<bool> g_ghostAsk{false};
-std::atomic<float> g_ghostAskPower{1.0f};  // the cast's (Jutsu.h PowerOf)
-float g_ghostPower = 1.0f;                 // the live host's: more ghosts (the camera update)
-std::atomic<bool> g_ghostUp{false};  // g_ghost.live, for any thread (the toggle)
-std::atomic<uint32_t> g_jinStruck{0};  // hits on Jin with damage (NoteJinStruck)
-
-struct GhostRun {
-    bool live = false;
-    uint64_t at = 0;
-    uint64_t listedAt = 0;
-    uintptr_t foes[ghosthost::kMostGhosts] = {};
-    int count = 0;
-    ghosthost::EchoTimer echo;
-    uint32_t struckSeen = 0;
-    int swings = 0;     // echoed
-    int hits = 0;       // echo hits made
-    int taken = 0;      // hits Jin took
-    float spent = 0.0f; // Resolve taken (cast included)
-    bool emptied = false; // Ki: a running cost (a hit dealt or taken) found it empty
-    uint64_t struckAt = 0;  // the last strike or echo (the ghosts' own strike counts from it)
-    int strikes = 0;        // the ghosts' own strikes (volleys)
-    int ownHits = 0;        // hits of those
-    int smokes = 0;         // spirit smokes made
-    int sounds = 0;         // spawn-in sounds played
-    ghosthost::SmokeGate smoke;
-};
-GhostRun g_ghost;  // the camera update's own
-
-ghosthost::Config GhostConfig() {
-    std::lock_guard lock(g_ghostLock);
-    return g_ghostConfig;
-}
-
-// The enemies in the fight near Jin, added to the ghosts (up to `most`); the dead let go.
-void GhostList(const ghosthost::Config& c, GhostRun& r) {
-    int kept = 0;
-    for (int i = 0; i < r.count; ++i) {
-        if (Strikable(r.foes[i]) && LifeOf(r.foes[i]) == 0) r.foes[kept++] = r.foes[i];
-    }
-    r.count = kept;
-    debugtools::NearFoe listed[32];
-    debugtools::FoeCount count;
-    const int n = debugtools::AllFoesNear(listed, 32, c.range * 100.0f, &count);
-    const int most = jutsu::Empowered(c.most, g_ghostPower, ghosthost::kMostGhosts);
-    for (int i = 0; i < n && r.count < most; ++i) {
-        const uintptr_t who = listed[i].who;
-        if (!who || !(listed[i].aware || FoughtLately(who) || debugtools::InFight(who))) continue;
-        if (ghostclones::IsClone(who)) continue;
-        if (!Strikable(who) || LifeOf(who) != 0) continue;
-        bool have = false;
-        for (int k = 0; k < r.count && !have; ++k) have = r.foes[k] == who;
-        if (!have) r.foes[r.count++] = who;
-    }
-}
-
-// The ghost's anchor for `foe`, at chest height (the world, cm).
-bool GhostAnchor(uintptr_t jin, uintptr_t foe, float anchorCm, float out[3], float* apart) {
-    float a[3] = {}, b[3] = {};
-    if (!Read(jin + 0x180, a, sizeof(a)) || !Read(foe + 0x180, b, sizeof(b))) return false;
-    float flat[2];
-    if (!ghosthost::Anchor(a, b, anchorCm, flat)) return false;
-    out[0] = flat[0];
-    out[1] = flat[1];
-    out[2] = b[2] + 130.0f;
-    if (apart) *apart = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
-    // A visible clone up for him (ghost_host.txt "visible"): the echo comes from its chest.
-    float c[3] = {};
-    const uintptr_t clone = ghostclones::CloneFor(foe);
-    if (clone && Read(clone + 0x180, c, sizeof(c)) && std::isfinite(c[0] + c[1] + c[2])) {
-        out[0] = c[0];
-        out[1] = c[1];
-        out[2] = c[2] + 130.0f;
-    }
-    return true;
-}
-
 // Iai's empty flash (IaiGame.cpp: a fast draw with no enemy to dash to): a glint off the blade's
 // tip along its motion, so the draw never feels dead.
 void EmptyFlashNow() {
@@ -11807,380 +12244,9 @@ void EmptyFlashNow() {
     blockhit::Contact(&burst, -1, true);
 }
 
-// Sparks where a ghost stands or strikes (sparks.txt shows them; the newest two are drawn).
-void GhostSparks(const float at[3], float power) {
-    static uint32_t count = 0;
-    sparks::Burst burst;
-    for (int k = 0; k < 3; ++k) {
-        burst.at[k] = at[k];
-        burst.away[k] = k == 2 ? 1.0f : 0.0f;
-    }
-    burst.power = power;
-    burst.size = 0.6f;
-    burst.seed = 0x27D4EB2Fu * ++count;
-    blockhit::Contact(&burst, -1, true);
-}
-
-// The ghost's look and sound (2026-12-11, the owner: "it didn't do anything"): the game's smoke
-// bomb set off at `feet` (the spirit smoke; GhostHost.h SmokeGate paces it), and the Legends
-// spawn-in's cue played there (Spirit's, which plays on this build). The game's thread.
-constexpr uint64_t kGhostSound = fxcat::NameHash("fx_legends_player_spawn_in");
-void GhostShow(uintptr_t jin, GhostRun& r, int slot, const float feet[3], const ghosthost::Config& c,
-               uint64_t now, const char* why) {
-    if (!std::isfinite(feet[0] + feet[1] + feet[2])) return;
-    static bool toldNoSmoke = false;
-    bool fused = false;
-    if (r.smoke.Allow(slot, now, c.smoke)) {
-        if (smokeatpoint::Ready(&fused) && fused) {
-            if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
-                                    why)) {
-                ++r.smokes;
-            }
-        } else if (!toldNoSmoke) {
-            toldNoSmoke = true;
-            Log("%s: the spirit smoke: the game's smoke bomb code was not found (SmokeAtPoint): "
-                "the ghosts show by their sound, sparks and the hits' blood only",
-                ghosthost::kName);
-        }
-    }
-    static uint64_t soundAt = 0;
-    if (jin && now >= soundAt + 120) {  // one cue for strikes in the same moment
-        soundAt = now;
-        if (chihomura::SoundPlayOnce(jin, kGhostSound, feet) == 1) ++r.sounds;
-    }
-}
-
-// Ki while on (KiGame.h), else Jin's Resolve.
-bool GhostResolve(float* value) { return ki::Read(g_base, value); }
-
-// Ghost Host's cost: Ki's keys while on (ki.txt `cost ghost_host`), else ghost_host.txt's.
-float GhostCost(const ghosthost::Config& c) { return ki::Cost(ki::Ability::GhostHost, c.cost); }
-
-void GhostSpend(const ghosthost::Config& c, GhostRun& r, float amount, const char* what) {
-    if (!(amount > 0.0f) || c.dry) return;
-    if (ki::Free()) return;  // free (ki.txt free; or, with ki.txt off, infinite_resolve.txt)
-    float before = 0.0f, after = 0.0f;
-    const bool known = GhostResolve(&before);
-    const bool spent = known && ki::Spend(g_base, ki::Ability::GhostHost, amount);
-    GhostResolve(&after);
-    if (spent) r.spent += amount;
-    if (ki::On() && r.live && std::strcmp(what, "the cast") != 0 && !(after > 0.001f)) r.emptied = true;
-    Log("%s: %.2f %s for %s: %s", ghosthost::kName, amount, ki::Unit(), what,
-        !known   ? "Resolve is not known (mushin.txt `resolve at`): not spent"
-        : spent  ? "spent"
-                 : "the write FAILED");
-    if (spent) Log("%s: %s %.2f -> %.2f", ghosthost::kName, ki::Unit(), before, after);
-}
-
-// The spell ends (`why`): the clones go, the log's summary. Turned off by its sign: each ghost
-// vanishes in the spirit smoke, a firm pulse and the banner "Ghost Host: off".
-void GhostEnd(uintptr_t jin, const ghosthost::Config& c, ghosthost::End why, uint64_t now) {
-    const bool toggled = why == ghosthost::End::Toggled;
-    int puffs = 0;
-    if (toggled && jin && c.smoke > 0.0f) {
-        bool fused = false;
-        const bool smoke = smokeatpoint::Ready(&fused) && fused;
-        for (int i = 0; smoke && i < g_ghost.count; ++i) {
-            float anchor[3];
-            if (!GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, nullptr)) continue;
-            const float feet[3] = {anchor[0], anchor[1], anchor[2] - 130.0f};
-            if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
-                                    "Ghost Host: a ghost vanishes")) {
-                ++puffs;
-            }
-        }
-        float at[3] = {};
-        if (Read(jin + 0x180, at, sizeof(at)) && chihomura::SoundPlayOnce(jin, kGhostSound, at) == 1) {
-            ++g_ghost.sounds;
-        }
-    }
-    g_ghost.live = false;
-    g_ghostUp.store(false, std::memory_order_relaxed);
-    ghostclones::End(ghosthost::EndName(why));
-    mushin::SkillGust(0.3f);
-    if (toggled) {
-        xr::CuePulse(0.6f, 160);
-        xr::debugpanellayer::ShowBanner("Ghost Host: off", 2000, ki::kYawDeg, ki::kPitchDeg);
-    }
-    Log("%s: ENDS (%s) after %.1f s: %d swing(s) echoed, %d own strike(s), %d echo hit(s) "
-        "(%d of them the ghosts' own), %d hit(s) taken, %.2f Resolve spent; %d spirit smoke(s), "
-        "%d sound(s)%s",
-        ghosthost::kName, ghosthost::EndName(why), (now - g_ghost.at) / 1000.0, g_ghost.swings,
-        g_ghost.strikes, g_ghost.hits, g_ghost.ownHits, g_ghost.taken, g_ghost.spent, g_ghost.smokes,
-        g_ghost.sounds, toggled ? (puffs > 0 ? "; the ghosts vanish in smoke, banner \"Ghost Host: off\""
-                                             : "; banner \"Ghost Host: off\" (no smoke made)")
-                                : "");
-}
-
-void GhostStart(uintptr_t jin, const ghosthost::Config& c, uint64_t now, bool dead) {
-    if (!c.on) {
-        Log("%s: cast, but ghost_host.txt says \"off\": nothing happens", ghosthost::kName);
-        jutsu::Refund(jutsu::Spell::GhostHost, "ghost_host.txt says off");
-        return;
-    }
-    if (!jin || dead) {
-        Log("%s: cast, but Jin is not known or down: nothing happens", ghosthost::kName);
-        jutsu::Refund(jutsu::Spell::GhostHost, "Jin is not known or down");
-        return;
-    }
-    if (g_ghost.live) {
-        GhostEnd(jin, c, ghosthost::End::Toggled, now);  // the toggle: its sign again turns it off
-        return;
-    }
-    float resolve = 0.0f;
-    const bool known = GhostResolve(&resolve);
-    const bool free = ki::Free();
-    if (c.resolveProbe) {
-        // P3: a direct write of -0.5; does the HUD's bar follow?
-        float after = 0.0f;
-        const bool wrote = known && mushin::SpendJinResolve(g_base, 0.5f);
-        const bool read = GhostResolve(&after);
-        Log("%s: RESOLVE PROBE: before %.3f%s, a direct write of -0.5 %s, after %.3f%s: say "
-            "whether the HUD's Resolve bar moved now (or only at the game's next change)",
-            ghosthost::kName, resolve, known ? "" : " (NOT known)", wrote ? "made" : "NOT made",
-            after, read ? "" : " (NOT read)");
-        if (read) resolve = after;
-    }
-    ghosthost::Config paying = c;
-    paying.cost = GhostCost(c);
-    if (!ghosthost::MayCast(paying, known, resolve, free)) {
-        Log("%s: refused: %.2f %s, it costs %.2f", ghosthost::kName, resolve, ki::Unit(),
-            paying.cost);
-        ki::Refuse(ki::Ability::GhostHost, ki::Refusal::NotEnough, resolve, paying.cost);
-        jutsu::Refund(jutsu::Spell::GhostHost, "Ghost Host refused it (Resolve)");
-        return;
-    }
-    g_ghost = GhostRun{};
-    g_ghost.live = true;
-    g_ghostUp.store(true, std::memory_order_relaxed);
-    g_ghost.at = now;
-    g_ghost.listedAt = now;
-    g_ghost.struckAt = now;
-    g_ghost.struckSeen = g_jinStruck.load(std::memory_order_relaxed);
-    g_ghost.echo.Skip(g_swing.number());  // the swing now (if any) is not echoed
-    GhostList(c, g_ghost);
-    GhostSpend(c, g_ghost, paying.cost, "the cast");
-    mushin::SkillGust(0.6f);  // the clone's wind (mushin_wind.txt), and a long pulse
-    char list[ghosthost::kMostGhosts * 32] = "";
-    char lasts[48];
-    if (c.time > 0.0f) {
-        std::snprintf(lasts, sizeof(lasts), "%.0f s", c.time);
-    } else {
-        std::snprintf(lasts, sizeof(lasts), "until its sign turns it off");
-    }
-    for (int i = 0; i < g_ghost.count; ++i) {
-        float anchor[3], apart = 0.0f;
-        const bool placed = GhostAnchor(jin, g_ghost.foes[i], c.anchor, anchor, &apart);
-        if (placed) {
-            GhostSparks(anchor, 0.7f);
-            const float feet[3] = {anchor[0], anchor[1], anchor[2] - 130.0f};
-            GhostShow(jin, g_ghost, i, feet, c, now, "Ghost Host: a ghost appears");
-        }
-        char one[48];
-        std::snprintf(one, sizeof(one), "%s%llX %.1f m", i ? ", " : "",
-                      static_cast<unsigned long long>(g_ghost.foes[i]), apart / 100.0f);
-        std::strncat(list, one, sizeof(list) - std::strlen(list) - 1);
-    }
-    ghostclones::Begin(c, jin, g_ghost.foes, g_ghost.count, now);
-    Log("%s: UP%s: %d ghost(s) (%s), %.0f%% of the weapon's damage per echo, %s, %.2f "
-        "Resolve a hit dealt, %.2f a hit taken%s; the ghosts strike on their own %s; spirit smoke "
-        "%s (%d made at the cast)",
-        ghosthost::kName, c.dry ? " (DRY: no hits, no Resolve)" : "", g_ghost.count,
-        g_ghost.count ? list : "no enemy in the fight yet", c.echo * 100.0f, lasts, c.perHit,
-        c.perTaken, free ? " (infinite_resolve.txt: free)" : "",
-        c.strike > 0.0f ? "every few s (ghost_host.txt strike)" : "never (strike 0)",
-        c.smoke > 0.0f ? "on" : "off (smoke 0)", g_ghost.smokes);
-}
-
-// The echo of swing `number`: one hit on every ghosted enemy Jin's blade did not meet. `own`:
-// the ghosts' own strike instead (no swing; free), GhostHost.h `strike`.
-void GhostEcho(uintptr_t jin, uintptr_t ignore, const ghosthost::Config& c, uint32_t number,
-               bool own, uint64_t now) {
-    const bool heavy = !own && g_heavyOn.load(std::memory_order_relaxed) && g_heavy.HeavyIn(number);
-    const char* kind = own ? "the ghosts' own strike" : "swing";
-    int made = 0, tried = 0;
-    for (int i = 0; i < g_ghost.count; ++i) {
-        const uintptr_t foe = g_ghost.foes[i];
-        if (!Strikable(foe) || LifeOf(foe) != 0) continue;
-        if (!own && BladeMetIn(number, foe)) {
-            if (c.dry) {
-                Log("%s DRY: swing %u: %llX skipped (Jin's own blade met him)", ghosthost::kName,
-                    number, static_cast<unsigned long long>(foe));
-            }
-            continue;
-        }
-        ++tried;
-        float anchor[3], apart = 0.0f;
-        if (!GhostAnchor(jin, foe, c.anchor, anchor, &apart)) continue;
-        Hit hit;
-        float plain = 25.0f;
-        groundray::BladeHit met;
-        const char* why = RayHitOn(jin, ignore, foe, &hit, &plain, anchor, &met);
-        const bool guarding = (g_pairOn.load(std::memory_order_relaxed) && ReactingToJin(foe)) ||
-                              (g_soloOn.load(std::memory_order_relaxed) && SoloReactingNow(foe));
-        const float health = Health(foe);
-        hit.amount = ghosthost::EchoAmount(plain, c.echo);
-        hit.throughGuard = heavy;
-        if (c.dry || why) {
-            Log("%s%s: %s %u on %llX, %.1f m from Jin: %s; %s, %.1f damage (%.0f%% of %.1f) "
-                "into %.2f health%s",
-                ghosthost::kName, c.dry ? " DRY" : "", kind, number, static_cast<unsigned long long>(foe),
-                apart / 100.0f, why ? why : "the ray from his ghost reaches him",
-                guarding ? (heavy ? "he guards, a heavy swing: through it" : "he guards: blocked")
-                         : "not guarding",
-                hit.amount, c.echo * 100.0f, plain, health, c.dry ? " (no hit: dry)" : ": no hit");
-            continue;
-        }
-        if (!MakeHit(hit)) {
-            Log("%s: %s %u on %llX: the game's hit was NOT made", ghosthost::kName, kind, number,
-                static_cast<unsigned long long>(foe));
-            continue;
-        }
-        ++made;
-        GhostSparks(met.at, 0.8f);
-        float feet[3] = {};
-        if (Read(foe + 0x180, feet, sizeof(feet))) {
-            GhostShow(jin, g_ghost, i, feet, c, now, "Ghost Host: a ghost strikes");
-        }
-        Log("%s: %s %u: echo hit on %llX, %.1f m away, %.1f damage into %.2f health%s",
-            ghosthost::kName, kind, number, static_cast<unsigned long long>(foe), apart / 100.0f,
-            hit.amount, health,
-            guarding ? (heavy ? " (he guards: a heavy swing goes through)" : " (he guards: blocked)")
-                     : "");
-    }
-    g_ghost.struckAt = now;
-    g_ghost.hits += made;
-    if (own) {
-        ++g_ghost.strikes;
-        g_ghost.ownHits += made;
-        if (tried == 0 && !c.dry) {
-            Log("%s: the ghosts' own strike %u: no ghosted enemy to strike (%d ghost(s))",
-                ghosthost::kName, number, g_ghost.count);
-        }
-        return;  // free: the cast paid for them
-    }
-    ++g_ghost.swings;
-    if (made > 0) {
-        char what[64];
-        std::snprintf(what, sizeof(what), "%d echo hit(s) of swing %u", made, number);
-        GhostSpend(c, g_ghost, ghosthost::Drain(c, made, 0), what);
-    } else if (tried == 0 && !c.dry) {
-        Log("%s: swing %u: no ghosted enemy to echo on (%d ghost(s))", ghosthost::kName, number,
-            g_ghost.count);
-    }
-}
-
-void GhostHostStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
-    const bool ask = g_ghostAsk.exchange(false, std::memory_order_relaxed);
-    if (!ask && !g_ghost.live) return;
-    const ghosthost::Config c = GhostConfig();
-    const bool may = g_ready.load(std::memory_order_relaxed) && !g_failed.load();
-    if (ask) {
-        if (!may) {
-            Log("%s: cast, but the real hits are not ready (or failed): nothing happens",
-                ghosthost::kName);
-            jutsu::Refund(jutsu::Spell::GhostHost, "the real hits are not ready");
-        } else {
-            // A cast (not the toggle's off): its power, for this host.
-            if (!g_ghost.live) {
-                g_ghostPower = g_ghostAskPower.load(std::memory_order_relaxed);
-                if (g_ghostPower != 1.0f) {
-                    Log("%s: EMPOWERED (two hands): up to %d ghosts (x%.1f)", ghosthost::kName,
-                        jutsu::Empowered(c.most, g_ghostPower, ghosthost::kMostGhosts), g_ghostPower);
-                }
-            }
-            GhostStart(jin, c, now, dead);
-        }
-    }
-    if (!g_ghost.live) return;
-    if (now - g_ghost.listedAt >= 1000) {  // newcomers to the fight get a ghost too
-        g_ghost.listedAt = now;
-        GhostList(c, g_ghost);
-    }
-    ghostclones::Step(c, jin, g_ghost.foes, g_ghost.count, now);  // "visible": the clones
-    // Hits Jin took while it lasts.
-    const uint32_t struck = g_jinStruck.load(std::memory_order_relaxed);
-    const int taken = static_cast<int>(struck - g_ghost.struckSeen);
-    g_ghost.struckSeen = struck;
-    if (taken > 0) {
-        g_ghost.taken += taken;
-        char what[48];
-        std::snprintf(what, sizeof(what), "%d hit(s) Jin took", taken);
-        GhostSpend(c, g_ghost, ghosthost::Drain(c, 0, taken), what);
-    }
-    // The player's swings: each that is a cut or a thrust, fast enough, echoes at its end.
-    const bool qualified = g_swing.active() && g_swing.peak() >= c.speed &&
-                           g_swing.Judge(100.0f, g_run).stroke != swing::Stroke::None;
-    const uint32_t echo = g_ghost.echo.Update(g_swing.number(), g_swing.active(), qualified, now);
-    if (echo != 0 && jin && ignore && may && !dead && !g_moving.load(std::memory_order_relaxed)) {
-        ghostclones::Swing(c, echo);  // "visible": each clone is asked an attack at its enemy
-        GhostEcho(jin, ignore, c, echo, false, now);
-    } else if (jin && ignore && may && !dead && !g_moving.load(std::memory_order_relaxed) &&
-               ghosthost::StrikeDue(c, g_ghost.struckAt, now, g_ghost.count)) {
-        // The ghosts' own strike (GhostHost.h `strike`): with no swing of Jin's (his sword may
-        // be sheathed), each ghosted enemy is struck by his ghost, seen and heard.
-        const uint32_t number = static_cast<uint32_t>(g_ghost.strikes + 1);
-        ghostclones::Swing(c, number);
-        GhostEcho(jin, ignore, c, number, true, now);
-    }
-    ghosthost::World w;
-    w.down = dead || g_downed.load(std::memory_order_relaxed);
-    w.riding = g_mounts.mount() != 0;
-    w.cutscene = clockslot::CutsceneNow(now);
-    w.menu = clockslot::MenuNow(now);
-    w.resolveKnown = GhostResolve(&w.resolve);
-    // Ki: the cast may take the last key; it ends when a hit's cost finds Ki empty, not at once.
-    if (ki::On() && !g_ghost.emptied) w.resolve = w.resolve > 1.0f ? w.resolve : 1.0f;
-    w.free = ki::Free();
-    w.foes = g_ghost.count;
-    const ghosthost::End end = ghosthost::EndNow(c, w, now - g_ghost.at);
-    if (end != ghosthost::End::None) GhostEnd(jin, c, end, now);
-}
-
 }  // namespace
 
 void EmptyFlash() { EmptyFlashNow(); }
-
-void SetGhostHost(bool exists, const std::string& text) {
-    const ghosthost::Config c = ghosthost::Parse(exists, text);
-    ghosthost::Config was;
-    {
-        std::lock_guard lock(g_ghostLock);
-        was = g_ghostConfig;
-        g_ghostConfig = c;
-    }
-    static bool told = false;
-    if (!told || was.on != c.on || was.dry != c.dry || was.resolveProbe != c.resolveProbe ||
-        was.echo != c.echo || was.time != c.time || was.range != c.range || was.most != c.most ||
-        was.cost != c.cost || was.perHit != c.perHit || was.perTaken != c.perTaken ||
-        was.speed != c.speed || was.anchor != c.anchor || was.strike != c.strike ||
-        was.smoke != c.smoke || was.visible != c.visible ||
-        was.visibleProbe != c.visibleProbe || was.attackKey != c.attackKey) {
-        told = true;
-        Log("%s: ghost_host.txt %s: %s%s%s; echo %.2f of the weapon's damage, %.0f s, within %.0f m, "
-            "at most %d ghosts %.0f cm in front of each, cost %.2f, %.2f a hit dealt, %.2f a hit "
-            "taken, swings from %.0f cm/s; the ghosts' own strike every %.1f s (0: none), the spirit "
-            "smoke at most every %.1f s a ghost (0: none)%s%s%s",
-            ghosthost::kName, exists ? "there" : "not there", c.on ? "ON" : "OFF",
-            c.dry ? ", DRY (P2: logs, no hits, no Resolve)" : "",
-            c.resolveProbe ? ", RESOLVE PROBE (P3)" : "", c.echo, c.time, c.range, c.most,
-            c.anchor, c.cost, c.perHit, c.perTaken, c.speed, c.strike, c.smoke,
-            c.visible ? "; VISIBLE: real clones of the game's (the echo where none is made)" : "",
-            c.visibleProbe ? "; VISIBLE PROBE (read only)" : "",
-            c.badLines ? " (some lines not understood)" : "");
-        if (c.attackKey) {
-            Log("%s: each clone is asked the attack %016llX", ghosthost::kName,
-                static_cast<unsigned long long>(c.attackKey));
-        }
-    }
-}
-
-void CastGhostHost(float power) {
-    g_ghostAskPower.store(power, std::memory_order_relaxed);
-    g_ghostAsk.store(true, std::memory_order_relaxed);
-}
-
-bool GhostHostUp() { return g_ghostUp.load(std::memory_order_relaxed); }
 
 void AskChainDash(uintptr_t target, bool sure) {
     g_chainSure.store(sure, std::memory_order_relaxed);
@@ -12842,11 +12908,11 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
 
 void GenjutsuStrike(uintptr_t target) { g_genjutsuAsk.store(target, std::memory_order_relaxed); }
 
-void NoteJinStruck(float amount) {
-    if (amount > 0.0f) g_jinStruck.fetch_add(1, std::memory_order_relaxed);
-}
+std::atomic<uintptr_t> g_rayIgnore{0};
+uintptr_t RayIgnore() { return g_rayIgnore.load(std::memory_order_relaxed); }
 
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
+    g_rayIgnore.store(ignore, std::memory_order_relaxed);
     SayHeldCount(GetTickCount64());  // the attack cooldown's held hits (BlockCooldown.h)
     StaggerStep(jin, ignore);        // guards broken, whole again, recovering (GuardStagger.h)
     shieldstop::Step(jin);           // the shields near him, for the drawn blade (ShieldStop.h)
@@ -12887,7 +12953,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     const bool noHealth = healthRead && !(health > 0.0f);
     if (lifeRead && (life != lastLife || noHealth != lastNoHealth)) {
         Log("real hit: Jin's life state %d, health %.1f%s", life, health,
-            noHealth && !dead ? " (no health, but not dead: downed, his sword stays)" : "");
+            noHealth && !dead ? " (no health, but not dead: downed; with final death the hands let go now, else at a death)" : "");
     }
     lastLife = lifeRead ? life : lastLife;
     lastNoHealth = noHealth;
@@ -13440,8 +13506,6 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     // Kage-Kubi (KageKubiGame.h): the blink to the pose job's target, then the game's cut.
     KageStep(jin, ignore, out, now,
              g_ready.load(std::memory_order_relaxed) && !g_failed.load());
-    // Ghost Host (GhostHost.h): the cast, the echo of each swing, the drain and the end.
-    GhostHostStep(jin, ignore, out, now);
     // Kemuri (JutsuGame.h): the smoke a hand sign asked for, at Jin's feet.
     jutsu::GameStep(jin, out, now);
     float model[swing::kPoints][3], world[swing::kPoints][3];
@@ -13752,8 +13816,8 @@ public:
                 break;
             }
             case feature::SwitchPoint::AfterKageKubi: {
-                // ghost_host.txt: the Ghost Host spell (GhostHost.h, cast by a hand sign,
-                // hand_signs.txt). On with no file; "off", "dry" (P2), "resolve probe" (P3).
+                // ghost_host.txt: Bunshin, the shadow double (jutsu/ShadowDouble.h, cast by a hand sign,
+                // its words echoes, seconds, reach, strikes, rank; "off").
                 {
                     switches::Stream file(v.Dir(), L"ghost_host.txt");
                     const bool exists = static_cast<bool>(file);
@@ -13764,7 +13828,7 @@ public:
                             text.resize(4096);
                         }
                     }
-                    realhit::SetGhostHost(exists, text);
+                    shadowdouble::SetSettings(exists, text);
                 }
                 break;
             }

@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "game/IaiFxGame.h"
 #include "game/TrainingYardGame.h"
 #include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
@@ -99,6 +100,7 @@
 #include "game/ThreatCues.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
+#include "game/GestureGuard.h"
 #include "game/ThumbSense.h"
 #include "game/SenseControls.h"
 #include "game/ControlsCard.h"
@@ -137,10 +139,20 @@
 #include "game/FocusGrip.h"
 #include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
+#include "game/JutsuSigns.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/JutsuLoadoutGame.h"
+#include "game/jutsu/GofuGame.h"
+#include "game/jutsu/HitodamaGame.h"
 #include "game/KiGame.h"
+#include "game/SkillTreeGame.h"
 #include "game/GadgetKiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -153,7 +165,11 @@
 #include "render/NativeStereo.h"
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
+#include "render/Bolt.h"
 #include "render/Flame.h"
+#include "debug/WideGlyphs.h"
+#include "xr/BannerArt.h"
+#include "render/Paper.h"
 #include "render/Realm.h"
 #include "game/JutsuSound.h"
 #include "render/Sparks.h"
@@ -175,7 +191,6 @@
 namespace tsv::realhit {
 bool JinIsDead();
 bool JinIsDowned();
-void CastGhostHost();
 }  // namespace tsv::realhit
 
 namespace tsv::xr {
@@ -2161,6 +2176,41 @@ std::atomic<bool> g_gadgetGrip[2] = {};  // the grip took a gadget: the sword le
 // (thumb sense, game/ThumbSense.h).
 bool ThumbOnRest(int side) { return ThumbDown(side) == 1; }
 
+// The gesture guard (game/GestureGuard.h, docs/GESTURES.md; vr_input.txt gesture_guard): the
+// stances that hold the hands are noted each input frame (NoteGestureOwners; the whistle in
+// PlayHorseCall), and the horse call, the map scroll, the focus grip, the belt gadgets and the
+// jutsu clap and seals ask it before they fire. The input thread only.
+gestureguard::Guard g_gestureGuard;
+
+// The owner that holds `g` off for `side` (-1 either hand) now, or Owner::Count.
+gestureguard::Owner GuardOwner(gestureguard::Gesture g, int side, uint64_t now) {
+    return g_gestureGuard.HeldOff(g, side, now);
+}
+
+// A hold-off happened (`what`: what it kept from firing): counted, and logged at most every 2 s
+// a gesture.
+void GuardReport(gestureguard::Gesture g, gestureguard::Owner by, int side, uint64_t now, const char* what) {
+    namespace gg = gestureguard;
+    if (by == gg::Owner::Count || !g_gestureGuard.Report(g, by, now)) return;
+    const uint8_t mask = side < 0 ? gg::kBoth : gg::HandBit(side);
+    Log("gesture guard: %s held off by %s%s: %s (vr_input.txt gesture_guard off lets it through)",
+        gg::GestureName(g), gg::OwnerName(by),
+        (g_gestureGuard.Hands(by) & mask) != 0 ? "" : " (just after it ended)", what);
+}
+
+// With the guard off (a test): `g` fired now while `by` would have held it off.
+void GuardLetThrough(gestureguard::Gesture g, int side, uint64_t now) {
+    namespace gg = gestureguard;
+    if (g_gestureGuard.settings().on) return;
+    gg::Guard probe = g_gestureGuard;
+    probe.Set(gg::Settings{});
+    const gg::Owner by = probe.HeldOff(g, side, now);
+    if (by == gg::Owner::Count) return;
+    Log("gesture guard: OFF (vr_input.txt gesture_guard off): %s fired during %s; on, it would have "
+        "been held off",
+        gg::GestureName(g), gg::OwnerName(by));
+}
+
 // The horse call (HorseCall.h, horse_call.txt): a thumb on either thumb rest with that hand
 // at the mouth, as a whistle, presses the game's call.
 // Kage-Kubi's smoke (KageKubi.h SmokeDrop): once the cut killed him, the game's own smoke bomb
@@ -2233,6 +2283,20 @@ void ReadDirectAsks(uint64_t now) {
     }
     const da::Config next = da::Parse(text);
     da::SetConfig(next);
+    {
+        // The gesture guard's word (GestureGuard.h): gesture_guard on|off.
+        static bool guardLogged = false;
+        const gestureguard::Settings guard = gestureguard::Parse(text);
+        if (!guardLogged || guard != g_gestureGuard.settings()) {
+            guardLogged = true;
+            Log("gesture guard: vr_input.txt gesture_guard %s (%s)", guard.on ? "on" : "off",
+                guard.on ? "the jutsu clap, the seals and both free fists hold off the horse call, the map "
+                           "scroll, the focus grip and the belt gadgets (and 0.5 s after); the horse call's "
+                           "whistle holds off the clap and the seals"
+                         : "nothing is held off; a gesture that fires during a stance is logged");
+        }
+        g_gestureGuard.Set(guard);
+    }
     {
         // The intent layer's words (xr/Intents.h): intents, input_edges, crouch_putaway.
         static intents::Settings saidIntents;
@@ -2317,9 +2381,10 @@ void PlayHorseCall(input::GamepadState* pad) {
             next.button != config.button) {
             logged = true;
             Log("horse: the call is %s: a thumb on either thumb rest (or on the stick, without one), "
-                "that hand within %.0f cm of the mouth and no grip held, presses %s",
+                "that hand within %.0f cm of the mouth for %llu ms, no grip held and that hand no fist, "
+                "presses %s",
                 next.on ? "ON" : "off (horse_call.txt 0)", next.mouth,
-                hc::ButtonName(next.button));
+                static_cast<unsigned long long>(next.dwellMs), hc::ButtonName(next.button));
         }
         config = next;
     }
@@ -2332,6 +2397,10 @@ void PlayHorseCall(input::GamepadState* pad) {
     for (int side = 0; side < 2; ++side) {
         hands[side].rest = ThumbOnRest(side);
         hands[side].grip = GripHeld(side);
+        // The player's own grip and trigger (GripHeld is the pad's: the clap, the seals and the fist
+        // gate keep a fist's grip from it): a fist is never a whistle (docs/GESTURES.md).
+        hands[side].fist = GripValue(side) >= gestureguard::kFist &&
+                           g_triggerValue[side].load(std::memory_order_relaxed) >= gestureguard::kFist;
         float at[3], q[4];
         if (headKnown && g_handPoseValid[side].load(std::memory_order_relaxed) &&
             HandPose(side, at, q)) {
@@ -2340,12 +2409,21 @@ void PlayHorseCall(input::GamepadState* pad) {
         }
     }
     const bool direct = da::On(da::Action::HorseCall);
-    if (caller.Update(config, hands, now)) {
-        Log("horse: %s thumb on %s at the mouth (%.0f cm): the call, %s",
+    // The gesture guard (GestureGuard.h): a jutsu stance or both free fists hold the call off.
+    const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::HorseCall, -1, now);
+    const bool called = caller.Update(config, hands, now, by != gestureguard::Owner::Count);
+    if (caller.refused()) {
+        GuardReport(gestureguard::Gesture::HorseCall, by, -1, now,
+                    "a thumb on its rest at the mouth: no call until that pose is left");
+    }
+    if (called) {
+        Log("horse: %s thumb on %s at the mouth (%.0f cm), held %llu ms: the call, %s",
             caller.side() == 0 ? "left" : "right",
             ThumbOnStick(caller.side()) ? "the stick (no thumb rest)" : "the rest", hands[caller.side()].mouth,
+            static_cast<unsigned long long>(config.dwellMs),
             direct ? "asked of the game by key (vr_input.txt horse_call_direct)"
                    : hc::ButtonName(config.button));
+        GuardLetThrough(gestureguard::Gesture::HorseCall, -1, now);
         PulseHand(caller.side(), 0.4f, 60000000);
         if (direct && flow.Start(true, now, hc::kPressMs)) {
             number = da::Box().Post(da::Action::HorseCall);
@@ -2361,6 +2439,11 @@ void PlayHorseCall(input::GamepadState* pad) {
             case hc::Button::Right: pad->dpadRight = true; break;
         }
     }
+    // The whistle has the hands while it counts, is pressed or is still held after its call: the
+    // clap and the seals wait (GestureGuard.h).
+    uint8_t whistle = caller.whistling();
+    if (caller.Pressed(now)) whistle |= gestureguard::HandBit(caller.side());
+    g_gestureGuard.Note(gestureguard::Owner::Whistle, whistle, now);
 }
 
 // The way to the game's map (MapScroll.h MapOpener): START, then LB to the game menu's Map tab.
@@ -2473,16 +2556,42 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         in.busy = (side == 0 && sword.known && sword.scabbard) || (bowTick != 0 && now - bowTick <= 200) ||
                   g_gadgetHeld[side].load(std::memory_order_relaxed) !=
                       static_cast<int>(torsogadgets::Item::None);
+        // The take waits kTakeDwellMs with the grip held, and the gesture guard (GestureGuard.h)
+        // holds it off during a jutsu stance or both free fists (Ibuki's chamber at the ribs took
+        // it in bout 380): docs/GESTURES.md.
+        in.now = now;
+        in.dwellMs = ms::kTakeDwellMs;
+        const gestureguard::Owner by = grab.held() ? gestureguard::Owner::Count
+                                                   : GuardOwner(gestureguard::Gesture::MapScroll, side, now);
+        in.heldOff = by != gestureguard::Owner::Count;
         static bool wasNear = false;
+        static bool wasPending = false;
         const ms::GrabOutput out = grab.Update(in);
         if (out.nearby && !wasNear) {
             PulseHand(side, 0.15f, 12000000);
         }
         wasNear = out.nearby;
+        if (out.refused) {
+            if (in.heldOff) {
+                GuardReport(gestureguard::Gesture::MapScroll, by, side, now,
+                            side == 0 ? "the left grip closed on the scroll: no map until it opens"
+                                      : "the right grip closed on the scroll: no map until it opens");
+            } else {
+                Log("map scroll: the take refused within its %llu ms wait: the hand became busy (a "
+                    "weapon, the bow or a gadget)",
+                    static_cast<unsigned long long>(ms::kTakeDwellMs));
+            }
+        } else if (wasPending && !out.pending && !out.took) {
+            Log("map scroll: the grip opened within the take's %llu ms wait: no map (a fist's grip kept "
+                "from the game, or a tap)",
+                static_cast<unsigned long long>(ms::kTakeDwellMs));
+        }
+        wasPending = out.pending;
         if (out.took) {
             PulseHand(side, 0.55f, 35000000);
             up = GameScreensUp();
             press(ms::OnTake(up), side == 0 ? "the left grip took the scroll" : "the right grip took the scroll");
+            GuardLetThrough(gestureguard::Gesture::MapScroll, side, now);
         }
         if (out.letGo) {
             PulseHand(side, 0.3f, 20000000);
@@ -2499,10 +2608,11 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
             }
         }
         g_mapScrollHeld.store(out.held, std::memory_order_relaxed);
-        if (out.held || out.letGo) {
-            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;  // the scroll's grip, not LB or RB
+        if (out.held || out.letGo || out.kept) {
+            // The scroll's grip (or one waiting on it, or refused until it opens), not LB or RB.
+            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;
         }
-        return out.held || out.letGo;
+        return out.held || out.letGo || out.kept;
     }
     g_mapScrollHeld.store(false, std::memory_order_relaxed);
     if (mode == ms::Mode::Quiver) {
@@ -2569,6 +2679,7 @@ void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordSta
     }
     in.inPlay = inPlay && fresh;
     const char* busyWhy[2] = {nullptr, nullptr};
+    gestureguard::Owner guardBy[2] = {gestureguard::Owner::Count, gestureguard::Owner::Count};
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bowTook = bowTick != 0 && now - bowTick <= 200;
     const bool swordOut = sword.known && !sword.stored;
@@ -2588,10 +2699,17 @@ void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordSta
             busyWhy[side] = "it holds something (a weapon, a scabbard, the bow, a gadget or the reins)";
         } else if (side == 0 && swordOut) {
             busyWhy[side] = "the sword is out: the left grip is its guard";
+        } else if ((guardBy[side] = GuardOwner(gestureguard::Gesture::FocusGrip, side, now)) !=
+                   gestureguard::Owner::Count) {
+            busyWhy[side] = "the gesture guard: a jutsu stance or both free fists hold the hands (or just did)";
         }
         in.busy[side] = busyWhy[side] != nullptr;
     }
     const fg::Output out = machine.Update(in);
+    if (out.refused >= 0 && out.why == fg::Refusal::Busy && guardBy[out.refused] != gestureguard::Owner::Count) {
+        GuardReport(gestureguard::Gesture::FocusGrip, guardBy[out.refused], out.refused, now,
+                    "a grip closed at the ear: no focus");
+    }
     const char* const kHand[2] = {"left", "right"};
     const char* const kEar[2] = {"left", "right"};
     const auto where = [&](int side, char* text, size_t size) {
@@ -4988,7 +5106,8 @@ bool VignetteWanted() {
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
            g_cues.on ||      // the peripheral cues (peripheral_cues.txt), made at the start too
            seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
-           tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
+           tsv::fade::Wanted() ||     // the mod's fade to black as a call (xr/Fade.h)
+           iaifx::EdgeWanted();       // the Iai Flash's edge pulse (game/IaiFxGame.h)
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -5254,6 +5373,37 @@ void UpdatePeripheralCues(bool gameplay) {
             }
         }
     }
+    // Warded: a hit Gofu's ward took (game/jutsu/GofuGame.h): no blood, a white flash from the side of
+    // its attacker (the hit on the onryō noted by the hit path, as the blood's).
+    static uint32_t wardSeen = 0;
+    static uint64_t wardNo = 0, wardAt = 0;
+    static bool wardKnown = false;
+    static float wardPlace[3] = {};
+    const uint32_t warded = gofu::WardedCount();
+    if (warded != wardSeen) {
+        const bool fresh = wardSeen != 0 || warded == 1;
+        wardSeen = warded;
+        if (fresh) {
+            ++wardNo;
+            wardAt = now;
+            wardKnown = snap.hitByRead && snap.hitTick != 0 && now - snap.hitTick <= 1000;
+            if (wardKnown) std::memcpy(wardPlace, snap.hitByAt, sizeof(wardPlace));
+        }
+    }
+    if (wardNo != 0 && now - wardAt < static_cast<uint64_t>(cues::kWardedEndMs)) {
+        cues::Observation o;
+        o.kind = cues::Kind::Warded;
+        o.key = wardNo;
+        o.known = wardKnown;
+        o.edge = now == wardAt;
+        if (wardKnown) fromHead(wardPlace, 120.0f, &o);
+        engine.Observe(o, now, &started);
+        if (started && say(cues::Kind::Warded)) {
+            bearing(o, &right, &up, &metres);
+            Log("cues: WARDED (Gofu took a hit)%s%.0f deg %s", wardKnown ? " from " : ", no attacker read: both sides",
+                wardKnown ? std::fabs(right) : 0.0f, wardKnown ? (right >= 0.0f ? "right" : "left") : "");
+        }
+    }
     cues::Lobe lobes[64];
     const int n = engine.Lobes(now, g_cues, lobes, 64);
     g_cueLobes = cues::Resolve(lobes, n);
@@ -5272,10 +5422,10 @@ void UpdatePeripheralCues(bool gameplay) {
         int total = 0;
         for (int k = 0; k < cues::kKinds; ++k) total += st.started[k];
         if (total > 0 || lowSeen) {
-            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d; at "
+            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d, warded %d; at "
                 "most %d lobes at once, %d merged, %d left out; low health %s; %d start lines "
                 "not logged%s",
-                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4],
+                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4], st.started[5],
                 st.mostLobes, st.merged, st.dropped, lowSeen ? "beat" : "not reached", unsaid,
                 g_cues.probe ? " (probe: nothing drawn)" : "");
         }
@@ -5307,8 +5457,15 @@ comfort::Shape VignetteShape() {
     const comfort::Shape shape =
         comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
     // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
-    const comfort::Shape stung = comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer,
-                                                    g_stingAmount, g_combatFx.tint);
+    comfort::Shape stung = comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer,
+                                              g_stingAmount, g_combatFx.tint);
+    // The Iai Flash's edge pulse (game/IaiFx.h): the same ring in its pale steel, a quarter of a
+    // second, in place of the sting while it is the stronger.
+    {
+        float tint[3] = {}, inner = 0.0f, outer = 0.0f;
+        const float iai = iaifx::EdgePulse(tint, &inner, &outer);
+        if (iai > stung.sting) stung = comfort::WithSting(shape, inner, outer, iai, tint);
+    }
     // The peripheral cues over both (xr/PeripheralCues.h), the same in both eyes.
     if (!g_cues.on || g_cues.probe) return stung;
     return cues::Apply(stung, g_cueLobes, g_cueLow, g_cues);
@@ -5660,13 +5817,32 @@ ingamemenu::PageContent InGameSettingsPage() {
     page.title = ingamemenu::kPageSettings;
     page.lines.push_back("More settings: the launcher's Settings, and Game > Options.");
     page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
-                             ? "Menu button: this menu (menu_button.txt vr; game for the game's START)."
-                             : "Menu button: the game's START (menu_button.txt game).");
+                             ? "Menu button: this menu (menu_button.txt vr)."
+                             : "Menu button: the game's START (menu_button.txt).");
     // One word a button (InGameMenu.h OneWord): Controls (the controls guide), Debug (the debug
     // panel shown or hidden), Tips (the first-run card again).
     page.rows.push_back({"guide", ingamemenu::kSettingsControls, true, false, false});
     page.rows.push_back({"debug", ingamemenu::kSettingsDebug, true, false, false});
     page.rows.push_back({"card", controlscard::kRowShow, true, false, false});
+    // Pictures before words (game/MenuArt.h, InGameMenu.h grid): the rows on the right, a picture of
+    // each under the lines, its line under them while its row is lit.
+    page.side = true;
+    const struct {
+        const char* row;
+        const char* icon;
+        const char* caption;
+        const char* detail;
+    } kCells[] = {{"guide", "controls", ingamemenu::kSettingsControls, "Controls: every control, page by page."},
+                  {"debug", "debug", ingamemenu::kSettingsDebug, "Debug: the debug panel, shown or hidden."},
+                  {"card", "tips", controlscard::kRowShow, "Tips: the first card again."}};
+    for (const auto& k : kCells) {
+        ingamemenu::GridCell cell;
+        cell.icon = k.icon;
+        cell.caption = k.caption;
+        cell.row = k.row;
+        cell.detail = k.detail;
+        page.grid.push_back(cell);
+    }
     return page;
 }
 
@@ -5949,21 +6125,80 @@ void RefuseBuzz(uint64_t now) {
 }
 
 // A spell's effect, by its id: the jutsu rules (game/Jutsu.h: cost, cooldown, refusals) decide
-// and start it (JutsuGame.cpp); the guide is the VR menu's, opened here.
-// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf).
-void CastSpell(const std::string& id, uint64_t now, bool empowered) {
-    if (!jutsu::Ask(id, empowered)) {
+// and start it (JutsuGame.cpp, through the art's registered code: JutsuArts.h), and play its cast
+// sound or the fizzle (JutsuSound.h); the guide is the VR menu's, opened here.
+// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf). `hand`: the hand
+// that made the last sign (0 left, 1 right, 2 both), the sound's side.
+// The player's own signs (game/JutsuSigns.h, docs/JUTSU-SIGNS.md): the plan the tables were made of
+// (the arts that cast, their chains and levels), and the arts told once this session that their next
+// level needs the next rank. XR thread only.
+jutsu::signs::Plan g_signsPlan;
+handsigns::Config g_signsFile;  // hand_signs.txt as read (its settings make the tables)
+bool g_saidRank[jutsu::kSpells] = {};
+
+// `level`: the signs made (JutsuSigns.h ParseLevelId; 0: a fixed spell, or the file's own table), `way`
+// how ("the clap", ...), for the log.
+void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand, int level = 0, const char* way = "") {
+    namespace sg = jutsu::signs;
+    jutsu::Spell spell = jutsu::Spell::Count;
+    int learned = 0, chain = 0;
+    if (level > 0 && jutsu::SpellOfId(id, &spell)) {
+        learned = sg::Learned(jutsu::TreeRank(spell).load(std::memory_order_relaxed));
+        const sg::Way w = std::string(way) == "the clap" ? sg::Way::Clap : sg::Way::Seal;
+        for (const sg::Row& r : g_signsPlan.rows[static_cast<int>(w)]) {
+            if (r.spell == spell) chain = sg::CountOf(r.chain);
+        }
+        Log("jutsu signs: CAST %s level %d of %d learned (signs made %d) by %s; its chain has %d sign(s)", id.c_str(),
+            level, learned, level, way, chain);
+    }
+    if (!jutsu::Ask(id, empowered, hand, level)) {
         RefuseBuzz(now);
         return;
     }
     if (id == "guide") {
         g_guideAsk = true;  // UpdateVrMenu opens it next frame
     }
+    // Cast at the rank learned with a longer chain: the next level is the next rank's (said once a
+    // session an art, when that rank is built).
+    if (spell != jutsu::Spell::Count && level == learned && chain > learned && !g_saidRank[static_cast<int>(spell)]) {
+        const skills::Node* n = skills::NodeOfSpell(spell);
+        if (n && learned + 1 <= n->ranks && skills::Built(*n, learned + 1)) {
+            g_saidRank[static_cast<int>(spell)] = true;
+            const std::string next = sg::LevelName(learned + 1);
+            Log("jutsu signs: %s cast at level %d, its rank: level %s needs rank %s (said once)", id.c_str(), level,
+                next.c_str(), next.c_str());
+            jutsu::Say(spell, ("level " + next + " needs rank " + next + ". Jutsu, in the VR menu").c_str());
+        }
+    }
+}
+
+// A chain made while recording (JutsuSigns.h RecordClapTable, RecordSealTable): kept or refused, said
+// on a banner, and the Skills page opens again on the art's signs.
+void RecordMade(jutsu::signs::Way way, const std::string& made, uint64_t now) {
+    namespace sg = jutsu::signs;
+    jutsu::Spell spell = jutsu::Spell::Count;
+    sg::Way armed = sg::Way::Clap;
+    if (!sg::ArmedNow(now, &spell, &armed) || armed != way) {
+        Log("jutsu signs: a recording's chain (%s) came with no recording asked: dropped", made.c_str());
+        return;
+    }
+    sg::Disarm();
+    std::string say;
+    const sg::Took took = jutsu::loadout::Recorded(spell, way, made, &say);
+    if (took == sg::Took::Kept || took == sg::Took::Same) {
+        jutsusound::Learned();
+    } else {
+        jutsusound::Fizzle();
+        RefuseBuzz(now);
+    }
+    jutsu::Say(spell, say.c_str());
+    skills::ShowSigns(spell);
 }
 
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
 void ReadJutsu() {
-    jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h): its own once-a-second pace
+    skills::Tick(g_exeDir);          // the skill tree and its Skills page (SkillTree.h): its own pace
+    jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h), after the tree: its slots
     static uint64_t last = 0;
     static bool first = true;
     static std::string seen;
@@ -6004,6 +6239,33 @@ void ReadKanashibari() {
     kanashibari::SetSettings(exists, text);
 }
 
+// The onryō's arts' own files (JutsuArts.h), each read again when it changes: one row an art.
+void ReadArts() {
+    struct File {
+        const wchar_t* name;
+        void (*set)(bool exists, const std::string& text);
+        std::string seen;
+    };
+    static File files[] = {{L"urami.txt", urami::SetSettings, ""}, {L"sumigakure.txt", sumigakure::SetSettings, ""},
+                           {L"gofu.txt", gofu::SetSettings, ""}, {L"hitodama.txt", hitodama::SetSettings, ""},
+                           {L"onibi.txt", onibi::SetSettings, ""}, {L"tsukumo.txt", tsukumo::SetSettings, ""},
+                           {L"ikazuchi.txt", ikazuchi::SetSettings, ""}};
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (last != 0 && now - last < 1000) {
+        return;
+    }
+    last = now;
+    for (File& f : files) {
+        bool exists = false;
+        const std::string text = ReadSmallFile(g_exeDir + f.name, &exists);
+        std::string key = (exists ? "1" : "0") + text;
+        if (key == f.seen) continue;
+        f.seen = std::move(key);
+        f.set(exists, text);
+    }
+}
+
 // ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
 void ReadKi() {
     static uint64_t last = 0;
@@ -6016,13 +6278,16 @@ void ReadKi() {
     last = now;
     bool exists = false;
     const std::string text = ReadSmallFile(g_exeDir + L"ki.txt", &exists);
-    const std::string key = (exists ? "1" : "0") + text;
+    // The skill tree's Combat and Spirit skills (SkillTree.h: Hara, Zanshin, Inori): their words
+    // after the player's, a word the player's file names left to it; read again when they change.
+    const std::string tree = skills::KiWords(text);
+    const std::string key = (exists ? "1" : "0") + text + "\x01" + tree;
     if (!first && key == seen) {
         return;
     }
     first = false;
     seen = key;
-    ki::SetSettings(exists, text);
+    ki::SetSettings(exists || !tree.empty(), tree.empty() ? text : text + "\n" + tree);
 }
 
 // The stance's feel (game/Jutsu.h Feel): a hum while it is held, a tick half way to a sign.
@@ -6033,33 +6298,187 @@ jutsu::Feel g_signFeel;
 // shapes the fingers take (CameraProbe.cpp PoseFingers reads them: SignPose).
 signpose::Palms g_signPalms;
 signpose::PalmsOut g_signPalmsOut;
-std::atomic<bool> g_signPoseActive{false};
+std::atomic<bool> g_signPoseActive[2] = {false, false};
 std::atomic<int> g_signPoseShape[2] = {0, 0};
 std::atomic<uint64_t> g_signPoseTick{0};
+// The clap's shapes this frame (UpdateSignPoses), published with the one-hand seal's
+// (PublishSignPoses) so a hand never reads one frame of neither.
+signpose::ClapPoses g_clapPoses;
+signpose::ClapPoses::Out g_clapPoseOut;
+signpose::SealPoses g_sealPoses;
+signpose::FirstSeen g_posesSeen;  // the character poses' first time this session (the log)
+
+// A character pose's first time this session: one line (SignPose.h, 2026-12-18).
+void NoteFirstPose(signpose::Shape shape, int side, const char* by) {
+    if (!signpose::IsCharacter(shape) || !g_posesSeen.Note(shape)) return;
+    Log("hand signs: poses: a character pose, its first time this session: %s, the %s hand (%s)",
+        signpose::ShapeName(shape), side == 0 ? "left" : "right", by);
+}
 
 void UpdateSignPoses(const handsigns::Output& out, const handsigns::Config& config, float dt) {
     const int bin[2] = {out.hand[0].bin, out.hand[1].bin};
     const bool stance = config.on && out.stance;
-    g_signPalmsOut = g_signPalms.Update(stance, config.poses, bin, config.step, dt);
-    const signpose::Pair pair =
-        signpose::ShapesFor(g_signPalmsOut.state[0], g_signPalmsOut.state[1]);
-    const bool fingers = stance && config.poses;
-    g_signPoseShape[0].store(static_cast<int>(pair.left), std::memory_order_relaxed);
-    g_signPoseShape[1].store(static_cast<int>(pair.right), std::memory_order_relaxed);
-    g_signPoseActive.store(fingers, std::memory_order_relaxed);
-    g_signPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
-    static int said[2] = {2, 2};  // none yet
+    const bool character = config.characterPoses;
+    // While a tip (out, in) is wanted, each palm follows its controller: the tip is its own turn.
+    const bool tipping = character && stance && out.tipWant != 0;
+    const bool release[2] = {tipping, tipping};
+    g_signPalmsOut = g_signPalms.Update(stance, config.poses, bin, config.step, dt, release);
+    signpose::ClapView view;
+    view.forming = config.on && g_handSigns.state() == handsigns::State::Building;
+    view.stance = stance;
+    view.chain = out.chain;
+    for (int side = 0; side < 2; ++side) {
+        view.state[side] = g_signPalmsOut.state[side];
+        view.tip[side] = tipping ? handsigns::TipOf(out.tipFwd[side], out.tipSide[side], side) : 0;
+    }
+    g_clapPoseOut = g_clapPoses.Update(view, character, dt);
+    g_clapPoseOut.active = g_clapPoseOut.active && config.poses;
+    const signpose::Pair pair = g_clapPoseOut.pair;
+    const bool fingers = g_clapPoseOut.active;
+    static signpose::Pair said{signpose::Shape::Count, signpose::Shape::Count};  // none yet
     static bool was = false;
-    if (fingers && (!was || said[0] != g_signPalmsOut.state[0] || said[1] != g_signPalmsOut.state[1])) {
+    if (fingers && (!was || said.left != pair.left || said.right != pair.right)) {
         Log("hand signs: poses: left palm %+.0f deg, %s; right palm %+.0f deg, %s",
             static_cast<float>(g_signPalmsOut.state[0]) * 90.0f, signpose::ShapeName(pair.left),
             static_cast<float>(g_signPalmsOut.state[1]) * 90.0f, signpose::ShapeName(pair.right));
-        said[0] = g_signPalmsOut.state[0];
-        said[1] = g_signPalmsOut.state[1];
+        said = pair;
+        NoteFirstPose(pair.left, 0, "the clap");
+        NoteFirstPose(pair.right, 1, "the clap");
     } else if (!fingers && was) {
         Log("hand signs: poses: the hands go back to their own (%.0f ms)", signpose::kSnapS * 1000.0f);
     }
     was = fingers;
+}
+
+// The one-hand and fist seals' shapes (SignPose.h SealPoses), then both ways' published for the
+// fingers (CameraProbe.cpp PoseFingers: SignPose). The clap's stance and a seal never run together
+// (the seal ends on the clap's: Busy::clap); the clap's go first. After UpdateOneHandSeal.
+void PublishSignPoses(const onehandseal::Output& seal) {
+    const handsigns::Config& config = g_handSigns.config();
+    signpose::SealView view;
+    view.seal = config.on && config.poses && seal.seal;
+    view.fist = seal.fist;
+    view.side = seal.side;
+    view.fwd = seal.fwd;
+    view.sideDeg = seal.sideDeg;
+    const signpose::SealPoses::Out one = g_sealPoses.Update(view, config.characterPoses);
+    bool active[2] = {g_clapPoseOut.active, g_clapPoseOut.active};
+    int shape[2] = {static_cast<int>(g_clapPoseOut.pair.left), static_cast<int>(g_clapPoseOut.pair.right)};
+    static int said[2] = {-1, -1};
+    for (int side = 0; side < 2 && !g_clapPoseOut.active; ++side) {
+        active[side] = one.active[side];
+        shape[side] = static_cast<int>(one.shape[side]);
+        const int now = one.active[side] ? shape[side] : -1;
+        if (now != said[side]) {
+            said[side] = now;
+            if (one.active[side]) {
+                Log("one-hand seal: poses: the %s hand %s (%s, forward %+.0f side %+.0f deg)",
+                    side == 0 ? "left" : "right", signpose::ShapeName(one.shape[side]),
+                    seal.fist ? "the fist seal" : "the one-hand seal", seal.fwd, seal.sideDeg);
+                NoteFirstPose(one.shape[side], side, seal.fist ? "the fist seal" : "the one-hand seal");
+            } else {
+                Log("one-hand seal: poses: the %s hand goes back to its own (%.0f ms)",
+                    side == 0 ? "left" : "right", signpose::kSnapS * 1000.0f);
+            }
+        }
+    }
+    for (int side = 0; side < 2; ++side) {
+        g_signPoseShape[side].store(shape[side], std::memory_order_relaxed);
+        g_signPoseActive[side].store(active[side], std::memory_order_relaxed);
+    }
+    g_signPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+// The player's own signs' tables (JutsuSigns.h): the arts that cast now (the equipped; with
+// jutsu_loadout.txt off every art, the equipped first), a spell a level learned, hand_signs.txt's
+// settings; while a recording is asked, that way's recording table. Both recognizers get them.
+void ApplySigns(const char* why) {
+    namespace sg = jutsu::signs;
+    const handsigns::Config& file = g_signsFile;
+    if (!file.on || file.fixedTable) return;
+    const uint64_t now = GetTickCount64();
+    jutsu::Spell recSpell = jutsu::Spell::Count;
+    sg::Way recWay = sg::Way::Clap;
+    const bool rec = sg::ArmedNow(now, &recSpell, &recWay);
+    const jutsu::loadout::SignsSnap snap = jutsu::loadout::SignsNow();
+    std::vector<jutsu::Spell> casting = snap.equipped;
+    if (!snap.on) {
+        for (int i = 0; i < jutsu::kSpells; ++i) {
+            const jutsu::Spell s = static_cast<jutsu::Spell>(i);
+            if (sg::Editable(s) && jutsu::Arts().Of(s) && std::find(casting.begin(), casting.end(), s) == casting.end()) {
+                casting.push_back(s);
+            }
+        }
+    }
+    int learned[jutsu::kSpells];
+    for (int i = 0; i < jutsu::kSpells; ++i) learned[i] = jutsu::TreeRank(static_cast<jutsu::Spell>(i)).load(std::memory_order_relaxed);
+    g_signsPlan = sg::MakePlan(snap.book, casting, learned);
+    std::string bad;
+    const handsigns::Config clap = rec && recWay == sg::Way::Clap ? sg::RecordClapTable(file) : sg::ClapTable(file, g_signsPlan, &bad);
+    const onehandseal::Table seal = rec && recWay == sg::Way::Seal ? sg::RecordSealTable() : sg::SealTable(g_signsPlan);
+    g_handSigns.SetConfig(clap);
+    g_oneHand.SetTable(seal);
+    jutsu::loadout::SetHandSigns(clap);  // the VR menu's pages
+    Log("jutsu signs: the tables (%s; %s): clap: %s; seal: %s; left out (a first sign taken): %s%s%s", why,
+        snap.on ? "the equipped arts" : "jutsu_loadout.txt off: every art, the equipped first",
+        sg::Describe(g_signsPlan, sg::Way::Clap).c_str(), sg::Describe(g_signsPlan, sg::Way::Seal).c_str(),
+        sg::DescribeLeft(g_signsPlan).c_str(), bad.empty() ? "" : "; chains not read in its step: ", bad.c_str());
+    if (rec) {
+        Log("jutsu signs: RECORDING %s's %s chain (%d chains of up to %d signs in the table; %.0f s left): make the %s and "
+            "up to %d signs; it ends at the third, %.1f s after the last, or on letting go",
+            jutsu::SpellId(recSpell), sg::WayId(recWay),
+            recWay == sg::Way::Clap ? static_cast<int>(clap.spells.size()) : seal.count, sg::kMostLevels,
+            static_cast<double>(sg::Armed().until.load(std::memory_order_relaxed) > now
+                                    ? sg::Armed().until.load(std::memory_order_relaxed) - now
+                                    : 0) /
+                1000.0,
+            recWay == sg::Way::Clap ? "seal stance (the clap)" : "one-hand seal", sg::kMostLevels, g_signsFile.alone);
+    }
+}
+
+// The tables made again when what they are made of changed (the book, the loadout, the ranks: looked at
+// once a second; a recording asked or ended: every frame), once both recognizers are idle.
+void RebuildSigns(uint64_t now) {
+    namespace sg = jutsu::signs;
+    static uint64_t last = 0;
+    static std::string seen;
+    static bool pending = false;
+    static bool wasRecording = false;
+    static int armedWas = -1;
+    if (!g_signsFile.on || g_signsFile.fixedTable) return;
+    {
+        jutsu::Spell s = jutsu::Spell::Count;
+        sg::Way w = sg::Way::Clap;
+        const int armed = sg::ArmedNow(now, &s, &w) ? static_cast<int>(s) * sg::kWays + static_cast<int>(w) : -1;
+        if (armed != armedWas) {
+            armedWas = armed;
+            last = 0;  // the key now
+        }
+    }
+    if (last == 0 || now - last >= 1000) {
+        last = now;
+        const jutsu::loadout::SignsSnap snap = jutsu::loadout::SignsNow();
+        std::string key = sg::BookLines(snap.book) + (snap.on ? "on" : "off");
+        for (jutsu::Spell s : snap.equipped) key += std::string(" ") + jutsu::SpellId(s);
+        for (int i = 0; i < jutsu::kSpells; ++i) {
+            key += static_cast<char>('0' + jutsu::TreeRank(static_cast<jutsu::Spell>(i)).load(std::memory_order_relaxed));
+        }
+        key += std::to_string(jutsu::CastableMask(jutsu::Arts()));
+        jutsu::Spell s = jutsu::Spell::Count;
+        sg::Way w = sg::Way::Clap;
+        const bool rec = sg::ArmedNow(now, &s, &w);
+        if (rec) key += std::string(" rec ") + jutsu::SpellId(s) + sg::WayId(w);
+        if (wasRecording && !rec) Log("jutsu signs: the recording ended (made, or its %.0f s are up)", sg::kRecordMs / 1000.0);
+        wasRecording = rec;
+        if (key != seen) {
+            seen = key;
+            pending = true;
+        }
+    }
+    if (pending && g_handSigns.state() == handsigns::State::Idle && g_oneHand.state() == onehandseal::State::Idle) {
+        pending = false;
+        ApplySigns("the loadout, the book, the ranks or a recording changed");
+    }
 }
 
 void ReadHandSigns() {
@@ -6080,14 +6499,32 @@ void ReadHandSigns() {
     first = false;
     seen = key;
     bool migrated = false;
-    const handsigns::Config config = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
+    // The shipped table with each spell's signs as they are now: an old spell keeps its own until the
+    // art that takes its place is registered (JutsuArts.h ActiveSigns); a player's own table as it is.
+    const handsigns::Config file = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
+    const bool was = g_handSigns.config().on;
+    g_signsFile = file;
     if (migrated) {
         Log("hand signs: hand_signs.txt has a spell table the mod shipped before: read with today's "
             "spells (HandSigns.h kBetaTable), its other settings kept");
     }
-    const bool was = g_handSigns.config().on;
-    g_handSigns.SetConfig(config);
-    jutsu::loadout::SetHandSigns(config);  // the VR menu's Jutsu page shows the signs
+    if (!file.fixedTable && file.on) {
+        // The player's own signs (JutsuSigns.h): the tables from the book of the save in play; the file
+        // gives the settings, and a player's own spell lines seed the book once.
+        jutsu::loadout::SetSignFile(file, jutsu::IsShippedTable(file));
+        ApplySigns("hand_signs.txt read");
+    } else {
+        // `table` (the file's own spell table, as before the player's own signs), or no file / off.
+        const handsigns::Config fixed = jutsu::ActiveTable(file, jutsu::Arts());
+        g_handSigns.SetConfig(fixed);
+        g_oneHand.SetTable(jutsu::ActiveTips(jutsu::Arts()));
+        jutsu::loadout::SetHandSigns(fixed);  // the VR menu's Skills page shows the signs
+        if (file.fixedTable && file.on) {
+            Log("hand signs: `table` in hand_signs.txt: its own spell table casts, as before the player's own signs "
+                "(no levels; docs/JUTSU-SIGNS.md)");
+        }
+    }
+    const handsigns::Config& config = g_handSigns.config();
     jutsusound::Configure(config.on && config.sounds, config.volume);  // the jutsu's synthesized sounds
     if (!config.on) {
         if (was) g_handSigns.Reset();
@@ -6117,13 +6554,51 @@ void ReadHandSigns() {
         std::string pair;
         const int clash = handsigns::Collisions(config, &pair);
         if (clash > 0) {
-            Log("hand signs: %d spell chain(s) collide, the first: %s (the shorter casts first)", clash,
-                pair.c_str());
+            Log("hand signs: %d spell chain(s) also start a longer one, the first: %s (the shorter casts when no "
+                "other sign follows in %.1f s, or the hands let go or part)",
+                clash, pair.c_str(), config.alone);
         } else {
             Log("hand signs: no spell chain collides with another (%d spells; out and in are both hands "
                 "tipped %.0f deg out from the middle or into it, the one-hand seal's tips)",
                 static_cast<int>(config.spells.size()), 90.0f);
         }
+        // The one-hand seal's table (OneHandSeal.h kTable, code): the same rule.
+        std::string onePair, tips;
+        const onehandseal::Table& table = g_oneHand.table();
+        for (int i = 0; i < table.count; ++i) {
+            const onehandseal::Entry& e = table.rows[i];
+            tips += (i ? ", " : "") + std::string(e.effect) + " = " +
+                    onehandseal::ChainText(std::vector<onehandseal::Tip>(e.tips, e.tips + e.count));
+        }
+        const int oneClash = onehandseal::Collisions(table, &onePair);
+        Log("one-hand seal: %d chains, %d also start a longer one%s%s: %s", table.count, oneClash,
+            oneClash ? ", the first: " : "", onePair.c_str(), tips.c_str());
+        // The four old spells, until the arts that take their places are registered.
+        const jutsu::SignsNow now2 = jutsu::ActiveSigns(jutsu::Arts());
+        if (file.fixedTable && (!now2.old.empty() || !now2.left.empty())) {
+            Log("hand signs: the arts whose own signs wait: %s; with no sign until then: %s%s",
+                now2.old.empty() ? "none" : now2.old.c_str(), now2.left.empty() ? "none" : now2.left.c_str(),
+                jutsu::IsShippedTable(file) ? "" : " (the clap's table is the player's own: kept as it is)");
+        }
+        // The onryō's arts (docs/JUTSU-TREE.md 5.2): a table with the replaced Legends copies' ids
+        // still casts (each read as the art that took its place); the arts it gives no sign.
+        const jutsu::TableCheck check = file.fixedTable ? jutsu::CheckTable(file) : jutsu::TableCheck{};
+        if (!check.old.empty()) {
+            Log("hand signs: old ids read as the arts that replaced them: %s", check.old.c_str());
+        }
+        if (!check.unknown.empty()) {
+            Log("hand signs: effects no art has (their signs do nothing): %s", check.unknown.c_str());
+        }
+        if (check.missingCount > 0) {
+            Log("hand signs: %d art(s) have no sign in this table: %s (the shipped table has them all: "
+                "HandSigns.h kBetaTable)",
+                check.missingCount, check.missing.c_str());
+        }
+    }
+    if (config.settle > 0.0f) {
+        Log("hand signs: settle %.2f s: after a school's sign the hands rest at the clasp before the art's "
+            "sign, or the art's sign is held that much longer (the tips are not held back)",
+            config.settle);
     }
     if (config.menuTap > 0.0f) {
         Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
@@ -6154,6 +6629,15 @@ handsigns::Busy HandSignsBusy(bool any) {
     busy.down = realhit::JinIsDead() || realhit::JinIsDowned();
     busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
     busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
+    // The gesture guard (GestureGuard.h): the horse call's whistle has the hands. Only before the
+    // clap forms: a stance that began first is never ended by it (the whistle waits for it).
+    if (g_handSigns.state() == handsigns::State::Idle) {
+        const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::Signs, -1, now);
+        busy.guard = by != gestureguard::Owner::Count;
+        if (busy.guard && any) {
+            GuardReport(gestureguard::Gesture::Signs, by, -1, now, "the jutsu clap does not form");
+        }
+    }
     return busy;
 }
 
@@ -6162,8 +6646,10 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
     ReadKanashibari();
+    ReadArts();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
+    RebuildSigns(GetTickCount64());  // the player's own signs' tables (JutsuSigns.h)
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -6176,8 +6662,11 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     const uint64_t now = GetTickCount64();
     PlaySignTicks(now);
     // The jutsu's sounds (JutsuSound.h): the realm's drone, and quiet while the game is paused.
-    jutsusound::Tick(now, kanashibari::RealmWeight(now),
-                     !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now));
+    const bool jutsuPaused =
+        !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now);
+    jutsusound::Tick(now, kanashibari::RealmWeight(now), jutsuPaused);
+    // Ikazuchi (IkazuchiGame.h): the aim, its line, the release and the strike's sounds and feel.
+    ikazuchi::XrTick(now, jutsuPaused);
     const handsigns::Config& config = g_handSigns.config();
     if (!config.on) {
         g_signsMute.store(false, std::memory_order_relaxed);
@@ -6230,7 +6719,11 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         const float gap = std::sqrt(d2);
         if (gap > 0.16f) apart = true;
         const float closing = lastGap >= 0.0f && dt > 0.0f ? (lastGap - gap) / dt : 0.0f;
-        if (apart && gap < 0.10f && lastGap >= 0.10f && closing > 0.6f && !in.busy.weapon && !in.busy.menu && !in.busy.down && !in.busy.cutscene) {
+        // 2026-12-18 ("sometimes it can trigger too many times"): only as the stance forms (no sign
+        // under way), and at most once in 0.7 s.
+        const bool signing = g_handSigns.state() != handsigns::State::Idle;
+        if (apart && gap < 0.10f && lastGap >= 0.10f && closing > 0.6f && !signing && now - lastClapTick > 700 &&
+            !in.busy.weapon && !in.busy.menu && !in.busy.down && !in.busy.cutscene) {
             apart = false;
             lastClapTick = now;
             jutsusound::Clap();
@@ -6306,7 +6799,10 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             }
         }
         Log("hand signs: sign %d %s%s (%s moved; left %.0f deg, right %.0f deg)", out.accepted,
-            handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
+            handsigns::SignText(out.sign, config.step).c_str(),
+            out.joined     ? ", replacing the one-hand sign the other hand joined (the same-way pair)"
+            : out.replaced ? ", replacing the one passed"
+                           : "",
             hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
             out.hand[0].angle, out.hand[1].angle);
         if (out.pair) {
@@ -6332,6 +6828,24 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: %s passed over (the chain %d is the start of a longer spell; a hand on its way)",
             handsigns::SignText(out.passed, config.step).c_str(), out.chain);
     }
+    // The clasp between the school and the art (`settle`, docs/JUTSU-TREE.md 2.1).
+    if (out.settleWait) {
+        Log("hand signs: settle: no clasp seen since the school's sign: this one must be held %.2f s, not %.2f",
+            config.hold + config.settle, config.hold);
+    }
+    if (out.settled) {
+        Log("hand signs: settle: the clasp held %.2f s: the art's sign may come", config.settle);
+    }
+    // The same-way pair (kSameHoldS): said at most once a second.
+    if (out.sameWait) {
+        static uint64_t lastSame = 0;
+        if (now - lastSame >= 1000) {
+            lastSame = now;
+            Log("hand signs: both hands tip the same way toward a pair (%.0f+ deg each, left %+.0f, right %+.0f): "
+                "a one-hand sign waits up to %.2f s",
+                handsigns::kSameEachDeg, out.hand[0].whole, out.hand[1].whole, handsigns::kSameHoldS);
+        }
+    }
     // Out and in (dev, `probe`): each hand's measure and match while a tip is wanted, 10 times a
     // second.
     if (config.probe && out.tipWant != 0) {
@@ -6352,11 +6866,18 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         for (const handsigns::Sign& sign : spell.signs) {
             signs += (signs.empty() ? "" : " ") + handsigns::SignText(sign, config.step);
         }
-        Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
+        Log("hand signs: CAST %s (%s)%s%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
-            spell.effect != spell.id ? spell.effect.c_str() : "");
-        jutsusound::Cast(2);
-        CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
+            spell.effect != spell.id ? spell.effect.c_str() : "",
+            out.alone ? ", no other sign followed" : "");
+        if (spell.effect == jutsu::signs::kRecordEffect) {
+            RecordMade(jutsu::signs::Way::Clap, signs, now);  // a recording (JutsuSigns.h), no cast
+        } else {
+            std::string effect;
+            int level = 0;
+            jutsu::signs::ParseLevelId(spell.id, &effect, &level);
+            CastSpell(spell.effect, now, true, 2, level, "the clap");  // both hands, empowered; the art's sound
+        }
     }
     {
         // The let-go grace (kLetGoGraceS): said once each time it starts.
@@ -6446,6 +6967,7 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     in.inPlay = ShowingGameplay();
     in.hold = config.hold;
     in.timeout = config.timeout;
+    in.alone = config.alone;
     in.idle = config.idle;
     vrmenu::Hands& hands = in.hands;
     for (int side = 0; side < 2; ++side) {
@@ -6480,6 +7002,15 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         in.busy.cutscene = CutsceneDetected() || clockslot::CutsceneNow(now);
         in.busy.menu = g_vrMenu.open() || clockslot::MenuNow(now);
         in.busy.clap = clapBusy;
+        // The gesture guard (GestureGuard.h): the horse call's whistle has the hands; only before
+        // a seal forms (one that began first is never ended by it).
+        if (g_oneHand.state() == onehandseal::State::Idle) {
+            const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::Signs, -1, now);
+            in.busy.guard = by != gestureguard::Owner::Count;
+            if (in.busy.guard) {
+                GuardReport(gestureguard::Gesture::Signs, by, -1, now, "a seal does not form");
+            }
+        }
     }
     const onehandseal::State before = g_oneHand.state();
     const onehandseal::Output out = g_oneHand.Update(in);
@@ -6535,10 +7066,19 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     if (out.cast) {
         PulseHand(out.side >= 0 ? out.side : 0, 0.9f, 120000000, haptics::Category::Interaction);
         if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
-        Log("%s: CAST %s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
-            out.empowered ? " (EMPOWERED: two hands)" : "");
-        jutsusound::Cast(out.fist || out.empowered ? 2 : out.side);
-        CastSpell(out.cast, now, out.empowered);
+        Log("%s: CAST %s%s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
+            out.empowered ? " (EMPOWERED: two hands)" : "", out.alone ? ", no other tip followed" : "");
+        const std::string cast = out.cast;
+        const std::string rec = jutsu::signs::kRecordSeal;
+        if (cast.compare(0, rec.size(), rec) == 0) {
+            RecordMade(jutsu::signs::Way::Seal, cast.substr(rec.size()), now);  // a recording (JutsuSigns.h), no cast
+        } else {
+            std::string effect;
+            int level = 0;
+            jutsu::signs::ParseLevelId(cast, &effect, &level);
+            CastSpell(effect, now, out.empowered, out.fist || out.empowered ? 2 : out.side, level,
+                      out.fist ? "the fist seal" : "the one-hand seal");
+        }
     }
     if (out.cancelled != onehandseal::Cancel::None) {
         Log("one-hand seal: ends: %s%s%s", onehandseal::CancelName(out.cancelled),
@@ -6633,6 +7173,35 @@ void DrawVrMenu(const XrView& view) {
     }
 }
 
+// The gesture guard's stances (GestureGuard.h), each input frame after the clap and the seals:
+// the clap (forming, held or let go: HandSigns.h's state), a one-hand seal (its hand) or the fist
+// seal (both), and both hands closed into free fists (the player's own grips and triggers:
+// Ibuki's or Raiken's chamber, the fist seal forming). The whistle is noted by PlayHorseCall.
+// A 10 s line with the hold-offs counted, when there were any.
+void NoteGestureOwners(const float grip[2], const float trigger[2]) {
+    namespace gg = gestureguard;
+    const uint64_t now = GetTickCount64();
+    g_gestureGuard.Note(gg::Owner::Clap, g_handSigns.state() != handsigns::State::Idle ? gg::kBoth : 0, now);
+    uint8_t seal = 0;
+    if (g_oneHand.state() != onehandseal::State::Idle) {
+        seal = g_oneHand.fist() ? gg::kBoth : gg::HandBit(g_oneHand.side());
+    }
+    g_gestureGuard.Note(gg::Owner::Seal, seal, now);
+    const bool free[2] = {camera::HandFree(0), camera::HandFree(1)};
+    g_gestureGuard.Note(gg::Owner::Fists, gg::BothFreeFists(grip, trigger, free) ? gg::kBoth : 0, now);
+    int counts[gg::kGestures] = {};
+    if (g_gestureGuard.Summary(now, counts)) {
+        int total = 0;
+        for (int k = 0; k < gg::kGestures; ++k) total += counts[k];
+        if (total > 0) {
+            Log("gesture guard 10 s: held off the horse call %d, the map scroll %d, the focus grip %d, a "
+                "belt gadget %d, the clap and seals %d, Mushin's stance %d (vr_input.txt gesture_guard %s)",
+                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
+                g_gestureGuard.settings().on ? "on" : "off");
+        }
+    }
+}
+
 // Raiken's stance (game/Raiken.h, RaikenGame.h): both fists closed and free, the thumbs on the
 // thumb rests (where the controller has them), each fist chambered at its side of the ribs. The
 // player's own grips and triggers (not the pad's: the fist gate strips a free fist's trigger).
@@ -6665,6 +7234,35 @@ void UpdateRaikenStance(bool blocked) {
         in.thumbOn[side] = ThumbOn(side);
     }
     raiken::UpdateStance(in);
+    // Mushin's stance (game/MushinStance.h, 2026-12-18): the same chamber with a weapon held (the
+    // other hand a closed free fist, or on the handle); the L3 kick no longer begins Mushin.
+    {
+        namespace gg = gestureguard;
+        mushinstance::PoseInput m;
+        m.now = in.now;
+        m.headValid = in.headValid;
+        for (int k = 0; k < 3; ++k) m.head[k] = in.head[k];
+        for (int k = 0; k < 4; ++k) m.headQ[k] = in.headQ[k];
+        for (int side = 0; side < 2; ++side) {
+            m.handValid[side] = in.handValid[side];
+            for (int k = 0; k < 3; ++k) m.hand[side][k] = in.hand[side][k];
+            for (int k = 0; k < 4; ++k) m.handQ[side][k] = g_handRawQ[side][k].load(std::memory_order_relaxed);
+            m.grip[side] = in.grip[side];
+            m.trigger[side] = in.trigger[side];
+            m.weapon[side] = !blocked && camera::HandHoldsWeapon(side);
+            m.second[side] = !blocked && camera::HandOnSecondGrip(side);
+            m.free[side] = in.free[side] && camera::HandFree(side);
+            m.rest[side] = in.rest[side];
+        }
+        const gg::Owner by = GuardOwner(gg::Gesture::MushinStance, -1, m.now);
+        m.guarded = by != gg::Owner::Count;
+        bool heldOff = false;
+        const bool held = mushin::UpdateStance(m, &heldOff);
+        if (heldOff) {
+            GuardReport(gg::Gesture::MushinStance, by, -1, m.now, "Mushin's stance does not count");
+        }
+        g_gestureGuard.Note(gg::Owner::Blade, held ? gg::kBoth : 0, m.now);
+    }
     // Ibuki (Ibuki.h): the same rib chamber with the thumbs off the rests fills Ki. Both hands
     // free fists by both tests (the fist gate's FREE FIST above and camera::HandFree): with a
     // weapon, a gadget or anything else in a hand it never fires.
@@ -6939,6 +7537,7 @@ void PollActions(XrTime time) {
         const onehandseal::Output oneHand =
             UpdateOneHandSeal(inGameUp ? kNoHands : grip, inGameUp ? kNoHands : trigger,
                               g_handSigns.state() != handsigns::State::Idle);
+        PublishSignPoses(oneHand);  // both ways' finger shapes (SignPose.h)
         if (oneHand.block[0]) {
             pad.leftShoulder = false;
             pad.leftTrigger = 0.0f;
@@ -6947,6 +7546,7 @@ void PollActions(XrTime time) {
             pad.rightShoulder = false;
             pad.rightTrigger = 0.0f;
         }
+        NoteGestureOwners(grip, trigger);  // the gesture guard's stances (GestureGuard.h)
         if (menu.blockHands || menu.blockPad) {
             pad.leftShoulder = pad.rightShoulder = false;
             pad.leftTrigger = pad.rightTrigger = 0.0f;
@@ -7070,6 +7670,12 @@ void PollActions(XrTime time) {
     for (int side = 0; side < 2; ++side) {
         gate.stripTrigger[side] =
             gate.stripTrigger[side] || (atReins[side] && ownGrip[side]) || ReinHeld(side);
+    }
+    // Onibi's fire in a hand (OnibiGame.h): its grip closes round the fire and takes nothing else.
+    for (int side = 0; side < 2; ++side) gate.suppress[side] = gate.suppress[side] || onibi::InHand(side);
+    // Ikazuchi's aim (IkazuchiGame.h): the trigger that calls the bolt is not the game's.
+    for (int side = 0; side < 2; ++side) {
+        if (ikazuchi::KeepsTrigger(side, ownTrigger[side] > 0.05f)) gate.stripTrigger[side] = true;
     }
     if (gate.suppress[0]) pad.leftShoulder = false;
     if (gate.suppress[1]) pad.rightShoulder = false;
@@ -7613,8 +8219,36 @@ void PollActions(XrTime time) {
         PlayFocusGrip(&pad, focusGrips, sword, focusInPlay, focusKeep);
     }
     sources.Note("the focus grip", pad);
-    const bool gadgetGrips[2] = {grips[0] && scrollSide != 0 && !focusKeep[0],
-                                 grips[1] && scrollSide != 1 && !focusKeep[1]};
+    bool gadgetGrips[2] = {grips[0] && scrollSide != 0 && !focusKeep[0],
+                           grips[1] && scrollSide != 1 && !focusKeep[1]};
+    {
+        // The gesture guard (GestureGuard.h): a grip that closes during the clap or a seal (or just
+        // after), or with both hands free fists, takes no belt gadget until it opens. A gadget
+        // already in the hand is never let go by it.
+        static bool latched[2] = {};
+        const uint64_t guardNow = GetTickCount64();
+        for (int side = 0; side < 2; ++side) {
+            if (!gadgetGrips[side]) {
+                latched[side] = false;
+                continue;
+            }
+            if (latched[side]) {
+                gadgetGrips[side] = false;
+                continue;
+            }
+            if (g_gadgetHeld[side].load(std::memory_order_relaxed) != static_cast<int>(torsogadgets::Item::None)) {
+                continue;
+            }
+            const gestureguard::Owner by = GuardOwner(gestureguard::Gesture::Gadget, side, guardNow);
+            if (by != gestureguard::Owner::Count) {
+                latched[side] = true;
+                gadgetGrips[side] = false;
+                GuardReport(gestureguard::Gesture::Gadget, by, side, guardNow,
+                            side == 0 ? "the left grip takes no belt gadget until it opens"
+                                      : "the right grip takes no belt gadget until it opens");
+            }
+        }
+    }
     PlayGadgets(&pad, gadgetGrips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
     DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
@@ -7860,7 +8494,7 @@ void PollActions(XrTime time) {
             // The seal stance's palm (game/SignPose.h): its baseline, tipped by its sign's step.
             float held[4];
             if (signpose::Palm(g_handSigns.base(hand), turn, g_signPalmsOut.shown[hand],
-                               g_signPalmsOut.weight, held)) {
+                               g_signPalmsOut.hold[hand], held)) {
                 std::memcpy(turn, held, sizeof(turn));
             }
         }
@@ -8374,6 +9008,17 @@ bool MakeFlame() {
     return false;
 }
 
+bool MakeBolt() {
+    bolt::Error error;  // Ikazuchi's lightning (render/BoltMath.h): only its aim and its strike need it
+    if (bolt::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("bolt: ready (Ikazuchi's lightning)");
+        return true;
+    }
+    Log("bolt: NOT available, %s failed (0x%08X): Ikazuchi's bolt is not drawn (it still strikes)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeRealm() {
     realm::Error error;  // Kanashibari's Shura realm (render/RealmMath.h): only the open realm needs it
     if (realm::Initialize(g_device, g_swapchainFormat, &error)) {
@@ -8382,6 +9027,25 @@ bool MakeRealm() {
     }
     Log("realm: NOT available, %s failed (0x%08X): Kanashibari's realm is not drawn (the bind still works)",
         error.step, static_cast<unsigned>(error.result));
+    return false;
+}
+
+bool MakePaper() {
+    // Gofu's talismans (render/PaperMath.h), with the ward's letter 護 (U+8B77) drawn from the system's
+    // fonts (the banners' seal face, debug/WideGlyphs.cpp); without one, the paper with its seal.
+    static uint8_t mark[paper::kMark * paper::kMark];
+    debugpanel::wideglyphs::Install();
+    const bannerart::FaceGlyphFn letters = bannerart::FaceSource().load(std::memory_order_acquire);
+    const debugpanel::WideGlyph* letter = letters ? letters(bannerart::Face::Seal, 0x8B77, 120) : nullptr;
+    const bool have = bannerart::UsableGlyph(letter) && paper::FitMark(letter->alpha.data(), letter->w, letter->h, mark);
+    paper::Error error;
+    if (paper::Initialize(g_device, g_swapchainFormat, have ? mark : nullptr, &error)) {
+        Log("paper: ready (Gofu's talismans; the letter %s)",
+            have ? "drawn from the system's seal font" : "NOT there: no font has it, or none is set");
+        return true;
+    }
+    Log("paper: NOT available, %s failed (0x%08X): Gofu's talismans are lights", error.step,
+        static_cast<unsigned>(error.result));
     return false;
 }
 
@@ -8484,7 +9148,9 @@ constexpr Overlay kOverlays[] = {
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
     {"flame", MakeFlame},
+    {"bolt", MakeBolt},
     {"realm", MakeRealm},
+    {"paper", MakePaper},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
     {"skip_ring", MakeSkipRing},
@@ -8606,6 +9272,17 @@ void MakePipelines() {
             MakeNamed("title_grade", MakeTitleGrade);
         }
         return;
+    }
+    // The VR main menu's 3D lobby (render/MenuLobby.h), just before the realm's own pipeline so
+    // the realm's first image has it; no_menu_lobby_pipeline.txt and safe mode leave the realm
+    // flat (main_menu.txt `lobby flat` too).
+    static bool lobbyTried = false;
+    if (!lobbyTried && mainmenuxr::RealmWanted() && !g_maker.named) {
+        lobbyTried = true;
+        if (mainmenuxr::LobbyWanted() && crash::PipelineAllowed("menu_lobby")) {
+            MakeNamed("menu_lobby", mainmenuxr::MakeLobby);
+            return;
+        }
     }
     // The VR main menu's realm (xr/MainMenuXr.h), right after the blit: the boot's black until
     // it is made; no_menu_realm_pipeline.txt and safe mode keep the black.
@@ -8836,7 +9513,11 @@ void NoteRealm(const realm::Drawn& d, bool made) {
     RealmSeen& r = g_realmSeen;
     const uint64_t now = GetTickCount64();
     if (d.marks > 0 || d.sprites > 0 || d.bodies > 0) {
-        if (now - g_realmLastDrawn > 2000) {
+        if (now - g_realmLastDrawn > 2000 && d.ink) {
+            Log("Sumigakure: the ink drawn in the eyes (%d capsules of the hands and the blade, %s; %d wisps%s)", d.marks,
+                d.depth ? "inked by the game's depth" : "NOT inked: the game's depth is not there", d.sprites,
+                made ? "; on a made frame, held" : "");
+        } else if (now - g_realmLastDrawn > 2000) {
             Log("realm: drawn in the eyes (%d enemies red, %d capsules, %d sprites, the game's depth %s; the black "
                 "sun %s)",
                 d.bodies, d.marks, d.sprites, d.depth ? "cuts the marks" : "NOT there: the whole marks are red",
@@ -8875,14 +9556,15 @@ void LogFgOverlays() {
         Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
             "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
-            "Kanashibari's realm %u/%u; the "
+            "Kanashibari's realm %u/%u, Gofu's papers %u/%u, Ikazuchi's bolt %u/%u; the "
             "game's world prompts moved on %u made frames; the gadget meshes' depth test read the newer image's "
             "depth moved by the turn on %u; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
             "later than halfway %u, not held %u; across a cut (as the newer image has them) %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
-            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.meshDepthMoved,
+            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, k.papers.held, k.papers.shifted,
+            k.bolt.held, k.bolt.shifted, seen.prompts, seen.meshDepthMoved,
             seen.turns ? seen.turnPx / seen.turns : 0.0, seen.turnMost, seen.turns, later, lost, k.cuts);
     }
     seen = FgOverlaySeen();
@@ -9307,7 +9989,12 @@ void PaceGamePresent() {
     static bool loggedAlternating = false;
     if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
     // B12-C pace=pair: a native pair's second present goes at once (the grid is the pairs').
-    if (stereohistory::PaceSkipsThisPresent(syncstereo::PairsPerTick())) return;
+    // fix/heroine-body: with the cap on the game's thread (its frame-generation call) the pair's
+    // second render is known by the render itself, not by a present id (StereoHistory.h PaceSkips).
+    if (stereohistory::PaceSkipsThisPresent(syncstereo::PairsPerTick(),
+                                            syncstereo::InSecondRender())) {
+        return;
+    }
     const uint64_t tick = GetTickCount64();
     if (lastRead == 0 || tick - lastRead >= 1000) {
         lastRead = tick;
@@ -10769,15 +11456,25 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     NoteRealm(realmDrawn, madeShown);
                 }
                 NoteHighlight(shown.scabbard);
-                highlight::Draw(g_list, shown.scabbard);
-                highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
+                // Each glow in its own box (render/Highlight.h DrawBoxed; fix/ki-marks): one was a pass
+                // over the whole eye, so eight Ki marks were eight passes in each eye, every frame.
+                const uint32_t glowW = g_swapchainWidth, glowH = g_swapchainHeight;
+                highlight::DrawBoxed(g_list, shown.scabbard, glowW, glowH);
+                highlight::DrawBoxed(g_list, shown.gadget, glowW, glowH);  // torso_gadgets.txt's marker
                 // The weapons and scabbards on the ground, and their markers (weapon_finder.txt).
                 for (const glow::Glow& dropped : shown.dropped) {
-                    highlight::Draw(g_list, dropped);
+                    highlight::DrawBoxed(g_list, dropped, glowW, glowH);
                 }
-                highlight::Draw(g_list, shown.mount);    // his horse's reins: grab to get on
+                highlight::DrawBoxed(g_list, shown.mount, glowW, glowH);    // his horse's reins: grab to get on
                 for (const glow::Glow& marker : shown.markers) {
-                    highlight::Draw(g_list, marker);
+                    highlight::DrawBoxed(g_list, marker, glowW, glowH);
+                }
+                // Ki sense (ki_levels.txt, game/KiSense.h): the marks, and the Ki over the close ones.
+                for (const glow::Glow& mark : shown.kiMarks) {
+                    highlight::DrawBoxed(g_list, mark, glowW, glowH);
+                }
+                for (const glow::Glow& digit : shown.kiDigits) {
+                    highlight::DrawBoxed(g_list, digit, glowW, glowH);
                 }
                 // The torso gadgets, worn or held, lit by this eye's game image around them and
                 // from the game's own sun or moon (light=game). game_depth.txt
@@ -10833,8 +11530,32 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  meshLight, meshDepthTexture ? &meshDepthInput : nullptr,
                                  lightFromLeft);
+                // Gofu's paper talismans (render/Paper.h), behind the onryō's own hands and blade
+                // where the game's depth says so, read as the gadget meshes' is.
+                if (shown.paper.strength > 0.0f && paper::Ready()) {
+                    const gamedepth::Params paperParams = gamedepth::ParamsFor(meshDepth.depth);
+                    paper::DepthInput paperDepth;
+                    paperDepth.texture = meshDepthTexture;
+                    paperDepth.params[0] = paperParams.x;
+                    paperDepth.params[1] = paperParams.y;
+                    paperDepth.params[2] = paperParams.z;
+                    paperDepth.params[3] = paperParams.w;
+                    paperDepth.movedX = meshDepthInput.movedX;
+                    paperDepth.movedY = meshDepthInput.movedY;
+                    paper::Draw(g_list, shown.paper, g_swapchainWidth, g_swapchainHeight,
+                                meshDepthTexture ? &paperDepth : nullptr);
+                }
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                // The Spirit school's lights (game/jutsu: Hitodama's soul flames, and Gofu's talismans
+                // with `look lights`), the same painter in their own colours.
+                for (const flame::Shown& lights : shown.spirit) {
+                    flame::Draw(g_list, lights);
+                }
+                // The onryō's arts (OnibiGame.h, TsukumoGame.h): Onibi's ghost fire, Tsukumo's spirit light.
+                flame::Draw(g_list, shown.jutsuFire);
+                flame::Draw(g_list, shown.jutsuSpirit);
+                bolt::Draw(g_list, shown.bolt);  // Ikazuchi's lightning (render/BoltMath.h)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
@@ -11099,6 +11820,34 @@ void RefreshTick(uint64_t waitUs, uint64_t endUs) {
             Log("headset rate: nothing asked (%s; the frame period names %.1f Hz, the runtime's refresh rate %.1f Hz, "
                 "%u rates listed)",
                 refreshrate::AskText(settings.ask), periodHz, current, g_refreshListedCount);
+        }
+    }
+    // fix/heroine-body (bouts 393/394): xrEndFrame's own waits of 90 ms or more (100/200 ms in
+    // Virtual Desktop: its submission of the previous frame), told every 10 s while there are
+    // any, with how many came while the runtime's frame period named less than its refresh rate
+    // (its own spacewarp). The mod's GPU work for the frame is already waited for in the loop.
+    {
+        static uint64_t stallSince = 0;
+        static uint32_t stalls = 0, stalls190 = 0, inSpacewarp = 0;
+        static double worstMs = 0.0;
+        if (endUs >= 90000) {
+            ++stalls;
+            if (endUs >= 190000) ++stalls190;
+            worstMs = std::max(worstMs, static_cast<double>(endUs) / 1000.0);
+            const double fb = FbRefreshNow();
+            if (periodHz > 0.0 && fb > 0.0 && periodHz < fb * 0.75) ++inSpacewarp;
+        }
+        if (!stallSince) stallSince = now;
+        if (now - stallSince >= 10000) {
+            if (stalls) {
+                Log("xr end stalls 10 s: %u xrEndFrame waits of 90 ms or more (%u of 190 ms or more, worst "
+                    "%.0f ms), %u of them while the runtime's frame period named less than its refresh rate "
+                    "(its own spacewarp); the mod's GPU work was done before each: the wait is the runtime's",
+                    stalls, stalls190, worstMs, inSpacewarp);
+            }
+            stallSince = now;
+            stalls = stalls190 = inSpacewarp = 0;
+            worstMs = 0.0;
         }
     }
     if (!since) {
@@ -12815,7 +13564,7 @@ bool SignPose(int side, int* shape) {
     if (side < 0 || side > 1) return false;
     *shape = g_signPoseShape[side].load(std::memory_order_relaxed);
     const uint64_t tick = g_signPoseTick.load(std::memory_order_relaxed);
-    return g_signPoseActive.load(std::memory_order_relaxed) && tick != 0 &&
+    return g_signPoseActive[side].load(std::memory_order_relaxed) && tick != 0 &&
            GetTickCount64() - tick <= 200;  // the XR thread stopped: not for long
 }
 

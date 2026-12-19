@@ -50,7 +50,9 @@ inline const char* ModeName(Mode m) {
 // "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 13" (m/s2),
 // "substeps 8", "stall 250" (ms without a job that counts as a stall: no step across it),
 // "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
-// head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s).
+// head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s);
+// 2026-12-18 (RagdollAlive.h): "impulse 1.35", "lift 0.45", "spin 1" (the dramatic death),
+// "push 1", "corpse_cut 350" (cm/s), "keep 15" (m) (the corpse that stays a ragdoll).
 struct Switch {
     Mode mode = Mode::Off;
     int most = 6;  // 4 until 2026-12-11 (the owner: more bodies thrown around); a slot is ~40 us a step
@@ -65,6 +67,18 @@ struct Switch {
     // game's own Stun reaction, then gives him back to it (LiveRagdoll.h, docs/LIVE-RAGDOLL.md).
     bool live = false;
     float liveHold = 0.45f;  // s at full weight (`live_hold`)
+    // 2026-12-18 (RagdollAlive.h, the owner: "a bit more action dramatic", and the corpse stays a
+    // ragdoll after death). The dramatic death: `impulse` (the blow's push and throw, x), `lift` (of
+    // the throw, up), `spin` (the turn a cut across gives the whole body, x). The live corpse: `push`
+    // (how hard the blade, hands, feet and other bodies move it, x; 0 never), `corpse_cut` (the
+    // blade's cm/s that cuts a corpse's neck or arm; 0 never), `keep` (m: the corpses kept live
+    // within it; a slot wanted goes first to one beyond it).
+    float impulse = 1.35f;
+    float lift = 0.45f;
+    float spin = 1.0f;
+    float push = 1.0f;
+    float corpseCut = 350.0f;  // cm/s
+    float keep = 1500.0f;      // cm
     bool operator==(const Switch&) const = default;
 };
 
@@ -95,6 +109,12 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "hit" && number(0.0f, 4.0f)) s.hit = v;
         else if (word == "live") s.live = true;
         else if (word == "live_hold" && number(0.0f, 3.0f)) s.liveHold = v;
+        else if (word == "impulse" && number(0.0f, 3.0f)) s.impulse = v;
+        else if (word == "lift" && number(0.0f, 1.5f)) s.lift = v;
+        else if (word == "spin" && number(0.0f, 3.0f)) s.spin = v;
+        else if (word == "push" && number(0.0f, 3.0f)) s.push = v;
+        else if (word == "corpse_cut" && number(0.0f, 3000.0f)) s.corpseCut = v;
+        else if (word == "keep" && number(2.0f, 100.0f)) s.keep = v * 100.0f;
     }
     return s;
 }
@@ -103,10 +123,12 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     if (s.mode == Mode::Off) return std::snprintf(out, size, "off");
     return std::snprintf(out, size,
                          "%s: deaths within %.0f m, at most %d at once, blend %.0f ms, gravity %.2f "
-                         "m/s2, %d substeps, a stall after %.0f ms, the blow x%.2f%s%s",
+                         "m/s2, %d substeps, a stall after %.0f ms, the blow x%.2f%s%s; the death's impulse "
+                         "x%.2f, lift %.2f, spin x%.2f; corpses kept within %.0f m, pushed x%.2f, cut at %.0f cm/s",
                          ModeName(s.mode), s.range / 100.0f, s.most, s.blendMs, s.gravity, s.substeps,
                          s.stall * 1000.0f, s.hit, s.quiet ? ", quiet" : "",
-                         s.live ? "; LIVE: a hard head punch ragdolls a living enemy for a moment" : "");
+                         s.live ? "; LIVE: a hard head punch ragdolls a living enemy for a moment" : "", s.impulse,
+                         s.lift, s.spin, s.keep / 100.0f, s.push, s.corpseCut);
 }
 
 // The solver's tuning from the switch.
@@ -174,6 +196,7 @@ struct SlotView {
     bool used = false, live = false, asleep = false;
     bool judged = false;  // its tree was tried (the first jobs ran)
     bool writes = false;  // `on` and its tree read
+    bool leaving = false;  // going back to the game already (eased, RagdollAlive.h HandBack)
     float distanceCm = NAN;
     double start = 0.0;
 };
@@ -181,12 +204,12 @@ struct SlotView {
 inline int SlotToFree(const SlotView* v, int n) {
     int best = -1;
     for (int i = 0; i < n; ++i) {
-        if (!v[i].used || v[i].live || !v[i].judged || v[i].writes) continue;
+        if (!v[i].used || v[i].live || v[i].leaving || !v[i].judged || v[i].writes) continue;
         if (best < 0 || v[i].start < v[best].start) best = i;
     }
     if (best >= 0) return best;
     for (int i = 0; i < n; ++i) {
-        if (!v[i].used || v[i].live || !v[i].asleep || !(v[i].distanceCm > kFreeFarCm)) continue;
+        if (!v[i].used || v[i].live || v[i].leaving || !v[i].asleep || !(v[i].distanceCm > kFreeFarCm)) continue;
         if (best < 0 || v[i].distanceCm > v[best].distanceCm) best = i;
     }
     return best;

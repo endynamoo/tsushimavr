@@ -738,9 +738,9 @@ inline int PulsesOf(Feel f, Pulse out[kMostPulses]) {
 
 // The banner's line for a cooldown refusal: "Chi-Homura: cooling down, 12 s". Whole seconds,
 // rounded up (never "0 s" while it still waits).
-inline std::string CooldownBanner(uint64_t leftMs) {
+inline std::string CooldownBanner(uint64_t leftMs, const char* name = kName) {
     const uint64_t s = (leftMs + 999) / 1000;
-    return "Chi-Homura: cooling down, " + std::to_string(s) + " s";
+    return std::string(name) + ": cooling down, " + std::to_string(s) + " s";
 }
 inline constexpr uint64_t kBannerMs = 1500;
 

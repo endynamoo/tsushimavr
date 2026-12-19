@@ -60,6 +60,9 @@ std::atomic<uint64_t> g_tag{0};
 std::atomic<bool> g_dash{true};
 std::atomic<bool> g_push{false};
 std::atomic<bool> g_kickCounts{false};
+// The XR thread: Mushin's stance (MushinStance.h) held its time, when (Drive takes it).
+std::atomic<uint64_t> g_stanceAt{0};
+constexpr uint64_t kStanceFreshMs = 500;  // an older toggle is dropped (as Raiken's)
 std::atomic<uint64_t> g_tick{0};
 std::atomic<bool> g_struck{false};       // NoteStrike, for the next Drive
 std::atomic<uintptr_t> g_dashTarget{0};  // TakeDashTarget
@@ -614,12 +617,12 @@ void SetSettings(bool exists, const std::string& text) {
         }
         char toggleText[64];
         if (s.toggle) {
-            std::snprintf(toggleText, sizeof(toggleText), "until the next kick (a toggle)");
+            std::snprintf(toggleText, sizeof(toggleText), "until the stance again (a toggle)");
         } else {
             std::snprintf(toggleText, sizeof(toggleText), "for %.1f s (timer)", s.timeMs / 1000.0);
         }
-        Log("%s: mushin.txt: %s; the kick (L3 or the left stick pushed up, the scabbard held, the "
-            "sword in it) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
+        Log("%s: mushin.txt: %s; the stance (a weapon held, the other hand a fist or on the "
+            "handle, both at the ribs, the thumbs on the rests) slows the world x%.2f %s, cooldown %.1f s, costs %s; the strike "
             "%s, %.1f times the weapon's, reach %.1f m (the first dash %.1f m)%s%s; Jin escapes %.0f%% of the slowdown "
             "(jin); wind burst %.2f, trailing behind him %.2f; lightning %.2f on every %d. dash strike",
             kName, s.on ? "ON" : "off", s.slow, toggleText, s.cooldownMs / 1000.0, resolve,
@@ -890,8 +893,12 @@ void Drive(uintptr_t base, const Hands& hands) {
                 said.heldMs / 1000.0, said.most, said.letGo ? ": let go, nothing happens" : "");
         }
     }
-    in.click = lastClick;
-    in.stickUp = lastStick;
+    // L3 is the game's sprint (and the koiguchi's, Koiguchi.h), not Mushin's kick (2026-12-18, the
+    // owner: "that way sprint gets a dedicated button"): only "kick l3" in mushin.txt asks it.
+    in.click = s.l3Kick && lastClick;
+    in.stickUp = s.l3Kick ? lastStick : 0.0f;
+    // The stance (MushinStance.h): a weapon held, the hands at the ribs, held its time.
+    in.stance = TakeStance();
     in.strikeBusy = realhit::MushinStrikeBusy();
     in.cutscene = clockslot::CutsceneNow(now);
     in.menu = clockslot::MenuNow(now);
@@ -912,7 +919,7 @@ void Drive(uintptr_t base, const Hands& hands) {
     in.raikenKick = raiken::TakeStance();
     in.raikenCost = raiken::Cost();
     in.weaponInHand = hands.known && (hands.held || hands.bladeInHand);
-    g_kickCounts.store(focus.kickWouldCount(in), std::memory_order_relaxed);
+    g_kickCounts.store(s.l3Kick && focus.kickWouldCount(in), std::memory_order_relaxed);
     const FocusOutput out = focus.Update(in, s);
     const char* const name = out.raiken ? raiken::kName : kName;
     if (out.raikenBusy) {
@@ -964,7 +971,8 @@ void Drive(uintptr_t base, const Hands& hands) {
             g_struckList.Clear();  // a new focus: anyone may be struck
         }
         g_firstDashDone = false;  // its first dash closes the distance (reach first)
-        g_push.store(true, std::memory_order_relaxed);  // the hilt comes up
+        // The kick pushes the hilt up (the koiguchi); the stance holds the weapon already.
+        if (!out.byStance) g_push.store(true, std::memory_order_relaxed);
         const bool spent = out.spend > 0.0f && take(out.spend, true, false);
         g_spent = spent ? out.spend : 0.0f;
         g_resolveAtStart = resolve;
@@ -992,7 +1000,10 @@ void Drive(uintptr_t base, const Hands& hands) {
         }
         Log("%s: BEGINS by %s: the world x%.2f for %.1f s (the focus slot), %s; draw and cut: "
             "the strike%s",
-            kName, out.byStick ? "the left stick pushed up" : "L3", s.slow, s.timeMs / 1000.0,
+            kName,
+            out.byStance ? "the stance (a weapon held, the hands at the ribs)"
+                         : (out.byStick ? "the left stick pushed up" : "L3 (kick l3)"),
+            s.slow, s.timeMs / 1000.0,
             cost, s.dash ? " dashes to the nearest enemy in front" : "");
         gamesound::PlayFocusStart();  // the perfect parry's slowed sound (GameSound.h)
         // No game animation in the focus (Mushin.h, the owner after bout 220): a block of the
@@ -1039,11 +1050,13 @@ void Drive(uintptr_t base, const Hands& hands) {
             xr::CuePulse(0.25f, 60);  // a light buzz: not now
         }
         if (out.refused == Refuse::Cooldown) {
-            Log("%s: the %s refused: %s (%.1f s left)", name, out.raiken ? "stance" : "kick",
+            Log("%s: the %s refused: %s (%.1f s left)", name,
+                out.raiken || out.byStance ? "stance" : "kick",
                 RefuseName(out.refused), out.cooldownLeft / 1000.0);
         } else {
             Log("%s: the %s refused: %s (%.1f of %.1f, Jin +0x%X)", name,
-                out.raiken ? "stance" : "kick", RefuseName(out.refused), resolve, need, s.resolveAt);
+                out.raiken || out.byStance ? "stance" : "kick", RefuseName(out.refused), resolve, need,
+                s.resolveAt);
         }
     }
     if (out.settleRefused && s.dash) {
@@ -1211,6 +1224,71 @@ bool SpendJinResolve(uintptr_t base, float amount) {
 }
 
 bool TakeKickPush() { return g_push.exchange(false, std::memory_order_relaxed); }
+
+bool UpdateStance(mushinstance::PoseInput in, bool* heldOff) {
+    static mushinstance::Stance stance;
+    static mushinstance::Settings told;
+    static bool toldL3 = false, toldOnce = false;
+    const Settings s = Current();
+    mushinstance::Settings st = s.stance;
+    st.on = st.on && s.on;
+    if (!toldOnce || st != told || s.l3Kick != toldL3) {
+        toldOnce = true;
+        told = st;
+        toldL3 = s.l3Kick;
+        Log("%s: the stance %s: a weapon held, the other hand a closed fist (or on the handle, or a "
+            "second weapon), both at the ribs (raiken.txt's ranges), the thumbs on the rests; held "
+            "%.1f s to begin, %.1f s to end; upright %s%.0f deg; the L3 kick %s",
+            kName, st.on ? "ON" : "OFF (mushin.txt)", st.holdMs / 1000.0, st.endMs / 1000.0,
+            st.upright > 0.0f ? "within " : "not asked, ", st.upright,
+            s.l3Kick ? "ON too (kick l3)" : "OFF: L3 is the sprint's and the koiguchi's");
+    }
+    const raiken::Settings r = raiken::Current();
+    in.forward = r.forward;
+    in.side = r.side;
+    in.below = r.below;
+    in.scale = raiken::Scale();
+    in.active = Active() && !g_raiken.load(std::memory_order_relaxed);
+    const mushinstance::StanceOut out = stance.Update(st, in);
+    const mushinstance::Result& res = out.result;
+    if (heldOff) *heldOff = res.miss == mushinstance::Miss::Guard;
+    const auto places = [&](char* text, size_t size) {
+        std::snprintf(text, size,
+                      "left %.0f ahead, %.0f out, %.0f below; right %.0f, %.0f, %.0f cm; %.0f cm "
+                      "apart; the weapon hand (%s) %.0f deg from upright; thumb rests %d/%d; grips "
+                      "%.2f/%.2f, triggers %.2f/%.2f; x%.2f for the height",
+                      res.place[0].forward, res.place[0].side, res.place[0].below,
+                      res.place[1].forward, res.place[1].side, res.place[1].below, res.apart,
+                      res.main == 0 ? "left" : "right", res.tilt, in.rest[0], in.rest[1],
+                      in.grip[0], in.grip[1], in.trigger[0], in.trigger[1], in.scale);
+    };
+    char text[320];
+    if (out.began) {
+        places(text, sizeof(text));
+        Log("%s: the stance TAKEN (%s; %s): holding %.1f s %s", kName,
+            mushinstance::FormName(res.form), text, (in.active ? st.endMs : st.holdMs) / 1000.0,
+            in.active ? "to end Mushin" : "to begin");
+    } else if (out.dropped && out.heldMs >= 100) {
+        Log("%s: the stance let go after %.2f s (%s): nothing", kName, out.heldMs / 1000.0,
+            mushinstance::MissName(res.miss));
+    }
+    if (out.tryLog) {
+        places(text, sizeof(text));
+        Log("%s: the stance tried, not taken: %s (%s; %s)", kName, mushinstance::MissName(res.miss),
+            mushinstance::FormName(res.form), text);
+    }
+    if (out.fire) {
+        g_stanceAt.store(in.now ? in.now : 1, std::memory_order_relaxed);
+        Log("%s: the stance HELD %.2f s: %s", kName, out.heldMs / 1000.0,
+            in.active ? "Mushin ends" : "Mushin begins (its cost)");
+    }
+    return out.holding;
+}
+
+bool TakeStance() {
+    const uint64_t at = g_stanceAt.exchange(0, std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= kStanceFreshMs;
+}
 
 bool KickTakesL3() { return g_kickCounts.load(std::memory_order_relaxed) && Fresh(); }
 

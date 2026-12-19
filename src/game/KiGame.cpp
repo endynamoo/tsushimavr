@@ -10,6 +10,7 @@
 #include "common/Log.h"
 #include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
+#include "game/CameraProbe.h"
 #include "game/ChiHomuraGame.h"
 #include "game/DefenseEvents.h"
 #include "game/InfiniteResolveGame.h"
@@ -121,6 +122,42 @@ bool Spend(uintptr_t base, Ability a, float amount) {
     return took > 0.0f;
 }
 
+bool GrantSlot(float slots, const char* why) {
+    if (!On()) {
+        Log("%s: no extra slot for %s: ki.txt `off` (the game's Resolve pays)", kName, why ? why : "?");
+        return false;
+    }
+    const float mostWas = The().Most() - The().ExtraMost();
+    const float before = The().Have();
+    The().SetExtraMost(slots);
+    const float added = The().Fill();
+    Log("%s: an EXTRA SLOT for %s: most %.0f -> %.0f, filled (%.2f -> %.2f, +%.2f)", kName, why ? why : "?",
+        mostWas, The().Most(), before, The().Have(), added);
+    return true;
+}
+
+void EndGrant(const char* why) {
+    if (!(The().ExtraMost() > 0.0f)) return;
+    const float mostWas = The().Most();
+    const float before = The().Have();
+    const float trimmed = The().SetExtraMost(0.0f);
+    Log("%s: the extra slot taken back (%s): most %.0f -> %.0f, Ki %.2f -> %.2f (%.2f over it trimmed)", kName,
+        why ? why : "?", mostWas, The().Most(), before, The().Have(), trimmed);
+}
+
+bool Granted() { return The().ExtraMost() > 0.0f; }
+
+void SetGearSlots(int slots, const char* why) {
+    const float want = slots > 0 ? static_cast<float>(slots) : 0.0f;
+    if (The().GearMost() == want) return;
+    const float mostWas = The().Most();
+    const float before = The().Have();
+    const float trimmed = The().SetGearMost(want);
+    Log("%s: the gear's Ki slots +%.0f (%s): most %.0f -> %.0f, Ki %.2f -> %.2f (%.2f over it trimmed)%s", kName,
+        The().GearMost(), why ? why : "?", mostWas, The().Most(), before, The().Have(), trimmed,
+        On() ? "" : "; ki.txt off: the game's Resolve pays, so they wait for Ki");
+}
+
 void Refund(Ability a, const char* why) {
     if (!On()) return;
     const float back = The().Refund(a);
@@ -197,7 +234,6 @@ void SetSettings(bool exists, const std::string& text) {
     std::string costs;
     for (int i = 0; i < kAbilities; ++i) {
         const Ability a = static_cast<Ability>(i);
-        if (a == Ability::Iai) continue;  // not routed in stage 1 (iai.txt's own cost)
         char one[64];
         const auto& k = c.cost(a);
         if (k.cooldownMs) {
@@ -232,6 +268,14 @@ void SetSettings(bool exists, const std::string& text) {
             c.calmMs / 1000.0, static_cast<double>(c.regen()), static_cast<double>(c.regenTo),
             costs.c_str(), static_cast<double>(c.mushinDrain), static_cast<double>(c.mushinSwing),
             gains.c_str());
+        Log("%s: the koiguchi in combat (the thumb pushes the hilt up: the left grip on the scabbard "
+            "and L3): %s",
+            kName, c.koiguchiRegen > 0.0f ? "Ki fills faster while it is up (koiguchi_regen)" : "no boost (koiguchi_regen 0)");
+        if (c.koiguchiRegen > 0.0f) {
+            Log("%s: the koiguchi's boost: %.2f Ki/s (x%.1f the regen), up to the most, and %.1f s after "
+                "it comes down", kName, static_cast<double>(c.regen() * c.koiguchiRegen),
+                static_cast<double>(c.koiguchiRegen), kKoiguchiWindowMs / 1000.0);
+        }
         Log("%s: infinite_resolve.txt no longer frees the mod's abilities while Ki is on (ki.txt "
             "`free` does; ki.txt `off` goes back to Resolve); the game's own Resolve (the heal, "
             "the revive) is the game's as before%s",
@@ -318,6 +362,37 @@ void Tick(uintptr_t base, uint64_t now) {
         }
         const bool down = realhit::JinIsDead() || realhit::JinIsDowned();
         const Config c = The().config();
+        // The koiguchi's boost (Ki.h KoiguchiBoost): in combat, the hilt pushed up by the thumb.
+        {
+            static KoiguchiBoost boost;
+            static float gained = 0.0f;
+            const BoostOut b = boost.Update(now, camera::KoiguchiUp(), combat && jin,
+                                            down || c.free || !(c.koiguchiRegen > 0.0f));
+            if (b.began) {
+                gained = 0.0f;
+                xr::OffHandTick(0.35f, 45);  // soft, the left hand
+                Log("%s: the koiguchi in combat: Ki fills %.2f/s while the hilt is up and %.1f s after "
+                    "(koiguchi_regen x%.1f of regen %.2f; %.2f now)",
+                    kName, static_cast<double>(c.regen() * c.koiguchiRegen), kKoiguchiWindowMs / 1000.0,
+                    static_cast<double>(c.koiguchiRegen), static_cast<double>(c.regen()),
+                    static_cast<double>(The().Have()));
+            }
+            if (b.on && dt) {
+                const float before = The().Have();
+                gained += The().KoiguchiRegen(dt);
+                const float after = The().Have();
+                if (KeysOf(after) > KeysOf(before)) {
+                    g_keyGained.store(true, std::memory_order_relaxed);
+                    Log("%s: +1 key from the koiguchi in combat (%.2f, keys %d/%d)", kName, after,
+                        KeysOf(after), MostKeys());
+                }
+            }
+            if (b.ended) {
+                Log("%s: the koiguchi's boost ends after %.1f s: +%.2f Ki (%s)", kName,
+                    (now - boost.since()) / 1000.0, static_cast<double>(gained),
+                    combat && !down ? "the hilt down" : "out of combat, Jin down or Ki free");
+            }
+        }
         if (calm.Update(now, combat || down || !jin, c.calmMs) && dt && !c.free) {
             const float before = The().Have();
             The().Regen(dt);

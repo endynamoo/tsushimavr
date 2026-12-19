@@ -6,11 +6,13 @@
 //
 // No Windows, D3D or OpenXR code: tested by in_game_menu_selftest.
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
 
 #include "game/InGameMenu.h"
+#include "game/MenuArt.h"
 #include "game/MenuInk.h"
 #include "game/VrMainMenuPanel.h"
 #include "xr/BannerArt.h"
@@ -305,8 +307,16 @@ inline uint64_t StateKey(const Machine& m, bool paused, const dp::Canvas* toast)
     const PageContent& c = m.content();
     k.Add(c.title).Add(static_cast<int64_t>(c.side));
     for (const std::string& l : c.lines) k.Add(l);
+    k.Add(c.art).Add(static_cast<int64_t>(c.artFrame)).Add(c.artCaption).Add(c.artNote);
+    for (const std::string& l : c.lineIcons) k.Add(l);
+    for (const ArtTile& t : c.tiles) k.Add(t.icon).Add(static_cast<int64_t>(t.frame) * 2 + (t.dim ? 1 : 0));
+    k.Add(static_cast<int64_t>(c.hero) | static_cast<int64_t>(c.gridModels) << 1).Add(c.artSub);
+    for (const GridCell& g : c.grid) {
+        k.Add(g.icon).Add(g.caption).Add(g.badge).Add(g.row).Add(g.detail).Add(g.mesh);
+        k.Add(static_cast<int64_t>(g.frame) * 4 + (g.dim ? 1 : 0) + static_cast<int64_t>(g.line) * 16);
+    }
     for (const PageRow& r : c.rows) {
-        k.Add(r.id).Add(r.label).Add(r.tag);
+        k.Add(r.id).Add(r.label).Add(r.tag).Add(r.icon);
         k.Add(static_cast<int64_t>(r.enabled) | static_cast<int64_t>(r.toggle) << 1 | static_cast<int64_t>(r.ticked) << 2 |
               static_cast<int64_t>(r.chosen) << 3);
     }
@@ -368,10 +378,74 @@ inline void DrawMapInk(dp::Canvas* c, const std::vector<MapDot>& dots) {
     }
 }
 
+// --- The art (game/MenuArt.h; the owner, 2026-12-18: "We need artwork in our VR menu in game for
+// everything cause it's too much text and We need images to make it feel more complete") -------------
+
+namespace ma = tsv::menuart;
+
+// The header's painting: right of the title, standing on the gold rule.
+inline constexpr int kHeaderArtRight = 930;
+// The first page's painting under Map (the hint lines it replaced are one line now).
+inline constexpr int kSceneX = 40, kSceneY = 382;
+// A plate (PageContent::art) on a side page: under the lines, above Back (540) or the status (506).
+inline constexpr int kPlateMost = 96, kPlateLeast = 56;
+inline constexpr int kLineIcon = 24;  // a line's picture
+inline constexpr int kTileMost = 64, kTileLeast = 40;  // a strip's tiles
+inline constexpr int kLineIconGap = 8;
+
+// The picture a button shows ("" none): the first page's own, a page's, a row's (its own or by its id).
+inline std::string ButtonIcon(const Button& b, const Machine& m) {
+    switch (b.item) {
+        case Item::Resume: return ma::kResumeIcon;
+        case Item::GameMenu: return ma::kGameIcon;
+        case Item::Map: return ma::kMapIcon;
+        case Item::Quit: return ma::kQuitIcon;
+        case Item::Back:
+        case Item::No: return "previous";
+        case Item::Yes: return "done";
+        case Item::OpenPage:
+            return b.index >= 0 && b.index < static_cast<int>(m.pages().size())
+                       ? ma::PageIcon(m.pages()[static_cast<size_t>(b.index)])
+                       : std::string();
+        case Item::Row: {
+            const auto& rows = m.content().rows;
+            if (b.index < 0 || b.index >= static_cast<int>(rows.size())) return "";
+            const PageRow& r = rows[static_cast<size_t>(b.index)];
+            return !r.icon.empty() ? r.icon : ma::RowIcon(r.id, r.label);
+        }
+        default: return "";
+    }
+}
+
+// The picture of line `i` ("" none): the page's own for it, else by its first words.
+inline std::string LineArt(const PageContent& c, size_t i) {
+    if (i < c.lineIcons.size() && !c.lineIcons[i].empty()) return c.lineIcons[i];
+    return i < c.lines.size() ? ma::LineIcon(c.lines[i]) : std::string();
+}
+
+// Where a side page's plate goes, under lines ending at `linesEnd`: its top and size (size 0: no room).
+inline void PlateBox(int linesEnd, bool status, int* top, int* size) {
+    const int bottom = status ? 498 : 530;
+    int s = std::min(kPlateMost, bottom - linesEnd);
+    if (s < kPlateLeast) s = 0;
+    *size = s;
+    *top = s ? bottom - s : 0;
+}
+inline void PlateBox(const PageContent& c, bool status, int* top, int* size) {
+    const size_t shown = c.lines.size() < static_cast<size_t>(kMaxLines) ? c.lines.size() : kMaxLines;
+    PlateBox(96 + static_cast<int>(shown) * kLineH + 10, status, top, size);
+}
+
 // The picture without the pointers, in the ink look, into `c` (the panel's wash already in it).
 inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused, const dp::Canvas* toast) {
     const mi::Metrics mm = mi::MenuMetrics();
     const Page page = m.page();
+    ma::Library* art = p->Art();
+    // The page's painting first, the title and its rule over it.
+    const std::string head = ma::HeaderOf(SealName(m));
+    if (const ma::data::Picture* pic = ma::Find(head)) {
+        ma::Draw(c, art, head, kHeaderArtRight - pic->w, mm.ruleY + 2 - pic->h, 0, 0, ma::kHeader);
+    }
     mi::Header(c, mm, Title(m), p->Seal(SealName(m), mm.seal, c->bgra));
     const std::vector<Button> buttons = m.Buttons();
     for (size_t i = 0; i < buttons.size(); ++i) {
@@ -396,7 +470,31 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
             }
             if (chosen && !row->tag.empty()) right = mi::Tag(c, mm, b.x1, b.y0, b.y1, row->tag) - 12;
         }
+        // Its picture: at the right end of Resume (a tall button with a line under its word), else at
+        // its left, the word after it.
+        const std::string icon = ButtonIcon(b, m);
+        const ma::Tint tint = b.enabled ? ma::kPlain : ma::kGrey;
+        if (b.item == Item::Resume && ma::Has(icon)) {
+            const int size = b.y1 - b.y0 - 16;
+            ma::Draw(c, art, icon, b.x1 - 30 - size, b.y0 + 8, size, size, tint);
+            right = b.x1 - 30 - size - 12;
+        }
         const std::string label = Label(b, m);
+        if (b.item != Item::Resume && ma::Has(icon)) {
+            // A side page's rows are narrow (280 px): a smaller picture leaves their value room; a label
+            // that would shrink past its least size or be cut with it ("Inventory 5/24 (1 new)") keeps its room
+            // and goes without.
+            const bool narrow = b.item == Item::Row && b.x1 - b.x0 <= kSideX1 - kSideX0;
+            const int size = std::min(narrow ? 36 : 44, b.y1 - b.y0 - 10);
+            const bool navWord = b.item != Item::Row || (label.find(':') == std::string::npos && OneWord(label));
+            const mi::Face f = navWord ? mi::Face::Title : mi::Face::Body;
+            const int least = navWord ? mm.navMinCap : mm.rowMinCap;
+            const bool fits = mi::Width(f, label, least) <= right - x - size - 4;
+            if (fits) {
+                ma::Draw(c, art, icon, x - 6, b.y0 + (b.y1 - b.y0 - size) / 2, size, size, tint);
+                x += size + 4;
+            }
+        }
         if (b.item == Item::Resume) {
             mi::Words(c, x, b.y0 + 18 + mm.navCap, label, mi::Face::Title, mm.navCap, mm.navMinCap, right - x, ink);
             mi::Words(c, x, b.y0 + 78, paused ? "The game is paused." : "The game's controls are held.", mi::Face::Body,
@@ -413,22 +511,143 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
         const int size = mi::FitCap(face, label, cap, least, right - x);
         mi::Words(c, x, mi::MiddleBase(b.y0, b.y1, size), label, face, size, least, right - x, ink);
     }
-    const auto line = [&](int top, const std::string& text, int right, dp::Rgba colour) {
-        mi::Words(c, 40, top + mm.lineCap, text, mi::Face::Body, mm.lineCap, mm.lineMinCap, right - 40, colour);
+    const auto line = [&](int top, const std::string& text, int right, dp::Rgba colour, int x = 40) {
+        mi::Words(c, x, top + mm.lineCap, text, mi::Face::Body, mm.lineCap, mm.lineMinCap, right - x, colour);
     };
     if (page == Page::Main) {
-        line(372, "Game: the game's own pause menu (skills, map,", 600, mi::kDim);
-        line(398, "options); the menu button closes it again.", 600, mi::kDim);
+        // The painting where the hint lines were; the hint in one line over it.
+        ma::Draw(c, art, "scene_paused", kSceneX, kSceneY, 0, 0, ma::kHeader);
+        line(356, "Game: the game's own menu (skills, map, options).", 600, mi::kDim);
         line(572, "Menu button or B: back to the game", 600, mi::kDim);
     }
     if (page == Page::Added) {
-        const auto& lines = m.content().lines;
-        const bool map = !m.content().dots.empty();
-        if (map) DrawMapInk(c, m.content().dots);
-        const bool left = map || m.content().side;
-        const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
+        const PageContent& content = m.content();
+        const auto& lines = content.lines;
+        const bool map = !content.dots.empty();
+        if (map) DrawMapInk(c, content.dots);
+        const bool left = map || content.side;
         const int right = left ? kMapX0 - 16 : c->width - 40;
-        for (size_t i = 0; i < shown; ++i) line(96 + static_cast<int>(i) * kLineH, lines[i], right, mi::kPaper);
+        // Pictures before words (InGameMenu.h PlanOf): the hero over line 0, the grid over its lines.
+        const GridPlan plan = PlanOf(content, ma::Has(content.art));
+        if (plan.hero) {
+            const int hx = 40, hy = 96, hs = kHeroSize;
+            if (content.artFrame >= 0) ma::Frame(c, hx, hy, hs, content.artFrame);
+            const int pad = content.artFrame >= 0 ? hs / 10 : 0;
+            ma::Draw(c, art, content.art, hx + pad, hy + pad, hs - 2 * pad, hs - 2 * pad);
+            const int tx = hx + hs + 20;
+            int x = tx;
+            const int base = hy + 50;
+            if (!content.artCaption.empty()) {
+                const bool kanji = static_cast<unsigned char>(content.artCaption[0]) >= 0x80;
+                const dp::Rgba col = content.artFrame >= 0 ? ma::RarityColour(content.artFrame) : mi::kPaper;
+                x = mi::Words(c, tx, base, content.artCaption, kanji ? mi::Face::Seal : mi::Face::Title,
+                              kanji ? mm.titleCap * 2 : mm.titleCap, mm.navMinCap, right - tx, col) + 16;
+            }
+            if (!content.artNote.empty()) {
+                mi::Words(c, x, base, content.artNote, mi::Face::Title, mm.titleCap, mm.navMinCap, right - x, mi::kGold);
+            }
+            if (!content.artSub.empty()) line(base + 14, content.artSub, right, mi::kDim, tx);
+        }
+        for (size_t k = 0; k < plan.shown.size(); ++k) {
+            const size_t i = plan.shown[k];
+            const int top = plan.linesTop + static_cast<int>(k) * kLineH;
+            const std::string icon = lines[i].empty() ? std::string() : LineArt(content, i);
+            int x = 40;
+            if (ma::Has(icon)) {
+                ma::Draw(c, art, icon, 40, top + (kLineH - kLineIcon) / 2 - 2, kLineIcon, kLineIcon);
+                x += kLineIcon + kLineIconGap;
+            }
+            line(top, lines[i], right, mi::kPaper, x);
+        }
+        if (plan.grid) {
+            // The rows lit now (a laser on them, or the stick's focus): their cells lit too.
+            std::vector<std::string> litRows;
+            for (size_t i = 0; i < buttons.size(); ++i) {
+                const Button& b = buttons[i];
+                const bool on = b.enabled && (static_cast<int>(i) == m.focus() || static_cast<int>(i) == m.hover(0) ||
+                                              static_cast<int>(i) == m.hover(1));
+                if (on && b.item == Item::Row && b.index >= 0 && b.index < static_cast<int>(content.rows.size())) {
+                    litRows.push_back(content.rows[static_cast<size_t>(b.index)].id);
+                }
+            }
+            std::string detail;
+            for (size_t i = 0; i < content.grid.size() && i < plan.boxes.size(); ++i) {
+                const GridCell& cell = content.grid[i];
+                const GridPlan::Box& b = plan.boxes[i];
+                const bool lit = !cell.row.empty() && std::find(litRows.begin(), litRows.end(), cell.row) != litRows.end();
+                if (lit && !cell.detail.empty()) detail = cell.detail;
+                // The cell: a breath of ink, a gold edge when lit, the rarity's frame round its picture.
+                const uint32_t wash = c->Pack(lit ? dp::Rgba{150, 44, 30, 255} : mi::kInkTop, lit ? 0.55f : 0.5f);
+                for (int y = b.y0; y < b.y1; ++y) {
+                    for (int x = b.x0; x < b.x1; ++x) bannerart::Over(c, x, y, wash, 1.0f);
+                }
+                if (lit) {
+                    bannerart::Rule(c, b.x0 + 4, b.x1 - 4, b.y1 - 3, 2, mi::kGold);
+                }
+                int px = 0, py = 0, ps = 0;
+                GridPicture(b, &px, &py, &ps);
+                if (cell.frame >= 0 && !cell.dim) ma::Frame(c, px - 4, py - 4, ps + 8, cell.frame);
+                // A game model there is drawn over the page later (ItemShelf.h DrawCells, its icon
+                // when the model is not read): the picture is left to it.
+                if (cell.mesh.empty() || !content.gridModels) {
+                    ma::Draw(c, art, cell.icon, px, py, ps, ps, cell.dim ? ma::kGrey : ma::kPlain);
+                }
+                if (!cell.badge.empty()) {
+                    mi::Words(c, b.x0 + 4, b.y0 + 4 + mm.tagCap, cell.badge, mi::Face::Body, mm.tagCap, mm.tagCap,
+                              b.x1 - b.x0 - 8, cell.dim ? mi::kDim : mi::kGold);
+                }
+                if (!cell.caption.empty()) {
+                    const int cap = mm.lineMinCap;
+                    const std::string words = mi::FitWords(mi::Face::Body, cell.caption, cap, b.x1 - b.x0 - 8);
+                    const int w = mi::Width(mi::Face::Body, words, cap);
+                    mi::Words(c, b.x0 + (b.x1 - b.x0 - w) / 2, b.y1 - 10, words, mi::Face::Body, cap, cap, b.x1 - b.x0 - 8,
+                              cell.dim ? mi::kDim : lit ? mi::kPaper : dp::Rgba{226, 214, 196, 255});
+                }
+            }
+            // (Not over the status line: a grid down to its top leaves the status the room.)
+            const bool statusUnder = !m.status().empty() && plan.detailTop + kGridDetailH > 506;
+            if (!detail.empty() && plan.detailTop && !statusUnder) line(plan.detailTop, detail, right, mi::kGold);
+        }
+        // The plate: what the page is about, large, under the lines (a side page: the rows are right);
+        // or the page's strip of tiles in its place. Not with a hero or a grid (they say it).
+        const bool status = !m.status().empty();
+        const int linesEnd = plan.linesTop + static_cast<int>(plan.shown.size()) * kLineH + 10;
+        if (plan.hero || plan.grid) {
+        } else if (content.side && !map && !content.tiles.empty()) {
+            int top = 0, room = 0;
+            PlateBox(linesEnd, status, &top, &room);
+            const int n = static_cast<int>(content.tiles.size());
+            const int gap = 10;
+            const int size = std::min({kTileMost, room, (kMapX0 - 16 - 40 - (n - 1) * gap) / std::max(1, n)});
+            if (room && size >= kTileLeast) {
+                const int y = top + room - size;
+                for (int i = 0; i < n; ++i) {
+                    const ArtTile& t = content.tiles[static_cast<size_t>(i)];
+                    const int x = 40 + i * (size + gap);
+                    if (t.frame >= 0 && !t.dim) ma::Frame(c, x, y, size, t.frame);
+                    const int pad = size / 8;
+                    ma::Draw(c, art, t.icon, x + pad, y + pad, size - 2 * pad, size - 2 * pad, t.dim ? ma::kGrey : ma::kPlain);
+                }
+            }
+        } else if (content.side && !map && ma::Has(content.art)) {
+            int top = 0, size = 0;
+            PlateBox(linesEnd, status, &top, &size);
+            if (size) {
+                if (content.artFrame >= 0) ma::Frame(c, 40, top, size, content.artFrame);
+                const int pad = content.artFrame >= 0 ? size / 10 : 0;
+                ma::Draw(c, art, content.art, 40 + pad, top + pad, size - 2 * pad, size - 2 * pad);
+                const int tx = 40 + size + 24;
+                const int base = top + size * 11 / 20;  // the caption's baseline, a little under the middle
+                if (!content.artCaption.empty()) {
+                    const bool kanji = static_cast<unsigned char>(content.artCaption[0]) >= 0x80;
+                    const int cap = kanji ? 2 * mm.navCap : mm.navCap;
+                    const dp::Rgba col = content.artFrame >= 0 ? ma::RarityColour(content.artFrame) : mi::kPaper;
+                    mi::Words(c, tx, base, content.artCaption, kanji ? mi::Face::Seal : mi::Face::Title, cap, mm.navMinCap,
+                              kMapX0 - 16 - tx, col);
+                }
+                if (!content.artNote.empty()) line(base + 10, content.artNote, kMapX0 - 16, mi::kGold, tx);
+            }
+        }
     }
     if (page == Page::ConfirmQuit) {
         mi::Words(c, 40, 120 + mm.navCap, "Close the game?", mi::Face::Title, mm.navCap, mm.navMinCap, c->width - 80,

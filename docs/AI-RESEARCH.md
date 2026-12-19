@@ -261,6 +261,51 @@ An agent optimises the number it was given; only the person in the headset knows
 - **Manage the disk before it fails.** The main session moved more than 4 GB of traces and about 117 GB of old bouts to the archive drive and turned off leftover debug writers, without being asked; the owner praised it.
 - **Every doc pull request reviewed.** Even README-only pull requests got a recorded security review of their head commit before merge.
 
+## Lessons from 2026-12-17: two experiments, kept as rules
+
+On Day 4 of the beta week the owner ran two experiments for one day, each with its own ledger, and kept both as standing
+rules at the end of the day.
+
+### Every sub-agent hand-back is a prototype
+
+The owner: "Make sure you consider sub works prototypes that you must inspect and finish if needed ... Make it the rule for
+the day as an experiment to see how it affects the production quality." Before each merge the main session read the whole
+diff, checked it against the owner's words and their live settings files, finished what was missing, then built and tested.
+
+- **21 hand-backs inspected, 6 needed finishing, and 4 of those would have broken something** the owner had verified or
+  played with that day: the bow could not shoot near a bamboo stand; a repaired stumble would have locked the player in an
+  animation after every interrupted finisher; an ordinary hop next to an enemy would have killed them; a shield would have
+  stopped real swings that the owner had just verified landing.
+- **Two features were off on the owner's PC** although they shipped on: a new switch file is only written into a fresh
+  install, so it had to be made by hand for the test.
+- **The comparison:** the day before, without the rule, four features passed their own tests and were reported done, yet
+  never worked in the game (one pressed the wrong button for everyone).
+- At midday the owner, unprompted: **"Just an observation but it seems our production quality has improved."**
+- One agent's report also found that an older "verified" feature of the main session's had never once met its target in
+  the game. Inspection works in both directions.
+
+### Build only what the change needs
+
+The owner: "Only build what's needed so we don't lose too much time to compiling." Each iteration built the mod's DLL and
+only the one or two self-tests whose code changed, agents included; the full build and every self-test ran once, before
+the merge to main and the release.
+
+- **Most iterations took 1 to 2 minutes** with the game running beside them (13 s for the DLL alone, 147 s at worst with
+  four agents compiling at once).
+- **The cost was small:** the full run before the release found 2 stale tests out of 365 (a HUD change that morning had
+  outdated their expected numbers), fixed in two minutes. A test that lists the order of the settings files broke twice at
+  merges and was caught at the next merge.
+- The saving was not measured against a baseline; the gain the owner felt was fewer waits between headset runs.
+
+### Two misses of the day
+
+- **A release candidate that was never played.** The owner started the last build and then took the headset off; the log
+  showed no controllers and no head movement. It shipped on the owner's word, and everything new in it stayed marked as
+  untested in the notes.
+- **A control documented from its trigger, not its effect.** The war horn was added to the README because its gesture
+  was logged. Its effect line said "0 encounters" in all 15 uses: it had never called anyone. The rule now: before a
+  control goes into the README, find its effect in the logs, not only its trigger.
+
 ## Limits found and open questions
 
 The edge so far is not writing code; it is knowing whether the code is right inside a closed game. Agents cannot wear the headset.

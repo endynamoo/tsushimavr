@@ -1194,7 +1194,115 @@ void TestRosterRescue() {
     Check("rescue: full", !r.Room() && r.count() == RescuedRosters::kSize);
 }
 
+// Never in view (src/game/SpawnView.h, 2026-12-18): the verdict, the person's spots, the wait.
+void TestNeverInView() {
+    namespace sv = tsv::spawnview;
+    const float eye[3] = {0.0f, 0.0f, 170.0f};
+    const float yaw = 0.0f;  // looking along +X
+    sv::Rule r;
+    const float ahead[3] = {5000.0f, 0.0f, 0.0f};          // 50 m straight ahead
+    const float side80[3] = {868.0f, 4924.0f, 0.0f};        // 50 m, 80 deg left
+    const float side110[3] = {-1710.0f, 4698.0f, 0.0f};     // 50 m, 110 deg left
+    const float behind[3] = {-5000.0f, 10.0f, 0.0f};        // 50 m behind
+    const float close5[3] = {-500.0f, 0.0f, 0.0f};          // 5 m behind
+    Check("view: off gaze ahead 0", std::fabs(sv::OffGazeDeg(ahead, eye, yaw)) < 0.5f);
+    Check("view: off gaze 110", std::fabs(sv::OffGazeDeg(side110, eye, yaw) - 110.0f) < 0.5f);
+    const float at10[3] = {985.0f, 174.0f, 0.0f};
+    Check("view: off gaze wraps (yaw 350 deg, a spot at 10 deg is 20 off)",
+          std::fabs(sv::OffGazeDeg(at10, eye, -0.1745329f) - 20.0f) < 0.5f);
+    Check("view: ahead is in view", sv::Judge(ahead, true, eye, yaw, r) == sv::Seen::InView);
+    Check("view: 80 deg is in the headset's view (100 each side)", sv::Judge(side80, true, eye, yaw, r) == sv::Seen::InView);
+    Check("view: 110 deg is out of view", sv::Judge(side110, true, eye, yaw, r) == sv::Seen::OutOfView);
+    Check("view: behind is out of view", sv::Judge(behind, true, eye, yaw, r) == sv::Seen::OutOfView);
+    Check("view: 5 m behind is too near", sv::Judge(close5, true, eye, yaw, r) == sv::Seen::TooNear);
+    Check("view: the game's groups have no nearest", sv::Judge(close5, true, eye, yaw, r, -1, 0.0f) == sv::Seen::OutOfView);
+    Check("view: ahead, the world between: behind the world", sv::Judge(ahead, true, eye, yaw, r, 1) == sv::Seen::Behind);
+    Check("view: ahead, a clear ray: in view", sv::Judge(ahead, true, eye, yaw, r, 0) == sv::Seen::InView);
+    sv::Rule noLos = r;
+    noLos.los = false;
+    Check("view: view_los off: the world between does not hide", sv::Judge(ahead, true, eye, yaw, noLos, 1) == sv::Seen::InView &&
+                                                                    !sv::WantsRay(sv::Seen::InView, noLos));
+    Check("view: a ray is wanted only in view", sv::WantsRay(sv::Seen::InView, r) && !sv::WantsRay(sv::Seen::OutOfView, r));
+    Check("view: the gaze not known: allowed, not hidden", sv::Judge(ahead, false, eye, yaw, r) == sv::Seen::NoView &&
+                                                              sv::Allowed(sv::Seen::NoView) && !sv::Hidden(sv::Seen::NoView));
+    sv::Rule off;
+    off.halfDeg = 0.0f;
+    Check("view: view off", sv::Judge(ahead, true, eye, yaw, off) == sv::Seen::Off && sv::Allowed(sv::Seen::Off));
+    Check("view: in view and too near are not allowed", !sv::Allowed(sv::Seen::InView) && !sv::Allowed(sv::Seen::TooNear));
+    const float nanSpot[3] = {NAN, 0.0f, 0.0f};
+    Check("view: not a place is never hidden", sv::Judge(nanSpot, true, eye, yaw, r) == sv::Seen::InView);
+    bool named = true;
+    for (int i = 0; i < sv::kSeens; ++i) named = named && std::strcmp(sv::SeenName(static_cast<sv::Seen>(i)), "?") != 0;
+    Check("view: every verdict has a name", named);
+    // The ray's hit: the world between only farther than 2 m from the spot's head.
+    const float to[3] = {5000.0f, 0.0f, 170.0f};
+    const float wall[3] = {2500.0f, 0.0f, 170.0f}, ground[3] = {4950.0f, 0.0f, 100.0f};
+    Check("view: a hit half way covers", sv::CoverOf(true, wall, to) == 1);
+    Check("view: a hit at the spot's own ground does not", sv::CoverOf(true, ground, to) == 0 && sv::CoverOf(false, wall, to) == 0);
+    // The spots round a donor: 24, nearest the donor first, all within 4.5 m of it.
+    float spots[sv::kMostCandidates][3];
+    const float donor[3] = {5000.0f, 0.0f, 100.0f}, jin[3] = {0.0f, 0.0f, 0.0f};
+    const int n = sv::Candidates(donor, jin, 0, spots, sv::kMostCandidates);
+    bool within = n == 24;
+    for (int i = 0; i < n; ++i) {
+        const float d = std::hypot(spots[i][0] - donor[0], spots[i][1] - donor[1]);
+        within = within && d >= 149.0f && d <= 451.0f && spots[i][2] == donor[2] + sv::kAboveCm;
+    }
+    Check("view: 24 spots round the donor, 1.5..4.5 m", within);
+    Check("view: the first is away from Jin", spots[0][0] > donor[0] + 140.0f && std::fabs(spots[0][1]) < 1.0f);
+    Check("view: the first ring is nearest", std::hypot(spots[7][0] - donor[0], spots[7][1] - donor[1]) < 151.0f &&
+                                                 std::hypot(spots[8][0] - donor[0], spots[8][1] - donor[1]) > 299.0f);
+    Check("view: no spots for no donor", sv::Candidates(nanSpot, jin, 0, spots, 24) == 0 &&
+                                             sv::Candidates(donor, jin, 0, spots, 3) == 3);
+    // A donor straight ahead at 50 m: every spot round it is in view; at 110 deg every spot is out.
+    int inView = 0;
+    for (int i = 0; i < n; ++i) inView += sv::Judge(spots[i], true, eye, yaw, r) == sv::Seen::InView ? 1 : 0;
+    Check("view: a group straight ahead: no spot out of view", inView == n);
+    const int m2 = sv::Candidates(side110, jin, 3, spots, sv::kMostCandidates);
+    int out = 0;
+    for (int i = 0; i < m2; ++i) out += sv::Judge(spots[i], true, eye, yaw, r) == sv::Seen::OutOfView ? 1 : 0;
+    Check("view: a group at 110 deg: its spots out of view", out >= m2 - 4 && out > 0);
+    // Who must hide: the hostile callers; not the clones, the Spirit Dog or the yard.
+    Check("view: hostile callers hide", MustHide(Caller::Fortress, Faction::Mongol) && MustHide(Caller::Groups, Faction::Mongol) &&
+                                            MustHide(Caller::Oni, Faction::Oni) && MustHide(Caller::Horde, Faction::Mongol) &&
+                                            MustHide(Caller::Overrun, Faction::Mongol));
+    Check("view: allies and the yard do not", !MustHide(Caller::Clones, Faction::Ally) &&
+                                                  !MustHide(Caller::Spirit, Faction::Ally) &&
+                                                  !MustHide(Caller::Yard, Faction::Mongol) &&
+                                                  !MustHide(Caller::Groups, Faction::Ally));
+    // The wait: a member waiting for a hidden spot keeps its time to appear, plus at most 45 s.
+    Check("view: the wait step", sv::WaitStep(0, 5000) == 0 && sv::WaitStep(5000, 5250) == 250 &&
+                                     sv::WaitStep(5000, 9000) == 1000 && sv::WaitStep(5000, 4000) == 0);
+    Member w = Made(0x1700, 0x2000, Caller::Fortress, Faction::Mongol, 10000);
+    w.ask = Ask::ViewWait;
+    w.viewWaitMs = 20000;
+    Look none;
+    Check("view: waiting for a hidden spot is not never-appeared at 12 s",
+          Step(w, none, 10000 + kAppearMs) == Event::None && WantsPerson(w.ask));
+    Check("view: ... but at 12 + 20 s it is", Step(w, none, 10000 + kAppearMs + 20000) == Event::NeverAppeared);
+    w.viewWaitMs = 900000;
+    Check("view: the wait counts at most 45 s", !AppearDue(w, 10000 + kAppearMs + sv::kMostWaitMs - 1) &&
+                                                    AppearDue(w, 10000 + kAppearMs + sv::kMostWaitMs));
+    Check("view: its never reason says the view", std::strstr(NeverReason(w), "view") != nullptr);
+    // The road search steered: the whole chord (0.5 rad each side) out of the view.
+    bool steered = true;
+    for (int turn = 0; turn < 6; ++turn) {
+        for (float gaze : {0.0f, 1.0f, -2.5f, 3.1f}) {
+            const float h = sv::SteerHeading(gaze, turn, 100.0f);
+            for (float edge : {-sv::kRoadChordHalfRad, 0.0f, sv::kRoadChordHalfRad}) {
+                const float off = std::fabs(sv::WrapRad(h + edge - gaze)) * 57.2957795f;
+                steered = steered && off > 100.0f;
+            }
+        }
+    }
+    Check("view: the steered road chord is out of a 100 deg view", steered);
+    Check("view: steered by turns: behind, then each side", std::fabs(sv::WrapRad(sv::SteerHeading(0.0f, 0, 100.0f))) > 3.1f &&
+                                                                sv::SteerHeading(0.0f, 1, 100.0f) > 0.0f &&
+                                                                sv::SteerHeading(0.0f, 2, 100.0f) < 0.0f);
+}
+
 int main() {
+    TestNeverInView();
     TestPerson();
     TestWeakLists();
     TestRosterRescue();

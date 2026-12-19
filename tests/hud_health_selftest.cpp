@@ -70,13 +70,13 @@ void TestMeasured() {
                                           hh::EyesWhere(0.05f, 0.05f, wh, true) == 1.0f);
     Check("no quad: the eyes all but the drops", hh::EyesWhere(0.17f, 0.9745f, wh, false) == 1.0f);
     // The keep rectangles fade out over their margin; the drops are hard.
-    Check("keep: soft edge outside", hh::Keep(0.5f, 0.54f - 0.003f, wh) > 0.0f && hh::Keep(0.5f, 0.54f - 0.003f, wh) < 1.0f);
+    Check("keep: soft edge outside", hh::Keep(0.5f, 0.55f - 0.003f, wh) > 0.0f && hh::Keep(0.5f, 0.55f - 0.003f, wh) < 1.0f);
     Check("keep: none past the margin", hh::Keep(0.5f, 0.5f, wh) == 0.0f);
     // Between the bar and the pips (28 rows apart): the bar's rectangle stops under the pips.
     float barTop = 0.0f, barBottom = 0.0f, pipTop = 0.0f, pipBottom = 0.0f;
     hh::Rows(hh::kKeep[0], wh, &barTop, &barBottom);
     hh::Rows(hh::kDrop[0], wh, &pipTop, &pipBottom);
-    Check("rows: the bar's top is the pips' bottom", Near(barTop, pipBottom, 1e-5f));
+    Check("rows: the bar's rectangle stops under the pips", barTop >= pipBottom - 1e-5f);
     Check("rows: the bar inside its rectangle", barTop < 2799.0f / 2880.0f && barBottom > 2814.0f / 2880.0f);
     Check("rows: the pips inside theirs", pipTop < 2713.0f / 2880.0f && pipBottom > 2771.0f / 2880.0f);
 }
@@ -104,9 +104,9 @@ void TestRuns() {
     hs::Run runs[hs::kMostCuts];
     const int n = hh::Runs(kTall, runs, hs::kMostCuts);
     Check("runs (tall): two left out", n == 2);
-    Check("runs (tall): the top, to the prompt line", n >= 1 && runs[0].v0 == 0.0f && Near(runs[0].v1, 0.512f, 0.003f));
+    Check("runs (tall): the top, to the prompt line", n >= 1 && runs[0].v0 == 0.0f && Near(runs[0].v1, 0.522f, 0.003f));
     Check("runs (tall): between the prompt line and the bottom prompts",
-          n >= 2 && Near(runs[1].v0, 0.668f, 0.003f) && Near(runs[1].v1, 0.795f, 0.003f));
+          n >= 2 && Near(runs[1].v0, 0.658f, 0.003f) && Near(runs[1].v1, 0.795f, 0.003f));
     for (const hh::Rect& r : hh::kKeep) {
         float v0 = 0.0f, v1 = 0.0f;
         hh::Rows(r, kTall, &v0, &v1);
@@ -119,7 +119,7 @@ void TestRuns() {
     Check("runs (tall): the composite's last rows are the image's (the bar)", hs::ComposeV(c, 0.99f) > 0.96f);
     Check("runs (tall): its first rows are the prompt line's", Near(hs::ComposeV(c, 0.0f), runs[0].v1, 1e-4f));
     const int flat = hh::Runs(kFlat, runs, hs::kMostCuts);
-    Check("runs (16:9): the top only", flat == 1 && runs[0].v0 == 0.0f && Near(runs[0].v1, 0.512f, 0.003f));
+    Check("runs (16:9): the top only", flat == 1 && runs[0].v0 == 0.0f && Near(runs[0].v1, 0.522f, 0.003f));
     Check("runs: none asked", hh::Runs(kTall, nullptr, 4) == 0 && hh::Runs(kTall, runs, 0) == 0);
 }
 
@@ -194,6 +194,68 @@ void TestMap() {
     Check("map text: the sky left out", std::strlen(text) < static_cast<size_t>(hud::kMapRows * (hud::kMapCols + 1)) / 2);
 }
 
+// Tight cutouts (fix/hud-cutouts): the rectangles fit what was measured, and the gates keep the
+// element's own pixels and drop the world the low-health look changed under them.
+void TestTight() {
+    const float wh = kTall;
+    float v0 = 0.0f, v1 = 0.0f;
+    // The bar [snap hud_092312_688_0194_ui.png]: red at u 0.095-0.251, 0.024-0.031 widths up.
+    hh::Rows(hh::kKeep[0], wh, &v0, &v1);
+    // Measured rows 2798 to 2815 of 2880: a margin of 4 to 20 rows each side.
+    Check("tight: the bar's rows round it, a few rows of margin", v0 * 2880.0f <= 2798.0f - 4.0f &&
+                                                                     v0 * 2880.0f >= 2798.0f - 20.0f &&
+                                                                     v1 * 2880.0f >= 2815.0f + 4.0f &&
+                                                                     v1 * 2880.0f <= 2815.0f + 20.0f);
+    Check("tight: the bar measured inside", hh::kKeep[0].u0 <= 0.095f && hh::kKeep[0].a <= 0.024f && hh::kKeep[0].b >= 0.031f);
+    Check("tight: the bar's rectangle at most 0.016 widths tall (was 0.021)", hh::kKeep[0].b - hh::kKeep[0].a <= 0.016f);
+    Check("tight: the bar's rectangle starts just left of it (was u 0.03)", hh::kKeep[0].u0 >= 0.07f);
+    Check("tight: the bar grown by upgrades still inside", hh::kKeep[0].u1 >= 0.45f);
+    // The prompt line ["LOW HEALTH! PRESS (+) TO HEAL." in hud_092402_686_0199_swap.png: u 0.34-0.69].
+    Check("tight: the low health line inside, whole", hh::kKeep[2].u0 <= 0.31f && hh::kKeep[2].u1 >= 0.72f &&
+                                                          hh::kKeep[2].a <= 0.56f && hh::kKeep[2].b >= 0.62f);
+    Check("tight: the prompt line's rectangle smaller than before (0.50 x 0.10)",
+          (hh::kKeep[2].u1 - hh::kKeep[2].u0) * (hh::kKeep[2].b - hh::kKeep[2].a) < 0.5f * 0.10f - 0.01f);
+    Check("tight: each keep rectangle has a gate", hh::kKeep[0].gate == hh::Gate::Cover && hh::kKeep[1].gate == hh::Gate::Ink &&
+                                                       hh::kKeep[2].gate == hh::Gate::Ink);
+    // The gates on colours (straight alpha over the scene).
+    const hh::Rgb grass = {0.55f, 0.52f, 0.30f}, sky = {0.30f, 0.50f, 0.85f}, sand = {0.85f, 0.80f, 0.65f};
+    const auto over = [](const hh::Rgb& pre, const hh::Rgb& ui, float a) {
+        return hh::Rgb{pre.r + a * (ui.r - pre.r), pre.g + a * (ui.g - pre.g), pre.b + a * (ui.b - pre.b)};
+    };
+    const hh::Rgb white = {0.97f, 0.97f, 0.97f}, barRed = {0.75f, 0.12f, 0.10f}, vignette = {0.55f, 0.02f, 0.02f};
+    for (const hh::Rgb& pre : {grass, sky, sand}) {
+        Check("ink: white text kept (opaque)", hh::InkGate(pre, over(pre, white, 1.0f), hh::kCutInk) > 0.99f);
+        Check("ink: white text's anti-aliased edge kept (a 0.3)", hh::InkGate(pre, over(pre, white, 0.3f), hh::kCutInk) > 0.99f);
+        const float lum = 0.3f * pre.r + 0.59f * pre.g + 0.11f * pre.b;
+        const hh::Rgb grey = {0.8f * (pre.r + 0.5f * (lum - pre.r)), 0.8f * (pre.g + 0.5f * (lum - pre.g)),
+                              0.8f * (pre.b + 0.5f * (lum - pre.b))};
+        Check("ink: the world greyed and darkened (the low-health look) dropped", hh::InkGate(pre, grey, hh::kCutInk) < 0.01f);
+        Check("ink: the world tinted red dropped", hh::InkGate(pre, over(pre, vignette, 0.3f), hh::kCutInk) < 0.01f);
+        Check("ink: the world darkened dropped", hh::InkGate(pre, hh::Rgb{pre.r * 0.7f, pre.g * 0.7f, pre.b * 0.7f}, hh::kCutInk) < 0.01f);
+        Check("cover: the bar's red kept", hh::CoverGate(pre, over(pre, barRed, 1.0f), hh::kCutBar) > 0.99f);
+        Check("cover: the red look at 0.3 dropped", hh::CoverGate(pre, over(pre, vignette, 0.3f), hh::kCutBar) < 0.01f);
+        Check("cover: the bar's white trim kept", hh::CoverGate(pre, over(pre, white, 1.0f), hh::kCutBar) > 0.99f);
+    }
+    Check("gates: level 0 lets everything through", hh::GateAt(0.0f, 0.0f) == 1.0f &&
+                                                       hh::InkGate(grass, sky, 0.0f) == 1.0f && hh::CoverGate(grass, sky, 0.0f) == 1.0f);
+    // Where: the prompt line's world goes, its text stays; the bar's rectangle by its own gate; outside
+    // the rectangles nothing changes (the eyes' share is decided as before).
+    const float lum = 0.3f * grass.r + 0.59f * grass.g + 0.11f * grass.b;
+    const hh::Rgb grey = {grass.r + 0.5f * (lum - grass.r), grass.g + 0.5f * (lum - grass.g), grass.b + 0.5f * (lum - grass.b)};
+    Check("share: the prompt line's greyed grass cut", hh::GateShare(0.6f, 0.59f, wh, grass, grey, hh::kCutInk, hh::kCutBar) < 0.01f);
+    Check("share: the prompt line's text kept",
+          hh::GateShare(0.6f, 0.59f, wh, grass, over(grass, white, 1.0f), hh::kCutInk, hh::kCutBar) > 0.99f);
+    Check("share: the bar kept in its rectangle",
+          hh::GateShare(0.17f, 0.9745f, wh, grass, over(grass, barRed, 1.0f), hh::kCutInk, hh::kCutBar) > 0.99f);
+    Check("share: the red look in the bar's rectangle cut",
+          hh::GateShare(0.35f, 0.9745f, wh, grass, over(grass, vignette, 0.3f), hh::kCutInk, hh::kCutBar) < 0.01f);
+    Check("share: outside the rectangles untouched", hh::GateShare(0.5f, 0.3f, wh, grass, grey, hh::kCutInk, hh::kCutBar) == 1.0f);
+    Check("share: no gates, as before", hh::GateShare(0.6f, 0.59f, wh, grass, grey, 0.0f, 0.0f) == 1.0f);
+    Check("levels: 0 none, held, not a number the default", hh::CutLevel(-1.0f, 0.6f) == 0.0f &&
+                                                              Near(hh::CutLevel(2.0f, 0.6f), hh::kMostCut, 1e-6f) &&
+                                                              Near(hh::CutLevel(NAN, 0.6f), 0.6f, 1e-6f));
+}
+
 std::string ReadShader() {
     std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -228,6 +290,19 @@ void TestShader() {
     Check("shader: the drops out of every pass", text.find("where = where * (1.0 - dropH);") != std::string::npos);
     Check("shader: the keep only for the single quad", text.find("where = lerp(where, keepH, healthOn * step(1.5, info.w));") !=
                                                            std::string::npos);
+    Check("shader: the gates as in HudHealth.h (kCutSoft 0.2)",
+          std::fabs(hh::kCutSoft - 0.2f) < 1e-6f &&
+              text.find("smoothstep(health.z, health.z + 0.2, ownMin)") != std::string::npos &&
+              text.find("smoothstep(health.w, health.w + 0.2, least)") != std::string::npos);
+    Check("shader: the gates by rectangle, over the keep",
+          text.find("float gated = saturate(max(keepBar * coverGate, keepText * inkGate) / max(keepH, 0.0001));") !=
+              std::string::npos);
+    Check("shader: the gates on the single quad's pass only (not the eyes, the probe, the map)",
+          text.find("float quadCut = healthOn * step(1.5, info.w) * (1.0 - step(0.5, mask.w)) * step(0.0001, keepH) * useMask;") !=
+              std::string::npos &&
+              text.find("keep = keep * lerp(1.0, gated, quadCut);") != std::string::npos);
+    Check("shader: the bar's rectangle is the cover one",
+          text.find("float keepBar = KeepIn(uv, Bottom(float4(0.08, 0.020, 0.45, 0.035), wh));") != std::string::npos);
     Check("shader: the keep before the eyes take the rest",
           text.find("where = lerp(where, keepH") < text.find("where = lerp(where, 1.0 - where, saturate(mask.w));"));
 }
@@ -240,6 +315,7 @@ int main() {
     TestRuns();
     TestPlan();
     TestMap();
+    TestTight();
     TestShader();
     std::printf("hud_health_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

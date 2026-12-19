@@ -39,7 +39,8 @@ namespace tt = tsv::territory;
 // --- quests.txt --------------------------------------------------------------------------------
 
 // The file's words, any order, one or more a line, '#' a comment:
-//   on          the shipped parts: alert, journal, banner and pin (the war phase is always kept)
+//   on          the shipped parts: alert, journal, banner, pin, tales and hide_game_tales (the war
+//               phase is always kept)
 //   off         nothing (the war phase not kept either); `probe` still works with it
 //   alert       the headset banner for quests and the war phase (one voice for raids and
 //               fortress_react's banners too)        no_alert: without it
@@ -59,6 +60,18 @@ namespace tt = tsv::territory;
 //               (no text ids known yet: nothing replaced)
 //   map         second step, after the probe: raided places marked on the game's map (not built:
 //               nothing drawn)
+//   tales       the bridge to the game's own tales (TalesBridge.h, docs/TALES-BRIDGE.md), read
+//               only: the game's tales counted by kind and state, each move of a main, side,
+//               mythic or camp tale logged, the game's followed tale logged, and a camp the player
+//               tracks in the game's journal or map picked as our fortress tale  no_tales
+//   tales_follow the fortress tale picked on the war table is followed as the game's own tale
+//               (SetFollowedMission, as the journal's "track" and the missions' scripts do): its
+//               objective line, its journal tick and its guiding wind; let go when the pick moves
+//               on (shipped, owner 2026-12-18)   no_tales_follow
+//   hide_game_tales  the game's own main, side and mythic tales kept off its journal (display
+//               only: the journal's CanShowInJournal answered "no" for them; nothing written, the
+//               camps, our tales, stay); with `on` (owner 2026-12-18: "for now yes but we will
+//               bring it back")   show_game_tales: the game's journal as the game has it
 struct Settings {
     bool on = false;       // the quest book and the war phase
     bool alert = false;
@@ -69,6 +82,9 @@ struct Settings {
     bool banner = false;      // the game's own banner with our text
     bool bannerTale = false;  // kind 0x44 MissionStart in place of 0x09 Alert (dev)
     bool pin = false;         // the guiding wind at the picked quest's place
+    bool tales = false;       // the game's tales watched, and the game's track of a camp adopted
+    bool talesFollow = false; // our picked fortress tale followed as the game's own
+    bool hideGameTales = false;  // the game's main, side and mythic tales kept off its journal
     int unknown = 0;       // words not understood
 };
 
@@ -80,6 +96,8 @@ inline Settings Parse(const std::string& text, bool present) {
     s.journal = true;
     s.banner = true;
     s.pin = true;
+    s.tales = true;
+    s.hideGameTales = true;
     bool off = false;
     std::istringstream in(text);
     std::string line;
@@ -115,6 +133,18 @@ inline Settings Parse(const std::string& text, bool present) {
                 s.pin = true;
             } else if (w == "no_pin") {
                 s.pin = false;
+            } else if (w == "tales") {
+                s.tales = true;
+            } else if (w == "no_tales") {
+                s.tales = false;
+            } else if (w == "tales_follow") {
+                s.talesFollow = true;
+            } else if (w == "no_tales_follow") {
+                s.talesFollow = false;
+            } else if (w == "hide_game_tales") {
+                s.hideGameTales = true;
+            } else if (w == "show_game_tales") {
+                s.hideGameTales = false;
             } else if (w == "probe") {
                 s.probe = true;
             } else if (w == "hud") {
@@ -127,7 +157,7 @@ inline Settings Parse(const std::string& text, bool present) {
         }
     }
     if (off) {
-        s.on = s.alert = s.journal = s.hud = s.map = s.banner = s.bannerTale = s.pin = false;
+        s.on = s.alert = s.journal = s.hud = s.map = s.banner = s.bannerTale = s.pin = s.tales = s.talesFollow = s.hideGameTales = false;
     }
     return s;
 }
@@ -139,6 +169,9 @@ inline std::string Describe(const Settings& s) {
     out += s.journal ? " journal" : " no_journal";
     out += s.banner ? (s.bannerTale ? " banner_tale" : " banner") : " no_banner";
     out += s.pin ? " pin" : " no_pin";
+    if (!s.tales) out += " no_tales";
+    if (s.talesFollow) out += " tales_follow";
+    if (!s.hideGameTales) out += " show_game_tales";
     if (s.probe) out += " probe";
     if (s.hud) out += " hud";
     if (s.map) out += " map";

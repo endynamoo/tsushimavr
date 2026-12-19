@@ -23,11 +23,13 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "core/GameWrite.h"
 #include "game/GameMenuGame.h"
 #include "game/MainMenu.h"
 #include "game/ModSaveGame.h"
 #include "game/SeamlessBoot.h"
 #include "game/SeamlessBootGame.h"
+#include "game/StoryHideGame.h"
 #include "game/VrMainMenuGame.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -507,22 +509,23 @@ bool ReadAt(uintptr_t p, T* v) {
     return Copy(p, v, sizeof(T));
 }
 
-bool WriteFloat(uintptr_t p, float v) {
-    if (p < 0x10000) return false;
-    __try {
-        *reinterpret_cast<volatile float*>(p) = v;
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
 bool VtableIs(uintptr_t object, uintptr_t rva) {
     uintptr_t vtable = 0;
     return ReadAt(object, &vtable) && vtable == Base() + rva;
 }
 
 bool Finite(float v) { return std::isfinite(v) && std::fabs(v) < 100000.0f; }
+
+// A remembered row of a menu list (the memory gate, core/GameWrite.h): taken again at each write
+// with the row's vtable expected, so a row whose memory went to another object (the list rebuilt,
+// the menu closed) is not written. The value compare before it (where the game or the mod put it)
+// stays the plan's own rule; the generation does not apply (the title's pauses are not a new row).
+class MenuRowRef final : public game::GameObjectRef {
+public:
+    bool TakeRow(uintptr_t row) { return Take(row, Base() + kRowVtable); }
+    bool Valid(const char** why = nullptr) const override { return Live(why); }
+    const char* Kind() const override { return "menu row"; }
+};
 
 const char* RowName(uint64_t tbid, int rank) {
     switch (rank) {
@@ -827,8 +830,15 @@ void ApplyPlan(bool restore) {
             g_plan.off = true;
             return;
         }
-        WriteFloat(r.row + kLocalX, wantX);
-        WriteFloat(r.row + kLocalY, wantY);
+        MenuRowRef row;  // remembered since the plan was made (REMEMBERED): through the gate
+        if (!row.TakeRow(r.row)) {
+            r.leftAlone = true;
+            Log("mainmenu: rows: \"%s\" is no longer a row (its memory another object's): left alone, not written",
+                RowName(r.tbid, r.rank));
+            continue;
+        }
+        row.WriteValue<float>(kLocalX, wantX, "mainmenu: a title row's place");
+        row.WriteValue<float>(kLocalY, wantY, "mainmenu: a title row's place");
     }
     if (!restore) g_plan.moved = true;
 }
@@ -1808,8 +1818,15 @@ void BootApply(bool restore) {
             g_bootPlan.off = true;
             return;
         }
-        WriteFloat(r.row + kLocalX, wantX);
-        WriteFloat(r.row + kLocalY, wantY);
+        MenuRowRef row;  // remembered since the plan was made (REMEMBERED): through the gate
+        if (!row.TakeRow(r.row)) {
+            r.leftAlone = true;
+            BOOT_LOG("mainmenu: boot: rows: \"%s\" is no longer a row (its memory another object's): left alone",
+                     r.label.c_str());
+            continue;
+        }
+        row.WriteValue<float>(kLocalX, wantX, "mainmenu: a pause-menu row's place");
+        row.WriteValue<float>(kLocalY, wantY, "mainmenu: a pause-menu row's place");
     }
     if (!restore) g_bootPlan.moved = true;
 }
@@ -2000,6 +2017,20 @@ void BootTick(uint64_t now, bool gameplay) {
 }
 
 void OnLayout(safetyhook::Context& ctx) {
+    // The act on the map card (story.txt; StoryHideGame.h ActCardText): any screen, the title's
+    // included. Only this hook's own register r8 is changed (to our text, kept for good).
+    if (storyhide::ActCardOn()) {
+        uint64_t actId = ~0ull;
+        Copy(static_cast<uintptr_t>(ctx.rdi) + kBoxTbid, &actId, sizeof(actId));
+        std::string label, ours;
+        // A label too long to read is still matched by its id.
+        if (!ReadLabel(static_cast<uintptr_t>(ctx.r8), &label)) label.clear();
+        if (storyhide::ActCardText(actId, label, &ours)) {
+            std::lock_guard lock(g_mutex);
+            ctx.r8 = reinterpret_cast<uintptr_t>(Keep(ours));
+            return;
+        }
+    }
     const bool rules = g_on.load(std::memory_order_relaxed);
     const bool seamlessOn = seamless::On();
     const bool autoOn = g_autoOn.load(std::memory_order_relaxed) && !seamlessOn;
@@ -2385,7 +2416,7 @@ void ReadSwitch(const std::wstring& dir) {
             seamless::On() ? ", and the seamless boot replaces it" : "");
     }
 
-    if ((on || autoOn || seamless::On()) && !g_installed) Install();
+    if ((on || autoOn || seamless::On() || storyhide::ActCardOn()) && !g_installed) Install();
     if (on != g_on.load(std::memory_order_relaxed)) {
         g_on.store(on, std::memory_order_relaxed);
         Log("mainmenu: %s", on ? (g_ready.load(std::memory_order_relaxed)

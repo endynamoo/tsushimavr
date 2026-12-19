@@ -9,11 +9,13 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include "core/ShippedDefaults.h"
 #include "core/ShippedHistory.h"
 #include "core/SwitchMigrate.h"
 #include "game/HandSigns.h"
+#include "game/JutsuArts.h"
 
 namespace mg = tsv::migrate;
 namespace sh = tsv::shipped;
@@ -83,14 +85,46 @@ void TestDecide() {
     std::string seven = hs::kBetaSeven;
     const size_t at = seven.find("menutap 1");
     seven.replace(at, 9, "menutap 0.2");
-    r = mg::Decide(seven, hs::kBetaTable, {hs::kBetaSeven, hs::kBetaTable});
-    // 2026-12-15: today's table also names timeout and purity (the signs a third easier).
-    Check("hand_signs: a tuned seven-spell table gets Kanashibari and the new words",
-          r.outcome == mg::Outcome::Merged && r.added.size() == 3 &&
-              std::find(r.added.begin(), r.added.end(), "spell kanashibari L+90R-90 out in") != r.added.end() &&
-              std::find(r.added.begin(), r.added.end(), "timeout 2.7") != r.added.end() &&
-              std::find(r.added.begin(), r.added.end(), "purity 47") != r.added.end());
-    Check("hand_signs: the merged text reads as itself (HandSigns Migrated)", hs::Migrated(r.text) == r.text);
+    // 2026-12-17: the onryō's arts took the Legends copies' signs (Onibi starts with Chi-Homura's), so
+    // the spells are not added to the file: the file gets the new words, and its untouched spells are
+    // read as today's table, the player's values kept.
+    const mg::Fits signs = tsv::jutsu::SignLineFits;
+    r = mg::Decide(seven, hs::kBetaTable, {hs::kBetaSeven, hs::kBetaTable}, signs);
+    Check("hand_signs: a tuned seven-spell table gets the new words, no spell",
+          r.outcome == mg::Outcome::Merged &&
+              r.added == std::vector<std::string>{"timeout 2.7", "purity 47", "settle 0.1"});
+    Check("hand_signs: every line of the player's is kept, in its place", r.text.compare(0, seven.size(), seven) == 0);
+    const auto readsToday = [](const std::string& text) {
+        const hs::Config now = hs::Parse(true, hs::Migrated(text));
+        const hs::Config beta = hs::Parse(true, hs::kBetaTable);
+        bool same = now.spells.size() == beta.spells.size() && hs::Collisions(now) == 0;
+        for (size_t i = 0; same && i < now.spells.size(); ++i) same = now.spells[i].signs == beta.spells[i].signs;
+        return same;
+    };
+    Check("hand_signs: it reads as today's spells, Kanashibari too, with the player's menutap",
+          readsToday(r.text) && hs::Migrated(r.text).find("spell kanashibari L+90R-90 out in\n") != std::string::npos &&
+              hs::Migrated(r.text).find("menutap 0.2\n") != std::string::npos);
+    // The owner's file of 2026-12-17: the Legends copies' table with menutap 0.2.
+    std::string legends = hs::kBetaLegends;
+    legends.replace(legends.find("menutap 1"), 9, "menutap 0.2");
+    r = mg::Decide(legends, Today("hand_signs.txt"), mg::PastTexts("hand_signs.txt"), signs);
+    Check("hand_signs: the Legends copies' table, tuned: settle added alone",
+          r.outcome == mg::Outcome::Merged && r.text == legends + "settle 0.1\n" && readsToday(r.text));
+    r = mg::Decide(r.text, Today("hand_signs.txt"), mg::PastTexts("hand_signs.txt"), signs);
+    Check("hand_signs: looked at again: nothing more to add", r.outcome == mg::Outcome::Tuned || r.outcome == mg::Outcome::Custom);
+    // A sign the player moved: the table is theirs. What does not clash is added, the rest is not.
+    std::string moved = hs::kBetaLegends;
+    moved.replace(moved.find("spell kemuri R-90"), 17, "spell kemuri L-90R+90 out");
+    moved.replace(moved.find("spell spirit_dog L-90R+90"), 25, "spell spirit_dog R-90 R+90");
+    r = mg::Decide(moved, Today("hand_signs.txt"), mg::PastTexts("hand_signs.txt"), signs);
+    const hs::Config theirs = hs::Parse(true, hs::Migrated(r.text));
+    const auto added = [&](const char* line) { return std::find(r.added.begin(), r.added.end(), line) != r.added.end(); };
+    Check("hand_signs: moved signs: every line of the player's kept, no chain in another's way",
+          r.outcome == mg::Outcome::Merged && r.text.compare(0, moved.size(), moved) == 0 && hs::Collisions(theirs) == 0);
+    Check("hand_signs: moved signs: the arts that fit are added (Gofu, Hitodama, Kagefumi)",
+          added("spell gofu R-90 L+90") && added("spell hitodama R-90 L-90") && added("spell kagefumi L-90R+90 R+90"));
+    Check("hand_signs: moved signs: not Onibi (Chi-Homura's sign starts it), not Tsukumo (the Spirit Dog is it)",
+          !added("spell onibi L+90 R+90") && !added("spell tsukumo R-90 R+90") && !added("spell urami L-90R-90 L+90R+90"));
     // 2026-12-15: the four-sign Kanashibari as shipped: replaced by the three-sign table.
     r = mg::Decide(hs::kBetaNine, hs::kBetaTable, mg::PastTexts("hand_signs.txt"));
     Check("hand_signs: the four-sign kanashibari as shipped: replaced",
@@ -99,9 +133,18 @@ void TestDecide() {
     Check("hand_signs: a spell of the player's: custom", r.outcome == mg::Outcome::Custom);
     r = mg::Decide(hs::kShippedBefore, hs::kBetaTable, mg::PastTexts("hand_signs.txt"));
     Check("hand_signs: the first shipped table: replaced", r.outcome == mg::Outcome::Replaced);
-    // Comments do not count as words (zones.txt).
+    // Comments do not count as words (zones.txt). The 2026-12-14 text tuned: the open world's words
+    // (2026-12-18, docs/WORLD-SPAWNS.md) are added; today's text tuned: tuned.
     r = mg::Decide("auto on\nlive 5\nnear 60\nfar 150\ndead_proxies on\n", Today("zones.txt"), mg::PastTexts("zones.txt"));
-    Check("zones: a value changed, the comment gone: tuned", r.outcome == mg::Outcome::Tuned);
+    Check("zones: the first text, a value changed, the comment gone: the open world's words added",
+          r.outcome == mg::Outcome::Merged && r.added.size() == 7 && r.text.find("live 5\n") != std::string::npos &&
+              r.text.find("view 100\n") != std::string::npos && r.text.find("mongols 3\n") != std::string::npos);
+    r = mg::Decide("auto on\nlive 5\nnear 60\nfar 150\ndead_proxies on\nview 120\nview_los on\nview_near 10\nroads 75\n"
+                   "road_steer on\nanimals 3\nmongols 3\n",
+                   Today("zones.txt"), mg::PastTexts("zones.txt"));
+    Check("zones: today's text, values changed, the comments gone: tuned", r.outcome == mg::Outcome::Tuned);
+    r = mg::Decide("zone mine 1 2 3\nauto on\nlive 3\n", Today("zones.txt"), mg::PastTexts("zones.txt"));
+    Check("zones: with a marked zone: the player's own", r.outcome == mg::Outcome::Custom);
 }
 
 void TestHistory() {

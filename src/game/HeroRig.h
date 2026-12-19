@@ -175,6 +175,7 @@ enum class Use : uint8_t {
     Grown,    // the grown Jin's job: the mod's whole body path
     Foreign,  // young Jin's: the view on his head only (Check decides if it is a head)
     Ignore,   // not taken as Jin's: nothing published, nothing edited
+    Mapped,   // the worn model's rig, mapped by name (RigMap.h): the whole body path on a copy in his order
 };
 
 inline const char* UseName(Use use) {
@@ -182,6 +183,7 @@ inline const char* UseName(Use use) {
     case Use::Grown: return "the grown Jin";
     case Use::Foreign: return "young Jin (the view only)";
     case Use::Ignore: return "ignored";
+    case Use::Mapped: return "the worn model's rig by name (the whole body)";
     }
     return "?";
 }
@@ -190,21 +192,24 @@ struct RigFilter {
     uint64_t lastGrownMs = 0;
     bool grownSeen = false;
     int foreignRun = 0;
-    Use state = Use::Grown;  // what the view goes by, Grown or Foreign
+    Use state = Use::Grown;  // what the view goes by, Grown, Mapped or Foreign
     uint64_t ignored = 0;    // jobs ignored since the last change of `state`
 
     // One pose job on Jin's palette: `count` joints, at `nowMs`. `flashbackAhead`: the training
-    // flashback can still be played in this world. Returns what to do with this job; `changed`,
-    // if given, is set when the state changed with it.
-    Use Note(uint32_t count, uint64_t nowMs, bool flashbackAhead, bool* changed = nullptr) {
+    // flashback can still be played in this world. `mapped`: the joint count of the worn model's
+    // rig when it is mapped by name and usable (RigMap.h Usable; 0 none): its jobs are the body's as
+    // the grown Jin's are (never 655 or young Jin's 634). Returns what to do with this job;
+    // `changed`, if given, is set when the state changed with it.
+    Use Note(uint32_t count, uint64_t nowMs, bool flashbackAhead, bool* changed = nullptr, uint32_t mapped = 0) {
         const Use before = state;
         Use use = Use::Ignore;
-        if (count == kGrownJoints) {
+        const bool mappedJob = mapped != 0 && mapped != kGrownJoints && mapped != kYoungJoints && count == mapped;
+        if (count == kGrownJoints || mappedJob) {
             lastGrownMs = nowMs;
             grownSeen = true;
             foreignRun = 0;
-            state = Use::Grown;
-            use = Use::Grown;
+            state = mappedJob ? Use::Mapped : Use::Grown;
+            use = state;
         } else if (!flashbackAhead || count != kYoungJoints ||
                    (grownSeen && nowMs - lastGrownMs < kGrownHoldMs)) {
             foreignRun = 0;

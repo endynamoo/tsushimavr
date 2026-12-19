@@ -6,6 +6,20 @@ With the left grip on the katana's scabbard, a click of the left stick (L3) has 
 the hilt up a few cm out of the scabbard, ready to draw (the *koiguchi wo kiru*). Verified in the
 headset on 2026-12-07; the owner relies on it.
 
+**2026-12-18: L3 is the koiguchi's again, and it fills Ki in combat.** Mushin moved to its stance
+([MUSHIN.md](MUSHIN.md#the-stance)), so scabbard + L3 no longer starts Mushin (`mushin::KickTakesL3`
+is false unless `kick l3` is in `mushin.txt`): the press is the slide-up's (and the game's run,
+as always). The animation is unchanged (koiguchi_selftest's golden frames). The owner: "bring back
+the hilt flick up with the animation we had built and make it so that gives you increase ki regen
+during combat." In combat (an aware enemy within 30 m, the samurai up), while the thumb holds the
+hilt up and 1 s after it comes down, Ki fills at `regen` x `koiguchi_regen` (ki.txt; 0.05 x 2 =
+0.1 Ki/s by default, up to the most; 0 turns it off); out of combat nothing changes (the calm's
+own regen). Ki.h `KoiguchiBoost` and `Pool::KoiguchiRegen` (ki_selftest), KiGame.cpp `Tick`
+(`camera::KoiguchiUp`: the draw's `thumbUp` over half, within 150 ms). A soft tick in the left
+hand as it begins; the log: `ki: the koiguchi in combat: Ki fills 0.10/s while the hilt is up and
+1.0 s after ...`, `ki: +1 key from the koiguchi in combat ...`, `ki: the koiguchi's boost ends
+after 4.2 s: +0.42 Ki (the hilt down)`.
+
 **Why this page (the owner, 2026-12-10):** "The L3 hilt up function, we need to look into where
 we're calling it from. Let's trace it back and let's decouple wherever we're calling it from,
 because sometimes we make a change and this animation breaks, which means it needs its own system

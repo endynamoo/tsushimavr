@@ -33,6 +33,12 @@ class Feature;
 // live message, waypoint and map-icon objects are counted through the class registry. `hud` and
 // `map` are the second step, scaffolded and off. Nothing here writes the game's task graph; pin
 // sets only the destination's follow (its own setter, as a mission's end and a load do).
+// `tales` (with `on`; TalesBridge.h, docs/TALES-BRIDGE.md): the game's own tales read on the
+// game's thread (the task graph's mission nodes, 1024 slots an image, a pass every 10 s): counted,
+// their moves and the followed tale logged; the player's track of one of our camps in the game's
+// journal or map adopted as our pick. `tales_follow` (dev): the picked camp's tale followed as the
+// game's own through its SetFollowedMission +0x6D68D0 (after GuardFollow and its CanFollow), let
+// go while still ours; never forced back.
 namespace tsv::quests {
 
 // quests.txt in `dir` (the game folder), live; the book, the phase, the ini and the probe's log

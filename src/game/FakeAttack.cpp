@@ -16,6 +16,7 @@
 #include "game/CombatArbiter.h"
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
+#include "game/GameWriteGame.h"
 #include "game/HeavySwing.h"
 #include "game/RealHit.h"
 #include "game/Tanto.h"
@@ -233,6 +234,16 @@ std::atomic<uint64_t> g_key{0};
 std::atomic<int> g_tick{0};
 std::atomic<int> g_id{0x5A000000};
 std::atomic<uintptr_t> g_foes[kMostFoes];
+// The memory gate (GameWriteGame.h, docs/MEMORY-SAFETY.md): Jin, his comp and the katana as Begin
+// took them, for the writes into them up to 1.5 s later (Plan, StartPair, LendSpec, ReturnSpec,
+// TellTarget, End), and the foes Begin was given (their pawns: the generation and their vtable
+// guard them). End runs on a death's or a load's frame too. The game's thread only.
+game::HeroRef g_jinRef;
+game::PartRef g_compRef;  // Jin's comp: while he is the hero and his +kComp still names it
+game::CarriedThingRef g_katanaRef;
+game::GameObjectRef g_foeRefs[kMostFoes];
+// Drop: this foe's ring entry is closed already (End does not close it again).
+std::atomic<bool> g_dropped[kMostFoes];
 uint64_t g_startMs = 0;
 int g_foeCount = 0;
 uint64_t g_pairKey = 0;  // the key the ring entries point at
@@ -846,8 +857,8 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     t_describing = true;
     t_ours = true;
     __try {
-        if (swapped) {
-            *reinterpret_cast<uintptr_t*>(katana + 0x5E8) = stance;
+        if (swapped) {  // katana == g_katanaRef's (DeflectAtContact), through the gate
+            g_katanaRef.WriteValue<uintptr_t>(0x5E8, stance, "fake attack: the katana's stance row");
         }
         ok = reinterpret_cast<EvaluateFn>(g_base + kEvaluate.offset)(comp, katana, attempt.reason, &list, 1,
                                                                      g_spec, int64_t{-1}, g_plan);
@@ -858,7 +869,7 @@ bool Plan(uintptr_t jin, uintptr_t comp, uintptr_t katana, uintptr_t row, uint64
     if (swapped) {
         uintptr_t now = 0;
         if (ReadValue(katana + 0x5E8, &now) && now == stance) {
-            *reinterpret_cast<uintptr_t*>(katana + 0x5E8) = current;
+            g_katanaRef.WriteValue<uintptr_t>(0x5E8, current, "fake attack: the katana's stance row");
         }
     }
     t_describing = false;
@@ -1056,24 +1067,25 @@ alignas(16) const uint8_t kNoPair[kInfoSize] = {
 
 // Starts the planned reaction, as CommitPlan does for the enemy's row. True if he plays it.
 bool StartPair(uintptr_t jin, uintptr_t comp, uintptr_t katana, const Planned& p) {
-    // SetPairState reads Jin's current weapon (comp+0x570, +0xB1F0C8) unchecked.
-    uintptr_t* weapon = reinterpret_cast<uintptr_t*>(comp + 0x570);
+    // SetPairState reads Jin's current weapon (comp+0x570, +0xB1F0C8) unchecked. `comp` is
+    // g_compRef's (DeflectAtContact): its writes through the gate.
+    static const char* const kWeaponSite = "fake attack: Jin's weapon for the pair";
     uintptr_t had = 0;
     if (!ReadValue(comp + 0x570, &had)) {
         return false;
     }
     __try {
-        *reinterpret_cast<int32_t*>(p.foeComp + 0x1660) = p.id;
-        if (!had) {
-            *weapon = katana;
-        }
+        *reinterpret_cast<int32_t*>(p.foeComp + 0x1660) = p.id;  // FRESH: read in Plan this call
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    if (!had && !g_compRef.WriteValue<uintptr_t>(0x570, katana, kWeaponSite)) {
         return false;
     }
     CallPairState(p.foeComp, -1, kNoPair);
     CallPairState(p.foeComp, 0, p.info);
     if (!had) {
-        *weapon = 0;
+        g_compRef.WriteValue<uintptr_t>(0x570, 0, kWeaponSite);
     }
     uintptr_t animation = 0;
     int state = -1;
@@ -1629,9 +1641,11 @@ void LendSpec(uintptr_t comp, uintptr_t foe) {
             reinterpret_cast<WeakFn>(g_base + kWeakAdd.offset)(foe + 0x10, SpecEntry());
             g_specTarget = foe;
         }
-        uintptr_t* slot = reinterpret_cast<uintptr_t*>(comp + kTarget);
-        if (!*slot || *slot == reinterpret_cast<uintptr_t>(g_spec)) {
-            *slot = reinterpret_cast<uintptr_t>(g_spec);
+        // Jin's target slot: `comp` is g_compRef's (Begin took it just before), through the gate.
+        const uintptr_t ours = reinterpret_cast<uintptr_t>(g_spec);
+        uintptr_t lent = 0;
+        if (comp == g_compRef.Address() && g_compRef.ReadValue(kTarget, &lent) && (!lent || lent == ours) &&
+            g_compRef.WriteValue<uintptr_t>(kTarget, ours, "fake attack: Jin's target lent")) {
             g_specLent = true;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1644,10 +1658,11 @@ void ReturnSpec() {
         return;
     }
     g_specLent = false;
-    const uintptr_t comp = g_jinComp.load();
+    // Jin's comp as Begin took it, through the gate: after a load (another hero) nothing is
+    // written; a death keeps him the hero, so his target is still given back.
     uintptr_t now = 0;
-    if (comp && ReadValue(comp + kTarget, &now) && now == reinterpret_cast<uintptr_t>(g_spec)) {
-        *reinterpret_cast<uintptr_t*>(comp + kTarget) = 0;
+    if (g_compRef.ReadValue(kTarget, &now) && now == reinterpret_cast<uintptr_t>(g_spec)) {
+        g_compRef.WriteValue<uintptr_t>(kTarget, 0, "fake attack: Jin's target given back");
     }
 }
 
@@ -1655,8 +1670,41 @@ void ReturnSpec() {
 // move's target (event 0x99, see kDispatch). Jin's comp shows `state` (and, at 4, the katana
 // `outcome`) only while the event is handled; then all is put back. Nothing if Jin runs a real
 // move (the game tells him itself) or `foe`'s pair partner is someone else.
-void TellTarget(uintptr_t foe, int state, int outcome) {
+// TellTarget's parts under SEH (apart: TellTarget holds refs, which a __try cannot sit beside).
+// Our stand-in outcome (MOD-OWN, g_eventOutcome) for `outcome`.
+bool StandInOutcome(int outcome) {
+    __try {
+        *reinterpret_cast<int32_t*>(g_eventOutcome + 8) = 0x10000000;
+        *reinterpret_cast<int32_t*>(g_eventOutcome + 0x28) = outcome;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's event 0x99 to `foe` (kDispatch), as SetMoveState tells the move's target.
+bool DispatchTargetEvent(uintptr_t foe) {
+    alignas(16) uint8_t data[0xA0] = {};  // 8 variants of 16 bytes, +0x80 count, +0x88 owner
+    __try {
+        reinterpret_cast<EventInitFn>(g_base + kEventInit.offset)(data);
+        reinterpret_cast<EventAddFn>(g_base + kEventAdd.offset)(data, foe, kPersonVariant);
+        reinterpret_cast<DispatchFn>(g_base + kDispatch.offset)(g_base + kDispatcher, kTargetEvent, data);
+        reinterpret_cast<EventFreeFn>(g_base + kEventFree.offset)(data);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void TellTarget(uintptr_t foe, const game::GameObjectRef& foeRef, int state, int outcome) {
     const uintptr_t jin = g_jin.load(), comp = g_jinComp.load(), katana = g_katana.load();
+    // The memory gate: every write below goes into objects Begin took (up to 1.5 s ago; End runs
+    // on a death's or a load's frame too): Jin's comp, the katana and the foe's comp.
+    static const char* const kSite = "fake attack: an event told to a foe";
+    if (foeRef.Address() != foe || !g_compRef.Allow(kSite) || !g_katanaRef.Allow(kSite) ||
+        !foeRef.Allow(kSite)) {
+        return;
+    }
     uintptr_t foeComp = 0, partner = 0, weapon = 0, onKatana = 0;
     int32_t jinState = 0, pairState = 0;
     if (!g_eventsOk || !jin || !comp || !katana || !foe || !ReadValue(foe + kComp, &foeComp) ||
@@ -1681,48 +1729,42 @@ void TellTarget(uintptr_t foe, int state, int outcome) {
         }
         return;
     }
-    int32_t* const stateSlot = reinterpret_cast<int32_t*>(comp + 0x500);
-    uintptr_t* const weaponSlot = reinterpret_cast<uintptr_t*>(comp + 0x570);
-    uintptr_t* const outcomeSlot = reinterpret_cast<uintptr_t*>(katana + 0x678);
-    uintptr_t* const partnerSlot = reinterpret_cast<uintptr_t*>(foeComp + 0x10B8);
+    // Jin's comp +0x500 (state) and +0x570 (weapon), the katana's +0x678 (outcome), the foe's
+    // comp +0x10B8 (partner): each through its ref (the foe's comp as a part of his pawn).
+    game::PartRef foeCompRef;
+    foeCompRef.TakePart(foeComp, foeRef, kComp);
     const uintptr_t stand = reinterpret_cast<uintptr_t>(g_eventOutcome);
-    alignas(16) uint8_t data[0xA0] = {};  // 8 variants of 16 bytes, +0x80 count, +0x88 owner
-    bool failed = false;
-    __try {
-        *reinterpret_cast<int32_t*>(g_eventOutcome + 8) = 0x10000000;
-        *reinterpret_cast<int32_t*>(g_eventOutcome + 0x28) = outcome;
-        *stateSlot = state;
-        if (!weapon) {
-            *weaponSlot = katana;
-        }
-        if (state == 4 && outcome >= 0) {
-            *outcomeSlot = stand;
-        }
-        if (lend) {
-            *partnerSlot = jin;
-        }
-        reinterpret_cast<EventInitFn>(g_base + kEventInit.offset)(data);
-        reinterpret_cast<EventAddFn>(g_base + kEventAdd.offset)(data, foe, kPersonVariant);
-        reinterpret_cast<DispatchFn>(g_base + kDispatch.offset)(g_base + kDispatcher, kTargetEvent, data);
-        reinterpret_cast<EventFreeFn>(g_base + kEventFree.offset)(data);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        failed = true;
+    bool failed = !StandInOutcome(outcome);
+    // As before: a write that does not go in (a fault; the refs were valid just above) is a
+    // failure, and nothing is told.
+    failed = failed || !g_compRef.WriteValue<int32_t>(0x500, state, kSite);
+    if (!failed && !weapon) {
+        failed = !g_compRef.WriteValue<uintptr_t>(0x570, katana, kSite);
     }
-    __try {
-        if (lend && *partnerSlot == jin) {
-            *partnerSlot = 0;
-        }
-        if (*outcomeSlot == stand) {
-            *outcomeSlot = onKatana;
-        }
-        if (!weapon && *weaponSlot == katana) {
-            *weaponSlot = 0;
-        }
-        if (*stateSlot == state) {
-            *stateSlot = -1;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        failed = true;
+    if (!failed && state == 4 && outcome >= 0) {
+        failed = !g_katanaRef.WriteValue<uintptr_t>(0x678, stand, kSite);
+    }
+    if (!failed && lend) {
+        failed = !foeCompRef.WriteValue<uintptr_t>(0x10B8, jin, kSite);
+    }
+    if (!failed) {
+        failed = !DispatchTargetEvent(foe);
+    }
+    // Put back what is still ours, through the same refs (each read again first; a refusal there
+    // is logged by the gate and leaves it).
+    uintptr_t nowPartner = 0, nowOutcome = 0, nowWeapon = 0;
+    int32_t nowState = 0;
+    if (lend && foeCompRef.ReadValue(0x10B8, &nowPartner) && nowPartner == jin) {
+        foeCompRef.WriteValue<uintptr_t>(0x10B8, 0, kSite);
+    }
+    if (g_katanaRef.ReadValue(0x678, &nowOutcome) && nowOutcome == stand) {
+        g_katanaRef.WriteValue<uintptr_t>(0x678, onKatana, kSite);
+    }
+    if (!weapon && g_compRef.ReadValue(0x570, &nowWeapon) && nowWeapon == katana) {
+        g_compRef.WriteValue<uintptr_t>(0x570, 0, kSite);
+    }
+    if (g_compRef.ReadValue(0x500, &nowState) && nowState == state) {
+        g_compRef.WriteValue<int32_t>(0x500, -1, kSite);
     }
     static int logged = 0;
     if (failed) {
@@ -1759,15 +1801,21 @@ void End() {
         return;
     }
     uintptr_t met[kMostFoes] = {};
+    game::GameObjectRef metRefs[kMostFoes];  // the memory gate: the foes as Begin took them
     int outcomes[kMostFoes] = {};
     for (int i = 0; i < kMostFoes; ++i) {
         met[i] = g_foes[i].load();
+        metRefs[i] = g_foeRefs[i];
+        g_foeRefs[i].Reset();
         outcomes[i] = met[i] ? MetBy(met[i]) : -1;
         g_metFoe[i].store(0);
         g_metOutcome[i].store(-1);
     }
     for (int i = 0; i < kMostFoes; ++i) {
-        Close(g_foes[i].exchange(0));
+        const uintptr_t foe = g_foes[i].exchange(0);
+        if (!g_dropped[i].exchange(false)) {
+            Close(foe);
+        }
     }
     g_foeCount = 0;
     // As SetMoveState does after closing the ring entries: the move "went" through state 2 to 4
@@ -1776,8 +1824,8 @@ void End() {
     if (g_eventsOn.load(std::memory_order_relaxed) && arbiter::MayFightWithSword()) {
         for (int i = 0; i < kMostFoes; ++i) {
             if (met[i] && outcomes[i] >= 0 && outcomes[i] != 7 && outcomes[i] != 8) {
-                TellTarget(met[i], 2, -1);  // so that his node sees a change to 4 (node +0x404)
-                TellTarget(met[i], 4, outcomes[i]);
+                TellTarget(met[i], metRefs[i], 2, -1);  // so that his node sees a change to 4 (node +0x404)
+                TellTarget(met[i], metRefs[i], 4, outcomes[i]);
             }
         }
     }
@@ -1785,8 +1833,9 @@ void End() {
     // The outcome we put on the katana: taken off again, unless a real move replaced it.
     const uintptr_t katana = g_katana.load();
     uintptr_t now = 0;
-    if (g_lentOutcome && katana && ReadValue(katana + 0x678, &now) && now == g_lentOutcome) {
-        LendOutcome(katana, 0);
+    if (g_lentOutcome && katana && ReadValue(katana + 0x678, &now) && now == g_lentOutcome &&
+        katana == g_katanaRef.Address() && g_katanaRef.Allow("fake attack: the lent outcome taken off the katana")) {
+        LendOutcome(katana, 0);  // a game call that writes into the katana: through the gate's check
     }
     g_lentOutcome = 0;
 }
@@ -1949,6 +1998,24 @@ void NoteContact(uintptr_t foe, int outcome) {
     }
 }
 
+void Drop(uintptr_t foe) {
+    if (!foe || !g_active.load(std::memory_order_relaxed)) {
+        return;
+    }
+    for (int i = 0; i < kMostFoes; ++i) {
+        if (g_foes[i].load(std::memory_order_relaxed) == foe && !g_dropped[i].exchange(true)) {
+            Close(foe);
+            static int logged = 0;
+            if (logged++ < 40) {
+                Log("fake attack: %llX's ring entry closed at the blade's contact (enemy_react.txt: the "
+                    "swing's outcome is decided, no late guard of the game's for it)",
+                    static_cast<unsigned long long>(foe));
+            }
+            return;
+        }
+    }
+}
+
 bool On() {
     return g_ready && g_on.load(std::memory_order_relaxed);
 }
@@ -2040,6 +2107,10 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     g_jin.store(jin);
     g_jinComp.store(comp);
     g_katana.store(katana);
+    // The memory gate: what the writes up to 1.5 s from now may go into.
+    g_jinRef.Take(jin);
+    g_compRef.TakePart(comp, g_jinRef, kComp);
+    g_katanaRef.Take(katana);
     g_row.store(row);
     g_key.store(key);
     g_pairKey = key;
@@ -2048,6 +2119,12 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     g_foeCount = count < kMostFoes ? count : kMostFoes;
     for (int i = 0; i < kMostFoes; ++i) {
         g_foes[i].store(i < g_foeCount ? foes[i] : 0);
+        if (i < g_foeCount) {
+            g_foeRefs[i].Take(foes[i]);
+        } else {
+            g_foeRefs[i].Reset();
+        }
+        g_dropped[i].store(false);
         g_metFoe[i].store(0);
         g_metOutcome[i].store(-1);
     }
@@ -2090,6 +2167,12 @@ bool DeflectAtContact(uintptr_t foe) {
                     row = g_row.load();
     const uint64_t key = g_key.load();
     if (!jin || !comp || !katana || !row) {
+        return false;
+    }
+    // The memory gate: the pair writes into Jin's comp and the katana (and calls the game's
+    // evaluator on them), taken at Begin: none once either is no longer what was taken.
+    if (comp != g_compRef.Address() || katana != g_katanaRef.Address() ||
+        !g_compRef.Allow("fake attack: the paired deflect") || !g_katanaRef.Allow("fake attack: the paired deflect")) {
         return false;
     }
     // The arbiter first: no plan at all in its cooldown, nor while the game has his body.

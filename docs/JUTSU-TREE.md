@@ -43,6 +43,11 @@ the first minute; the sneaking arts are earned.
 
 Kept as they are (the mod's own, not copies): **Ghost Host** (Spirit), **Genjutsu** (Spirit),
 **Shuradō: Kanashibari** (the secret, outside the tree), the **Guide** sign (the VR menu).
+2026-12-18: Ghost Host is reworked as **Bunshin** 分身, the shadow double (id `ghost_host` kept; the owner:
+"Ghost host needs to be reworked it doesn't make sense and is too powerful"): one double steps out
+beside the onryō for 8 s and echoes the next 3 strikes that land onto the nearest other enemy within
+6 m (one strike of his hits-to-kill floor each); II Kasane 4 echoes and 10 s, III Kage-uchi each echo
+staggers (never a boss); 2 Ki. The rule and ghost_host.txt's words: `src/game/jutsu/ShadowDouble.h`.
 
 **Stealth skills (passive), section 3:** quieter steps (Nukiashi), quiet at a faster pace
 (Kagebashiri), deeper cover (Kakure), longer assassination reach (Kagenote), a grace before each
@@ -277,7 +282,7 @@ Onryō (怨霊) are spirits of resentment; 怨 (on, urami) is the grudge itself.
 
 | | |
 |---|---|
-| Signs | `L-90R-90` then `L+90R+90` (both back, then both forward: the old Hachiman chain); one hand out, back, forward. Chi-Homura's gesture lights it too (today's default: the right trigger held 0.5 s, still, with a sword in the right hand; `gesture pose` and `gesture click` as in `chi_homura.txt`, CONTROLS.md) |
+| Signs | `L-90R-90` then `L+90R+90` (both back, then both forward: the old Hachiman chain); one hand out, back, forward. Its sign alone lights it (the owner, 2026-12-17: "Remove chi homura from RT with kantana"); `gesture trigger` in `chi_homura.txt` brings the right trigger's hold back |
 | Effect | A toggle (as Chi-Homura): while lit, every enemy needs **one strike fewer** to fall (`damage.txt`'s N: normal 5 -> 4; elites and bosses never under 4), and each landed cut puts a mark on him; at 3 marks the grudge bursts: one more strike's damage and the game's Stun. The sign again puts it out |
 | Two hands | the burst at 2 marks (power 1.5) |
 | II "Tatari" | a burst passes one mark to the nearest enemy within 3 m |
@@ -387,6 +392,10 @@ the smoke."*
 #### Reigan 霊眼, the spirit eye (GHOST SIGHT) · Stealth, tier 1 (earned)
 
 *"For a breath, the onryō sees every living enemy near, through wood and stone."*
+
+Stand-in (2026-12-18, `feat/ki-levels-2`): with `ki_levels.txt` on, Reigan's signs cast **Ki sense**
+(docs/KI-LEVELS.md 5: an up, down or even mark over each enemy, 15 s within 40 m; 22 s and 60 m with two
+hands), registered `interim` so this art replaces it. Without the word Reigan is "coming later" as before.
 
 | | |
 |---|---|
@@ -769,8 +778,12 @@ the page; one Tama gained from a kill and one from a camp; Reset.
 
 1. Which fire ammo and whether ThrowingDaggerSpirit are loaded in the open world:
    `SmokeAtPointGame.h:84` TemplateLoaded for 1, 11, 28, 30, logged at load (a read, no build risk).
-2. Does a 0-damage hit on the onryō still play the hit reaction? (Gofu's feel.) One test with
-   `jin_buffs.txt damage_taken 0`.
+2. Does a 0-damage hit on the onryō still play the hit reaction? (Gofu's feel.) Partly settled,
+   2026-12-17. [static] A blow of 0 is still delivered (`+0x859930` sets its flag whatever the
+   amount); only its two "did damage" tags are left out. [rec] The reaction starts in the same game
+   update as the damage (bout 370). Whether it waits for the damage: Gofu's `gofu: probe:` line says.
+   And the damage step also runs as an ESTIMATE, every frame of an attack's wind-up (the parry grade,
+   `+0x8582AD`): `JinBuffs.h` "What one damage step is". Only its call at `+0x850A60` is a blow.
 3. Is `+0x94F0D0` hearing? (Shijima.) Log both rates while a stick-sprint passes behind a guard.
 4. What the wind chime launches (Kodama): `gadget_probe.txt` while throwing one.
 5. The game's experience per deed (the redirect's rate): `progression.txt xpprobe` for one session.

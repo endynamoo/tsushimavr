@@ -26,6 +26,7 @@
 #include "game/GameSound.h"
 #include "game/IaiGame.h"
 #include "game/RealHit.h"
+#include "game/SkillTreeGame.h"
 #include "game/SneakNotice.h"
 #include "xr/HeadTracking.h"
 
@@ -99,6 +100,15 @@ bool Fresh() {
 void LogSettings(const Settings& s, bool exists) {
     if (!s.on) {
         Log("%s: challenge.txt: OFF: the thumb rest on the held scabbard starts nothing", kName);
+        return;
+    }
+    if (s.call) {
+        Log("%s: challenge.txt%s: ON, mode call (2026-12-18): the left thumb on the thumb rest for a beat "
+            "(the scabbard held) alerts the enemies within %.0f m, who come at the samurai, and gives one "
+            "more Ki slot, filled, for the Iai Flash's chain; it goes back when the chain's slow motion is "
+            "over or with no kill by a flash within %.0f s. No flashes, chain-slash or beat of its own "
+            "(`mode classic`: the challenge as before)",
+            kName, exists ? "" : " (none: the defaults)", s.radius / 100.0f, s.timeMs / 1000.0);
         return;
     }
     char slowText[96];
@@ -542,6 +552,18 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                 SourcesText(nearby, sources, sizeof(sources));
                 Log("%s: START (%s)", kName, sources);
                 sneak::ForceNoticeUntil(GetTickCount64() + 8000);  // HOTFIX 2026-12-09: loose enemies come too
+                if (s.call) {
+                    // 2026-12-18 `mode call`: the call and Ki's extra slot for the Iai Flash's own
+                    // chain; no run of its own (Iai takes every draw and pull as it always does).
+                    Log("%s: START (mode call): %d enemies within %.0f m %s (%d in front, %d near in all) "
+                        "are alerted and come at the samurai; one more Ki slot, filled, for the Iai "
+                        "Flash's chain (no challenge run: the draws and pulls are Iai's own)",
+                        kName, alerted, s.radius / 100.0f, fronts ? "in front" : "around Jin", nearby.front,
+                        nearby.all);
+                    iai::ChallengeGrant(s.timeMs);
+                    run = Run();
+                    break;
+                }
                 Log("%s: START: %d enemies within %.0f m %s (%d in front, %d near in all) are "
                     "alerted and come at Jin; the FIRST draw or pull is a sure flash on the "
                     "nearest within %.0f m (any speed, any way, any weapon%s), later ones within "
@@ -701,6 +723,7 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
     if (out.won != Win::None) {
         g_terrorFor = g_lastStart;
         MakeTerror(s, out.won, out.fightMs, out.chain, now);
+        skills::Earn(skills::Deed::StandoffWin, WinName(out.won));  // the skill tree's Tama
     }
     std::string wavePlace;
     if (fortressreact::TakeOniWaveBeaten(&wavePlace)) {

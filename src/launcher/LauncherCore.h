@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/ShippedDefaults.h"
+#include "game/Blood.h"
 #include "game/ModSave.h"
 #include "game/NativeStereoFailure.h"
 #include "game/ThumbSense.h"
@@ -273,6 +274,46 @@ inline bool ThumbRestWarning(bool pickExists, const std::string& pickText, const
                                  thumbsense::ControllerFromState(stateText)) != thumbsense::Mismatch::None;
 }
 
+// blood.txt (game/Blood.h): the Blood pick, three levels (2026-12-18, the owner: "Let's reduce the
+// blood and offer a bloodless mode for streamers"; "This current blood mode will be max blood we
+// will leave it as an option"). Normal (no file) is the reduced default, Max the blood up to
+// 2026-12-17, None no blood anywhere. For the beta it sits under Play on the home screen (the
+// owner: "Blood options should be under the play button for the beta and then we will move it to
+// settings after"): Launcher.cpp BuildBloodPick is the one place that makes the control, so moving
+// it is one call. Written only when the player changes it (PlayerPickFiles), keeping the file's
+// other words (blood::WithMode); the mod reads it live (every 500 ms).
+inline const std::vector<Choice>& BloodChoices() {
+    static const std::vector<Choice> all = {
+        {L"Normal", nullptr},
+        {L"Max", "max\n"},
+        {L"None", "none\n"},
+    };
+    return all;
+}
+inline constexpr const wchar_t* kBloodLabel = L"Blood";
+inline constexpr const wchar_t* kBloodTip =
+    L"Normal: some blood on hits and cuts (the default).\n"
+    L"Max: the most blood, as before (two and a half times the game's own).\n"
+    L"None: no blood anywhere, for streaming and recording. Hits, cuts and dismemberment still work.\n"
+    L"Takes effect in the game within a second, even while you play.";
+
+// The Blood pick blood.txt holds, as the mod reads it (Blood.h Parse): its index in BloodChoices()
+// (the same order as blood::Mode); no file is Normal.
+inline int BloodIndex(bool exists, const std::string& text) {
+    switch (blood::ModeOf(exists, text)) {
+        case blood::Mode::Max: return 1;
+        case blood::Mode::None: return 2;
+        default: return 0;
+    }
+}
+
+// blood.txt's text for the pick `index` over the file as it is (`exists`, `text`): its other words
+// kept. Empty: no file is needed (Normal and nothing else in it).
+inline std::string BloodFileText(bool exists, const std::string& text, int index) {
+    const blood::Mode m = index == 1 ? blood::Mode::Max : index == 2 ? blood::Mode::None : blood::Mode::Normal;
+    return blood::WithMode(exists ? text : std::string(), m);
+}
+
 // controller.txt (game/SenseControls.h, docs/PSVR2.md): the controllers. Auto (no file) looks for
 // PSVR2 in what the runtime says; Sense (PSVR2) turns the experimental Sense fixes on for them.
 inline const std::vector<Choice>& ControllerChoices() {
@@ -354,7 +395,7 @@ inline const std::vector<Choice>& FlatUiChoices() {
     static const std::vector<Choice> all = {
         {L"Auto: when the game waits for you (a card, a prompt, a confirm box, a choice)", nullptr},
         {L"Always: also whenever a card is on the game's HUD", "always\n"},
-        {L"Never: Jin's eyes stay, the cards only on the HUD", "never\n"},
+        {L"Never: your own eyes stay, the cards only on the HUD", "never\n"},
     };
     return all;
 }
@@ -514,7 +555,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
         {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
-        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward|reverse|auto: the grip a taken weapon comes in, forward by default); a taken shield guards, makes an attacker recoil when swung into his strike, and bashes with its face: a bump from shield_bash_hit 150 cm/s, sent flying from shield_bash_launch 450 (shield_bash_force 1, shield_bash_damage 0.1 of the katana's hit; noshield_bash: it guards only)"},
+        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward|reverse|auto: the grip a taken weapon comes in, forward by default); a taken shield guards, makes an attacker recoil when swung into his strike, and bashes with its face: a bump from shield_bash_hit 150 cm/s, sent flying from shield_bash_launch 200, the body's own run counted shield_bash_run 1 times (shield_bash_force 1, shield_bash_damage 0.1 of the katana's hit; noshield_bash: it guards only); its face toward an enemy's bash or kick blocks it, the player shoved back shield_brace_push 40 cm (noshield_brace: no brace)"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
         {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
@@ -609,9 +650,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, activity, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
+        L"ridge_draw.txt",  // the katana kept in the hand and drawn on a roof's ridge, the game's no-weapon key; answer, hold, any_refusal, probe (RidgeDraw.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
         L"no_weapon_grip.txt",  // the old grip at a take: each hand's own grip when across or pulled (Weapon.h)
         L"no_two_hand.txt",  // only the katana's left hand as its second, as before (TwoHand.h)
+        L"second_grip.txt",  // when a second hand on a two-handed grip lets go: live words, `old` the rule before 2026-12-18 (SecondGrip.h); the shipped numbers without it
         L"no_katana.txt",  // the mod as if Jin owns no katana (and no tanto unless `tanto`): fists and enemy weapons (JinArms.h, docs/NO-KATANA.md)
         L"no_sheathe_guard.txt",  // a block or a parry may sheathe the tanto, as before (SheatheGuard.h)
         L"no_weapon_pull.txt",  // the old per-weapon force pulls, not the weapon system's (ForcePull.h)
@@ -621,14 +664,18 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
-        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
-        L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
+        L"spirit_creator.txt",  // "Create your samurai" at the spirit start (SpiritCreator.h, docs/SPIRIT-CREATOR.md): the Samurai page opened once the spirit start is done, Rise to play; delay <ms>, wake hold|free, test (once on any save); nothing without it
+        L"classes.txt",  // the onryō's paths (Classes.h, docs/CLASSES.md): the Samurai page's Class row, a class per jutsu school (its arts' Ki x cost, power x power, a passive, its look and voice); cost, power, other, passive on|off, look on|off; nothing without it
+        L"ki_levels.txt",  // Ki levels (KiLevel.h, docs/KI-LEVELS.md): on (the onryō's and the enemies' levels, the delta's damage, Ki sense on the focused hearing), scale off, sense focus|always|off, the bands and scales; nothing without it
+        L"reinforce.txt",  // heat and the relief director (Reinforce.h, docs/MACRO-LOOP.md 3): no alarm, no relief; waves by heat, fort and party from held places near, added out of view, or far out; Unseen, Swift and Unbroken when a place falls; probe, delay, gap, per_wave, most, heat <input> <v>; nothing without it
+        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, koiguchi_regen <x> (in combat, the hilt pushed up: Ki fills x this the regen), cost <ability> <keys>, gain <source> <Ki>; on without it
+        L"ghost_host.txt",  // Bunshin, the shadow double (jutsu/ShadowDouble.h): off, echoes <n>, seconds <s>, reach <m>, strikes <x>, rank <1..3>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
-        L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
+        L"corpse_hits.txt",  // a blade, fist or foot on a corpse: the game's flesh sound, a push, blood, a pulse; nothing without it (CorpseHit.h)
         L"no_glints.txt",  // the red and blue glints refused at the source, on without it; off shows them (NoGlints.h)
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
         L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
@@ -771,8 +818,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // quests, the mod's own war phase (tsushimavr_quests.ini beside the mod's saves), one voice
         // for their banners, the war table's "Tales"; in the shipped defaults. Words: on, off,
         // alert/no_alert, journal/no_journal, banner/no_banner (the game's own banner with our text),
-        // banner_tale (dev), pin/no_pin (the guiding wind at the picked quest), probe (dev: the
-        // game's text ids), hud, map (second step).
+        // banner_tale (dev), pin/no_pin (the guiding wind at the picked quest), tales/no_tales
+        // (the game's own tales read, docs/TALES-BRIDGE.md), tales_follow/no_tales_follow (the
+        // picked camp followed as the game's own tale), hide_game_tales/show_game_tales (the game's
+        // main, side and mythic tales off its journal), probe (dev: the game's text ids), hud, map.
         L"quests.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
@@ -812,11 +861,25 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // the game's Gear tab sent to it. `game` leaves the Gear tab alone, `probe` logs only,
         // `off` reads nothing. The mod ships it on; it never writes the game's save.
         L"inventory.txt",
+        // Inventory v2 (docs/INVENTORY-3D.md, ItemModelGame.h): the Equipment page's pieces as their own
+        // game models, read from this install at runtime (nothing copied), in the menu's ink look; `off`
+        // keeps the words. The mod ships it present.
+        L"item_models.txt",
+        // Equipment v2 (docs/MACRO-LOOP.md 4, GearForge.h): drops with 1 to 3 perks by rarity, and the
+        // smith's work on the item pages (upgrade, reroll, salvage into materials); `off` keeps one perk
+        // a drop and no smith's work. The mod ships it present.
+        L"perks.txt",
         // The samurai creator (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
-        // menu's Samurai page (hair, beard, class look, mask, helmet, class sounds), the view out of the
-        // body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
+        // menu's Samurai page (Head: hair, beard, band; class look, mask, helmet, the voice: Sounds), the view out
+        // of the body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
         // preview on|off, preview_distance, preview_side, preview_orbit, preview_time, sounds
-        // on|off|test (the class sounds row greyed "soon" unless `test`), set <row> <key> <meshes>.
+        // on|off|test (the voice row; `test` adds the old hero_outfit try), voice on|barks|off (the
+        // game's hero lines to the class voice or silence; HeroVoice.h), grunts off|breaths|on (the
+        // game hero's efforts and breathing dropped, or only the efforts, or kept; HeroGrunts.h),
+        // classsounds on|pack|off (development, absent by default: the class's own efforts from a small
+        // bank the mod builds from the install, ClassBank.h; `pack` the old package request), set <row>
+        // <key> <meshes>, body hero|heroine (the Legends heroine's model from the next load, only while the
+        // VR body maps her rig; not by default).
         // The mod ships it on; it never writes the game's save.
         L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
@@ -920,10 +983,10 @@ inline const std::vector<Setting>& Settings() {
         // The tanto (docs/TANTO.md): on by default (the owner's rule); not headset-tested yet.
         // Its words ("reach 12", "neck 20", "damage 0.5", ...) are in Tanto.h.
         {Tab::Sword, L"tanto.txt", Kind::On, L"The tanto by hand: crouch and grip it at the waist, hold it to an unaware enemy's neck to assassinate", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Sword, L"no_sword_body.txt", Kind::Off, L"The drawn katana stops at Jin's own body", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Sword, L"no_sword_body.txt", Kind::Off, L"The drawn katana stops at your own body", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_highlight.txt", Kind::Off, L"Highlight on the scabbard", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto him a little", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Sword, L"no_heavy_swing.txt", Kind::Off, L"A big, hard swing is Jin's heavy attack (Y)", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Combat, L"no_arrow_assist.txt", Kind::Off, L"An arrow near an enemy is helped onto the target a little", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Sword, L"no_heavy_swing.txt", Kind::Off, L"A big, hard swing is the game's heavy attack (Y)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Sword, L"no_sword_hold.txt", Kind::Off, L"Keep the sword in the moved hand", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Sword, L"no_sword_turn.txt", Kind::Off, L"Turn the sword and scabbard half way", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Sword, L"sword_curve.txt", Kind::Numbers, L"Blade curve: radius, and where it is level (cm)", 2, {600.0f, 16.0f}, {-10000.0f, -50.0f}, {10000.0f, 100.0f}, Rule::Curve, true, false},
@@ -933,10 +996,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"game_parry.txt", Kind::On, L"The blade makes the game's own blocks and parries (it presses LB)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"damage_by_hit.txt", Kind::On, L"Damage by how hard and where a swing hits", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions; with both hands on the blade and the right trigger held, every strike is one, and on the head the beheading (words: two_hand, two_hand_head, two_hand_reach <cm>, two_hand_behead quick|full)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep Jin's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep the game's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"blood.txt", Kind::Choice, L"Blood: Normal (no file: a quarter more than the game's own), Max (the blood before the beta: two and a half times the game's own) or None (no blood anywhere, for streaming; hits, cuts and dismemberment still work). Read live. The Blood pick under Play writes it and keeps the file's other words (blood <x>, size, katana, self_most and more: game/Blood.h)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BloodChoices()},
         // The attack lunge (game/Lunge.h, docs/ATTACK-LUNGE.md): the mod ships it on; not
         // headset-tested yet. Its words (distance, time, min_speed, stop_short, ...) are in Lunge.h.
-        {Tab::Combat, L"lunge.txt", Kind::On, L"Attack lunge: each sword swing or punch pushes Jin a little toward the enemy you fight (never with the bow)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"lunge.txt", Kind::On, L"Attack lunge: each sword swing or punch pushes you a little toward the enemy you fight (never with the bow)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"animal_hits.txt", Kind::On, L"Real cuts and stabs hit animals", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"prop_hits.txt", Kind::On, L"Real cuts break crates, pots and lanterns", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"arrow_deflect.txt", Kind::On, L"Swat arrows away with the blade", 0, {}, {}, {}, Rule::None, false, true},
@@ -947,7 +1011,7 @@ inline const std::vector<Setting>& Settings() {
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
         // Owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
         // budget 8 -> 11 and the crowd 8 -> 11 (x1.33, so the wave has the attackers for it).
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "11 8 0 1 11 3 8 4\n"},
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers; the archers shoot in the melee waves too)", 0, {}, {}, {}, Rule::None, false, true, "11 8 0 1 11 3 8 4\narchers join\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
@@ -957,17 +1021,17 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"vr_bow.txt", Kind::On, L"VR archery: draw the bow with the hands, aim along them", 0, {}, {}, {}, Rule::None, false, true},
         // The owner (2026-12-06): the quiver where the grip takes arrows, its arrows the count.
         // On by default (every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"quiver_mesh.txt", Kind::On, L"Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"quiver_mesh.txt", Kind::On, L"The quiver sits where the right grip takes arrows, and shows as many arrows as you have (none left: none taken)", 0, {}, {}, {}, Rule::None, false, true},
         // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
         // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
         // every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time). Raise the scabbard or the sword over your head (or rest the thumb), then clap: the war horn calls every enemy within 200 m. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to call the enemies in front to you and gain one more Ki, filled, for the Iai Flash (a fast draw from the scabbard; each kill by it costs 1 Ki and slows the world, where every fast stroke flashes again). The extra Ki goes when that slow motion ends. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: a weapon in hand, the other hand a fist (or on the handle), both at the ribs, thumbs on the thumb rests, held a moment: the world slowed; the stance again or sheathing ends it", 0, {}, {}, {}, Rule::None, false, true},
         // Raiken (2026-12-11, the owner; docs/RAIKEN.md): Mushin for the fists. On by default
         // (every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"raiken.txt", Kind::On, L"Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"raiken.txt", Kind::On, L"Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes you into it, lightning on your body); the stance again ends it", 0, {}, {}, {}, Rule::None, false, true},
         // Ibuki (2026-12-11, the owner; docs/IBUKI.md): the breath that fills Ki. On by default
         // (every gameplay feature ships on); not headset-tested yet.
         // The enemy voices in the slow motion (2026-12-14, the owner: "everything sounds slowed
@@ -977,17 +1041,37 @@ inline const std::vector<Setting>& Settings() {
         // A held shield's own sounds (2026-12-17, the owner; ShieldSound.h). On by default (the
         // owner's rule); not headset-tested yet.
         {Tab::Combat, L"shield_sounds.txt", Kind::On, L"Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from your body", 0, {}, {}, {}, Rule::None, false, true},
+        // 雷 Ikazuchi (2026-12-16, docs/JUTSU-TREE.md 2.3; Ikazuchi.h): the lightning jutsu of the
+        // Elements school (the left hand forward twice), in place of Hachiman's Fury.
+        // On by default (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"ikazuchi.txt", Kind::On, L"\x96F7 Ikazuchi: after its sign, point a hand at an enemy (a thin line shows who) and pull a trigger: a bolt of lightning strikes them for two strikes' damage and stuns them and any enemy close by. Two hands: twice the damage", 0, {}, {}, {}, Rule::None, false, true},
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.
         {Tab::Combat, L"kanashibari.txt", Kind::On, L"\x26E9 Shurad\x014D: Kanashibari: a secret jutsu (preview). The onry\x014D can take its enemies to the realm they sent it to. Find the sign", 0, {}, {}, {}, Rule::None, false, true},
+        // Urami and Sumigakure (2026-12-17, docs/JUTSU-TREE.md; Urami.h, Sumigakure.h). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"urami.txt", Kind::On, L"Urami: the jutsu's grudge on your blade. Every cut marks an enemy; the third mark bursts and stuns. Unticked: Chi-Homura's healing fire", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"sumigakure.txt", Kind::On, L"Sumigakure: the jutsu's ink smoke. For 8 seconds enemies hardly notice you, until you strike, sprint or cast again. Unticked: the smoke alone", 0, {}, {}, {}, Rule::None, false, true},
+        // The Spirit school's shield and heal (2026-12-17; Gofu.h, Hitodama.h). On by default (every
+        // gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"gofu.txt", Kind::On, L"Gofu, a jutsu: paper talismans circle you, and each one takes a blow meant for you", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"hitodama.txt", Kind::On, L"Hitodama, a jutsu: soul flames flow into you and heal a quarter of your health", 0, {}, {}, {}, Rule::None, false, true},
+        // Onibi and Tsukumo (2026-12-17, docs/JUTSU-TREE.md; Onibi.h, Tsukumo.h). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"onibi.txt", Kind::On, L"Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"tsukumo.txt", Kind::On, L"Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you", 0, {}, {}, {}, Rule::None, false, true},
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        // The skill tree (2026-12-17; SkillTree.h, docs/JUTSU-TREE.md 4). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"skill_tree.txt", Kind::On, L"Skill tree: kills, elites, challenges and freed camps earn Tama; spend it on the VR menu's Skills page on skills of four schools, and set each jutsu's signs there (Signs). The jutsu you have are yours from the start. Unticked: no tree, the page as before", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
         // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
         // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
         {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
         // Guards wear, react and break (GuardStagger.h, 2026-12-17); not headset-tested yet.
+        {Tab::Combat, L"enemy_react.txt", Kind::On, L"Enemy reactions: one answer to each swing and one outcome that matches what they play. The game's own guard when it is up; else the defence each class can show (guard, soft parry, sidestep), started as you swing. A fresh enemy takes the first blow, then defends; archers never guard or parry; nobody dodges a swing that cannot reach. A struck enemy reels the way the blow drove them, and the hit is heard (the game's own flesh sound when the game plays none) (words: reach, alert, defend, archer, dodge_gap, first, parry, repeat, most, chase, dodge_cm, safe, front, hurt_way, hurt_sound, flinch)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"guard_stagger.txt", Kind::On, L"Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished", 0, {}, {}, {}, Rule::None, false, true},
         // The struck bone goes with the blow (BoneGive.h, 2026-12-17); not headset-tested yet.
         {Tab::Combat, L"hit_react.txt", Kind::On, L"Hit reactions: an enemy's body gives where you hit it: the head snaps, a shoulder twists, the shield arm is knocked aside, a knee buckles; harder hits push further, brutes give less", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
@@ -1000,7 +1084,7 @@ inline const std::vector<Setting>& Settings() {
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
         {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up (only with ki.txt `gadgets ammo`; else gadgets cost Ki)", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
         // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).
-        {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to the game's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 900 0\n"},
@@ -1021,7 +1105,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"no_rein_anchors.txt", Kind::Off, L"Hands go onto the reins that a grip holds (with the reins)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_reins_follow_hands.txt", Kind::Off, L"The reins follow your hands (off: the hands go to the saddle)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"hand_touch.txt", Kind::On, L"Hands stop at solid things", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at Jin's body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"self_touch.txt", Kind::On, L"Empty hands stop at your body, each other and the sword", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Yes (your controllers have one) or No (they don't: every thumb-rest gesture uses your thumb resting on the stick, touched, not pressed). The mod never switches by itself; the launcher warns under Play when your controllers report otherwise. The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
@@ -1031,11 +1115,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the small scroll on your right side, above the smoke bomb, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
-        {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from your body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"multi_hold.txt", Kind::On, L"Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"kunai_pose.txt", Kind::On, L"Fingers close on the kunai: the hand opens to pinch at your forearm, then holds one, two or three between the fingers", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a sword and a shield each have their own place; a shield also from behind your left shoulder); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},
-        {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on your body and in your hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
         // The owner (2026-12-04): in combat, feel the contact and the impacts, never a
         // telegraph (docs/HAPTICS.md). On by default (no file); not headset-tested yet.
@@ -1047,20 +1131,20 @@ inline const std::vector<Setting>& Settings() {
         // (game/PrayerPose.h). On by default; not headset-tested yet. Since the hand signs
         // (2026-12-07) it only came with a clap's opening, so it no longer shows; kept for a
         // sign's opening later.
-        {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, Jin's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_prayer_pose.txt", Kind::Off, L"While the motion controls guide is open, the samurai's hands are held together in prayer", 0, {}, {}, {}, Rule::None, false, false},
         // Body
-        {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"Jin's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_body_follow.txt", Kind::Off, L"His chest and spine follow", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_leg_follow.txt", Kind::Off, L"His legs follow", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_body_turn.txt", Kind::Off, L"His body turns with you", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_walk_turn.txt", Kind::Off, L"He turns toward where you walk", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"His arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Body, L"show_head.txt", Kind::On, L"Show his head", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"no_jin_arms.txt", Kind::Off, L"The samurai's arms follow yours", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_body_follow.txt", Kind::Off, L"The samurai's chest and spine follow", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_leg_follow.txt", Kind::Off, L"The samurai's legs follow", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_body_turn.txt", Kind::Off, L"The samurai's body turns with you", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_walk_turn.txt", Kind::Off, L"The samurai turns toward where you walk", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"no_reach_buffer.txt", Kind::Off, L"The samurai's arms can stretch a little", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Body, L"show_head.txt", Kind::On, L"Show the samurai's head", 0, {}, {}, {}, Rule::None, true, false},
         // Parts of his head left out of your view only, his shadow keeping them (the beta's
         // hair/mask/helmet toggles, docs/HEADWEAR.md). For a shown head; not headset-tested yet.
-        {Tab::Body, L"hide_hair.txt", Kind::On, L"With his head shown: hide his hair from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
-        {Tab::Body, L"hide_mask.txt", Kind::On, L"With his head shown: hide his mask from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
-        {Tab::Body, L"hide_helmet.txt", Kind::On, L"With his head shown: hide his helmet or hat from your view (his shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_hair.txt", Kind::On, L"With the head shown: hide the hair from your view (the shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_mask.txt", Kind::On, L"With the head shown: hide the mask from your view (the shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
+        {Tab::Body, L"hide_helmet.txt", Kind::On, L"With the head shown: hide the helmet or hat from your view (the shadow keeps it)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Body, L"eye_offset.txt", Kind::Numbers, L"Eyes from the head joint: forward, up (cm)", 2, {0.0f, 8.0f}, {-50.0f, -50.0f}, {50.0f, 50.0f}, Rule::None, true, false},
         // Auto calibration (docs/AUTO-CALIBRATION.md): the prompt on the first start, until one
         // succeeds (the owner, 2026-12-12; later the VR main menu's Recalibrate), the gesture at
@@ -1073,13 +1157,13 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"forearm_twist.txt", Kind::On, L"Forearms turn with your wrists (no twisted wrist when you roll a hand)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
-        {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: Jin follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Movement, L"no_room_steps.txt", Kind::Off, L"His legs step as he follows", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: the samurai follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Movement, L"no_room_steps.txt", Kind::Off, L"The samurai's legs step as the body follows", 0, {}, {}, {}, Rule::None, false, false},
         // Room scale in the saddle (SaddleLead.h, 2026-12-07); not headset-tested yet.
         {Tab::Movement, L"no_saddle_lead.txt", Kind::Off, L"Room scale on the horse: your head stays in a box over the saddle", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_mount_lead_zero.txt", Kind::Off, L"Room scale: getting on or off the horse starts from where you are (no slide)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep him upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep him upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_upright.txt", Kind::Off, L"Keep the samurai upright, with auto-centre", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_riding_upright.txt", Kind::Off, L"Keep the samurai upright on the horse", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_horse_back.txt", Kind::Off, L"Pull back on the horse to walk it backward", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"reins.txt", Kind::On, L"Hold the reins with your hands on the horse", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet.
@@ -1089,11 +1173,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Movement, L"auto_mount.txt", Kind::Choice, L"Get on the horse by walking or jumping to it (right after getting off it takes a few seconds)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &AutoMountChoices()},
         // The owner (2026-12-09): run by swinging the arms, faster than the sprint at full
         // effort. On by default; not headset-tested yet (docs/ARM-SWING-SPRINT.md).
-        {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move Jin; past his run, the faster your arms the faster he runs (firm swings 2.5x, all-out 3x; a quick burst is a dash)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
+        {Tab::Movement, L"arm_sprint.txt", Kind::Choice, L"Arm-swing sprint: swing both arms like running to move; past a run, the faster your arms the faster you run (firm swings 2.5x, all-out 3x; a quick burst is a dash)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ArmSprintChoices()},
         {Tab::Movement, L"horse_sword.txt", Kind::On, L"Draw the katana by hand in the saddle", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Movement, L"dismount_draw.txt", Kind::On, L"Draw the katana by hand in the air (jumping off the horse)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has his arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has his arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_climb_release.txt", Kind::Off, L"The game has the samurai's arms while climbing", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Movement, L"no_roll_release.txt", Kind::Off, L"The game has the samurai's arms in a roll", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_thatch_hop.txt", Kind::Off, L"Hop off low thatched roofs", 0, {}, {}, {}, Rule::None, false, false},
         // Comfort (also on the Comfort page, which players see): off by default.
         {Tab::Movement, L"turn_mode.txt", Kind::Choice, L"Turning", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &TurnChoices()},
@@ -1135,13 +1219,13 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
         // vr_ui.txt (xr/VrUi.h, docs/VR-UI-REWORK.md; the owner, 2026-12-15: "UI rework to make it
         // good in VR"): shipped present (core/ShippedDefaults.h).
-        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD on one flat quad sized from the headset (every edge within 35 degrees), a dashboard under the horizon that holds still in a fight, the banners 1.1 m away as ink-wash notices with a seal, a title and a brush rule, sliding and fading in, and the VR menus in the same ink look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the game's prompt line on the HUD; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style ink|shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts game|vr, hud_layout single|parts, hud_distance, hud_width_deg, hud_height_deg, hud_tilt, hud_src, hud_compose auto|whole, hud_gaps, hud_linger, hud_head_follow, hud_head_follow_fight, hud_head_max", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD on one flat quad sized from the headset (every edge within 35 degrees), a dashboard under the horizon that holds still in a fight, the banners 1.6 m away as ink-wash notices with a seal, a title and a brush rule, sliding and fading in, and the VR menus in the same ink look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the game's prompt line on the HUD; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style ink|shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts game|vr, hud_layout single|parts, hud_distance, hud_width_deg, hud_height_deg, hud_tilt, hud_src, hud_compose auto|whole, hud_gaps, hud_linger, hud_head_follow, hud_head_follow_fight, hud_head_max", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
-        {Tab::Picture, L"no_cutscene_pov.txt", Kind::Off, L"Cutscenes from Jin's eyes when he is in them (else on the screen)", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"no_cutscene_pov.txt", Kind::Off, L"Cutscenes through the samurai's eyes when the samurai is in them (else on the screen)", 0, {}, {}, {}, Rule::None, false, false},
         // On by default too (0.5): the player's share of Jin's arms while the scene leaves them calm.
-        {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes from Jin's eyes (share of his calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
+        {Tab::Picture, L"cutscene_arms.txt", Kind::Numbers, L"Your arms in cutscenes through the samurai's eyes (share of its calm arms, 0 is off)", 1, {0.5f}, {0.0f}, {1.0f}, Rule::None, false, false},
         {Tab::Picture, L"shadow_distance.txt", Kind::Numbers, L"Sun shadow distance (times the game's own)", 1, {2.0f}, {0.5f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"grass_detail.txt", Kind::Numbers, L"Detailed grass distance (times the game's own)", 1, {4.0f}, {1.0f}, {4.0f}, Rule::None, false, false},
         {Tab::Picture, L"upscale.txt", Kind::Choice, L"Sharpness: each eye's image sharpened (RCAS), or the game's FSR / FSR 4 checked in the log", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &UpscaleChoices()},
@@ -1152,7 +1236,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"foliage.txt", Kind::Choice, L"Grass and flower distances in the headset", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FoliageChoices()},
         // On in the tested settings (docs/STEADY-RENDER.md); not headset-tested yet. Its text:
         // the shadow and grass caps in big story battles. no_steady_render.txt turns it off.
-        {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in Jin's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 3\n"},
+        {Tab::Picture, L"steady_render.txt", Kind::On, L"Steady performance: gameplay graphics in the samurai's eyes during cutscenes", 0, {}, {}, {}, Rule::None, false, true, "1 3\n"},
     };
     for (const DebugSwitch& d : DebugSwitches()) {
         list.push_back({Tab::Debug, d.file, Kind::On, d.what, 0, {}, {}, {}, Rule::None, false, false});
@@ -1348,6 +1432,8 @@ inline const std::vector<LauncherFile>& PlayerPickFiles() {
         // file), so fsr_framegen.txt is no longer written by the launcher. FSR is the recommended VR
         // upscaling pick (Graphics page).
         {L"vr_aa.txt", "the Graphics page's VR upscaling pick (Automatic, FSR, SMAA, DLSS, DLAA, XeSS), when the player changes it"},
+        // 2026-12-18: the Blood pick under Play (Normal, Max, None), its level word only.
+        {L"blood.txt", "the Blood pick under Play (Normal, Max or None), when the player changes it; the file's other words kept"},
     };
     return all;
 }
@@ -1606,7 +1692,7 @@ inline std::wstring RuntimeName(const std::wstring& path) {
 
 // --- The version under the name ---------------------------------------------------------
 //
-// "Alpha 0.1.0 RC1 · build 4f29bcb": the release in the game folder (its tag and commit), or
+// "Beta 0.3.6 · build 4f29bcb" ("Alpha 0.1.0 RC1 · ..." before 0.3): the release in the game folder (its tag and commit), or
 // else this launcher's own (the version and commit it was built with). The owner, bout 135:
 // "give a version number so users know exactly what build they're on".
 inline std::wstring VersionLine(const std::string& tag, const std::string& commit, const std::string& builtVersion) {
@@ -1625,7 +1711,17 @@ inline std::wstring VersionLine(const std::string& tag, const std::string& commi
     }
     std::string lower;
     for (char c : pre) lower += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    std::wstring stage = lower.find("beta") != std::string::npos ? L"Beta" : L"Alpha";
+    // Beta from 0.3 on (the pre-beta v0.3.0 "Shura" and the beta of 2026-12-18; their tags say no
+    // "beta": v0.3.6 read "Alpha 0.3.6"), or when the tag says so.
+    unsigned major = 0, minor = 0;
+    {
+        size_t i = 0;
+        while (i < number.size() && number[i] >= '0' && number[i] <= '9') major = major * 10 + (number[i++] - '0');
+        if (i < number.size() && number[i] == '.') ++i;
+        while (i < number.size() && number[i] >= '0' && number[i] <= '9') minor = minor * 10 + (number[i++] - '0');
+    }
+    const bool beta = lower.find("beta") != std::string::npos || major > 0 || minor >= 3;
+    std::wstring stage = beta ? L"Beta" : L"Alpha";
     std::wstring line = stage + L" " + std::wstring(number.begin(), number.end());
     const size_t rc = lower.find("rc");
     if (rc != std::string::npos) {
@@ -2530,8 +2626,8 @@ inline const wchar_t* TabHint(Tab tab) {
     switch (tab) {
         case Tab::Sword: return L"How the katana and scabbard behave in your hands.";
         case Tab::Combat: return L"Hits, blocks and parries with the real blade.";
-        case Tab::Hands: return L"How Jin's hands meet the sword, the world and each other.";
-        case Tab::Body: return L"How Jin's body follows yours. Turn a part off if it feels wrong.";
+        case Tab::Hands: return L"How your hands meet the sword, the world and each other.";
+        case Tab::Body: return L"How the samurai's body follows yours. Turn a part off if it feels wrong.";
         case Tab::Movement: return L"Room scale, comfort, climbing and riding.";
         case Tab::Picture: return L"What the headset shows, and how far shadows and grass reach.";
         case Tab::Debug: return L"Logging probes for bug reports, and fallbacks to old code.";
@@ -2692,10 +2788,10 @@ struct StatusCheck {
 
 inline const wchar_t* FixLabel(Fix fix) {
     switch (fix) {
-        case Fix::Browse: return L"Browse...";
-        case Fix::OpenFolder: return L"Game folder";
-        case Fix::GetVigem: return L"Get ViGEmBus";
-        case Fix::GetVcRuntime: return L"Get runtime";
+        case Fix::Browse: return L"Browse";
+        case Fix::OpenFolder: return L"Folder";
+        case Fix::GetVigem: return L"ViGEmBus";
+        case Fix::GetVcRuntime: return L"Runtime";
         case Fix::InstallGuide: return L"Guide";
         case Fix::Install: return L"Install";
         case Fix::Update: return L"Update";

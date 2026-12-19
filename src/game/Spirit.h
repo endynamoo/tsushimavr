@@ -117,6 +117,10 @@ struct Settings {
     std::string keyName;     // as written
     bool finalDeath = true;  // the game's revive never offered (the gate open)
     bool hard = false;       // the weapons dropped at a death stay where they fell
+    // `down_blow <s>|end` (2026-12-18, JinDown.h DownBlows): with final death, each blow on him in
+    // the down cuts this many seconds off the down's end (the game's 3.5 s); `end`: the first one
+    // ends it. 0: the blows are still dropped (no reaction) but leave the down's length alone.
+    float downBlow = 1.5f;
     bool wake = true;        // the spirit start's wake on the shore is a spawn
     int delayMs = 600;       // the smoke this long after play settles
     bool anytime = false;    // no gate (tests)
@@ -126,6 +130,7 @@ struct Settings {
     bool operator==(const Settings&) const = default;
 };
 inline constexpr int kMostDelayMs = 10000;
+inline constexpr float kMostDownBlow = 10.0f;  // `end`: more than any down (3.5 s, 10 with a revive)
 
 inline std::string Lower(const std::string& s) {
     std::string out = s;
@@ -237,6 +242,22 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
             s.finalDeath = false;
         } else if (w == "hard") {
             flag(&s.hard);
+        } else if (w == "down_blow") {
+            std::string v;
+            if (next(&v)) {
+                v = Lower(v);
+                if (v == "end" || v == "all") {
+                    s.downBlow = kMostDownBlow;
+                    continue;
+                }
+                char* end = nullptr;
+                const float sec = std::strtof(v.c_str(), &end);
+                if (end && *end == '\0' && sec >= 0.0f && sec <= kMostDownBlow) {
+                    s.downBlow = sec;
+                    continue;
+                }
+            }
+            if (bad) ++*bad;
         } else if (w == "wake") {
             flag(&s.wake);
         } else if (w == "nowake" || w == "no_wake") {

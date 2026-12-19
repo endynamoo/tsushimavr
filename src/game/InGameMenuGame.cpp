@@ -16,6 +16,8 @@
 #include "game/Gear.h"
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuPanel.h"
+#include "game/ItemModelGame.h"
+#include "game/ItemShelf.h"
 #include "game/VrMainMenuPanel.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -639,6 +641,26 @@ XrOut XrUpdate(const XrIn& in) {
                 if (!g_machine.toast().empty()) ToastArt(&g_toastArt, g_machine.toast(), g_bgra);
                 g_dirty = true;
             }
+            // Inventory v2 (ItemShelf.h): the page's item cells are drawn over the kept picture each
+            // time it is sent; a new model picture from the worker (ItemModelGame.cpp) sends it again.
+            const bool cells = g_machine.page() == Page::Added && !g_machine.content().models.empty();
+            if (cells) {
+                static uint64_t seen = 0;
+                const uint64_t version = itemmodels::Version();
+                if (version != seen) {
+                    seen = version;
+                    g_dirty = true;
+                }
+                // A turning model asks for its next step (ItemShelf.h kStepMs: 8 a second at most).
+                static int step = -1;
+                if (itemshelf::AnyTurning(g_machine.content().models)) {
+                    const int now = itemshelf::StepAt(GetTickCount64());
+                    if (now != step) {
+                        step = now;
+                        g_dirty = true;
+                    }
+                }
+            }
             if (g_dirty && g_placed) {
                 // vr_ui.txt `style ink` (the default): the ink look (game/MenuInk.h), its picture kept
                 // per state, only the lasers' dots drawn when nothing else changed; else as before.
@@ -650,6 +672,27 @@ XrOut XrUpdate(const XrIn& in) {
                     Log("vr menu (in game): drawn in the %s look (vr_ui.txt style)", ink ? "ink" : "old panel");
                 }
                 Draw(&g_canvas, g_machine, g_hands, g_paused, &g_toastArt, &painter, ink);
+                // A cell with no model shows the menu art's icon for it (game/MenuArt.h, the painter's
+                // library), in the cell's middle at the size that fits.
+                if (!itemshelf::IconSource()) {
+                    itemshelf::IconSource() = [](dp::Canvas* c, const itemshelf::Cell& cell, int x, int y, int w, int h) {
+                        const int side = w < h ? w : h;
+                        return menuart::Draw(c, painter.Art(), cell.icon, x + (w - side) / 2, y + (h - side) / 2, side, side);
+                    };
+                }
+                if (cells) {
+                    const itemshelf::Drawn d = itemshelf::DrawCells(&g_canvas, g_machine.content().models,
+                                                                    itemmodels::BlitModel, itemshelf::IconSource());
+                    static std::string said;
+                    const std::string now = std::to_string(g_machine.content().models.size()) + "/" +
+                                            std::to_string(d.models) + "/" + std::to_string(d.icons);
+                    if (now != said) {
+                        said = now;
+                        Log("vr menu (in game): %zu item cell(s) on the page: %d with the game's model, %d with an icon, "
+                            "%d bare (a model not read yet, or none and no icon)",
+                            g_machine.content().models.size(), d.models, d.icons, d.bare);
+                    }
+                }
             }
         }
         out.shown = g_open;

@@ -9,6 +9,8 @@
 
 #include "common/Log.h"
 #include "core/SigScan.h"
+#include "game/ClassBankGame.h"
+#include "game/ClassSounds.h"
 #include "game/LegendsBridge.h"
 #include "game/ModSaveGame.h"
 #include "game/OniGroups.h"
@@ -32,6 +34,13 @@ constexpr int kSlotMortar = 0xF, kSlotMortarFragment = 0x10, kSlotMolotov = 0x2E
 
 uintptr_t g_base = 0;
 Found g_found;
+// The class sounds' pieces (ClassSounds.h), found at start by their bytes (RVAs; 0 not found).
+struct ClassFound {
+    uint32_t limits = 0, pool = 0, audioMgr = 0, chooser = 0;
+    bool chooserOk = false;
+    bool ok = false;  // the limits agree with the pool config, the audio manager and its request known
+};
+ClassFound g_class;
 bool g_wasOn = false;
 uint64_t g_last = 0;
 int g_lastTableCount = -1;
@@ -316,6 +325,35 @@ void Install(uintptr_t base) {
     const char* why = "";
     const bool guard = GuardOk(f, &why);
     Log("legends bridge: bridge_load's guard: %s (%s)", guard ? "PASSED" : "FAILED: bridge_load is refused", why);
+    {
+        // The class sounds' pieces (ClassSounds.h): the resolver's per-category limits, the pack
+        // loader's pool config (the limits are its +2: two independent reads of one place), the
+        // audio manager and its sound package chooser (whose bytes hold its request's +0x160).
+        namespace cs = classsounds;
+        ClassFound c;
+        const char* hLimit = "";
+        const char* hPool = "";
+        const char* hWarp = "";
+        if (const uint32_t at = Locate(textBegin, textSize, cs::kLimitAt, cs::kLimitPattern, cs::kLimitSize, &hLimit)) {
+            c.limits = Target(Code(at), at, Rel{cs::kLimitField, cs::kLimitEnd});
+        }
+        if (const uint32_t at = Locate(textBegin, textSize, cs::kPoolAt, cs::kPoolPattern, cs::kPoolSize, &hPool)) {
+            c.pool = Target(Code(at), at, Rel{cs::kPoolField, cs::kPoolEnd});
+        }
+        if (const uint32_t at = Locate(textBegin, textSize, cs::kWarpAt, cs::kWarpPattern, cs::kWarpSize, &hWarp)) {
+            c.audioMgr = Target(Code(at), at, Rel{cs::kWarpMgrField, cs::kWarpMgrEnd});
+            c.chooser = Target(Code(at), at, Rel{cs::kWarpCallField, cs::kWarpCallEnd});
+            c.chooserOk = BytesAt(textBegin, textSize, c.chooser, cs::kChooserPattern);
+        }
+        c.ok = cs::LimitsAgree(c.limits, c.pool) && c.audioMgr && c.chooserOk;
+        g_class = c;
+        Log("classsounds: the pack resolver's category limits +0x%X (%s), the pack loader's pool config +0x%X (%s): "
+            "%s; the audio manager +0x%X and its sound package chooser +0x%X (%s; its bytes %s): the class sounds' "
+            "pieces %s",
+            c.limits, hLimit, c.pool, hPool, cs::LimitsAgree(c.limits, c.pool) ? "they agree" : "they DISAGREE",
+            c.audioMgr, c.chooser, hWarp, c.chooserOk ? "match (its request at +0x160)" : "DIFFER",
+            c.ok ? "FOUND" : "NOT found: creator.txt `classsounds pack` will be refused");
+    }
     g_found = f;
     if (g_hubOn.load(std::memory_order_relaxed)) SetHubProbe(true);  // oni.txt was read before the start
 }
@@ -428,11 +466,11 @@ bool RegisterFlag() {
 
 // The request: made, our reference taken, registered, the package added (ENSURE's order).
 // 0 on any failure (what failed in *why; a request made but not used is released).
-uintptr_t MakeRequest(uint64_t hash, int category, int* index, const char** why) {
+uintptr_t MakeRequest(uint64_t hash, int category, int* index, const char** why, int priority = 1) {
     const uintptr_t requests = g_base + g_found.requests;
     uintptr_t req = 0;
     __try {
-        req = reinterpret_cast<NewReqFn>(g_base + g_found.newReq)(requests, 1, 0.0f);
+        req = reinterpret_cast<NewReqFn>(g_base + g_found.newReq)(requests, priority, 0.0f);
         if (!req) {
             *why = "NewPackReq gave none (the pool of 32 requests is full)";
             return 0;
@@ -681,6 +719,283 @@ void LoadTick(const Words& w, bool playing, uint64_t nowMs) {
     if (word.empty() && g_state == LoadState::Off) g_word.clear();
 }
 
+// --- The class sounds (creator.txt `classsounds pack`, ClassSounds.h; `on` is the bank below) ---------------------------
+//
+// `legends_mode_sound.sprig` asked for beside the story's sound package, through a request of our own
+// at priority 8 (after the audio manager's 3), only when the game's runtime limit for category 0x23
+// leaves a slot free. Every read guarded; the game's code is called only on its own thread, here.
+
+constexpr uint64_t kClassBit = 1ull << classsounds::kSoundCategory;
+constexpr int kMostKept = 8192;  // the resolver's kept-package list, walked at most this far
+constexpr uint64_t kClassAfterDropMs = 30000, kClassAfterDropEveryMs = 5000;
+
+std::atomic<int> g_classMode{0};  // classsounds::Mode (creator.txt `classsounds`)
+bool g_bankPlayedOnce = false;    // the bank path asks once the samurai has been played
+bool g_bankRefusedSaid = false;
+std::atomic<bool> g_classHeld{false};
+classsounds::State g_classState = classsounds::State::Off;
+uintptr_t g_classReq = 0;
+uint64_t g_classReqAt = 0, g_classLastStatus = 0, g_classLastWait = 0, g_classDroppedAt = 0;
+bool g_classLoadedSaid = false;
+
+int ClassLimit() {
+    if (!g_class.ok) return -1;
+    return Get<uint16_t>(g_base + g_class.limits + 2u * classsounds::kSoundCategory, 0xFFFF);
+}
+
+// The other requests' wishes for category 0x23, and the audio manager's own request.
+struct ClassOthers {
+    int distinct = 0;                // distinct category-0x23 packages other requests want (not ours)
+    bool othersWantOurs = false;     // another request already wants legends_mode_sound
+    uintptr_t audioReq = 0;
+    int audioPriority = -1;
+    bool audioRegistered = false;    // its byte +0x5C
+    bool audioInList = false;        // met while walking the registered requests
+    bool audioHoldsStory = false;    // it wants single_player_sound.sprig with category 0x23
+    char list[256] = {};
+};
+
+ClassOthers ReadClassOthers(uintptr_t ours) {
+    ClassOthers o;
+    uint64_t seen[16] = {};
+    size_t la = 0;
+    o.audioReq = g_class.ok ? Get<uintptr_t>(g_base + g_class.audioMgr + classsounds::kAudioRequest, 0) : 0;
+    if (o.audioReq) {
+        o.audioPriority = Get<int32_t>(o.audioReq + kReqPriority, -1);
+        o.audioRegistered = Get<uint8_t>(o.audioReq + kReqRegistered, 0) != 0;
+    }
+    uintptr_t req = Get<uintptr_t>(g_base + g_found.requests + kReqsFirst, 0);
+    for (int n = 0; req && n < kMostRequests; ++n) {
+        const bool audio = req == o.audioReq;
+        if (audio) o.audioInList = true;
+        if (req != ours) {
+            const int count = Get<int32_t>(req + kReqCount, 0);
+            const uintptr_t at = Get<uintptr_t>(req + kReqEntries, 0);
+            for (int i = 0; at && i < count && i < kMostEntries; ++i) {
+                const uintptr_t e = at + static_cast<uintptr_t>(i) * 16;
+                if (Get<uint8_t>(e + 8, 0xFF) != classsounds::kSoundCategory) continue;
+                const uint64_t h = Get<uint64_t>(e, 0);
+                if (audio && h == classsounds::kStoryPackHash) o.audioHoldsStory = true;
+                if (h == classsounds::kPackHash) {
+                    o.othersWantOurs = true;
+                    continue;
+                }
+                bool dup = false;
+                for (int k = 0; k < o.distinct && k < 16; ++k) dup = dup || seen[k] == h;
+                if (dup) continue;
+                if (o.distinct < 16) seen[o.distinct] = h;
+                ++o.distinct;
+                char hex[24];
+                Append(o.list, sizeof(o.list), &la, "%s%s (priority %d)", la ? ", " : "", PackText(h, hex, sizeof(hex)),
+                       Get<int32_t>(req + kReqPriority, -1));
+            }
+        }
+        req = Get<uintptr_t>(req + kReqNext, 0);
+    }
+    return o;
+}
+
+// A package in the resolver's kept list: its pack's byte +0xB9 and its loader's state (-1: none).
+struct Kept {
+    bool there = false;
+    int category = -1;
+    int packByte = -1;
+    int loaderState = -1;
+};
+
+Kept FindKept(uint64_t hash) {
+    Kept k;
+    uintptr_t node = Get<uintptr_t>(g_base + g_found.requests + classsounds::kKeptHead, 0);
+    for (int n = 0; node && n < kMostKept; ++n) {
+        if (Get<uint64_t>(node + classsounds::kNodeHash, 0) == hash) {
+            k.there = true;
+            k.category = Get<uint8_t>(node + classsounds::kNodeCategory, 0xFF);
+            const uintptr_t pack = Get<uintptr_t>(node + classsounds::kNodePack, 0);
+            const uintptr_t loader = Get<uintptr_t>(node + classsounds::kNodeLoader, 0);
+            if (pack) k.packByte = Get<int8_t>(pack + classsounds::kPackByte, -1);
+            if (loader) k.loaderState = Get<int32_t>(loader + classsounds::kLoaderState, -1);
+            return k;
+        }
+        node = Get<uintptr_t>(node + classsounds::kNodeNext, 0);
+    }
+    return k;
+}
+
+void ClassStatus(uint64_t nowMs, const char* when) {
+    const uintptr_t reqs = g_base + g_found.requests;
+    const uint64_t maskA = Get<uint64_t>(reqs + kReqsMaskA, 0);
+    const uint64_t maskB = Get<uint64_t>(reqs + kReqsMaskB, 0);
+    int state = -1, count = -1, refs = -1;
+    if (g_classReq) {
+        count = Get<int32_t>(g_classReq + kReqCount, -1);
+        refs = Get<int32_t>(g_classReq + kReqRefs, -1);
+        const uintptr_t at = Get<uintptr_t>(g_classReq + kReqEntries, 0);
+        for (int i = 0; at && i < count && i < kMostEntries; ++i) {
+            if (Get<uint64_t>(at + static_cast<uintptr_t>(i) * 16, 0) == classsounds::kPackHash) {
+                state = Get<int8_t>(at + static_cast<uintptr_t>(i) * 16 + 9, -1);
+            }
+        }
+    }
+    const Kept ours = FindKept(classsounds::kPackHash);
+    const Kept story = FindKept(classsounds::kStoryPackHash);
+    const bool same = ours.there && story.there && ours.packByte == story.packByte &&
+                      ours.loaderState == story.loaderState;
+    const bool busy = ((maskA | maskB) & kClassBit) != 0;
+    const ClassOthers o = ReadClassOthers(g_classReq);
+    Log("classsounds: legends_mode_sound %s +%.1f s: our entry %s (state %d; the request: refcount %d); category "
+        "0x23 bits %s (masks %016llX / %016llX); the resolver keeps ours: %s (category %d, pack byte %d, loader "
+        "state %d), the story's single_player_sound: %s (pack byte %d, loader state %d): %s; the limit %d, other "
+        "category-0x23 packages %d (%s); the mode byte %u",
+        when, (nowMs - (g_classReq ? g_classReqAt : g_classDroppedAt)) / 1000.0,
+        g_classReq ? (state >= 0 ? "in the request" : "NOT in the request") : "(dropped)", state, refs,
+        busy ? "PENDING" : "clear", static_cast<unsigned long long>(maskA), static_cast<unsigned long long>(maskB),
+        ours.there ? "YES" : "no", ours.category, ours.packByte, ours.loaderState, story.there ? "kept" : "NOT kept",
+        story.packByte, story.loaderState, same ? "the same state" : "not the same state", ClassLimit(), o.distinct,
+        o.distinct ? o.list : "none", ModeNow());
+    if (g_classReq && same && !busy && !g_classLoadedSaid) {
+        g_classLoadedSaid = true;
+        Log("classsounds: legends_mode_sound looks LOADED %.1f s after the request (kept by the resolver, in the "
+            "same state as the story's own sound package, category 0x23 clear). The class efforts now post "
+            "0x0F446139; the `grunts:` lines say whether Wwise plays them",
+            (nowMs - g_classReqAt) / 1000.0);
+    }
+}
+
+void ClassDrop(uint64_t nowMs, const char* why) {
+    if (!g_classReq) return;
+    bool destroyed = false;
+    const int left = DropRequest(g_classReq, &destroyed);
+    if (left >= 0) {
+        Log("classsounds: legends_mode_sound DROPPED (%s) %.1f s after the request: our reference given back "
+            "(refcount now %d)%s; the resolver unloads it (no other request wants it)",
+            why, (nowMs - g_classReqAt) / 1000.0, left,
+            destroyed ? ", the game's destructor ran (the request unlinked)" : ", another holder keeps it");
+    } else {
+        Log("classsounds: legends_mode_sound: the drop FAILED (%s; %s): the request is left as it is", why,
+            left == -2 ? "its destructor's bytes are not this build's" :
+            left == -3 ? "an exception" : "its refcount was already 0");
+    }
+    g_classReq = 0;
+    g_classHeld.store(false, std::memory_order_relaxed);
+    g_classDroppedAt = nowMs;
+    g_classLastStatus = 0;
+}
+
+// The bank path (creator.txt `classsounds on`, ClassBank.h): our own small bank, wanted in story only
+// (the mode byte read, never written); the worker thread builds, loads and unloads it.
+void BankTick(bool wanted, bool playing) {
+    if (playing) g_bankPlayedOnce = true;
+    const bool modeKnown = g_found.Mode() && g_found.isLegendsReadsMode;
+    if (wanted && !modeKnown) {
+        if (!g_bankRefusedSaid) {
+            g_bankRefusedSaid = true;
+            Log("classsounds: our bank REFUSED: the mode byte was not found by its bytes, so story cannot be told from "
+                "Legends: nothing loaded");
+        }
+        classbank::Want(false);
+        return;
+    }
+    if (!wanted) g_bankRefusedSaid = false;
+    classbank::Want(wanted && g_bankPlayedOnce && ModeNow() == 0);
+}
+
+void ClassTick(bool playing, uint64_t nowMs) {
+    namespace cs = classsounds;
+    const cs::Mode mode = static_cast<cs::Mode>(g_classMode.load(std::memory_order_relaxed));
+    BankTick(mode == cs::Mode::Bank, playing);
+    const bool wanted = mode == cs::Mode::Pack;
+    cs::Input in;
+    in.wanted = wanted;
+    in.playing = playing;
+    const char* guardWhy = "";
+    in.guardOk = GuardOk(g_found, &guardWhy);
+    in.found = g_class.ok;
+    ClassOthers o;
+    const char* slotWhy = "";
+    int limit = -1;
+    if (wanted && in.guardOk) {
+        in.modeStory = ModeNow() == 0;
+        if (g_classState == cs::State::Off && playing) {
+            in.listed = ListedIndex(cs::kPackHash) >= 0;
+            in.flowOk = in.modeStory && FlowNow() && RegisterFlag();
+            if (in.found && in.flowOk) {
+                o = ReadClassOthers(0);
+                in.audioFirst = o.audioReq && o.audioRegistered && o.audioInList && o.audioHoldsStory &&
+                                o.audioPriority >= 0 && o.audioPriority < cs::kPriority;
+                limit = ClassLimit();
+                // Another request already wanting it (the audio manager's, in Legends) is no new slot,
+                // but the mode test refuses that case first.
+                in.slotFree = cs::SlotFree(limit, o.distinct, &slotWhy);
+            }
+        }
+    }
+    const cs::State was = g_classState;
+    const cs::Decision d = cs::Decide(g_classState, in);
+    g_classState = d.next;
+    switch (d.act) {
+        case cs::Do::Refuse:
+            Log("classsounds: legends_mode_sound REFUSED, nothing asked for: %s (%s; the limit of category 0x23 %d, "
+                "the other category-0x23 packages %d: %s; the audio manager's request %p: priority %d, registered "
+                "%d, in the list %d, holds single_player_sound %d). Again only when the class or the word is "
+                "chosen again",
+                d.why, !in.guardOk ? guardWhy : slotWhy, limit, o.distinct, o.distinct ? o.list : "none",
+                reinterpret_cast<void*>(o.audioReq), o.audioPriority, o.audioRegistered ? 1 : 0, o.audioInList ? 1 : 0,
+                o.audioHoldsStory ? 1 : 0);
+            break;
+        case cs::Do::Wait:
+            if (!g_classLastWait || nowMs - g_classLastWait >= kSlowEveryMs) {
+                g_classLastWait = nowMs;
+                Log("classsounds: legends_mode_sound: %s", d.why);
+            }
+            break;
+        case cs::Do::Request: {
+            LogRequests(true);  // the requests before ours
+            int index = -1;
+            const char* why = "";
+            g_classReq = MakeRequest(cs::kPackHash, cs::kSoundCategory, &index, &why, cs::kPriority);
+            g_classReqAt = nowMs;
+            g_classLastStatus = 0;
+            g_classLoadedSaid = false;
+            if (!g_classReq || index < 0) {
+                Log("classsounds: legends_mode_sound: the request FAILED (%s): nothing asked for",
+                    g_classReq ? "AddPackToReq refused the entry" : why);
+                if (g_classReq) ClassDrop(nowMs, "the add failed");
+                g_classState = cs::State::Refused;
+                break;
+            }
+            g_classHeld.store(true, std::memory_order_relaxed);
+            Log("classsounds: legends_mode_sound: REQUEST SENT (%s): request %p (priority %d, after the audio manager's "
+                "%d; refcount %d, registered %u), entry %d (hash %016llX, category 0x%X); the limit of category 0x23 "
+                "%d, other category-0x23 packages %d (%s); about 53 MB resident once loaded; the mode byte is never "
+                "written",
+                slotWhy, reinterpret_cast<void*>(g_classReq), cs::kPriority, o.audioPriority,
+                Get<int32_t>(g_classReq + kReqRefs, -1), Get<uint8_t>(g_classReq + kReqRegistered, 0xFF), index,
+                static_cast<unsigned long long>(cs::kPackHash), cs::kSoundCategory, limit, o.distinct,
+                o.distinct ? o.list : "none");
+            break;
+        }
+        case cs::Do::Drop:
+            ClassDrop(nowMs, d.why);
+            break;
+        case cs::Do::Forget:
+            Log("classsounds: legends_mode_sound: %s (it was %s)", d.why, cs::StateName(was));
+            break;
+        case cs::Do::Nothing:
+            break;
+    }
+    if (g_classReq && g_classState == cs::State::Held) {
+        if (StatusDue(nowMs - g_classReqAt, nowMs - g_classLastStatus, g_classLastStatus == 0)) {
+            g_classLastStatus = nowMs;
+            ClassStatus(nowMs, "held");
+        }
+    } else if (g_classDroppedAt && nowMs - g_classDroppedAt <= kClassAfterDropMs) {
+        if (g_classLastStatus == 0 || nowMs - g_classLastStatus >= kClassAfterDropEveryMs) {
+            g_classLastStatus = nowMs;
+            ClassStatus(nowMs, "after the drop");
+        }
+    }
+}
+
 // --- The hub probe (`bridge_hub`, docs/LEGENDS-HUB-MENU.md) ------------------------------------
 //
 // Find-only, on a worker thread of its own (the title may not run the game-thread tick): the world
@@ -833,7 +1148,17 @@ void Tick(const Words& words, bool playing, uint64_t nowMs) {
     ProbeTick(words.probe && playing, nowMs);
     LoadTick(words, playing, nowMs);
     ReportMoves(words.oniMoves && playing);
+    ClassTick(playing, nowMs);
 }
+
+void SetClassSounds(int mode) {
+    if (g_classMode.exchange(mode, std::memory_order_relaxed) != mode) {
+        Log("classsounds: the class efforts' source: %s (creator.txt `classsounds` and the Sounds row's class)",
+            mode == 0 ? "none" : classsounds::ModeName(static_cast<classsounds::Mode>(mode)));
+    }
+}
+
+bool ClassSoundsHeld() { return g_classHeld.load(std::memory_order_relaxed) || classbank::Loaded(); }
 
 void Remove() {
     // Not the game's thread: the request is not touched here (the game's code is called only from
@@ -842,6 +1167,8 @@ void Remove() {
         Log("legends bridge: load %s: the mod is unloading with the request held (left to the game)",
             g_plan.name ? g_plan.name : "?");
     }
+    if (g_classReq) Log("classsounds: the mod is unloading with legends_mode_sound's request held (left to the game)");
+    classbank::Remove();
 }
 
 bool Watching() { return g_watching.load(std::memory_order_relaxed); }

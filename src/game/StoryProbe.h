@@ -53,6 +53,16 @@ struct Settings {
     // to the shore and fades back in; `at_start` stamps as soon as the new game has settled (the
     // first version: no ride, no fade).
     bool atGrant = true;
+    // After the beach (StoryHide.h, docs/STORY-STAMP.md "After the beach"; with `stamp`): the
+    // story missions kept off the journal, the objective line, the banners and the followed tale
+    // in the mod's save folder past the prologue. On unless `keep_story` (`hide_story` asks again).
+    bool hideStory = true;
+    // With it, the exile (ExileKamiagata) and the Iki intro answered "not held". On unless
+    // `keep_exile` (`exile` asks again).
+    bool exileOpen = true;
+    // With it, the game's act texts (the map card's "Act 3", the act's titles) shown as ours: the
+    // war's count (StoryHide.h OurActText). On unless `keep_act` (`hide_act` asks again).
+    bool hideAct = true;
 };
 
 namespace detail {
@@ -66,8 +76,10 @@ inline std::string Lower(std::string s) {
 }  // namespace detail
 
 // No file: off. `probe` turns the task probe on, `voices` the voice-line log, `stamp` the story
-// stamp (`dry`: plan only; `nogifts`/`gifts`: the give list); `off` turns all of them off again
-// (the last word wins). `bad` counts the words not understood.
+// stamp (`dry`: plan only; `nogifts`/`gifts`: the give list; `keep_story` / `keep_exile`: the
+// story missions / the exile left as the game shows them after the beach; `keep_act`: the game's
+// act texts kept); `off` turns all of
+// them off again (the last word wins). `bad` counts the words not understood.
 inline Settings Parse(const std::string& text, bool present, int* bad) {
     Settings s;
     int notUnderstood = 0;
@@ -95,6 +107,12 @@ inline Settings Parse(const std::string& text, bool present, int* bad) {
         else if (w == "noshore") s.shore = false;
         else if (w == "at_grant") s.atGrant = true;
         else if (w == "at_start") s.atGrant = false;
+        else if (w == "hide_story") s.hideStory = true;
+        else if (w == "keep_story") s.hideStory = false;
+        else if (w == "exile") s.exileOpen = true;
+        else if (w == "keep_exile") s.exileOpen = false;
+        else if (w == "hide_act") s.hideAct = true;
+        else if (w == "keep_act") s.hideAct = false;
         else if (w == "off") s.probe = s.voices = s.stamp = s.dry = false;
         else ++notUnderstood;
         at = end;

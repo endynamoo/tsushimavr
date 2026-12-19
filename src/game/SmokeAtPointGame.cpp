@@ -524,6 +524,20 @@ bool ThrowReady() {
 
 uintptr_t Launching() { return g_launching.load(std::memory_order_acquire); }
 
+bool SetVelocity(uintptr_t object, const float velocity[3]) {
+    if (!object || !velocity || !g_throw.velocityAt || g_throwBroken.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    uintptr_t vtable = 0, slot = 0;
+    if (!ReadValue(object, &vtable) || !ReadValue(vtable + kVtableSetVelocity, &slot) ||
+        slot != g_base + g_throw.velocityAt) {
+        return false;
+    }
+    alignas(16) float v[4] = {velocity[0], velocity[1], velocity[2], 0.0f};
+    if (!std::isfinite(v[0] + v[1] + v[2])) return false;
+    return CallSetVelocity(reinterpret_cast<SetVelocityFn>(slot), object, v);
+}
+
 ThrowMade Throw(const ThrowAsk& ask) {
     namespace tg = torsogadgets;
     ThrowMade made;

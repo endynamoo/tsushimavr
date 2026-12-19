@@ -67,6 +67,8 @@
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpiritCreatorGame.h"
+#include "game/ReinforceGame.h"
 #include "game/SpiritGame.h"
 #include "game/SneakNotice.h"
 #include "game/StandoffProbe.h"
@@ -281,6 +283,14 @@ void Build(Registry& r) {
     // The samurai creator, its page "Samurai" (creator.txt, SamuraiCreator.h): its page in the in-game VR menu, the
     // look's groups on the hero each image, the class sounds; the preview is asked by the camera.
     r.Add(&creator::TableRow());
+    // "Create your samurai" at the spirit start (spirit_creator.txt, SpiritCreator.h): the Samurai page
+    // opened once the spirit start is done, its Rise; the spirit's wake waits for it. Not shipped.
+    // Its stage B (DeadSamuraiGame.h): Jin's feet and the gaze for the dead samurai's place, after the gaze.
+    r.Add(&spiritcreator::TableRow(), {.body = kGaze});
+    // Heat and the relief director (reinforce.txt, Reinforce.h, docs/MACRO-LOOP.md 3): after the
+    // territory book's loop and the fortress reactions, whose places, levels and moves it reads.
+    // Not shipped until its headset pass.
+    r.Add(&reinforce::TableRow(), {{"liberation", "fortress_react"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

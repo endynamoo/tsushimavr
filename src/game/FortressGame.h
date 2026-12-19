@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -34,12 +35,41 @@ struct AlarmResult {
 };
 AlarmResult RaiseAlarmFor(const uintptr_t* people, int n);
 
-// fortress_react.txt (FortressReactGame.cpp): the encounters with a member of a hostile roster
-// standing within `cm` (flat) of `at` (world cm). AlarmNear: the highest alarm among them (0..3),
-// -1 for none or the code not as expected. RaiseAlarmNear: each of them below `level` (2
-// alarmed, 3 critical) raised to it through the game's setter. The game's thread only.
+// fortress_react.txt (FortressReactGame.cpp): the encounters with a hostile member standing within
+// `cm` (flat) of `at` (world cm). An encounter's +0x2A0 list holds roster MEMBERS (read as rosters
+// before 12-18, which found no encounter at all: CAMPS-AND-FORTRESSES.md 4). AlarmNear: the highest
+// alarm among them (0..3), -1 for none or the code not as expected. RaiseAlarmNear: each of them
+// below `level` (2 alarmed, 3 critical) raised to it through the game's setter. The game's thread
+// only.
 int AlarmNear(const float at[3], float cm);
 AlarmResult RaiseAlarmNear(const float at[3], float cm, int level);
+
+// --- The garrison by mission (docs/MACRO-LOOP.md 2.2, CAMPS-AND-FORTRESSES.md "minimal change" 1) --
+//
+// Every roster with a hostile fighter standing (MoreEnemies.h HostileRostersNear, the whole world),
+// its owning task word (+0xD8) resolved to its mission (+0x6CD560's walk, its code checked). A
+// marked camp's liberation mission is the territory book's id of the camp, so the camp's garrison is
+// byMission[id]. The game's thread only; once per territory tick.
+struct MissionGarrison {
+    int rosters = 0;   // its rosters with a fighter standing
+    int standing = 0;  // hostile fighters standing in them (the mod's own members not counted)
+    float at[3] = {};  // one of them (cm)
+};
+struct GarrisonReading {
+    bool ready = false;     // the code is this build's and the task graph is up
+    bool complete = false;  // every hostile roster fitted (else an absent mission says nothing)
+    int rosters = 0;        // hostile rosters read
+    int unresolved = 0;     // of them, whose word did not resolve to a mission
+    const char* why = "";   // not ready: why
+    std::map<uint64_t, MissionGarrison> byMission;
+};
+GarrisonReading GarrisonsByMission(const float jin[3]);
+
+// The relief director's hand-off (reinforce.txt, WP3: docs/MACRO-LOOP.md 3.2.6): while handed off,
+// fortress.txt's counter-attack waves after a liberation and fortress_react's level-3 counter wave
+// step aside (logged once each). Raids keep their own counter-attack. Any thread.
+void HandOffWaves(bool toRelief);
+bool WavesHandedOff();
 
 // --- Raids (raids.txt, RaidsGame.cpp, docs/RAIDS.md): the counter-attack and the retake, for a
 // raid. The game's thread only (RaidsGame's image call runs after this row's).

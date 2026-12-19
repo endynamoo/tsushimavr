@@ -18,6 +18,7 @@
 #include "common/Log.h"
 #include "core/PerfHook.h"
 #include "feature/Feature.h"
+#include "game/RigMapGame.h"  // WornJoint: his joint numbers on the heroine's rig
 
 namespace tsv::grasstouch {
 namespace {
@@ -178,6 +179,9 @@ uint32_t g_pushed[kPartCount] = {};  // ticks each part pushed
 
 bool Joint(uintptr_t palette, int32_t joint, float m[16]) {
     if (joint < kRootJoint || joint > kMostJoint) return false;
+    // His joint numbers on the worn rig (the heroine's, mapped: RigMapGame.h; his own: the same).
+    if (joint >= 0) joint = rigmap::WornJoint(joint);
+    if (joint < kRootJoint) return false;
     if (!Read(palette + static_cast<uintptr_t>(joint + 1) * kPaletteStride, m, sizeof(float) * 16)) {
         return false;
     }

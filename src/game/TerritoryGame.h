@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "game/Liberation.h"
@@ -47,6 +48,21 @@ bool On();
 // not failed twice. False when it is not being cleared or liberation.txt is off.
 bool JinPlace(float out[3]);
 bool AbandonAtDeath(uint64_t id, const char* why);
+
+// The play-style verdicts' inputs from the other packages (docs/MACRO-LOOP.md 1.2; any thread,
+// handled at the loop's next tick). `id` 0: the place being cleared nearest the onryō.
+//   NoteSpotted: an enemy SPOTTED the onryō (SneakNotice, the relief director WP3): Unseen is lost.
+//   NoteReliefArrived: relief arrived at it (WP3): Swift is lost.
+//   NoteParty: followers in the party when its attempt began (WP6); NoteFollowerLost: one lost there.
+void NoteSpotted(uint64_t id);
+void NoteReliefArrived(uint64_t id);
+void NoteParty(uint64_t id, int followers);
+void NoteFollowerLost(uint64_t id);
+
+// A place fell (Freed, not a raid held): its verdicts, after the banner and Unbroken's neighbour.
+// Listeners run on the game's thread (the loot of Unseen and Swift: WP2/WP4; Warband: WP6).
+using FallListener = std::function<void(const liberation::Fall&)>;
+void ListenFalls(FallListener listener);
 
 // The control thread (twice a second): liberation.txt, the book's files and the log.
 void ReadSwitch(const std::wstring& dir);

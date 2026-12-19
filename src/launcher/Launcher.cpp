@@ -47,6 +47,7 @@ using std::min;
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
 #include "launcher/ControlsTable.h"
+#include "launcher/LauncherArt.h"
 #include "launcher/InstallerWin.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/PreGameCalibration.h"
@@ -55,6 +56,7 @@ using std::min;
 #include "launcher/SystemInfo.h"
 
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "msimg32.lib")  // AlphaBlend: the ink look's pictures and strokes
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 int WriteTested(const std::wstring& folder);  // below the window code
@@ -148,6 +150,7 @@ enum : int {
     kIdThumbWarn,     // home: "Check Thumb Rest Settings" under Play (LauncherCore.h ThumbRestWarning)
     kIdNativeStereo,  // Graphics: the experimental Native stereo pick (native_stereo.txt, a player's pick)
     kIdVrAa,          // Graphics, VR: the VR upscaling pick (vr_aa.txt, a player's pick; 2026-12-14)
+    kIdBloodPick,     // home, under Play for the beta: the Blood pick (blood.txt, a player's pick; 2026-12-18)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdContextBase = 400, // the Controls page's tabs (controls::Context)
@@ -850,23 +853,27 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error, bool f
 
 // --- The window ------------------------------------------------------------------------
 //
-// Dark, like ink on a night page, with one accent (vermilion, as the game's seals) for
-// what is chosen and for Play. Controls are the system's, drawn by the launcher through
-// custom draw, so that keyboard use and screen readers still work (docs/LAUNCHER-DESIGN.md).
+// The VR menu's ink look (the owner, 2026-12-18: "updating our launcher with the same art style";
+// game/MenuInk.h, launcher/LauncherArt.h): dark warm ink pages, light ink, a vermilion accent, a gold
+// brush rule; each page a seal, a title in spaced serif capitals and a painting; each button an ink
+// stroke (lacquer red, lit vermilion with a gold line) with its icon and one word. Controls are the
+// system's, drawn by the launcher through custom draw, so that keyboard use and screen readers still
+// work (docs/LAUNCHER-DESIGN.md).
 
 namespace color {
-constexpr COLORREF kInk = RGB(0x17, 0x18, 0x1B);       // the pages
-constexpr COLORREF kSide = RGB(0x0E, 0x0F, 0x11);      // the side and bottom bars
-constexpr COLORREF kField = RGB(0x24, 0x26, 0x2B);     // boxes and buttons
-constexpr COLORREF kFieldHot = RGB(0x30, 0x33, 0x39);
-constexpr COLORREF kLine = RGB(0x3C, 0x3F, 0x46);
-constexpr COLORREF kPaper = RGB(0xEA, 0xE4, 0xD6);     // text
-constexpr COLORREF kDim = RGB(0x9D, 0x98, 0x8D);
-constexpr COLORREF kAccent = RGB(0xB8, 0x36, 0x2A);    // vermilion
-constexpr COLORREF kAccentHot = RGB(0xCF, 0x45, 0x37);
-constexpr COLORREF kOk = RGB(0x93, 0xAD, 0x80);
-constexpr COLORREF kNote = RGB(0xDB, 0xAB, 0x52);
-constexpr COLORREF kProblem = RGB(0xE4, 0x72, 0x62);
+constexpr COLORREF kInk = RGB(24, 16, 14);        // the pages (MenuInk.h kInkTop..kInkBottom)
+constexpr COLORREF kSide = RGB(13, 9, 8);         // the side and bottom bars
+constexpr COLORREF kField = RGB(40, 28, 24);      // boxes, cards, fields
+constexpr COLORREF kFieldHot = RGB(56, 39, 33);
+constexpr COLORREF kLine = RGB(84, 62, 52);
+constexpr COLORREF kPaper = RGB(244, 236, 220);   // text (bannerart::kPaper)
+constexpr COLORREF kDim = RGB(170, 148, 134);
+constexpr COLORREF kAccent = RGB(196, 58, 40);    // vermilion (a lit stroke)
+constexpr COLORREF kAccentHot = RGB(214, 74, 52);
+constexpr COLORREF kGold = RGB(221, 174, 84);     // the brush rule (bannerart::kGold)
+constexpr COLORREF kOk = RGB(152, 180, 128);
+constexpr COLORREF kNote = RGB(226, 176, 86);
+constexpr COLORREF kProblem = RGB(234, 112, 92);
 }  // namespace color
 
 // The window, in pixels at 100%.
@@ -881,11 +888,18 @@ constexpr int kControlsPage = static_cast<int>(Page::Controls);
 constexpr int kBeforeRows = 6;
 // Home: Play, and the row of buttons under its status line.
 constexpr int kHomeNoBannerLift = 56;
-constexpr int kHomePlayTop = 232, kHomePlayHeight = 64, kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92;  // the System page's "Before Play" card
+// The Blood pick's row right under Play (2026-12-18, for the beta): the mode line, the status line
+// and the buttons under them sit this much lower.
+constexpr int kHomeBloodRow = 34;
+constexpr int kHomePlayTop = 232, kHomePlayHeight = 64,
+              kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92 + kHomeBloodRow;  // the System page's "Before Play" card
 
 HINSTANCE g_instance = nullptr;
 HWND g_window = nullptr;
 HFONT g_font = nullptr, g_bold = nullptr, g_title = nullptr, g_small = nullptr, g_huge = nullptr;
+// The ink look's letters (MenuInk.h: the title's serif, Palatino Linotype): a button's one word, a
+// page's title in spaced capitals, the home screen's name, Play.
+HFONT g_serif = nullptr, g_serifTitle = nullptr, g_serifName = nullptr, g_serifPlay = nullptr;
 HBRUSH g_inkBrush = nullptr, g_sideBrush = nullptr, g_fieldBrush = nullptr;
 int g_dpi = 96;
 int g_page = 0;
@@ -903,6 +917,7 @@ HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_ver
 Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
 HWND g_thumbWarn = nullptr;  // home: "Check Thumb Rest Settings", only on a mismatch
+HWND g_bloodPick = nullptr, g_bloodLabel = nullptr;  // the Blood pick (BuildBloodPick), under Play for the beta
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
 HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
@@ -1056,13 +1071,211 @@ void Write(HDC dc, const std::wstring& text, RECT rect, COLORREF color, UINT for
     if (old) SelectObject(dc, old);
 }
 
+// --- The ink look (LauncherArt.h) --------------------------------------------------------
+//
+// Pictures and strokes are made once at the size they are drawn (the Windows scale included) and
+// kept as DIBs, then blended (AlphaBlend, premultiplied).
+
+namespace art = tsv::launcherart;
+
+struct ArtBitmap {
+    HBITMAP bitmap = nullptr;
+    int w = 0, h = 0;
+};
+std::map<std::string, ArtBitmap> g_artCache;
+
+ArtBitmap MakeBitmap(const art::Image& image) {
+    ArtBitmap out;
+    if (image.Empty()) return out;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = image.w;
+    info.bmiHeader.biHeight = -image.h;  // top down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    out.bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!out.bitmap || !bits) {
+        if (out.bitmap) DeleteObject(out.bitmap);
+        return ArtBitmap{};
+    }
+    std::memcpy(bits, image.px.data(), image.px.size() * sizeof(uint32_t));
+    out.w = image.w;
+    out.h = image.h;
+    return out;
+}
+
+template <typename Make>
+const ArtBitmap& Cached(const std::string& key, Make make) {
+    const auto found = g_artCache.find(key);
+    if (found != g_artCache.end()) return found->second;
+    if (g_artCache.size() > 400) {  // a scale change or many sizes: start again
+        for (auto& [k, b] : g_artCache) {
+            if (b.bitmap) DeleteObject(b.bitmap);
+        }
+        g_artCache.clear();
+    }
+    return g_artCache[key] = MakeBitmap(make());
+}
+
+void Blend(HDC dc, const ArtBitmap& b, int x, int y) {
+    if (!b.bitmap) return;
+    HDC source = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(source, b.bitmap);
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    AlphaBlend(dc, x, y, b.w, b.h, source, 0, 0, b.w, b.h, blend);
+    SelectObject(source, old);
+    DeleteDC(source);
+}
+
+art::Rgb Rgb(COLORREF c) {
+    return art::Rgb{GetRValue(c), GetGValue(c), GetBValue(c)};
+}
+
+// The picture `name` fitted into `box` (its shape kept), placed by `align` (0 left, 1 middle,
+// 2 right; vertically in the middle), its ink and accent in these colours.
+enum class Align { Left, Middle, Right };
+void DrawPicture(HDC dc, const char* name, const RECT& box, COLORREF ink = color::kPaper,
+                 COLORREF accent = RGB(206, 64, 44), float alpha = 1.0f, Align align = Align::Middle) {
+    const int w = box.right - box.left, h = box.bottom - box.top;
+    if (!name || !*name || w <= 0 || h <= 0) return;
+    const std::string key = std::string("pic:") + name + ":" + std::to_string(w) + "x" + std::to_string(h) + ":" +
+                            std::to_string(ink) + ":" + std::to_string(accent) + ":" + std::to_string(std::lround(alpha * 100));
+    const ArtBitmap& b = Cached(key, [&] { return art::Render(name, w, h, Rgb(ink), Rgb(accent), alpha); });
+    const int x = align == Align::Left ? box.left : align == Align::Right ? box.right - b.w : box.left + (w - b.w) / 2;
+    Blend(dc, b, x, box.top + (h - b.h) / 2);
+}
+
+// A button's ink stroke over `r` (LauncherArt.h Stroke), its fibres seeded by `seed`.
+void DrawStroke(HDC dc, const RECT& r, art::State state, uint32_t seed = 0) {
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    const std::string key = "stroke:" + std::to_string(w) + "x" + std::to_string(h) + ":" +
+                            std::to_string(static_cast<int>(state)) + ":" + std::to_string(seed % 4);
+    Blend(dc, Cached(key, [&] { return art::Stroke(w, h, state, g_dpi / 96.0f, seed % 4); }), r.left, r.top);
+}
+
+// The gold brush rule, `w` long from (x, y), `thick` pixels.
+void DrawRule(HDC dc, int x, int y, int w, int thick, COLORREF colour = color::kGold) {
+    const std::string key = "rule:" + std::to_string(w) + "x" + std::to_string(thick) + ":" + std::to_string(colour);
+    Blend(dc, Cached(key, [&] { return art::Rule(w, thick + 2, Rgb(colour)); }), x, y - (thick + 2) / 2);
+}
+
+// A seal: the kanji in a vermilion square with a paper line inside its edge (MenuInk.h's headers).
+std::map<int, HFONT> g_sealFonts;
+void DrawSeal(HDC dc, int x, int y, int size, const wchar_t* kanji) {
+    const RECT r{x, y, x + size, y + size};
+    Box(dc, r, RGB(206, 64, 44), RGB(206, 64, 44), 1, 3);
+    RECT inner = r;
+    InflateRect(&inner, -std::max(2, size / 11), -std::max(2, size / 11));
+    Box(dc, inner, CLR_NONE, RGB(236, 196, 180), 1, 2);
+    HFONT& font = g_sealFonts[size];
+    if (!font) {
+        LOGFONTW f{};
+        f.lfHeight = -size * 62 / 100;
+        f.lfWeight = FW_BOLD;
+        f.lfCharSet = DEFAULT_CHARSET;
+        f.lfQuality = CLEARTYPE_QUALITY;
+        wcscpy_s(f.lfFaceName, L"Yu Mincho");
+        font = CreateFontIndirectW(&f);
+    }
+    Write(dc, kanji, r, color::kPaper, DT_SINGLELINE | DT_CENTER | DT_VCENTER, font);
+}
+
+// A title as the VR menu's headers show it: capitals, ": " a middle dot, a little space between the
+// letters (MenuInk.h TitleText).
+std::wstring TitleText(const std::wstring& title) {
+    std::wstring t;
+    for (size_t i = 0; i < title.size(); ++i) {
+        if (title[i] == L':' && i + 1 < title.size() && title[i + 1] == L' ') {
+            t += L" \u00B7";
+            continue;
+        }
+        t += title[i];
+    }
+    if (!t.empty()) CharUpperBuffW(t.data(), static_cast<DWORD>(t.size()));
+    return t;
+}
+
+// The title from `x`, its middle at `middle`; returns where it ends.
+int DrawTitle(HDC dc, const std::wstring& title, int x, int middle, HFONT font, COLORREF colour = color::kPaper) {
+    const std::wstring t = TitleText(title);
+    HGDIOBJ old = SelectObject(dc, font);
+    const int extra = std::max(1, S(2));
+    SetTextCharacterExtra(dc, extra);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, t.c_str(), static_cast<int>(t.size()), &size);
+    RECT r{x, middle - size.cy, x + size.cx + S(4), middle + size.cy};
+    SetTextColor(dc, colour);
+    SetBkMode(dc, TRANSPARENT);
+    DrawTextW(dc, t.c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SetTextCharacterExtra(dc, 0);
+    SelectObject(dc, old);
+    return x + size.cx;
+}
+
 bool IsNav(int id) { return id >= kIdNavBase && id < kIdNavBase + kPageCount; }
 bool IsCard(int id) { return id >= kIdCardBase && id < kIdCardBase + static_cast<int>(Preset::Count); }
 constexpr int kContextCount = static_cast<int>(controls::Context::Count);
 int g_context = 0;  // the Controls page's tab
 bool IsContextTab(int id) { return id >= kIdContextBase && id < kIdContextBase + kContextCount; }
 
-// Every button, check box and radio button, through NM_CUSTOMDRAW.
+// A button's icon (LauncherArt.h, the baked pictures), by its id; none for the plain ones.
+const char* IconOf(int id) {
+    switch (id) {
+        case kIdPlay: return "resume";
+        case kIdControls: return "controls";
+        case kIdSettings: return "settings";
+        case kIdBack: return "previous";
+        case kIdSave: return "learn";
+        case kIdRecheck: return "reset";
+        case kIdBanner: return "equip";
+        case kIdCheckUpdates: return "equip";
+        case kIdOpenLog: return "map";
+        case kIdCopyReport: return "tales";
+        case kIdOpenFolder: return "satchel";
+        case kIdOpenSaves: return "satchel";
+        case kIdBrowse: return "satchel";
+        case kIdGuide: return "guide";
+        case kIdCalibrate: return "dummy";
+        case kIdUninstall: return "drop";
+        case kIdSystemDetails: return "more";
+        case kIdOpenXrHelp: return "reigan";
+        case kIdCancelSkip: return "quit";
+        case kIdSafeStart: return "charm";
+        case kIdPlayFlat: return "game";
+        case kIdGotIt: return "done";
+        case kIdRestore: return "reset";
+        case kIdHomeFix: return "more";
+        case kIdThumbWarn: return "controls";
+        case kIdOpenSwitch: return "map";
+        default: return nullptr;
+    }
+}
+
+// The icon (when there is room) and the word, centred in `r` together.
+void IconAndWord(HDC dc, const RECT& r, const char* icon, const std::wstring& text, HFONT font, COLORREF ink,
+                 COLORREF accent, int iconSize, bool centred = true) {
+    HGDIOBJ old = SelectObject(dc, font);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+    SelectObject(dc, old);
+    const int gap = S(8);
+    const int width = r.right - r.left;
+    const bool withIcon = icon && art::Has(icon) && size.cx + iconSize + gap <= width - S(14);
+    const int total = size.cx + (withIcon ? iconSize + gap : 0);
+    int x = centred ? r.left + (width - total) / 2 : r.left;
+    if (withIcon) {
+        const int middle = (r.top + r.bottom) / 2;
+        DrawPicture(dc, icon, RECT{x, middle - iconSize / 2, x + iconSize, middle - iconSize / 2 + iconSize}, ink, accent);
+        x += iconSize + gap;
+    }
+    RECT t{x, r.top, std::max(x, static_cast<int>(r.right)), r.bottom};
+    Write(dc, text, t, ink, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, font);
+}
+
+// Every button, check box and radio button, through NM_CUSTOMDRAW: in the ink look, over what the
+// parent paints under it (its page's painting, its card, the side bar).
 LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
     if (cd->dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
     HWND button = cd->hdr.hwndFrom;
@@ -1080,29 +1293,31 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
     GetClassNameW(GetParent(button), parentClass, 32);
     Fill(dc, r, GetParent(button) == g_window ? color::kSide
                 : std::wcscmp(parentClass, L"TsvCard") == 0 ? color::kField : color::kInk);
+    DrawThemeParentBackground(button, dc, &r);  // the painting or the card under it
+    const uint32_t seed = static_cast<uint32_t>(id) * 7u;
 
     if (IsNav(id)) {
-        const bool chosen = id - kIdNavBase == g_page;
-        if (chosen) Fill(dc, r, color::kInk);
-        else if (hot) Fill(dc, r, color::kField);
-        if (chosen) Fill(dc, RECT{r.left, r.top, r.left + S(3), r.bottom}, color::kAccent);
+        // The side bar: the page shown a lit stroke, the one pointed at a plain one; the icon and the word.
+        const int page = id - kIdNavBase;
+        const bool chosen = page == g_page;
+        RECT stroke{r.left + S(6), r.top + S(3), r.right - S(4), r.bottom - S(3)};
+        if (chosen || hot) DrawStroke(dc, stroke, chosen ? art::State::Lit : art::State::Plain, seed);
         RECT t = r;
-        t.left += S(SystemChild(static_cast<Page>(id - kIdNavBase)) ? 44 : 22);  // System's children, indented
-        Write(dc, text, t, chosen || hot ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER,
-              chosen ? g_bold : nullptr);
+        t.left += S(SystemChild(static_cast<Page>(page)) ? 40 : 20);
+        const COLORREF ink = chosen || hot ? color::kPaper : color::kDim;
+        IconAndWord(dc, t, art::PageIcon(page), text, g_serif, ink, chosen ? color::kGold : RGB(206, 64, 44),
+                    S(24), false);
+        if (focus) DrawRule(dc, r.left + S(20), r.bottom - S(5), r.right - r.left - S(40), S(2));
     } else if (IsContextTab(id)) {
-        // The Controls page's tabs: quiet words, the chosen one on a field with a vermilion line
-        // under it, as the side bar marks its page.
-        const bool chosen = id - kIdContextBase == g_context;
-        if (chosen || hot) Box(dc, r, chosen ? color::kField : color::kFieldHot, chosen ? color::kField : color::kFieldHot, 1, 8);
-        if (chosen) Fill(dc, RECT{r.left + S(14), r.bottom - S(3), r.right - S(14), r.bottom}, color::kAccent);
-        Write(dc, text, r, chosen || hot ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER | DT_CENTER,
-              chosen ? g_bold : nullptr);
-        if (focus) {
-            RECT f = r;
-            InflateRect(&f, -S(3), -S(3));
-            Box(dc, f, CLR_NONE, color::kDim, 1, 6);
-        }
+        // The Controls page's tabs: the chosen one lit, the one pointed at plain; the icon and the word.
+        const int context = id - kIdContextBase;
+        const bool chosen = context == g_context;
+        if (chosen || hot) DrawStroke(dc, RECT{r.left, r.top + S(2), r.right, r.bottom - S(2)},
+                                      chosen ? art::State::Lit : art::State::Plain, seed);
+        IconAndWord(dc, r, art::TabIcon(context), text, g_serif, chosen || hot ? color::kPaper : color::kDim,
+                    chosen ? color::kGold : RGB(206, 64, 44), S(22));
+        if (chosen) DrawRule(dc, r.left + S(12), r.bottom - S(4), r.right - r.left - S(30), S(2));
+        if (focus && !chosen) DrawRule(dc, r.left + S(12), r.bottom - S(4), r.right - r.left - S(30), S(2), color::kDim);
     } else if (IsCard(id)) {
         const Preset preset = static_cast<Preset>(id - kIdCardBase);
         const bool chosen = preset == g_preset;
@@ -1110,9 +1325,10 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         InflateRect(&r, -S(1), -S(1));
         const COLORREF cardFill = hot ? color::kFieldHot : color::kField;
         Box(dc, r, cardFill, chosen ? color::kAccent : cardFill, chosen ? 2 : 1, 12);
-        RECT t{r.left + S(12), r.top + S(10), r.right - S(10), r.top + S(32)};
-        Write(dc, info.name, t, color::kPaper, DT_SINGLELINE, g_bold);
-        t = RECT{r.left + S(12), r.top + S(34), r.right - S(10), r.bottom - S(22)};
+        if (chosen) DrawRule(dc, r.left + S(12), r.top + S(33), r.right - r.left - S(30), S(2));
+        RECT t{r.left + S(12), r.top + S(8), r.right - S(10), r.top + S(30)};
+        Write(dc, info.name, t, color::kPaper, DT_SINGLELINE | DT_END_ELLIPSIS, g_bold);
+        t = RECT{r.left + S(12), r.top + S(36), r.right - S(10), r.bottom - S(22)};
         Write(dc, info.line, t, color::kDim, DT_WORDBREAK | DT_END_ELLIPSIS, g_small);
         t = RECT{r.left + S(12), r.bottom - S(22), r.right - S(10), r.bottom - S(6)};
         const bool own = preset == Preset::Custom;
@@ -1129,9 +1345,9 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         const int size = S(16);
         const int top = r.top + (r.bottom - r.top - size) / 2;
         RECT b{r.left + S(1), top, r.left + S(1) + size, top + size};
-        const COLORREF line = focus ? color::kPaper : hot ? color::kDim : color::kLine;
+        const COLORREF line = focus ? color::kGold : hot ? color::kDim : color::kLine;
         Box(dc, b, on && enabled ? color::kAccent : color::kField, on && enabled ? color::kAccent : line, 1, 4, radio);
-        if (focus && on) Box(dc, b, CLR_NONE, color::kPaper, 1, 4, radio);
+        if (focus && on) Box(dc, b, CLR_NONE, color::kGold, 1, 4, radio);
         if (on && radio) {
             RECT dot = b;
             InflateRect(&dot, -S(5), -S(5));
@@ -1149,21 +1365,25 @@ LRESULT DrawButton(const NMCUSTOMDRAW* cd) {
         t.left = b.right + S(8);
         Write(dc, text, t, enabled ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     } else {
-        // Flat, borderless buttons; the accent for Play and for Install / Update.
+        // An ink stroke: lacquer red, lit vermilion with a gold line when pointed at (Play and Install /
+        // Update always lit), deeper red while pressed, a dull brown when it cannot be used; its icon
+        // and its one word in the title's serif.
         const bool play = id == kIdPlay;
         const bool accent = play || id == kIdBanner;
-        COLORREF fill = accent ? (hot ? color::kAccentHot : color::kAccent) : (hot ? color::kFieldHot : color::kField);
-        if (down) fill = accent ? color::kAccent : color::kLine;
-        if (!enabled) fill = color::kField;
-        const int round = play ? 14 : 10;
-        Box(dc, r, fill, focus && !accent ? color::kDim : fill, 1, round);
-        Write(dc, text, r, enabled ? color::kPaper : color::kDim, DT_SINGLELINE | DT_VCENTER | DT_CENTER,
-              play ? nullptr : accent ? g_bold : nullptr);
-        if (focus && accent) {
-            RECT f = r;
-            InflateRect(&f, -S(4), -S(4));
-            Box(dc, f, CLR_NONE, color::kPaper, 1, round - 4);
+        const art::State state = !enabled ? art::State::Grey
+                                 : down   ? art::State::Chosen
+                                 : accent || hot ? art::State::Lit
+                                                 : art::State::Plain;
+        RECT stroke{r.left, r.top + S(2), r.right, r.bottom - S(2)};
+        DrawStroke(dc, stroke, state, seed);
+        if (enabled && (hot || play || focus)) {
+            DrawRule(dc, r.left + S(10), r.bottom - S(play ? 9 : 6), r.right - r.left - S(play ? 40 : 30), S(play ? 3 : 2));
         }
+        const int h = r.bottom - r.top;
+        const int iconSize = play ? h * 56 / 100 : std::min(S(24), h * 62 / 100);
+        RECT t{r.left + S(6), r.top, r.right - S(10), r.bottom - S(1)};
+        IconAndWord(dc, t, IconOf(id), text, play ? g_serifPlay : g_serif, enabled ? color::kPaper : color::kDim,
+                    color::kGold, iconSize);
     }
     return CDRF_SKIPDEFAULT;
 }
@@ -1222,6 +1442,39 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
 }
 
+// A page's background: the ink, and its header (the seal, the title in spaced capitals, the gold
+// rule, the painting at the right) or, at home, the name and the two paintings.
+void PaintHome(HDC dc, const RECT& client) {
+    const int seal = S(44);
+    DrawSeal(dc, S(40), S(26), seal, art::kHomeSeal);
+    DrawTitle(dc, kProductName, S(40) + seal + S(16), S(26) + seal / 2, g_serifName);
+    DrawRule(dc, S(40), S(104), client.right - S(80), S(3));
+    DrawPicture(dc, art::kHomeLeft, RECT{S(26), S(122), S(256), S(422)}, color::kPaper, RGB(206, 64, 44), 0.9f, Align::Left);
+    DrawPicture(dc, art::kHomeRight, RECT{S(652), S(146), S(932), S(616)}, color::kPaper, RGB(206, 64, 44), 0.95f,
+                Align::Right);
+}
+
+void PaintPage(HWND window, HDC dc) {
+    RECT client;
+    GetClientRect(window, &client);
+    Fill(dc, client, color::kInk);
+    const auto found = std::find(g_pages.begin(), g_pages.end(), window);
+    if (found == g_pages.end()) return;
+    const int index = static_cast<int>(found - g_pages.begin());
+    if (index == kPlayPage) {
+        PaintHome(dc, client);
+        return;
+    }
+    const art::Header h = art::HeaderOf(index);
+    if (!*h.title) return;
+    DrawPicture(dc, h.painting, RECT{client.right - S(408), S(-1), client.right - S(8), S(63)}, color::kPaper,
+                RGB(206, 64, 44), 0.9f, Align::Right);
+    const int seal = S(34);
+    DrawSeal(dc, S(32), S(16), seal, h.seal);
+    DrawTitle(dc, h.title, S(32) + seal + S(14), S(16) + seal / 2, g_serifTitle);
+    DrawRule(dc, S(32), S(58), client.right - S(64), S(3));
+}
+
 LRESULT CALLBACK PageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
         case WM_COMMAND:
@@ -1236,12 +1489,9 @@ LRESULT CALLBACK PageProc(HWND window, UINT message, WPARAM w, LPARAM l) {
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
             return ControlColor(message, reinterpret_cast<HDC>(w), reinterpret_cast<HWND>(l), Surface::Page);
-        case WM_ERASEBKGND: {
-            RECT rect;
-            GetClientRect(window, &rect);
-            Fill(reinterpret_cast<HDC>(w), rect, color::kInk);
+        case WM_ERASEBKGND:
+            PaintPage(window, reinterpret_cast<HDC>(w));
             return 1;
-        }
         default:
             return DefWindowProcW(window, message, w, l);
     }
@@ -1315,8 +1565,11 @@ void OpenSaveFolder() {
     ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void ShowBloodPick();  // below
+
 void ShowStatus() {
     ShowSaveChoice();
+    ShowBloodPick();
     const std::wstring& game = g_state.game;
     Facts f;
     f.gameFound = !game.empty();
@@ -1423,7 +1676,9 @@ void ShowStatus() {
     ShowWindow(g_banner, banner ? SW_SHOW : SW_HIDE);
     const int shift = banner ? 0 : -kHomeNoBannerLift;
     if (shift != g_homeShift) {
-        for (HWND control : {g_playButton, g_modeLine, g_homeStatus, g_cancelSkip, g_safeStart, g_playFlat}) {
+        for (HWND control : {g_playButton, g_bloodLabel, g_bloodPick, g_modeLine, g_homeStatus, g_cancelSkip, g_safeStart,
+                             g_playFlat}) {
+            if (!control || GetParent(control) != GetParent(g_playButton)) continue;  // the Blood pick: home only
             RECT r;
             GetWindowRect(control, &r);
             MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&r), 2);
@@ -1485,18 +1740,18 @@ void CheckGame() {
 std::vector<size_t> g_switchRows;  // the list's lines: an index in Settings() each
 
 void BuildModPage(HWND page) {
-    Text(page, L"Mod switches", 24, 18, 600, 28, g_title);
+    // The title, its seal and painting: PaintPage (LauncherArt.h HeaderOf).
     Text(page,
          L"The mod's settings are the .txt files in the game folder. The launcher never changes them: "
          L"edit a file to change it, and the mod reads it again (docs/MOD-SETTINGS.md).",
-         24, 50, 728, 40, nullptr, color::kDim);
-    Tip(Button(page, L"Open the game folder", 24, 96, 200, 32, kIdOpenFolder), L"Where the mod's switch files are.");
-    Tip(Button(page, L"Open the file", 232, 96, 150, 32, kIdOpenSwitch),
+         32, 68, 720, 40, nullptr, color::kDim);
+    Tip(Button(page, L"Folder", 32, 112, 150, 34, kIdOpenFolder), L"Open the game folder, where the mod's switch files are.");
+    Tip(Button(page, L"Open", 192, 112, 130, 34, kIdOpenSwitch),
         L"The picked file in Notepad. Saving it there changes the setting; the launcher does not.");
-    g_switchNote = Text(page, L"", 392, 102, 360, 22, nullptr, color::kDim);
+    g_switchNote = Text(page, L"", 336, 118, 416, 22, nullptr, color::kDim);
     g_switchList = Make(page, L"LISTBOX", L"",
                         WS_VSCROLL | WS_BORDER | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS,
-                        24, 138, 728, 440, kIdSwitchList, g_small);
+                        32, 156, 720, 420, kIdSwitchList, g_small);
     SetWindowTheme(g_switchList, L"DarkMode_Explorer", nullptr);
     int stops[2] = {44, 140};  // dialog units: the state, the file, then what it does
     SendMessageW(g_switchList, LB_SETTABSTOPS, 2, reinterpret_cast<LPARAM>(stops));
@@ -1567,8 +1822,9 @@ void OpenSwitch() {
 // show again" is ticked (State::controlsSeen).
 HWND g_controlsPanel = nullptr;
 std::vector<HWND> g_contextTabs;
-// The first view only (controls::FirstView): the start line, Got it, Don't show again.
+// The first view only (controls::FirstView): the start line, Understood, Don't show again.
 HWND g_startLine = nullptr, g_gotIt = nullptr, g_dontShow = nullptr;
+HWND g_controlsIntro = nullptr;  // the intro line under the title (hidden on the first view: the start line is there)
 HWND g_thumbRest = nullptr;  // the Controls page's Thumb rest pick (ControlsTable.h kThumbRestNote)
 bool g_controlsByItself = false;  // the Controls page was opened by itself at the start
 
@@ -1834,7 +2090,7 @@ void PaintControls(HWND window, HDC dc, const RECT& dirty) {
             if (card.bottom <= 0 || card.top >= view || !IntersectRect(&overlap, &card, &dirty)) continue;
             if (!l.items[i]) {
                 RECT t{card.left, card.top + S(8), card.right, card.bottom - S(4)};
-                Write(cards, GroupName(l.groups[i]), t, color::kDim, DT_SINGLELINE | DT_BOTTOM, g_small);
+                Write(cards, TitleText(GroupName(l.groups[i])), t, color::kGold, DT_SINGLELINE | DT_BOTTOM, g_small);
                 Fill(cards, RECT{card.left, card.bottom - S(4) - 1, card.right, card.bottom - S(4)}, color::kLine);
                 continue;
             }
@@ -2055,35 +2311,33 @@ void ApplyThumbRest() {
 }
 
 void BuildControlsPage(HWND page) {
-    Text(page, L"Controls", 32, 24, 160, 36, g_title);
-    // The first view's header: the start line beside the title, Got it at the right and Don't
-    // show again under it, hidden until ShowPage shows them (docs/FIRST-RUN-PLAN.md step 1).
-    g_startLine = Text(page, controls::kStartLine, 196, 22, 424, 40);
-    g_gotIt = Button(page, controls::kGotIt, kWidth - kSideWidth - 32 - 120, 22, 120, 36, kIdGotIt);
+    // The title, its seal and painting: PaintPage (LauncherArt.h HeaderOf).
+    // The first view's header: the start line under the title, Understood at the right and Don't
+    // show again beside it, hidden until ShowPage shows them (docs/FIRST-RUN-PLAN.md step 1).
+    g_startLine = Text(page, controls::kStartLine, 32, 66, 396, 40);
+    g_gotIt = Button(page, controls::kGotIt, kWidth - kSideWidth - 32 - 140, 66, 140, 36, kIdGotIt);
     g_dontShow = Make(page, L"BUTTON", controls::kDontShow, BS_AUTOCHECKBOX | WS_TABSTOP,
-                      kWidth - kSideWidth - 32 - 120, 62, 150, 24, kIdDontShow);
+                      kWidth - kSideWidth - 32 - 140 - 166, 72, 160, 24, kIdDontShow);
     ShowWindow(g_startLine, SW_HIDE);
     ShowWindow(g_gotIt, SW_HIDE);
     ShowWindow(g_dontShow, SW_HIDE);
-    Text(page, L"L is the left controller, R the right. Grip is the side button.", 32, 60, 580, 20, nullptr, color::kDim);
-    Text(page, L"In game: this guide opens by itself once, after the prologue; it is always here.", 32,
-         78, 580, 20, nullptr, color::kDim);
+    g_controlsIntro = Text(page, controls::kIntroLine, 32, 68, 720, 40, nullptr, color::kDim);
     for (int i = 0; i < kContextCount; ++i) {
-        g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 128,
-                                       100, 120, 36, kIdContextBase + i));
+        g_contextTabs.push_back(Button(page, controls::ContextName(static_cast<controls::Context>(i)), 32 + i * 146,
+                                       110, 136, 38, kIdContextBase + i));
     }
     // Controllers without a thumb rest (game/ThumbSense.h): the pick and what it means.
-    Tip(Text(page, controls::kThumbRestLabel, 32, 150, 112, 22), controls::kThumbRestTip);
-    g_thumbRest = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 148, 146, 184, 300,
+    Tip(Text(page, controls::kThumbRestLabel, 32, 162, 112, 22), controls::kThumbRestTip);
+    g_thumbRest = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 148, 158, 184, 300,
                        kIdThumbRest);
     SetWindowTheme(g_thumbRest, L"DarkMode_CFD", nullptr);
     for (const Choice& c : ThumbRestChoices()) {
         SendMessageW(g_thumbRest, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
     }
     Tip(g_thumbRest, controls::kThumbRestTip);
-    Text(page, controls::kThumbRestNote, 340, 142, 420, 40, nullptr, color::kDim);
-    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, S(32), S(188),
-                                      S(728), S(388), page, nullptr, g_instance, nullptr);
+    Text(page, controls::kThumbRestNote, 340, 154, 420, 40, nullptr, color::kDim);
+    g_controlsPanel = CreateWindowExW(0, L"TsvControls", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, S(32), S(200),
+                                      S(728), S(380), page, nullptr, g_instance, nullptr);
     SetWindowTheme(g_controlsPanel, L"DarkMode_Explorer", nullptr);
     ScrollControls(0);
 }
@@ -2106,6 +2360,50 @@ void ShowCards() {
     for (HWND card : g_cards) InvalidateRect(card, nullptr, FALSE);
     EnableWindow(g_headset, g_preset != Preset::Flat);
     ShowStatus();
+}
+
+// The Blood pick (LauncherCore.h BloodChoices: Normal, Max, None), blood.txt. The one place that makes
+// the control: under Play on the home screen for the beta; after it, this call moves to the Settings
+// page that should hold it (the owner, 2026-12-18), and nothing else changes.
+void BuildBloodPick(HWND page, int x, int y, int width) {
+    g_bloodLabel = Text(page, kBloodLabel, x, y + 4, 56, 22, nullptr, color::kDim);
+    Tip(g_bloodLabel, kBloodTip);
+    g_bloodPick = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + 60, y, width - 60, 300,
+                       kIdBloodPick);
+    SetWindowTheme(g_bloodPick, L"DarkMode_CFD", nullptr);
+    for (const Choice& c : BloodChoices()) {
+        SendMessageW(g_bloodPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
+    }
+    Tip(g_bloodPick, kBloodTip);
+}
+
+// The pick as blood.txt holds it now (no file or no game folder: Normal). Not while its list is open.
+void ShowBloodPick() {
+    if (!g_bloodPick || SendMessageW(g_bloodPick, CB_GETDROPPEDSTATE, 0, 0)) return;
+    const std::wstring path = g_state.game.empty() ? std::wstring() : g_state.game + L"blood.txt";
+    const bool exists = !path.empty() && Exists(path);
+    Pick(g_bloodPick, BloodIndex(exists, exists ? ReadText(path) : std::string()));
+    EnableWindow(g_bloodPick, !g_state.game.empty());
+}
+
+// The player changed the Blood pick: blood.txt (a player's pick, LauncherCore.h PlayerPickFiles), its
+// level word only; Normal with nothing else in the file takes the file away (no file is Normal).
+void ApplyBloodPick() {
+    const int index = Picked(g_bloodPick);
+    const std::vector<Choice>& choices = BloodChoices();
+    if (index < 0 || index >= static_cast<int>(choices.size())) return;
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+        ShowBloodPick();
+        return;
+    }
+    const std::wstring path = g_state.game + L"blood.txt";
+    const bool exists = Exists(path);
+    const std::string text = BloodFileText(exists, exists ? ReadText(path) : std::string(), index);
+    const bool ok = !text.empty() ? WriteText(path, text) : (!exists || Remove(path));
+    if (g_log) g_log->Line(std::string("blood pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
+    if (!ok) Message(L"Could not write blood.txt in the game folder.", MB_ICONERROR);
+    ShowBloodPick();
 }
 
 HWND g_homeRelease = nullptr;  // the version, under the name on the home screen
@@ -2133,12 +2431,12 @@ std::wstring HomeVersion() {
 // one, the big Play button with one line under it (and one fix when something stops VR), and
 // the headset's software, small. Everything else is in Settings.
 void BuildHomePage(HWND page) {
-    // The name and version, centred and narrow enough to clear Controls and Settings.
-    Make(page, L"STATIC", kProductName, SS_CENTER | SS_NOPREFIX, 324, 30, kWidth - 648, 40, 0, g_title);
-    g_homeRelease = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 324, 74, kWidth - 648, 22, 0, g_small);
+    // The name (the seal 元, the title in spaced capitals, the gold rule) and the two paintings are
+    // PaintHome's (the ink look); the version under the name, left of Controls and Settings.
+    g_homeRelease = Make(page, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 100, 76, 460, 22, 0, g_small);
     g_textColors[g_homeRelease] = color::kDim;
-    Button(page, L"Controls", kWidth - 48 - 132 - 12 - 132, 40, 132, 40, kIdControls);
-    Button(page, L"Settings", kWidth - 48 - 132, 40, 132, 40, kIdSettings);
+    Button(page, L"Controls", kWidth - 40 - 140 - 10 - 140, 34, 140, 42, kIdControls);
+    Button(page, L"Settings", kWidth - 40 - 140, 34, 140, 42, kIdSettings);
 
     g_banner = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_CLIPSIBLINGS, S(48), S(128),
                                S(kWidth - 96), S(64), page, nullptr, g_instance, nullptr);
@@ -2149,9 +2447,14 @@ void BuildHomePage(HWND page) {
     const int playTop = kHomePlayTop, playHeight = kHomePlayHeight, playWidth = 232;
     g_playButton = Make(page, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, (kWidth - playWidth) / 2, playTop,
                         playWidth, playHeight, kIdPlay, g_huge);
-    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 18, kWidth - 160, 22, 0);
-    g_homeStatus = Make(page, L"STATIC", L"Checking...", SS_CENTER | SS_ENDELLIPSIS | SS_NOPREFIX, 60,
-                        playTop + playHeight + 48, kWidth - 120, 26, 0, g_bold);
+    // The Blood pick, right under Play and as wide (the owner, 2026-12-18: "under the play button
+    // for the beta"); then the mode line and the status line.
+    BuildBloodPick(page, (kWidth - playWidth) / 2, playTop + playHeight + 10, playWidth);
+    // Between the two paintings (PaintHome: the left one ends at 256, the right one starts at 652).
+    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 266, playTop + playHeight + 18 + kHomeBloodRow,
+                      kWidth - 532, 22, 0);
+    g_homeStatus = Make(page, L"STATIC", L"Checking...", SS_CENTER | SS_ENDELLIPSIS | SS_NOPREFIX, 266,
+                        playTop + playHeight + 48 + kHomeBloodRow, kWidth - 532, 26, 0, g_bold);
     g_homeFix = Button(page, L"", kWidth / 2 - 176, kHomeButtonsTop, 200, 40, kIdHomeFix);
     g_homeRecheck = Button(page, L"Recheck", kWidth / 2 + 36, kHomeButtonsTop, 140, 40, kIdRecheck);
     g_thumbWarn = Button(page, kThumbRestWarning, kWidth / 2 - 140, kHomeButtonsTop, 280, 40, kIdThumbWarn);
@@ -2162,8 +2465,9 @@ void BuildHomePage(HWND page) {
     g_cancelSkip = Button(page, L"Stop", kWidth / 2 - 100, kHomeButtonsTop, 200, 40, kIdCancelSkip);
     ShowWindow(g_cancelSkip, SW_HIDE);
     // The safe mode launcher (--safe, or Shift): the mod's safe mode start, and Flat.
-    g_safeStart = Button(page, L"Safe start", kWidth / 2 - 210, kHomeButtonsTop + 52, 200, 40, kIdSafeStart);
-    g_playFlat = Button(page, L"Play flat", kWidth / 2 + 10, kHomeButtonsTop + 52, 200, 40, kIdPlayFlat);
+    g_safeStart = Button(page, L"Safe", kWidth / 2 - 210, kHomeButtonsTop + 52, 200, 40, kIdSafeStart);
+    g_playFlat = Button(page, L"Flat", kWidth / 2 + 10, kHomeButtonsTop + 52, 200, 40, kIdPlayFlat);
+    Tip(g_playFlat, L"Play flat, on the screen: the mod does nothing.");
     // The footer: a quiet card with the headset's software and Skip launcher.
     // As wide as Play, under it (the owner, bout 135).
     const int footerWidth = 232;
@@ -2180,9 +2484,9 @@ void BuildHomePage(HWND page) {
                         BS_AUTOCHECKBOX | WS_TABSTOP, 16, 102, footerWidth - 24, 24, kIdAutoUpdate);
     SetWindowTheme(g_headset, L"DarkMode_CFD", nullptr);
     Tip(g_skipHome, L"Next time, start the game right away after a 3 s countdown. Hold Shift while opening to see the launcher.");
-    Tip(g_autoUpdate, L"Join the rolling alpha: get the newest bug fixes and features as they ship. A newer release is "
+    Tip(g_autoUpdate, L"Join the rolling beta: get the newest bug fixes and features as they ship. A newer release is "
                       L"downloaded, checked and installed by itself, and the launcher starts again.");
-    Tip(g_safeStart, L"Play once with the mod's extras off.");
+    Tip(g_safeStart, L"Safe start: play once with the mod's extras off.");
 
     // Your save (save.txt, docs/MOD-SAVE.md): a quiet card left of the footer, as wide.
     HWND saves = CreateWindowExW(WS_EX_CONTROLPARENT, L"TsvCard", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
@@ -2203,7 +2507,7 @@ void BuildHomePage(HWND page) {
         L"Use my original save: the game's own save folder in Documents (the mod can change it).\n"
         L"Read only: save.txt in the game folder holds it (carry, fresh or original); edit it to change it "
         L"(docs/MOD-SAVE.md).");
-    Tip(Button(saves, L"Open save folder", 16, 84, footerWidth - 8, 34, kIdOpenSaves),
+    Tip(Button(saves, L"Saves", 16, 84, footerWidth - 8, 34, kIdOpenSaves),
         L"Open the folder your saves are in with this choice.");
     Tip(g_cancelSkip, L"Stop the countdown and stay in the launcher.");
 }
@@ -2455,7 +2759,7 @@ void ReadProfile() {
 // so they come first, with what they do, native stereo and the upscaling recommendation (FSR 4,
 // tested); then the preset cards, and the game's own graphics settings for VR and for flat.
 void BuildGraphicsPage(HWND page) {
-    Text(page, L"Graphics", 32, 24, 400, 36, g_title);
+    // The title, its seal and painting: PaintPage (LauncherArt.h HeaderOf).
     Text(page, kHeadsetScaleIntro, 32, 62, 720, 36);
     int y = 102;
     const auto label = [&](int x, const wchar_t* text) {
@@ -2836,11 +3140,12 @@ void ShowSystem() {
         vigem = vigem || (item.level != preflight::Level::Ok && item.fix == preflight::Fix::GetViGEmBus);
     }
     EnableWindow(g_getViGEmBus, vigem);
+    ShowWindow(g_getViGEmBus, vigem ? SW_SHOW : SW_HIDE);  // legacy: hidden unless the old pad is asked for
     InvalidateRect(g_getViGEmBus, nullptr, TRUE);
 }
 
 void BuildSystemPage(HWND page) {
-    Text(page, L"System", 32, 24, 300, 36, g_title);
+    // The title, its seal and painting: PaintPage (LauncherArt.h HeaderOf).
     Text(page, L"Game", 32, 70, 100, 22, nullptr, color::kDim);
     g_gamePath = Make(page, L"STATIC", L"", SS_LEFT | SS_PATHELLIPSIS | SS_NOPREFIX, 134, 70, 618, 22, 0);
     g_summaryCard = Card(page, L"Status", 32, 104, 720, 3, false, &g_summaryRows);
@@ -2853,10 +3158,13 @@ void BuildSystemPage(HWND page) {
     const auto next = [&]() { const int at = x; x += kW + kGap; return at; };
     g_detailsButton = Button(page, L"Details", next(), kY, kW, kH, kIdSystemDetails);
     Button(page, L"Recheck", next(), kY, kW, kH, kIdRecheck);
-    Button(page, L"Browse...", next(), kY, kW, kH, kIdBrowse);
-    Button(page, L"Copy report", next(), kY, kW, kH, kIdCopyReport);
-    g_getViGEmBus = Button(page, L"Get ViGEmBus", next(), kY, kW, kH, kIdGetViGEmBus);
-    Tip(Button(page, L"OpenXR help", next(), kY, kW, kH, kIdOpenXrHelp), L"How to set your headset's software as the OpenXR runtime.");
+    Tip(Button(page, L"Browse", next(), kY, kW, kH, kIdBrowse), L"Find the game folder by hand.");
+    Tip(Button(page, L"Report", next(), kY, kW, kH, kIdCopyReport), L"Copy the report (the Help page's), for a bug report.");
+    Tip(Button(page, L"OpenXR", next(), kY, kW, kH, kIdOpenXrHelp), L"How to set your headset's software as the OpenXR runtime.");
+    // ViGEmBus is legacy (2026-12-15: the controls come from OpenXR, no driver): its button, last, shows
+    // only when vr_input.txt asks for the old virtual pad and the driver is missing (ShowSystemCards).
+    g_getViGEmBus = Button(page, L"ViGEmBus", next(), kY, kW, kH, kIdGetViGEmBus);
+    Tip(g_getViGEmBus, L"Legacy: only for vr_input.txt vigem. The mod needs no gamepad driver.");
     ShowSystemCards();
 }
 
@@ -2936,15 +3244,15 @@ std::wstring MakeReport() {
 }
 
 void BuildHelpPage(HWND page) {
-    Text(page, L"Help", 32, 24, 400, 36, g_title);
+    // The title, its seal and painting: PaintPage (LauncherArt.h HeaderOf).
     Text(page, L"Version", 32, 72, 90, 22, nullptr, color::kDim);
     g_versionText = Make(page, L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS | SS_NOPREFIX, 124, 72, 470, 22, 0);
-    Button(page, L"Check updates", 602, 66, 150, 34, kIdCheckUpdates);
+    Tip(Button(page, L"Updates", 602, 66, 150, 34, kIdCheckUpdates), L"Check for a newer release now.");
     struct Line { const wchar_t* button; int id; const wchar_t* text; };
     const Line lines[] = {
-        {L"Open log", kIdOpenLog, L"tsushimavr.log, from the last game."},
-        {L"Copy report", kIdCopyReport, L"The text below, for a bug report."},
-        {L"Game folder", kIdOpenFolder, L"Where the mod, its settings and logs are."},
+        {L"Log", kIdOpenLog, L"Open tsushimavr.log, from the last game."},
+        {L"Report", kIdCopyReport, L"Copy the text below, for a bug report."},
+        {L"Folder", kIdOpenFolder, L"Open the game folder: where the mod, its settings and logs are."},
         {L"Guide", kIdGuide, L"What the mod needs, how to install and update."},
         {L"Calibrate", kIdCalibrate, L"Show the T-pose panel in the game again."},
     };
@@ -3800,13 +4108,14 @@ void ShowPage(int index) {
     if (index == kHelpPage) SetWindowTextW(g_report, MakeReport().c_str());
     ShowControlsClips(index == kControlsPage);  // the clips play only while it is shown
     if (index == kControlsPage) ShowThumbRest();
-    // The first view's start line, Got it and Don't show again; gone once the page is left.
+    // The first view's start line, Understood and Don't show again; gone once the page is left.
     // Only the tick sets controls_seen (ControlsTable.h): unticked, it opens first next start.
     g_controlsByItself = g_controlsByItself && index == kControlsPage;
     const bool firstView = index == kControlsPage && controls::FirstView(g_state.controlsSeen, g_controlsByItself);
     for (HWND control : {g_startLine, g_gotIt, g_dontShow}) {
         if (control) ShowWindow(control, firstView ? SW_SHOW : SW_HIDE);
     }
+    if (g_controlsIntro) ShowWindow(g_controlsIntro, firstView ? SW_HIDE : SW_SHOW);
 }
 
 void BuildWindow(HWND window) {
@@ -3817,8 +4126,8 @@ void BuildWindow(HWND window) {
 
     // Settings' side bar: Back, the title, and the sections (SettingsPages; Mod, the developer's
     // read-only list, is made for everyone and shown with DevView). g_nav is by page number.
-    g_settingsChrome.push_back(Button(window, L"‹  Back", 0, 20, kSideWidth, 40, kIdBack));
-    g_settingsChrome.push_back(Text(window, L"Settings", 24, 76, kSideWidth - 30, 36, g_title));
+    g_settingsChrome.push_back(Button(window, L"Back", 8, 18, kSideWidth - 16, 40, kIdBack));
+    // The side bar's seal and title (設 Settings): WindowProc's WM_PAINT.
     g_nav.assign(kPageCount, nullptr);
     int y = 128;
     for (Page page : SettingsPages(true)) {
@@ -3936,8 +4245,14 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
             RECT client;
             GetClientRect(window, &client);
             Fill(dc, client, color::kSide);
-            Fill(dc, RECT{S(kSideWidth), client.bottom - S(kBarHeight), client.right,
-                          client.bottom - S(kBarHeight) + 1}, color::kLine);
+            // Settings' side bar: the seal 設 and the title, a gold rule under them; the bottom bar's
+            // rule (hidden at home, whose page covers the window).
+            const int seal = S(30);
+            DrawSeal(dc, S(20), S(78), seal, L"\u8A2D");
+            DrawTitle(dc, L"Settings", S(20) + seal + S(10), S(78) + seal / 2, g_serif);
+            DrawRule(dc, S(20), S(118), S(kSideWidth - 36), S(2));
+            DrawRule(dc, S(kSideWidth + 24), client.bottom - S(kBarHeight) + S(1), client.right - S(kSideWidth + 48), S(2),
+                     color::kLine);
             EndPaint(window, &paint);
             return 0;
         }
@@ -4062,6 +4377,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     break;
                 case kIdThumbRest:
                     if (code == CBN_SELCHANGE) ApplyThumbRest();
+                    break;
+                case kIdBloodPick:
+                    if (code == CBN_SELCHANGE) ApplyBloodPick();
                     break;
                 case kIdNativeStereo:
                     if (code == CBN_SELCHANGE) ApplyNativeStereo();
@@ -4363,6 +4681,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     huge.lfWeight = FW_NORMAL;
     huge.lfHeight = base.lfHeight * 17 / 10;
     g_huge = CreateFontIndirectW(&huge);
+    // The ink look's serif (MenuInk.h: the title's face, Palatino Linotype; Windows has it).
+    LOGFONTW serif = base;
+    wcscpy_s(serif.lfFaceName, L"Palatino Linotype");
+    serif.lfWeight = FW_BOLD;
+    serif.lfQuality = CLEARTYPE_QUALITY;
+    serif.lfHeight = base.lfHeight * 12 / 10;
+    g_serif = CreateFontIndirectW(&serif);
+    serif.lfHeight = base.lfHeight * 17 / 10;
+    g_serifTitle = CreateFontIndirectW(&serif);
+    serif.lfHeight = base.lfHeight * 19 / 10;
+    g_serifName = CreateFontIndirectW(&serif);
+    serif.lfHeight = base.lfHeight * 21 / 10;
+    g_serifPlay = CreateFontIndirectW(&serif);
     g_inkBrush = CreateSolidBrush(color::kInk);
     g_sideBrush = CreateSolidBrush(color::kSide);
     g_fieldBrush = CreateSolidBrush(color::kField);

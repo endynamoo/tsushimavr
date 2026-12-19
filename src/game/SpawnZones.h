@@ -22,6 +22,19 @@
 //   spacing <m>          how near another live group a zone may fill (10..150, 40)
 //   dead_proxies on|off  every JapaneseDead proxy opened to the dead pool (5, not the 2 it lists)
 //   off                  the whole file read as absent
+// The open world's spawns (docs/WORLD-SPAWNS.md, 2026-12-18; each the default with no word):
+//   view <deg>|off       no spawn within this many degrees of the headset's gaze, each side (45..170,
+//                        100); `off`: the rule not used (SpawnView.h)
+//   view_los on|off      inside the view, a spot with the world between counts as hidden (on)
+//   view_near <m>        no person of the mod's nearer than this to the eyes (0..60, 10)
+//   roads <percent>|off  of the road pool's draws of Japanese travellers, this many made Mongols
+//                        (0..100, 75); never within 500 m of a freed place
+//   road_steer on|off    after a road spot was refused for the view, the next road search looks
+//                        out of view, not ahead (on)
+//   animals <n>|off      animal groups (Prey, Predator) alive at most (1..12, 3), their pools out of
+//                        the people's pool group (no longer blocked by Mongols, nor blocking them)
+//   mongols <x>|off      the people's pools of the pool group: their spacing a third (1..4, 3; never
+//                        under 30 m)
 // No file: off. The mod ships it with kShippedText (core/ShippedDefaults.h).
 
 #include <algorithm>
@@ -31,6 +44,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tsv::spawnzones {
@@ -171,7 +185,21 @@ struct Settings {
     float spacingM = 40.0f;
     bool deadProxies = true;
     std::vector<Zone> zones;  // the hand-placed ones, each `count` expanded (name#2, name#3 ...)
+    // The open world's spawns (docs/WORLD-SPAWNS.md).
+    float viewHalfDeg = 100.0f;  // 0: the never-in-view rule not used
+    bool viewLos = true;
+    float viewNearM = 10.0f;
+    int roadsPct = 75;           // 0: the road pool's draws as the game makes them
+    bool roadSteer = true;
+    int animals = 3;             // 0: the animal pools as the game has them
+    int mongols = 3;             // 1: the people's spacing as the game has it
 };
+
+// The open world's words, their bounds.
+inline constexpr float kMinViewDeg = 45.0f, kMaxViewDeg = 170.0f, kMostViewNearM = 60.0f;
+inline constexpr int kMostAnimals = 12, kMostMongols = 4;
+inline constexpr float kLeastMongolSpacingCm = 3000.0f;  // the people's spacing never under 30 m
+inline constexpr float kRoadFreedCm = 50000.0f;          // no Mongol road draw within 500 m of a freed place
 
 inline constexpr const char* kShippedText =
     "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\n"
@@ -179,7 +207,16 @@ inline constexpr const char* kShippedText =
     "live 3\n"
     "near 60\n"
     "far 150\n"
-    "dead_proxies on\n";
+    "dead_proxies on\n"
+    "# The open world (docs/WORLD-SPAWNS.md): nothing appears within 100 degrees of the gaze; Mongols on the\n"
+    "# roads; up to 3 animal groups; a third of the spacing between the Mongols' groups.\n"
+    "view 100\n"
+    "view_los on\n"
+    "view_near 10\n"
+    "roads 75\n"
+    "road_steer on\n"
+    "animals 3\n"
+    "mongols 3\n";
 
 // The place of the k-th group (k >= 1) of a zone of `count`: the first at the point, the rest on a
 // circle of the zone's radius, evenly round.
@@ -275,6 +312,36 @@ inline Settings Parse(const std::string& text, bool present, int* bad, std::stri
                 i += 2;
             } else if (k == "spacing" && hasValue && detail::Number(v, &num) && num >= 10.0f && num <= 150.0f) {
                 s.spacingM = num;
+                i += 2;
+            } else if (k == "view" && v == "off") {
+                s.viewHalfDeg = 0.0f;
+                i += 2;
+            } else if (k == "view" && hasValue && detail::Number(v, &num) && num >= kMinViewDeg && num <= kMaxViewDeg) {
+                s.viewHalfDeg = num;
+                i += 2;
+            } else if ((k == "view_los" || k == "road_steer") && (v == "on" || v == "off")) {
+                (k == "view_los" ? s.viewLos : s.roadSteer) = v == "on";
+                i += 2;
+            } else if (k == "view_near" && hasValue && detail::Number(v, &num) && num >= 0.0f && num <= kMostViewNearM) {
+                s.viewNearM = num;
+                i += 2;
+            } else if (k == "roads" && v == "off") {
+                s.roadsPct = 0;
+                i += 2;
+            } else if (k == "roads" && hasValue && detail::Integer(v, &whole) && whole >= 0 && whole <= 100) {
+                s.roadsPct = whole;
+                i += 2;
+            } else if (k == "animals" && v == "off") {
+                s.animals = 0;
+                i += 2;
+            } else if (k == "animals" && hasValue && detail::Integer(v, &whole) && whole >= 1 && whole <= kMostAnimals) {
+                s.animals = whole;
+                i += 2;
+            } else if (k == "mongols" && v == "off") {
+                s.mongols = 1;
+                i += 2;
+            } else if (k == "mongols" && hasValue && detail::Integer(v, &whole) && whole >= 1 && whole <= kMostMongols) {
+                s.mongols = whole;
                 i += 2;
             } else {
                 fail(line);
@@ -678,7 +745,12 @@ inline Why WakeWhy(float distM, bool viewKnown, bool inView, const Settings& s, 
 // A zone's own wake ring's inside and view cone: the battlefield dead wake inside the camp, out
 // of a wider view.
 inline float NearOf(const Zone& z, const Settings& s) { return z.source == Source::Battlefield ? kBfNearM : s.nearM; }
-inline float ViewOf(const Zone& z) { return z.source == Source::Battlefield ? kBfViewHalfRad : kViewHalfRad; }
+// The never-in-view rule's half angle widens a zone's own (a zone woken at 70 degrees would be refused
+// by the rule at the game's draw, docs/WORLD-SPAWNS.md).
+inline float ViewOf(const Zone& z, float ruleHalfDeg = 0.0f) {
+    const float own = z.source == Source::Battlefield ? kBfViewHalfRad : kViewHalfRad;
+    return std::max(own, ruleHalfDeg * 0.0174532925f);
+}
 inline float SpacingOf(const Zone& z, const Settings& s) {
     return z.source == Source::Battlefield ? std::min(kBfSpacingM, s.spacingM) : s.spacingM;
 }
@@ -693,10 +765,49 @@ inline const char* RefusalName(int code) {
         case 6: return "too near a live group of the pool";
         case 7: return "too near a live group of its pool group";
         case 8: return "too near the same proxy's group";
+        case 9: return "in the onryō's view (the mod's rule, SpawnView.h)";
         default: return "refused";
     }
 }
-inline constexpr int kRefusalKinds = 9;
+inline constexpr int kRefusalKinds = 10;
+inline constexpr int kRefusedInView = 9;  // not the game's: the mod's never-in-view rule
+
+// --- The open world's pools (docs/WORLD-SPAWNS.md) ------------------------------------------------
+
+inline constexpr int kEncJapanese = 0, kEncMongolOnly = 3, kEncMongolHostage = 4, kEncPredator = 15, kEncPrey = 16;
+inline constexpr uint32_t kAnimalMask = (1u << kEncPredator) | (1u << kEncPrey);
+// A pool of animals only (Prey, Predator; not the guide fox): `animals` counts and caps its groups.
+inline bool AnimalPool(uint32_t mask) { return mask && (mask & ~kAnimalMask) == 0; }
+// A pool of people: `mongols` thins its spacing.
+inline bool PeoplePool(uint32_t mask) { return (mask & kPeopleMask) != 0; }
+// The game's OnRoad pool kind (pool +0x20).
+inline constexpr int32_t kOnRoad = 1;
+
+// The people's spacing with `mongols` (a third with 3), never under kLeastMongolSpacingCm, never
+// more than the game's own.
+inline float MongolSpacing(float gameCm, int mongols) {
+    if (!(gameCm > 0.0f) || mongols <= 1) return gameCm;
+    return std::min(gameCm, std::max(gameCm / static_cast<float>(mongols), kLeastMongolSpacingCm));
+}
+
+// Whether this road draw of Japanese travellers is made Mongol: `roadsPct` of them, evenly (an
+// accumulator, not a die: the same numbers every run).
+inline bool RoadSwapDue(int roadsPct, int* acc) {
+    if (roadsPct <= 0 || !acc) return false;
+    *acc += roadsPct;
+    if (*acc < 100) return false;
+    *acc -= 100;
+    return true;
+}
+
+// Whether a spot is within kRoadFreedCm of a freed place (`freed`: their places, flat).
+inline bool NearFreed(const float spot[3], const std::vector<std::pair<float, float>>& freed) {
+    for (const auto& f : freed) {
+        const float dx = spot[0] - f.first, dy = spot[1] - f.second;
+        if (dx * dx + dy * dy < kRoadFreedCm * kRoadFreedCm) return true;
+    }
+    return false;
+}
 
 // --- The zones' states ---------------------------------------------------------------------------
 
@@ -809,7 +920,7 @@ public:
             }
             if (r.phase == Phase::Waiting) {
                 const float d = haveJin ? detail::Flat(zones_[i].at, jin) / 100.0f : -1.0f;
-                const bool seen = viewKnown && InView(zones_[i].at, eye, yaw, ViewOf(zi));
+                const bool seen = viewKnown && InView(zones_[i].at, eye, yaw, ViewOf(zi, s.viewHalfDeg));
                 if (!haveJin) {
                     Move(i, Phase::Idle, nowMs, "the onryō's place not known", lines);
                 } else if (d < NearOf(zi, s) || d > s.farM) {
@@ -835,7 +946,7 @@ public:
             const Zone& z = zones_[i];
             if (z.source == Source::Battlefield ? OwnerBusy(z.owner) >= z.ownerWant : live >= s.live) continue;
             const float d = detail::Flat(z.at, jin) / 100.0f;
-            const Why w = WakeWhy(d, viewKnown, viewKnown && InView(z.at, eye, yaw, ViewOf(z)), s, NearOf(z, s));
+            const Why w = WakeWhy(d, viewKnown, viewKnown && InView(z.at, eye, yaw, ViewOf(z, s.viewHalfDeg)), s, NearOf(z, s));
             anyInView = anyInView || w == Why::InView;
             if (w == Why::Due && d < bestM) {
                 bestM = d;
@@ -1024,7 +1135,7 @@ inline std::string SummaryLine(size_t zones, size_t autoZones, size_t placeZones
                   "%d resting, %d paused; so far woke %d, spawned %d, cleared %d, taken away %d, slept %d; refusals: "
                   "in view %d, no free proxy %d, spot %d (nav %d, spacing %d, no entry %d); dead proxies swapped %d",
                   zones, autoZones, placeZones, on ? "" : " (OFF)", c.live, liveCap, c.waiting, c.dormant, c.resting,
-                  c.paused, c.woke, c.spawned, c.cleared, c.takenAway, c.slept, c.inView, c.noProxy,
+                  c.paused, c.woke, c.spawned, c.cleared, c.takenAway, c.slept, c.inView + c.refusals[kRefusedInView], c.noProxy,
                   c.refusals[0] + c.refusals[1] + c.refusals[2] + c.refusals[4] + c.refusals[5] + c.refusals[6] +
                       c.refusals[7] + c.refusals[8],
                   c.refusals[4] + c.refusals[5], c.refusals[6] + c.refusals[7] + c.refusals[8], c.refusals[1],

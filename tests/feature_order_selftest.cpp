@@ -258,7 +258,8 @@ void Same(const char* name, const std::vector<std::string>& got, const std::vect
     }
 }
 
-const std::vector<std::string> kSkip = {"std", "safetyhook", "switches", "shipped", "runoverride"};
+// `game`: the memory gate (core/GameWrite.h): the hub's world generation (game::NoteWorld), not a feature.
+const std::vector<std::string> kSkip = {"std", "safetyhook", "switches", "shipped", "runoverride", "game"};
 // Start() keeps the hub's own hooks (safetyhook::create_mid) in its sequence: the table's
 // installs must stay at the same points among them.
 const std::vector<std::string> kStartSkip = {"std", "switches", "shipped", "runoverride"};
@@ -589,7 +590,7 @@ const std::vector<std::string> kRows = {
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "bigjump::TableRow", "wartable::TableRow", "gameinv::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
     "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow", "attacklunge::TableRow",
-    "appearance::TableRow", "creator::TableRow",
+    "appearance::TableRow", "creator::TableRow", "spiritcreator::TableRow", "reinforce::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -724,6 +725,8 @@ std::string RowFile(const std::string& row) {
         {"attacklunge::TableRow", "game/LungeGame"},
         {"appearance::TableRow", "game/AppearanceGame"},
         {"creator::TableRow", "game/SamuraiCreatorGame"},
+        {"spiritcreator::TableRow", "game/SpiritCreatorGame"},
+        {"reinforce::TableRow", "game/ReinforceGame"},
         {"seamless::XrRow", "game/SeamlessBootGame"},
         {"fade::TableRow", "xr/Fade"},
         {"xr::debugpanellayer::TableRow", "xr/DebugPanelLayer"},
@@ -904,7 +907,7 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
 // Start() before P3: every namespaced call (the hub's own hooks with their sites, the features'
 // installs with their arguments) and CountPath, in order, read from the pre-P3 hub.
 const std::vector<std::string> kStartBefore = {
-    "migrate::Apply(dir, date)",  // switch files brought up to today's defaults (SwitchMigrate.h, 2026-12-15)
+    "migrate::Apply(dir, date, jutsu::SignLineFits)",  // switch files brought up to today's defaults (SwitchMigrate.h, 2026-12-15)
     "migrate::LogLine(r)",
     "spawnzones::Install(base, dir)",  // zones.txt (SpawnZonesGame.cpp, 2026-12-14): its state-6 hooks
     "safetyhook::create_mid(base + kSetPose, &OnSetPose)",
@@ -1078,6 +1081,8 @@ const std::vector<std::string> kBodyBefore = {
     "enemies::HordeTick(eye, gaze, bodyHero)",
     "legends::Tick(jin, bodyHero)",
     "spirit::Step(b.jin)",
+    // The spirit creator's stage B (DeadSamuraiGame.h, 2026-12-18): Jin's feet and the gaze, after the gaze.
+    "deadsamurai::OnBody(c)",
 };
 
 // The XR thread's frame before P6: the hub's sequence, from the pair's log to the first frame's
@@ -1137,7 +1142,7 @@ void TestEffective(const std::string& root) {
           "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)",
-          "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)"});
+          "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "spiritcreator::ReadSwitch(dir)", "reinforce::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
     // `Scripted && site == kMenuReturn` as menu and `Scripted && site != kMenuReturn` as
@@ -1156,7 +1161,7 @@ void TestEffective(const std::string& root) {
           "legendsworld::NoteImage(gameplay, menu)", "fightblur::NoteImage(gameplay, menu)",
           "challenge::GameThreadStep()", "rescue::OnImage(ctx)", "systemicdump::NoteImage(gameplay, menu)", "bigjump::NoteImage(jin, gameplay)", "gameinv::OnImage(ctx)", "storyprobe::NoteImage()",
           "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "spirit::NoteImage(c)", "gamesound::Tick()",
-          "combatfxprobe::NoteImage(gameplay)"});
+          "combatfxprobe::NoteImage(gameplay)", "reinforce::NoteImage(gameplay, menu)"});
 
     // The blend: before P4, the hub's own lines in order, with its own two calls between (they
     // stay); the table's call after them had no blend row. `xr::Active()` and `steady::` are the
@@ -1313,6 +1318,7 @@ const std::vector<std::string> kControlBefore = {
     "damage_power.txt", "damagepower::SetFile(exists, text)", "damage.txt", "hitskill::SetFile(exists, text)",
     "dismember.txt", "dismember::SetFile(exists, text)", "death_probe.txt", "deathprobe::SetFile(exists, text)",
     "death_anims.txt", "deathprobe::SetAnimsFile(exists, text)", "ragdoll.txt", "ragdoll::SetFile(exists, text)",
+    "corpse_hits.txt", "ragdoll::SetHitsFile(exists, text)",
     "hit_react.txt", "hitreact::SetFile(exists, text)",
     "enemy_weapons.txt", "enemyweapons::SetFile(exists, text)", "blood.txt", "blood::SetFile(exists, text)",
     "gash.txt", "gash::SetFile(exists, text)", "headwear::Poll(dir)", "no_arrow_assist.txt",
@@ -1321,7 +1327,9 @@ const std::vector<std::string> kControlBefore = {
     "realhit::SetAnimals(switches::SwitchOn(dir, L\"animal_hits.txt\"))", "animal_hits.txt", "hit_tag.txt",
     "realhit::SetExtraTag(tag)", "guard_react.txt", "realhit::SetGuardReact(react != 0)", "hit_kind.txt",
     "realhit::SetHitKind(kind)", "enemy_dodge.txt",
-    "enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0, brutepress::ParseShares(text))", "enemy_defend.txt",
+    "enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0, brutepress::ParseShares(text))",
+    // enemy_react.txt (EnemyAIReact.h, 2026-12-18): read in enemydodge's row, after enemy_dodge.txt.
+    "enemy_react.txt", "enemy_defend.txt",
     "enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)))",
     "enemydefend::Parse(text, static_cast<bool>(file))", "enemy_block_anim.txt", "kage_kill_anim.txt",
     "enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)), enemyreaction::ParseKill(killText, static_cast<bool>(kill)))",
@@ -1345,7 +1353,7 @@ const std::vector<std::string> kControlBefore = {
     "fightblur::SetSettings(combatfx::Parse(exists, text, noFx))", "mushin_wind.txt",
     "mushin::SetWindSettings(exists, text)", "mushin_layers.txt", "mushin::SetLayers(exists, text)",
     "movesolve::SetProbe(switches::SwitchOn(dir, L\"movement_probe.txt\"), dir)", "movement_probe.txt",
-    "kage_kubi.txt", "ghost_host.txt", "realhit::SetGhostHost(exists, text)", "iai.txt", "chi_homura.txt",
+    "kage_kubi.txt", "ghost_host.txt", "iai.txt", "chi_homura.txt",
     "chihomura::SetSettings(exists, text)", "grass_touch.txt", "grasstouch::SetSettings(exists, text)", "raiken.txt", "ibuki.txt",
     "legends_enemies.txt", "legends::SetSettings(exists, text)", "oni.txt", "challenge::EverStarted()",
     "enemies::HordeBigBattle()", "mushin::SetUnlocked(true)",
@@ -1373,7 +1381,7 @@ const std::vector<std::string> kControlBefore = {
     "hitlog::SetStateLog(switches::SwitchOn(dir, L\"melee_tags.txt\"))", "melee_tags.txt",
     "hitlog::SetRecording(switches::SwitchOn(dir, L\"record_states.txt\"))", "record_states.txt", "self_touch.txt",
     "hand_touch.txt", "no_sword_body.txt", "no_weapon_pull.txt", "no_throw_release.txt", "no_weapon_grip.txt",
-    "no_katana.txt", "equipment::ReadSwitch(dir)", "no_two_hand.txt", "no_weapon_collide.txt",
+    "no_katana.txt", "equipment::ReadSwitch(dir)", "no_two_hand.txt", "second_grip.txt", "no_weapon_collide.txt",
     "no_sheathe_guard.txt", "physical_sword.txt", "blade_layers.txt", "no_room_steps.txt", "room_scale.txt",
     "room_scale.txt", "roommove::SetStrict(roomMode.strict)", "no_saddle_lead.txt", "no_mount_lead_zero.txt",
     "recenter.txt", "pose_test.txt", "no_body_follow.txt", "neck_offset.txt", "no_leg_follow.txt",
@@ -1394,7 +1402,7 @@ const std::vector<std::string> kControlBefore = {
     "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
     "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
+    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "spiritcreator::ReadSwitch(dir)", "reinforce::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
@@ -1409,14 +1417,14 @@ const std::vector<std::string> kControlWho = {
     "AfterCombatPace hitskill::TableRow: damage.txt",
     "AfterCombatPace dismember::TableRow: dismember.txt",
     "AfterCombatPace deathprobe::TableRow: death_probe.txt death_anims.txt",
-    "AfterCombatPace ragdoll::TableRow: ragdoll.txt",
+    "AfterCombatPace ragdoll::TableRow: ragdoll.txt corpse_hits.txt",
     "AfterCombatPace hitreact::TableRow: hit_react.txt",
     "AfterCombatPace enemyweapons::TableRow: enemy_weapons.txt",
     "AfterCombatPace blood::TableRow: blood.txt",
     "AfterCombatPace gash::TableRow: gash.txt",
     "AfterCombatPace headwear::TableRow: headwear::Poll(dir)",
     "AfterArrowAssist realhit::TableRow: no_heavy_swing.txt prop_hits.txt animal_hits.txt hit_tag.txt guard_react.txt hit_kind.txt",
-    "AfterArrowAssist enemydodge::TableRow: enemy_dodge.txt",
+    "AfterArrowAssist enemydodge::TableRow: enemy_dodge.txt enemy_react.txt",
     "AfterArrowAssist enemydefend::TableRow: enemy_defend.txt",
     "AfterArrowAssist enemyreaction::TableRow: enemy_block_anim.txt kage_kill_anim.txt",
     "AfterReactions realhit::TableRow: aim_target.txt pair_react.txt react_solo.txt react_browse.txt",
@@ -1480,6 +1488,8 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear attacklunge::TableRow: attacklunge::ReadSwitch(dir)",
     "AfterViewNear appearance::TableRow: appearance::ReadSwitch(dir)",
     "AfterViewNear creator::TableRow: creator::ReadSwitch(dir)",
+    "AfterViewNear spiritcreator::TableRow: spiritcreator::ReadSwitch(dir)",
+    "AfterViewNear reinforce::TableRow: reinforce::ReadSwitch(dir)",
 };
 
 void TestControl(const std::string& root, bool print) {

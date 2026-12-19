@@ -15,6 +15,8 @@
 //   words today's text has that the file lacks are added at its end (Merged; Tuned when today
 //   adds nothing);
 // - anything else is the player's own and is left alone (Custom).
+// A line of today's that would get in the way of the player's own is not added (Fits: hand_signs.txt's
+// spells, JutsuArts.h SignLineFits).
 // A file changed is backed up first as <name>.bak-<date> (never written over: -2, -3...). Each
 // file is looked at once per text of today's: tsushimavr_migrated.txt keeps "<name> <hash>", so a
 // player who changes a file back after a migration keeps that until the default changes again.
@@ -133,9 +135,13 @@ inline std::vector<std::string> Keys(const std::vector<std::string>& lines, cons
     return out;
 }
 
+// Whether today's `line` may be added to the player's text (a file whose lines can clash).
+using Fits = bool (*)(const std::string& player, const std::string& line);
+
 // What to do with a player's file: `today` is today's shipped text, `past` every text shipped
-// for it (today's may be among them).
-inline Result Decide(const std::string& player, const std::string& today, const std::vector<std::string>& past) {
+// for it (today's may be among them). `fits`: which of today's new lines may be added (nullptr: all).
+inline Result Decide(const std::string& player, const std::string& today, const std::vector<std::string>& past,
+                     Fits fits = nullptr) {
     Result r;
     const auto P = Lines(player);
     const auto T = Lines(today);
@@ -170,7 +176,8 @@ inline Result Decide(const std::string& player, const std::string& today, const 
             if (Comment(line) || Tokens(line).empty()) continue;
             const std::string& key = kt[k++];
             if (key[0] == '#') continue;  // a value by its place is the player's
-            if (!have.count(key) && taken.insert(key).second) r.added.push_back(line);
+            if (have.count(key) || (fits && !fits(player, line))) continue;
+            if (taken.insert(key).second) r.added.push_back(line);
         }
         if (r.added.empty()) {
             r.outcome = Outcome::Tuned;
@@ -264,8 +271,9 @@ inline bool Replace(const std::wstring& path, const std::string& text) {
 }
 
 // The mod's start: migrates the shipped switch files in `dir` (ending in a slash). `date` names
-// the backups (YYYYMMDD). Returns one report per file looked at this start.
-inline std::vector<Report> Apply(const std::wstring& dir, const std::string& date) {
+// the backups (YYYYMMDD). `signs`: hand_signs.txt's Fits. Returns one report per file looked at this
+// start.
+inline std::vector<Report> Apply(const std::wstring& dir, const std::string& date, Fits signs = nullptr) {
     std::vector<Report> reports;
     const std::string ledgerBefore = shipped::ReadAll(dir + kLedgerFile);
     std::map<std::string, std::string> ledger = ParseLedger(ledgerBefore);
@@ -280,7 +288,7 @@ inline std::vector<Report> Apply(const std::wstring& dir, const std::string& dat
         if (seen != ledger.end() && seen->second == hash) continue;
         Report rep;
         rep.name = name;
-        const Result r = Decide(player, d.text, PastTexts(name));
+        const Result r = Decide(player, d.text, PastTexts(name), name == "hand_signs.txt" ? signs : nullptr);
         rep.outcome = r.outcome;
         rep.added = r.added;
         if (r.outcome == Outcome::Replaced || r.outcome == Outcome::Merged) {

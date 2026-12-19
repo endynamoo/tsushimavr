@@ -19,11 +19,14 @@
 #include "game/ChiHomuraGame.h"
 #include "game/GamePiecesGame.h"
 #include "game/IntroHorde.h"
+#include "game/JinDown.h"
 #include "game/JinState.h"
 #include "game/NativeDrop.h"
+#include "game/HurtReactGame.h"
 #include "game/ShieldSoundGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpiritCreatorGame.h"
 #include "game/SpiritFxGame.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
@@ -115,6 +118,8 @@ uint64_t g_graphReadAt = 0;
 bool g_title = false;
 bool g_prologue = false;
 bool g_wasSpiritDone = false;
+bool g_wakeDue = false;       // the spirit start's wake, not played yet (held by the samurai creator's moment)
+bool g_wakeHeldSaid = false;  // its wait said in the log
 uint32_t g_refusedSaid = 0;
 
 // The smoke, asked on the image, played on the blend (psys) or the body (bomb).
@@ -156,6 +161,81 @@ float OnReviveCost(uintptr_t hero) {
     return ReviveCost(cost, true);
 }
 
+// --- The down is the dying (JinDown.h, 2026-12-18) -----------------------------------------------
+// [static, the pinned exe] The down's end, +0x8FB990(hero, out): [hero+0x3E00] (when he went down,
+// the game's clock in 1/1440 s, +0x8E1EC0 adds the seconds) + 10 s with the revive offered, else
+// 3.5 s (+0x13B1308); 0x7FFFFFFF when he is not downed. The downed update (+0xB86682) compares the
+// clock with it, and once past it moves him on to his death by its own killing hit, submitted at
+// +0xB86856 (`call +0x85AA40`, the hits' submit, mode 1). The hook takes the blows' cut off the end
+// it gives: the game's own path to his death, only sooner. Nothing of his is written.
+constexpr uint8_t kDownEndStart[16] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83,
+                                       0xEC, 0x30, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0xFA};
+constexpr uint32_t kDownEndBack = 0x24;      // the function's start, before kWindow's piece
+constexpr uintptr_t kDownTime = 0x3E00;      // int: when he went down (the game's clock)
+constexpr uintptr_t kDownKillCall = 0xB86856;  // the downed update's submit of his killing hit
+constexpr uintptr_t kSubmit = 0x85AA40;        // the hits' submit (BlockHit.cpp kSubmit)
+safetyhook::InlineHook g_downEndHook;
+std::atomic<uintptr_t> g_downKillReturn{0};  // +0xB8685B once its call is checked, else 0
+std::atomic<float> g_downBlow{1.5f};         // spirit.txt `down_blow`
+std::atomic<int32_t> g_downStart{0};         // the down the cut is for (his +0x3E00)
+std::atomic<int32_t> g_downCut{0};           // its cut, in the game's ticks
+std::atomic<int32_t> g_downCutSaid{0};
+std::mutex g_blowLock;
+jindown::DownBlows g_blows;  // g_blowLock
+uint64_t g_downAt = 0;       // the game's thread: GetTickCount64 at the down (NoteImage)
+
+int32_t ClockNow() {
+    int32_t clock = 0;
+    return g_base && Read(g_base + nativedrop::kClockOffset, &clock, sizeof(clock)) ? clock : 0;
+}
+
+int32_t* OnDownEnd(uintptr_t hero, int32_t* out) {
+    int32_t* end = g_downEndHook.call<int32_t*>(hero, out);
+    if (!end || !g_final.load(std::memory_order_relaxed) || hero != g_jin.load(std::memory_order_relaxed)) {
+        return end;
+    }
+    const int32_t cut = g_downCut.load(std::memory_order_relaxed);
+    int32_t start = 0;
+    if (cut <= 0 || !Read(hero + kDownTime, &start, sizeof(start)) ||
+        start != g_downStart.load(std::memory_order_relaxed)) {
+        return end;
+    }
+    const int32_t was = *end;
+    *end = jindown::EndAfterCut(was, cut);
+    if (was != jindown::kNever && g_downCutSaid.exchange(cut, std::memory_order_relaxed) != cut) {
+        Log("%s: the down's end asked: %.2f s after the down, not %.2f (cut %.2f s): %.2f s left by the game's "
+            "clock; past it the game moves the samurai on to death itself",
+            kName, static_cast<double>(*end - start) / jindown::kTicksPerSecond,
+            static_cast<double>(was - start) / jindown::kTicksPerSecond,
+            static_cast<double>(cut) / jindown::kTicksPerSecond,
+            static_cast<double>(*end - ClockNow()) / jindown::kTicksPerSecond);
+    }
+    return end;
+}
+
+void InstallDownEnd(uintptr_t base) {
+    const uintptr_t fn = base + g_found[kWindow].at - kDownEndBack;
+    const bool startOk = std::memcmp(reinterpret_cast<const void*>(fn), kDownEndStart, sizeof(kDownEndStart)) == 0;
+    if (startOk) {
+        g_downEndHook = safetyhook::create_inline(reinterpret_cast<void*>(fn), reinterpret_cast<void*>(&OnDownEnd));
+    }
+    // The downed update's submit of his killing hit: `E8 rel32` to the hits' submit.
+    uint8_t call[5] = {};
+    const bool read = Read(base + kDownKillCall, call, sizeof(call));
+    int32_t rel = 0;
+    std::memcpy(&rel, call + 1, sizeof(rel));
+    const bool callOk = read && call[0] == 0xE8 &&
+                        base + kDownKillCall + sizeof(call) + static_cast<int64_t>(rel) == base + kSubmit;
+    g_downKillReturn.store(callOk ? base + kDownKillCall + sizeof(call) : 0, std::memory_order_relaxed);
+    Log("%s: the down's end +0x%llX %s; its killing hit's submit +0x%llX %s: %s", kName,
+        static_cast<unsigned long long>(fn - base),
+        !startOk ? "NOT as expected (not hooked)" : g_downEndHook ? "hooked" : "the hook FAILED",
+        static_cast<unsigned long long>(kDownKillCall), callOk ? "found" : "NOT as expected",
+        callOk ? "with final death, a blow on the downed samurai is dropped (no reaction) and cuts the down "
+                 "(spirit.txt down_blow)"
+               : "the blows on the downed samurai go to the game as before");
+}
+
 void OnAudioSpawn(SafetyHookContext& ctx) {
     // A silent signal bomb's own sounds (SmokeAtPointGame.h Muted: fortress_react's and raids'
     // far signal columns), whatever spirit.txt says.
@@ -168,11 +248,14 @@ void OnAudioSpawn(SafetyHookContext& ctx) {
     // place (+0x80).
     if (ctx.r9 != ~0ull) {
         uintptr_t entity = 0, place = 0;
-        if (Read(ctx.rsp + 0x70, &entity, sizeof(entity)) && Read(ctx.rsp + 0x80, &place, sizeof(place)) &&
-            shieldsound::DropCue(ctx.r9, ctx.rdx, entity, place)) {
+        const bool read =
+            Read(ctx.rsp + 0x70, &entity, sizeof(entity)) && Read(ctx.rsp + 0x80, &place, sizeof(place));
+        if (read && shieldsound::DropCue(ctx.r9, ctx.rdx, entity, place)) {
             ctx.r9 = ~0ull;
             return;
         }
+        // A real hit's sound (HurtReactGame.h): the game's own flesh cue heard on him is not doubled.
+        if (read) hurtreact::NoteCue(ctx.r9, ctx.rdx, entity, place);
     }
     const uint64_t bomb = g_bomb.load(std::memory_order_relaxed);
     if (!bomb) return;
@@ -314,6 +397,7 @@ void Install(uintptr_t base) {
     g_costHook = safetyhook::create_inline(reinterpret_cast<void*>(base + g_found[kCost].at),
                                            reinterpret_cast<void*>(&OnReviveCost));
     g_hooked.store(static_cast<bool>(g_costHook), std::memory_order_relaxed);
+    InstallDownEnd(base);
     Log("%s: the revive's cost +0x%X and both offers (the down's end +0x%X, the revive self +0x%X) "
         "found: %s",
         kName, g_found[kCost].at, g_found[kWindow].at, g_found[kSelfRevive].at,
@@ -325,6 +409,8 @@ void Remove() {
     g_final.store(false, std::memory_order_relaxed);
     g_keep.store(false, std::memory_order_relaxed);
     g_costHook = {};
+    g_downEndHook = {};
+    g_downKillReturn.store(0, std::memory_order_relaxed);
     g_audioHook = {};
     fxgame::Remove();
     g_hooked.store(false, std::memory_order_relaxed);
@@ -343,6 +429,7 @@ void ReadSwitch(const std::wstring& dir) {
     }
     g_on.store(s.on, std::memory_order_relaxed);
     g_soundWay.store(static_cast<int>(s.sound), std::memory_order_relaxed);
+    g_downBlow.store(s.downBlow, std::memory_order_relaxed);
     if (!s.on) {
         g_final.store(false, std::memory_order_relaxed);
         g_keep.store(false, std::memory_order_relaxed);
@@ -356,6 +443,12 @@ void ReadSwitch(const std::wstring& dir) {
             s.finalDeath && !g_hooked.load(std::memory_order_relaxed) ? " (but the revive's code was not hooked)" : "",
             s.hard ? "ON" : "off", s.hard ? "stay where they fell" : "are given back",
             s.delayMs, s.wake ? "; the wake on the shore too" : "", s.anytime ? "; ANYTIME: no gate (tests)" : "");
+        Log("%s: spirit.txt: down_blow %.1f s (with final death, each blow on the downed samurai is dropped, "
+            "no reaction, and %s)",
+            kName, s.downBlow,
+            s.downBlow >= kMostDownBlow ? "the first one ends the down"
+            : s.downBlow > 0.0f         ? "cuts that much off the down's end"
+                                        : "leaves the down's length alone");
         Log("%s: spirit.txt: sound %s (%s; the cue %016llX%s%s)", kName, SoundWayName(s.sound),
             s.sound == SoundWay::Legends ? "the spirit's smoke bomb's own sound dropped, the Legends spawn-in played on Jin"
             : s.sound == SoundWay::Off   ? "the spirit's smoke bomb's own sound dropped, nothing played"
@@ -428,16 +521,36 @@ void NoteImage(const feature::ImageCtx& image) {
         const bool final = g_final.load(std::memory_order_relaxed);
         switch (e) {
             case DeathEvent::Downed:
-                Log("%s: Jin is DOWN%s", kName,
+                g_downAt = now;
+                Log("%s: Jin is DOWN%s%s", kName,
                     final ? ": death is final (the game's revive will not be offered; the down ends "
-                            "in about 3.5 s)"
+                            "in about 3.5 s); the down is the dying: the hands let go now"
                           : open ? " (final_death off: the game's revive stands)"
-                                 : " (the gate is closed: the game's revive stands)");
+                                 : " (the gate is closed: the game's revive stands)",
+                    final && g_downKillReturn.load(std::memory_order_relaxed)
+                        ? ", and each blow on the samurai in it is dropped (no reaction) and brings the death closer"
+                        : "");
                 break;
-            case DeathEvent::Died:
-                Log("%s: Jin DIED%s%s", kName, final ? ": no getting back up" : "",
-                    s.hard && open ? "; hard: the weapons he dropped stay where they fell" : "");
+            case DeathEvent::Died: {
+                int32_t start = 0;
+                const bool startRead = jin && Read(jin + kDownTime, &start, sizeof(start));
+                int blows = 0;
+                {
+                    std::lock_guard lock(g_blowLock);
+                    blows = startRead ? g_blows.Count(start) : 0;
+                }
+                char down[160] = "";
+                if (g_downAt && now >= g_downAt && now - g_downAt <= 120000) {
+                    std::snprintf(down, sizeof(down), "; %.2f s after the down, %d blow(s) in it (the down cut %.2f s)",
+                                  static_cast<double>(now - g_downAt) / 1000.0, blows,
+                                  static_cast<double>(jindown::CutTicks(blows, g_downBlow.load(std::memory_order_relaxed))) /
+                                      jindown::kTicksPerSecond);
+                }
+                g_downAt = 0;
+                Log("%s: Jin DIED%s%s%s", kName, final ? ": no getting back up" : "",
+                    s.hard && open ? "; hard: the weapons he dropped stay where they fell" : "", down);
                 break;
+            }
             case DeathEvent::GotUp:
                 Log("%s: %s", kName,
                     final ? "death is final, yet Jin GOT UP from the down (a revive the hook did not "
@@ -492,7 +605,23 @@ void NoteImage(const feature::ImageCtx& image) {
     in.dead = lifeNow == Life::Dead || lifeNow == Life::Downed;
     in.restart = restart;
     in.travelled = travelled;
-    in.wake = s.wake && spiritDone && !g_wasSpiritDone;
+    // The wake waits while the spirit start's "Create your samurai" moment holds it (spirit_creator.txt,
+    // SpiritCreatorGame.h): the onryō rises once the samurai is made.
+    if (s.wake && spiritDone && !g_wasSpiritDone) {
+        g_wakeDue = true;
+        g_wakeHeldSaid = false;
+    }
+    if (!spiritDone) g_wakeDue = false;
+    const bool wakeHeld = g_wakeDue && spiritcreator::HoldsWake();
+    if (wakeHeld && !g_wakeHeldSaid) {
+        g_wakeHeldSaid = true;
+        Log("%s: the wake on the shore waits for the samurai creator's Rise (spirit_creator.txt)", kName);
+    }
+    in.wake = g_wakeDue && !wakeHeld;
+    if (in.wake) {
+        if (g_wakeHeldSaid) Log("%s: the wake on the shore let go (the samurai creator's moment ended)", kName);
+        g_wakeDue = false;
+    }
     in.delayMs = s.delayMs;
     g_wasSpiritDone = spiritDone;
     const Why why = g_spawns.Update(in);
@@ -667,6 +796,74 @@ bool KeepWeaponsAtDeath(const char* site) {
 }
 
 bool DeathIsFinal() { return g_final.load(std::memory_order_relaxed); }
+
+uintptr_t DownKillReturn() { return g_downKillReturn.load(std::memory_order_relaxed); }
+
+jindown::DownHit OnDownHit(uintptr_t striker, uint32_t id, bool fromDownEnd, int32_t pairState) {
+    bool healthRead = false, lifeRead = false;
+    float health = 0.0f;
+    int32_t life = -1;
+    realhit::JinState(&healthRead, &health, &lifeRead, &life);
+    const bool downed = LifeOf(lifeRead, life, healthRead, health) == Life::Downed;
+    // Without the killing hit's submit checked, nothing is dropped: it could be his death's.
+    const bool final = g_final.load(std::memory_order_relaxed) && g_downKillReturn.load(std::memory_order_relaxed);
+    const jindown::DownHit h = jindown::OnDownHit(downed, final, fromDownEnd, striker != 0, pairState);
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    int32_t start = 0;
+    if (h == jindown::DownHit::Pass || !jin || !Read(jin + kDownTime, &start, sizeof(start))) {
+        return h;
+    }
+    const uint64_t now = GetTickCount64();
+    static int32_t saidStart = 0;
+    static uint32_t saidId = 0;
+    static uintptr_t saidStriker = 0;
+    if (h == jindown::DownHit::Game) {
+        if (saidStart != start || saidStriker != 0) {
+            saidStart = start;
+            saidStriker = 0;
+            int blows = 0;
+            {
+                std::lock_guard lock(g_blowLock);
+                blows = g_blows.Count(start);
+            }
+            Log("%s: the down is over: the game's own killing hit on the samurai goes through (%d blow(s) in the "
+                "down, %.2f s since it began by the game's clock)",
+                kName, blows, static_cast<double>(ClockNow() - start) / jindown::kTicksPerSecond);
+        }
+        return h;
+    }
+    if (h == jindown::DownHit::Pair) {
+        if (saidStart != start || saidStriker != striker || saidId != id) {
+            saidStart = start;
+            saidStriker = striker;
+            saidId = id;
+            Log("%s: a hit on the downed samurai by %llX (attack %u) while a pair has the samurai (pair state %d): "
+                "goes to the game (its own kill move)",
+                kName, static_cast<unsigned long long>(striker), id, pairState);
+        }
+        return h;
+    }
+    bool fresh = false;
+    int blows = 0;
+    {
+        std::lock_guard lock(g_blowLock);
+        fresh = g_blows.Blow(start, striker, id, now);
+        blows = g_blows.Count(start);
+    }
+    if (fresh) {
+        const float per = g_downBlow.load(std::memory_order_relaxed);
+        const int32_t cut = jindown::CutTicks(blows, per);
+        if (blows == 1) g_downCutSaid.store(0, std::memory_order_relaxed);  // a new down's first
+        g_downStart.store(start, std::memory_order_relaxed);
+        g_downCut.store(cut, std::memory_order_relaxed);
+        Log("%s: blow %d on the downed samurai by %llX (attack %u), %.2f s into the down: DROPPED at the submit "
+            "(no damage, no reaction: the down is not started again); the down cut %.2f s in all (down_blow %.1f)",
+            kName, blows, static_cast<unsigned long long>(striker), id,
+            static_cast<double>(ClockNow() - start) / jindown::kTicksPerSecond,
+            static_cast<double>(cut) / jindown::kTicksPerSecond, per);
+    }
+    return h;
+}
 
 void OnDeath(DeathListener listener) {
     if (!listener) return;

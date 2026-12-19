@@ -19,6 +19,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/IntroHorde.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
@@ -27,6 +28,7 @@
 #include "game/PsysIndexGame.h"
 #include "game/PsysLookupGame.h"
 #include "game/RealHit.h"
+#include "game/UramiGame.h"
 #include "render/Flame.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
@@ -182,6 +184,7 @@ std::atomic<uint64_t> g_signClick{0};  // CastFromSign: when, 0 none
 std::atomic<float> g_signPower{1.0f};  // CastFromSign's (Jutsu.h PowerOf)
 std::atomic<float> g_burnPower{1.0f};  // the burn's: an empowered one steals more (the heal)
 std::atomic<bool> g_active{false};
+std::atomic<const char*> g_douse{nullptr};  // Douse: why, until the pose job puts it out
 std::atomic<uint64_t> g_activeTick{0};  // the pose job's last look while it burns
 constexpr uint64_t kPoseFreshMs = 250;
 constexpr uint64_t kClickFreshMs = 500;
@@ -201,6 +204,9 @@ std::mutex g_feetLock;
 float g_feet[3] = {};
 uint64_t g_feetTick = 0;
 constexpr uint64_t kFeetFreshMs = 500;
+// Urami's marks take the flame's last slots (none of the blade's, with at most kBladeMost there).
+constexpr int kMarkTongues = flame::kTongues - flame::kBladeMost;
+static_assert(kMarkTongues == urami::kMarkFires);
 
 // The game's thread: 1 start asked, 2 stop asked (the pose job asks; GameTick does).
 std::atomic<int> g_ask{0};
@@ -979,7 +985,11 @@ void SetProbe(bool on, float radius) {
     }
 }
 
+// The name on the banners: the fire is Urami's while urami.txt is there.
+const char* ShownName() { return urami::On() ? urami::kName : kName; }
+
 void EndBurn(const char* why) {
+    g_douse.store(nullptr, std::memory_order_relaxed);
     g_active.store(false, std::memory_order_relaxed);
     g_ask.store(2, std::memory_order_relaxed);
     xr::CuePulse(0.35f, 80);
@@ -1083,10 +1093,21 @@ void SetSettings(bool exists, const std::string& text) {
     }
 }
 
+// chi_homura.txt's, as Urami uses them while urami.txt is there (no steal, the blade's fire only).
 Settings Current() {
-    std::lock_guard lock(g_lock);
-    return g_settings;
+    Settings s;
+    {
+        std::lock_guard lock(g_lock);
+        s = g_settings;
+    }
+    return urami::AdjustChi(s, urami::Current());
 }
+
+void Douse(const char* why) {
+    if (g_active.load(std::memory_order_relaxed)) g_douse.store(why ? why : "doused", std::memory_order_relaxed);
+}
+
+float BurnPower() { return g_burnPower.load(std::memory_order_relaxed); }
 
 bool TakeClick() {
     const uint64_t now = GetTickCount64();
@@ -1120,6 +1141,7 @@ bool CastFromSign(float power) {
     g_signPower.store(power, std::memory_order_relaxed);
     if (!g_on.load(std::memory_order_relaxed)) {
         Log("%s: a sign asked for it: %s", kName, RefuseName(Refuse::Off));
+        jutsu::Say(jutsu::Spell::Urami, jutsu::WhyFor(RefuseName(Refuse::Off)));
         return false;
     }
     g_signClick.store(GetTickCount64(), std::memory_order_relaxed);
@@ -1164,14 +1186,15 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         if (now >= countdownTo) {
             countdownTo = 0;
             countdownShown = 0;
-            xr::debugpanellayer::UpdateBanner("Chi-Homura: ready", kBannerMs, kBannerYawDeg, kBannerPitchDeg);
+            xr::debugpanellayer::UpdateBanner(std::string(ShownName()) + ": ready", kBannerMs, kBannerYawDeg,
+                                              kBannerPitchDeg);
             xr::CuePulse(0.35f, 80);
-            Log("%s: the cooldown is over: \"Chi-Homura: ready\" on the banner", kName);
+            Log("%s: the cooldown is over: \"%s: ready\" on the banner", kName, ShownName());
         } else {
             const uint64_t secs = (countdownTo - now + 999) / 1000;
             if (secs != countdownShown) {
                 countdownShown = secs;
-                xr::debugpanellayer::UpdateBanner(CooldownBanner(countdownTo - now), 1200, kBannerYawDeg,
+                xr::debugpanellayer::UpdateBanner(CooldownBanner(countdownTo - now, ShownName()), 1200, kBannerYawDeg,
                                                   kBannerPitchDeg);
             }
         }
@@ -1250,6 +1273,18 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
             g_activeTick.store(now, std::memory_order_relaxed);
         }
     }
+    // Douse (Urami: no Ki left for a burst): out, as the toggle puts it out.
+    if (const char* doused = g_douse.exchange(nullptr, std::memory_order_relaxed);
+        doused && g_active.load(std::memory_order_relaxed)) {
+        bool stopped = false;
+        {
+            std::lock_guard lock(g_lock);
+            stopped = g_burn.Stop(now);
+        }
+        if (stopped) EndBurn(doused);
+    }
+    // Urami's hum and whine: a sword in a hand, and the right hand's speed against the body.
+    urami::Blade(hands.held || hands.right.taken >= 0, hands.right.speed);
     // `test`: lit by itself whenever the katana is drawn in the hand, kept lit while it stays
     // drawn, out at the sheathe; free, no cooldown, no gesture.
     const bool active = g_active.load(std::memory_order_relaxed);
@@ -1325,9 +1360,9 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         if (stopped) {
             EndBurn(EndName(End::Toggled));
             xr::CuePulse(0.6f, 160);
-            xr::debugpanellayer::ShowBanner("Chi-Homura: off", 2000, kBannerYawDeg, kBannerPitchDeg);
-            Log("%s: turned off by %s: a pulse and \"Chi-Homura: off\" on the banner", kName,
-                fromSign ? "its sign" : fromSword ? "the sword's trigger hold" : "the click");
+            xr::debugpanellayer::ShowBanner(std::string(ShownName()) + ": off", 2000, kBannerYawDeg, kBannerPitchDeg);
+            Log("%s: turned off by %s: a pulse and \"%s: off\" on the banner", kName,
+                fromSign ? "its sign" : fromSword ? "the sword's trigger hold" : "the click", ShownName());
             return;
         }
     }
@@ -1368,7 +1403,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         }
         if (fromSign) jutsu::Refund(jutsu::Spell::ChiHomura, RefuseName(refused));
         if (refused == Refuse::Cooldown) {
-            const std::string line = CooldownBanner(left);
+            const std::string line = CooldownBanner(left, ShownName());
             countdownTo = now + left;
             countdownShown = 0;
             if (!xr::debugpanellayer::UpdateBanner(line, kBannerMs, kBannerYawDeg, kBannerPitchDeg)) {
@@ -1408,7 +1443,8 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
                       std::memory_order_relaxed);
     g_ask.store(1, std::memory_order_relaxed);
     play(Feel::Lit);  // both hands, long and strong: it lights
-    gamesound::PlayFocusStart();
+    // Urami's own synthesized growl (the sign's cast already played it), else the game's focus sound.
+    if (!urami::OnLit(fromSign)) gamesound::PlayFocusStart();
     char lasts[48];
     if (s.timeMs > 0) {
         std::snprintf(lasts, sizeof(lasts), "%.1f s", s.timeMs / 1000.0);
@@ -1423,7 +1459,7 @@ void Drive(uintptr_t base, const Hands& hands, bool riding) {
         cost, lasts,
         s.steal * 100.0f, g_ready.load() == 1 ? "" : "; NO effects (the particle code not found)");
     const float power = g_burnPower.load(std::memory_order_relaxed);
-    if (power > 1.0f) {
+    if (power > 1.0f && s.steal > 0.0f) {
         Log("%s: EMPOWERED (two hands, x%.1f): %.0f%% of each hit's damage back to Jin", kName, power,
             jutsu::EmpoweredShare(s.steal, power) * 100.0f);
     }
@@ -1546,7 +1582,7 @@ void GameTick() {
 }
 
 void OnDamage(uintptr_t target, uintptr_t hit) {
-    if (!g_active.load(std::memory_order_relaxed)) return;
+    if (!g_active.load(std::memory_order_relaxed) || urami::On()) return;  // Urami steals nothing
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
     const uintptr_t jin = Jin(base);
     if (!jin || !target || target == jin) return;
@@ -1648,7 +1684,7 @@ bool FlameScene(uint64_t now, flame::Scene* out) {
         return false;
     }
     out->strength = 1.0f;
-    out->intensity = s.fxIntensity;
+    out->intensity = s.fxIntensity * urami::Flare(now);  // Urami's marks and bursts flare it
     const char* colorName = FxColor(s, out->color, &out->dark, &out->rim);
     if (toldColor != s.fxColor) {
         if (toldColor != -2) Log("%s: fx color %s", kName, colorName);
@@ -1691,6 +1727,17 @@ bool FlameScene(uint64_t now, flame::Scene* out) {
         out->count += aura;
     }
     flame::ApplyFronts(out, sinceOf, after, s.fxIgnite, s.fxDie);
+    // Urami's marks: small fires on the marked enemies' chests, each in its own slot from the end (so
+    // a made frame holds each one to itself), in the slots the blade and the aura leave.
+    if (active) {
+        flame::Tongue mark[kMarkTongues];
+        if (urami::MarkTongues(now, mark, kMarkTongues) > 0) {
+            for (int i = 0; i < kMarkTongues && flame::kTongues - 1 - i >= out->count; ++i) {
+                out->tongue[flame::kTongues - 1 - i] = mark[i];
+            }
+            out->count = flame::kTongues;
+        }
+    }
     if (active && blade && bladeCount > 0 && !toldBlade) {
         toldBlade = true;
         Log("%s: fx own `blood blaze` (our shader, shaders/flame.hlsl) spawned at %d points along the "

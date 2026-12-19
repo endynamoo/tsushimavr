@@ -18,12 +18,17 @@
 #include "game/Equipment.h"
 #include "game/EquipmentGame.h"
 #include "game/Fortress.h"
+#include "game/FortressGame.h"
+#include "game/FortressReact.h"
+#include "game/FortressReactGame.h"
 #include "game/Liberation.h"
 #include "game/ModSaveGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
+#include "game/QuestsGame.h"
 #include "game/SpawnSystem.h"
+#include "game/SpiritGame.h"
 
 namespace tsv::territory {
 
@@ -45,6 +50,10 @@ constexpr uint64_t kReadEveryMs = 1500;     // the locations and the loop
 constexpr uint64_t kQuietMs = 2000;         // the book written this long after its last change
 constexpr uint64_t kSameLineMs = 2000;      // one transition line per place at most this often
 constexpr int kMostHosts = 32;
+constexpr float kUnbrokenM = 1500.0f;       // Unbroken softens the nearest dug-in place this near
+constexpr float kBannerYawDeg = 20.0f;      // the ink banner's strip (as fortress_react's and raids')
+constexpr float kBannerPitchDeg = -26.0f;
+constexpr uint64_t kBannerMs = 6000;
 
 // --- Shared between the threads -----------------------------------------------------------------
 
@@ -65,6 +74,24 @@ void Say(const std::string& line) {
 }
 
 uint64_t Now() { return GetTickCount64(); }
+
+// A fall (to Freed, not a raid held), from the book's listener (any thread) to the game's thread.
+struct FallNews {
+    uint64_t id = 0;
+    int fort = 0;  // its level when it fell (fortress_react sets it to 0 after)
+    uint64_t atMs = 0;
+    std::string why;
+};
+std::vector<FallNews> g_fallNews;  // g_mutex
+
+// The other packages' verdict inputs (NoteSpotted ...), to the game's thread.
+struct Hook {
+    int kind = 0;  // 0 spotted, 1 relief arrived, 2 party, 3 a follower lost
+    uint64_t id = 0;
+    int n = 0;
+};
+std::vector<Hook> g_hooks;               // g_mutex
+std::vector<FallListener> g_fallListeners;  // g_mutex
 
 // The book's transitions: a line each, and a write soon after.
 void Listen() {
@@ -88,6 +115,9 @@ void Listen() {
             }
             std::lock_guard lock(g_mutex);
             g_debounce.Mark(c.atMs);
+            if (c.to == State::Freed && c.from != State::Raided && g_fallNews.size() < 64) {
+                g_fallNews.push_back(FallNews{c.id, known ? p.fort : 0, c.atMs, c.why});
+            }
         });
     });
 }
@@ -179,6 +209,43 @@ void OnLoad(const std::wstring& folder, uint32_t seq) {
     g_bookSeq.store(seq, std::memory_order_release);
 }
 
+// The phases (Territory.h PhaseOf): a line for each place whose phase changed (a move, a level, a
+// restore stage), a summary after each load's book and every 10 min. The control thread.
+std::map<uint64_t, Phase> g_phases;
+uint32_t g_phaseLoad = 0;
+uint64_t g_phaseSummaryAt = 0;
+
+void Phases() {
+    const uint32_t load = g_bookSeq.load(std::memory_order_acquire);
+    if (!load) return;
+    const std::vector<Place> places = Global().Snapshot();
+    const uint64_t now = Now();
+    if (load != g_phaseLoad) {
+        g_phaseLoad = load;
+        g_phases.clear();
+        for (const Place& p : places) g_phases[p.id] = PhaseOf(p);
+        g_phaseSummaryAt = now + 600000;
+        Log("territory: phases (load %u): %s", load, PhaseLine(CountPhases(places)).c_str());
+        return;
+    }
+    for (const Place& p : places) {
+        const Phase ph = PhaseOf(p);
+        const auto it = g_phases.find(p.id);
+        if (it == g_phases.end()) {
+            g_phases[p.id] = ph;
+            continue;
+        }
+        if (it->second == ph) continue;
+        Log("territory: phase: %s: %s -> %s (held by %s)", p.name.c_str(), PhaseName(it->second), PhaseName(ph),
+            HolderName(HolderOf(ph)));
+        it->second = ph;
+    }
+    if (now >= g_phaseSummaryAt) {
+        g_phaseSummaryAt = now + 600000;
+        Log("territory: phases: %s", PhaseLine(CountPhases(places)).c_str());
+    }
+}
+
 void Files(const std::wstring& dir) {
     const std::wstring folder = Folder(dir);
     const uint32_t load = g_loadSeq.load(std::memory_order_acquire);
@@ -235,6 +302,15 @@ uint64_t g_nextRead = 0;
 std::map<uint64_t, lib::Watch> g_watch;
 bool g_saidNoRead = false;
 lib::Settings g_now;  // this tick's settings
+// The garrison's count per place this load (lib::CountBy): seen by its mission, and the last said.
+struct GarrisonSeen {
+    bool byMission = false;
+    int rosters = 0;
+    int said = -1;  // the lib::Count last logged
+};
+std::map<uint64_t, GarrisonSeen> g_garrisonSeen;
+// The attempts (lib::Attempt): kept over loads (a death reloads), dropped when the place falls.
+std::map<uint64_t, lib::Attempt> g_attempts;
 
 struct Seen {
     uint64_t id = 0;
@@ -262,7 +338,19 @@ void Populate(const std::vector<occupation::Location>& locations) {
         places.push_back(p);
     }
     lib::AssignRegions(&places, g_now.regionM);
-    for (const Place& p : places) Global().Know(p);
+    int moved = 0;
+    std::string movedNames;
+    for (const Place& p : places) {
+        const float drift = Global().Know(p);
+        if (drift > 30.0f) {
+            ++moved;
+            if (moved <= 3) movedNames += (movedNames.empty() ? "" : ", ") + p.name + " " + std::to_string(static_cast<int>(drift)) + " m";
+        }
+    }
+    if (moved) {
+        Say("territory: " + std::to_string(moved) + " marker(s) read away from their first place this load (" + movedNames +
+            (moved > 3 ? ", ..." : "") + "): each keeps its first place (a marker can follow the onryō after a reload)");
+    }
     const std::vector<Place> all = Global().Snapshot();
     int n[4] = {};
     for (const Place& p : all) ++n[static_cast<int>(p.kind)];
@@ -320,6 +408,9 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
     const std::vector<Place> book = Global().Snapshot();
     const std::map<int, int> regionCamps = lib::RegionCamps(book);
     bool inTown = false;
+    // The garrison by mission (FortressGame.h), read once this tick and only if a place needs it.
+    fortress::GarrisonReading garrisons;
+    bool garrisonsRead = false;
     for (const Place& p : book) {
         const auto it = byId.find(p.id);
         if (it == byId.end()) continue;
@@ -329,7 +420,58 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
         const occupation::Task& t = l.task[occupation::kOccupied];
         o.mission = t.set && t.read ? t.state : -1;
         o.occupied = l.occupiedRead ? l.occupied : -9;
-        if (o.distM <= g_now.leaveM && lib::MongolHeld(p.state)) o.alive = HostilesAt(p, o.distM);
+        if (o.distM <= g_now.clearM) Global().SetLastVisit(p.id, now);  // the threat's heat clock (book v3)
+        std::string countWhy;
+        if (o.distM <= g_now.leaveM && lib::MongolHeld(p.state)) {
+            if (!garrisonsRead && !g_now.byDistance) garrisons = fortress::GarrisonsByMission(jinAt);
+            garrisonsRead = true;
+            GarrisonSeen& gs = g_garrisonSeen[p.id];
+            const auto g = garrisons.byMission.find(p.id);
+            const int rosters = g == garrisons.byMission.end() ? 0 : g->second.rosters;
+            const lib::Count how = lib::CountBy(g_now.byDistance, garrisons.ready, garrisons.complete, rosters, gs.byMission);
+            const float at[3] = {p.x, p.y, p.z};
+            const int ours = how == lib::Count::ByMission || how == lib::Count::MissionDead
+                                 ? spawnsys::HostileAliveNear(at, g_now.campM * 100.0f)
+                                 : 0;
+            switch (how) {
+                case lib::Count::ByMission:
+                    o.alive = g->second.standing + ours;
+                    gs.byMission = true;
+                    gs.rosters = std::max(gs.rosters, rosters);
+                    break;
+                case lib::Count::MissionDead: o.alive = ours; break;
+                case lib::Count::ByDistance: o.alive = HostilesAt(p, o.distM); break;
+                case lib::Count::Unknown: o.alive = -1; break;
+            }
+            countWhy = how == lib::Count::ByDistance ? std::string("by distance")
+                                                     : "by mission: " + std::to_string(gs.rosters) + " roster(s)";
+            const bool sayIt = how != lib::Count::ByDistance || o.distM <= g_now.clearM;
+            if (sayIt && gs.said != static_cast<int>(how)) {
+                gs.said = static_cast<int>(how);
+                char b[320];
+                std::snprintf(b, sizeof(b),
+                              "territory: %s: its garrison counted %s: %d roster(s) of its mission, %d standing "
+                              "(the mod's own near: %d), %.0f m away%s%s",
+                              p.name.c_str(), lib::CountName(how), rosters, o.alive, ours, o.distM,
+                              garrisons.ready ? "" : "; the mission reading: ", garrisons.ready ? "" : garrisons.why);
+                Say(b);
+            }
+        }
+        // The attempt: the alarm of its encounters while it is being cleared (Unseen, Swift).
+        if (p.state == State::Clearing && o.distM <= g_now.clearM && g_now.rewards) {
+            lib::Attempt& a = g_attempts[p.id];
+            if (!a.open) lib::BeginStint(a, now);  // a place the book loaded mid-fight
+            const float at[3] = {p.x, p.y, p.z};
+            const int was = a.maxAlarm;
+            lib::NoteAlarm(a, fortress::AlarmNear(at, g_now.campM * 100.0f), now);
+            if (was < 2 && a.maxAlarm >= 2) {
+                char b[240];
+                std::snprintf(b, sizeof(b),
+                              "territory: %s: its alarm is up (%s): Unseen lost; Swift if it falls within %.0f s",
+                              p.name.c_str(), fortress::AlarmName(a.maxAlarm), g_now.swiftS);
+                Say(b);
+            }
+        }
         const auto rc = regionCamps.find(p.region);
         const bool regionRule = p.kind == Kind::Village && rc != regionCamps.end() && rc->second > 0;
         const lib::Step step = lib::Decide(p.state, regionRule, o, g_watch[p.id], g_now, now);
@@ -340,8 +482,11 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
             case lib::Act::Abandon: to = State::Occupied; break;
             default: break;
         }
+        std::string why = step.why;
+        if (step.act == lib::Act::Free && !countWhy.empty() && why == "its garrison is dead") why += ", " + countWhy;
         if (to != p.state) {
-            if (Global().Move(p.id, to, step.why, now)) {
+            if (Global().Move(p.id, to, why, now)) {
+                if (to == State::Clearing) lib::BeginStint(g_attempts[p.id], now);
                 if (to == State::Freed && p.kind == Kind::Village) VillageFreed(p);
             } else {
                 Say(std::string("territory: ") + p.name + ": the move " + StateName(p.state) + " -> " + StateName(to) +
@@ -364,6 +509,123 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
     if (was != (inTown && g_now.repopulate)) {
         Say(inTown && g_now.repopulate ? "territory: Jin is in a freed village: its villagers may start again"
                                        : "territory: Jin left the freed village");
+    }
+}
+
+// The onryō died (spirit::OnDeath, the game's thread): every place being cleared within `leave`
+// m, and every Mongol place within `clear` m, is no longer Unbroken this session (the attempts are
+// kept over the reload that follows).
+void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
+    if (e != spirit::DeathEvent::Died || !g_on.load(std::memory_order_relaxed) || !g_jinPlaced) return;
+    int n = 0;
+    std::string names;
+    for (const Place& p : Global().Snapshot()) {
+        const float d = lib::FlatMeters(g_jinAt[0], g_jinAt[1], p.x, p.y);
+        const bool at = (p.state == State::Clearing && d <= g_now.leaveM) || (lib::MongolHeld(p.state) && d <= g_now.clearM);
+        if (!at) continue;
+        lib::Attempt& a = g_attempts[p.id];
+        ++a.deaths;
+        ++n;
+        if (n <= 3) names += (names.empty() ? "" : ", ") + p.name + " (" + std::to_string(a.deaths) + " this session)";
+    }
+    if (n) Say("territory: a death at " + names + (n > 3 ? ", ..." : "") + ": not Unbroken there this session");
+}
+
+// The verdict inputs from the other packages (WP3, WP6), to their attempt. `id` 0: the place
+// being cleared nearest the onryō.
+void TakeHooks() {
+    std::vector<Hook> hooks;
+    {
+        std::lock_guard lock(g_mutex);
+        hooks.swap(g_hooks);
+    }
+    if (hooks.empty()) return;
+    const std::vector<Place> book = Global().Snapshot();
+    for (const Hook& h : hooks) {
+        uint64_t id = h.id;
+        if (!id && g_jinPlaced) {
+            float best = g_now.leaveM;
+            for (const Place& p : book) {
+                const float d = lib::FlatMeters(g_jinAt[0], g_jinAt[1], p.x, p.y);
+                if (p.state == State::Clearing && d <= best) {
+                    best = d;
+                    id = p.id;
+                }
+            }
+        }
+        Place p;
+        if (!id || !Global().Get(id, &p)) continue;
+        lib::Attempt& a = g_attempts[id];
+        const char* what = "";
+        switch (h.kind) {
+            case 0: what = a.spotted ? "" : "SPOTTED: Unseen lost"; a.spotted = true; break;
+            case 1: what = a.reliefArrived ? "" : "relief arrived: Swift lost"; a.reliefArrived = true; break;
+            case 2: a.party = std::max(0, h.n); break;
+            case 3: ++a.followersLost; what = "a follower lost: Warband lost"; break;
+            default: break;
+        }
+        if (*what) Say("territory: " + p.name + ": " + what);
+    }
+}
+
+// The falls the book's listener queued: judged, bannered, Unbroken's neighbour softened, then
+// handed to the fall listeners. The game's thread.
+void TakeFalls(uint64_t now) {
+    std::vector<FallNews> news;
+    std::vector<FallListener> listeners;
+    {
+        std::lock_guard lock(g_mutex);
+        news.swap(g_fallNews);
+        if (!news.empty()) listeners = g_fallListeners;
+    }
+    for (const FallNews& n : news) {
+        Place p;
+        if (!Global().Get(n.id, &p)) continue;
+        lib::Fall f;
+        f.id = n.id;
+        f.name = p.name;
+        f.kind = p.kind;
+        f.fortBefore = n.fort;
+        f.atMs = n.atMs ? n.atMs : now;
+        const auto at = g_attempts.find(n.id);
+        if (g_now.rewards && at != g_attempts.end()) f.verdict = lib::Judge(at->second, f.atMs, g_now.swiftS);
+        const std::string shortName = fortressreact::ShortName(p.name);
+        std::string effect;
+        if (g_now.rewards && f.verdict.unbroken && fortressreact::LevelsReal()) {
+            float d = 0.0f;
+            const std::vector<Place> book = Global().Snapshot();
+            const uint64_t target = fortressreact::UnbrokenTarget(book, n.id, kUnbrokenM, &d);
+            Place q;
+            if (target && Global().Get(target, &q) && q.fort > 0 && Global().SetFort(target, q.fort - 1)) {
+                char b[200];
+                std::snprintf(b, sizeof(b), "; Unbroken: %s %.0f m away dug in %d -> %d", q.name.c_str(), d, q.fort,
+                              q.fort - 1);
+                effect = b;
+            } else {
+                effect = "; Unbroken: no dug-in place within 1.5 km to soften";
+            }
+        }
+        // A loud fall leaves heat for the raids' threat (book v3; the relief director's own heat, WP3,
+        // replaces this coarse reading): Critical 60, Alarmed 30, else 0 [guess].
+        int heat = 0;
+        if (at != g_attempts.end()) heat = at->second.maxAlarm >= 3 ? 60 : (at->second.maxAlarm >= 2 ? 30 : 0);
+        Global().SetHeat(n.id, heat * 1000);
+        Global().SetLastVisit(n.id, now);
+        const std::string verdicts = lib::VerdictText(f.verdict);
+        char b[512];
+        std::snprintf(b, sizeof(b), "territory: FALL: %s (%s, was dug in %d): %s; heat left %d%s", p.name.c_str(),
+                      n.why.c_str(), n.fort,
+                      !g_now.rewards ? "no verdicts (no_rewards)"
+                      : !f.verdict.judged ? "no fight seen to judge"
+                      : verdicts.empty() ? "no verdict earned" : verdicts.c_str(),
+                      heat, effect.c_str());
+        Say(b);
+        const std::string banner = lib::FallBanner(shortName, f.verdict);
+        quests::ShowBanner("territory", banner, kBannerMs, kBannerYawDeg, kBannerPitchDeg);
+        Say("territory: banner: \"" + banner + "\"");
+        if (at != g_attempts.end()) g_attempts.erase(at);
+        g_garrisonSeen.erase(n.id);
+        for (const FallListener& l : listeners) l(f);
     }
 }
 
@@ -432,6 +694,23 @@ bool AbandonAtDeath(uint64_t id, const char* why) {
 
 bool JinInFreedTown() { return g_on.load(std::memory_order_relaxed) && g_inFreedTown.load(std::memory_order_relaxed); }
 
+namespace {
+void PushHook(int kind, uint64_t id, int n) {
+    std::lock_guard lock(g_mutex);
+    if (g_hooks.size() < 256) g_hooks.push_back(Hook{kind, id, n});
+}
+}  // namespace
+
+void NoteSpotted(uint64_t id) { PushHook(0, id, 0); }
+void NoteReliefArrived(uint64_t id) { PushHook(1, id, 0); }
+void NoteParty(uint64_t id, int followers) { PushHook(2, id, followers); }
+void NoteFollowerLost(uint64_t id) { PushHook(3, id, 0); }
+
+void ListenFalls(FallListener listener) {
+    std::lock_guard lock(g_mutex);
+    g_fallListeners.push_back(std::move(listener));
+}
+
 void ReadSwitch(const std::wstring& dir) {
     Listen();
     bool present = false;
@@ -461,6 +740,7 @@ void ReadSwitch(const std::wstring& dir) {
     for (const std::string& l : lines) Log("%s", l.c_str());
     if (!g_on.load(std::memory_order_relaxed)) return;
     Files(dir);
+    Phases();
 }
 
 void NoteImage(bool gameplay, bool menu) {
@@ -469,11 +749,17 @@ void NoteImage(bool gameplay, bool menu) {
         return;
     }
     Listen();
+    static bool deathHeard = false;
+    if (!deathHeard) {
+        deathHeard = true;
+        spirit::OnDeath(&OnJinDeath);
+    }
     const uintptr_t jin = occupation::JinNow();
     if (jin != g_jin) {
         g_jin = jin;
         g_populated = false;
         g_watch.clear();
+        g_garrisonSeen.clear();
         g_nextRead = 0;
         g_jinPlaced = false;
         g_inFreedTown.store(false, std::memory_order_relaxed);
@@ -490,7 +776,9 @@ void NoteImage(bool gameplay, bool menu) {
         std::lock_guard lock(g_mutex);
         g_now = g_settings;
     }
+    TakeHooks();
     Tick(now);
+    TakeFalls(now);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md): liberation.txt's read, and every image.

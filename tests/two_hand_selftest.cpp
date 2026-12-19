@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
+#include <string>
 
 #include "game/TwoHand.h"
 
@@ -612,6 +613,229 @@ void TestPoleSlide() {
     Check("pole slide: a NaN is ignored", std::fabs(t.spot() - 70.0f) < 1e-4f);
 }
 
+// --- The second hand stays as the first (SecondGrip.h, 2026-12-18) ----------------------------
+namespace g = tsv::secondgrip;
+
+g::Input Holding(float apart = 15.0f, float away = 2.0f) {
+    g::Input in;
+    in.dt = 1.0f / 90.0f;
+    in.grip = true;
+    in.value = 1.0f;
+    in.apart = apart;
+    in.away = away;
+    return in;
+}
+
+g::Cause RunKeep(g::Keep* k, const g::Input& in, const g::Config& c, int images, g::Tally* t = nullptr) {
+    g::Cause cause = g::Cause::None;
+    for (int i = 0; i < images && cause == g::Cause::None; ++i) cause = k->Update(in, c, t);
+    return cause;
+}
+
+void TestSecondParse() {
+    const g::Config d = g::Parse("");
+    Check("second parse: the shipped numbers", !d.old && d.apart == 80.0f && d.apartFor == 0.12f &&
+                                                    d.release == 0.3f && d.debounce == 0.25f && d.gameArms == 2.0f);
+    const g::Config c = g::Parse("apart 100\r\ndebounce 0.4 release 0.2\ngame_arms 5 apart_for 0.3\n");
+    Check("second parse: the words", c.apart == 100.0f && c.debounce == 0.4f && c.release == 0.2f &&
+                                         c.gameArms == 5.0f && c.apartFor == 0.3f && !c.old);
+    const g::Config bad = g::Parse("apart 5 debounce x release 0.9 old");
+    Check("second parse: out of range or not a number: the default kept; old",
+          bad.apart == 80.0f && bad.debounce == 0.25f && bad.release == 0.3f && bad.old);
+    Check("second parse: same", g::Same(g::Parse(""), g::Config{}) && !g::Same(c, d));
+}
+
+void TestSecondKeep() {
+    const g::Config c;
+    // Bout 378, 13:25:49.205: the grip up for an image or a few, down again: kept.
+    {
+        g::Keep k;
+        g::Tally t;
+        g::Input in = Holding();
+        in.grip = false;
+        in.value = 0.1f;
+        Check("keep: a grip up for 0.2 s stays", RunKeep(&k, in, c, 18, &t) == g::Cause::None);
+        Check("keep: and back down", RunKeep(&k, Holding(), c, 5, &t) == g::Cause::None && t.dips == 1 &&
+                                         t.mostDip > 0.18f && t.mostDip < 0.25f);
+        Check("keep: up for 0.25 s lets go", RunKeep(&k, in, c, 30, &t) == g::Cause::Grip && k.number() >= 0.25f &&
+                                                 t.let[static_cast<int>(g::Cause::Grip)] == 1);
+    }
+    // The pad says up but the analog value is still over `release`: down (hysteresis).
+    {
+        g::Keep k;
+        g::Input in = Holding();
+        in.grip = false;
+        in.value = 0.4f;
+        Check("keep: a grip loosened to 0.4 stays", RunKeep(&k, in, c, 200) == g::Cause::None);
+        in.value = -1.0f;  // no analog value: the pad's
+        Check("keep: no value: the pad's grip, debounced", RunKeep(&k, in, c, 30) == g::Cause::Grip);
+    }
+    // 09:00:14.367: 54 cm from its place on the shown hilt in a 2833 cm/s swing, the hands 42 cm
+    // apart, the grip held: kept now (the old rule let go).
+    {
+        g::Keep k;
+        g::Tally t;
+        Check("keep: 54 cm from its place, the hands 42 apart: stays",
+              RunKeep(&k, Holding(42.0f, 54.0f), c, 90, &t) == g::Cause::None && t.pastOld == 1 &&
+                  t.mostAway == 54.0f && t.mostApart == 42.0f);
+        g::Keep old;
+        g::Config was;
+        was.old = true;
+        Check("keep: the old rule let it go there", RunKeep(&old, Holding(42.0f, 54.0f), was, 1) == g::Cause::OldAway &&
+                                                        old.number() == 54.0f);
+    }
+    // Pulled apart: over `apart` for `apart_for`; a moment over is not enough; under it by less than
+    // kApartBack keeps the time.
+    {
+        g::Keep k;
+        Check("keep: 85 cm apart for 0.05 s stays", RunKeep(&k, Holding(85.0f), c, 5) == g::Cause::None);
+        Check("keep: 75 cm (within the hysteresis) keeps the time", RunKeep(&k, Holding(75.0f), c, 3) == g::Cause::None);
+        Check("keep: then 85 again: the time adds up", RunKeep(&k, Holding(85.0f), c, 7) == g::Cause::Apart &&
+                                                           k.number() == 85.0f);
+        g::Keep j;
+        RunKeep(&j, Holding(85.0f), c, 5);
+        RunKeep(&j, Holding(60.0f), c, 1);  // under the hysteresis: starts again
+        Check("keep: back under 70 starts the time again", RunKeep(&j, Holding(85.0f), c, 8) == g::Cause::None);
+        g::Keep n;
+        Check("keep: the hands not known: stays", RunKeep(&n, Holding(NAN, NAN), c, 400) == g::Cause::None);
+    }
+    // The game's arms: held for `game_arms`, then let go; a short spell is counted and kept.
+    {
+        g::Keep k;
+        g::Tally t;
+        g::Input in = Holding();
+        in.gameArms = true;
+        Check("keep: the game's arms for 1 s: stays", RunKeep(&k, in, c, 90, &t) == g::Cause::None);
+        RunKeep(&k, Holding(), c, 1, &t);
+        Check("keep: the spell counted", t.gameSpells == 1 && t.mostGame > 0.9f);
+        Check("keep: over 2 s: lets go", RunKeep(&k, in, c, 200, &t) == g::Cause::GameArms && k.number() > 2.0f);
+    }
+    // A lost hand stays (as the first hand); the old rule let it go.
+    {
+        g::Keep k;
+        g::Input in = Holding(NAN, NAN);
+        in.known = false;
+        Check("keep: a lost hand stays", RunKeep(&k, in, c, 400) == g::Cause::None);
+        g::Config was;
+        was.old = true;
+        g::Keep old;
+        Check("keep: the old rule: lost, let go", RunKeep(&old, in, was, 1) == g::Cause::OldLost);
+        in = Holding();
+        in.grip = false;
+        Check("keep: the old rule: the grip's first image up", RunKeep(&old, in, was, 1) == g::Cause::OldGrip);
+    }
+    // A long image (a pause) is not a long grip-up: the caller's dt; NaN counts nothing.
+    {
+        g::Keep k;
+        g::Input in = Holding();
+        in.grip = false;
+        in.value = 0.0f;
+        in.dt = NAN;
+        Check("keep: no time, no let-go", RunKeep(&k, in, c, 100) == g::Cause::None);
+    }
+    // The 10 s line.
+    {
+        g::Tally t;
+        Check("tally: nothing", !t.Any());
+        g::Keep::Note(g::Cause::Apart, 84.0f, &t);
+        g::Keep::Note(g::Cause::Main, 0.0f, &t);
+        t.taken = 2;
+        const std::string line = g::Describe(t, c);
+        Check("tally: the line", t.Any() && t.Lets() == 2 && line.find("2 let go") != std::string::npos &&
+                                     line.find("the hands pulled apart 1 up to 84.00 cm") != std::string::npos &&
+                                     line.find("the main hand's 1") != std::string::npos);
+    }
+}
+
+// The weapon system's TwoHand with the rule: the katana in the left hand, the right as its second.
+void TestSecondTwoHand() {
+    const g::Config c;
+    w::TwoHand t;
+    w::TwoHandInput in = Held(0, kKatanaMain);
+    in.palm[1][0] = 3.0f;
+    in.palm[1][2] = -12.0f;
+    in.palm[0][2] = kKatanaMain;  // the main palm where it holds
+    t.Update(in, kKatana, nullptr, &c);
+    in.grip[1] = true;
+    in.gripValue[1] = 1.0f;
+    Check("two rule: joins", t.Update(in, kKatana, nullptr, &c) == w::TwoEvent::Joined && t.hold());
+    // A swing: the support palm 50 cm from its spot on the shown handle, but the hands 30 apart.
+    in.palm[1][0] = 30.0f;
+    in.palm[0][0] = 10.0f;
+    in.palm[1][2] = kKatanaMain + 40.0f;
+    in.palm[0][2] = kKatanaMain + 20.0f;
+    for (int i = 0; i < 90; ++i) t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: a swing off its spot stays", t.hold() && t.cause() == g::Cause::None);
+    // Lost: stays.
+    in.known[1] = false;
+    for (int i = 0; i < 90; ++i) t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: a lost support hand stays", t.hold());
+    in.known[1] = true;
+    // The game's arms: no let-go for a while.
+    in.gameArms = true;
+    for (int i = 0; i < 90; ++i) t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: the game's arms for 1 s: stays", t.hold());
+    in.gameArms = false;
+    // Its grip up for a moment: stays; for longer: lets go, said why.
+    in.grip[1] = false;
+    in.gripValue[1] = 0.0f;
+    for (int i = 0; i < 10; ++i) t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: a grip dip stays", t.hold());
+    in.grip[1] = true;
+    in.gripValue[1] = 1.0f;
+    t.Update(in, kKatana, nullptr, &c);
+    in.grip[1] = false;
+    in.gripValue[1] = 0.0f;
+    const char* why = "";
+    w::TwoEvent e = w::TwoEvent::None;
+    for (int i = 0; i < 40 && e == w::TwoEvent::None; ++i) e = t.Update(in, kKatana, &why, &c);
+    Check("two rule: the grip up 0.25 s lets go", e == w::TwoEvent::Left && t.cause() == g::Cause::Grip &&
+                                                     std::string(why) == g::CauseName(g::Cause::Grip));
+    // Join again, then pull the hands 90 cm apart.
+    in.palm[1][0] = 3.0f;
+    in.palm[1][2] = -12.0f;
+    in.palm[0][0] = 0.0f;
+    in.palm[0][2] = kKatanaMain;
+    in.grip[1] = true;
+    in.gripValue[1] = 1.0f;
+    t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: joins again", t.hold());
+    in.palm[1][0] = 90.0f;
+    e = w::TwoEvent::None;
+    for (int i = 0; i < 40 && e == w::TwoEvent::None; ++i) e = t.Update(in, kKatana, &why, &c);
+    Check("two rule: the hands 90 cm apart let go", e == w::TwoEvent::Left && t.cause() == g::Cause::Apart);
+    // The main hand lets go: at once.
+    in.palm[1][0] = 3.0f;
+    in.grip[1] = false;
+    t.Update(in, kKatana, nullptr, &c);
+    in.grip[1] = true;
+    t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: joins a third time", t.hold());
+    in.held = false;
+    Check("two rule: the main hand lets go: at once",
+          t.Update(in, kKatana, nullptr, &c) == w::TwoEvent::Left && t.cause() == g::Cause::Main);
+    // No join while the game has the arms.
+    in.held = true;
+    in.grip[1] = false;
+    t.Update(in, kKatana, nullptr, &c);
+    in.gameArms = true;
+    in.grip[1] = true;
+    t.Update(in, kKatana, nullptr, &c);
+    Check("two rule: no join in the game's arms", !t.hold());
+    // A pole: its palms 60 cm apart is its grip, not a pull apart (apartFromSpot).
+    w::TwoHand p;
+    w::TwoHandInput q = Held(1, 0.0f);
+    q.apartFromSpot = true;
+    q.palm[0][0] = 2.0f;
+    q.palm[0][2] = 100.0f;  // 100 cm from the main palm: without apartFromSpot, pulled apart
+    p.Update(q, w::HandleSpan{-100.0f, 150.0f}, nullptr, &c);
+    q.grip[0] = true;
+    q.gripValue[0] = 1.0f;
+    p.Update(q, w::HandleSpan{-100.0f, 150.0f}, nullptr, &c);
+    for (int i = 0; i < 90; ++i) p.Update(q, w::HandleSpan{-100.0f, 150.0f}, nullptr, &c);
+    Check("two rule: a pole's palms apart along its haft stay", p.hold());
+}
+
 void TestPoleFrame() {
     // The one-hand frame: the pole along +X of the model, its X up (+Z), the hand's middle at
     // mainAt 0 at (10, 20, 100).
@@ -683,6 +907,9 @@ int main() {
     }
     TestPoleSlide();
     TestPoleFrame();
+    TestSecondParse();
+    TestSecondKeep();
+    TestSecondTwoHand();
     std::printf("two_hand_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

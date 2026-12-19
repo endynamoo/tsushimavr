@@ -21,9 +21,10 @@
 //     the support hand, at its own spot on the handle (SupportSpot: where its palm is, kept a
 //     fist from the main hand; a short handle lets the support hand hang over the pommel end by
 //     up to kOverhang, so two hands fit even on the tanto);
-//   - it stays while that grip is held, the weapon is in the main hand, and the palm stays
-//     within kLetGo of its spot; it glides on in kTake and off in kLeave, so letting go (either
-//     hand) goes back to one hand smoothly;
+//   - it stays while the weapon is in the main hand and as the first hand does (SecondGrip.h,
+//     2026-12-18: its grip debounced, the player's hands pulled apart; before, the grip up for
+//     one image or the palm kTwoLetGo from its spot let go); it glides on in kTake and off in
+//     kLeave, so letting go (either hand) goes back to one hand smoothly;
 //   - the main hand alone places and turns the weapon; the support hand is posed on the handle
 //     and never steers it (GripRoles below; the owner, 2026-12-01: "the left hand must NEVER
 //     steer the blade, only make it lighter");
@@ -45,6 +46,8 @@
 
 #include <cmath>
 #include <cstdint>
+
+#include "game/SecondGrip.h"
 
 namespace tsv::weapon {
 
@@ -160,12 +163,26 @@ struct TwoHandInput {
     bool known[2] = {};       // each hand is tracked
     float palm[2][3] = {};    // each hand's palm (its controller's grip), in the weapon's frame
     float dt = 0.0f;
+    // With a rule (SecondGrip.h, Update's `rule`): each grip's analog value (under 0: not
+    // known), whether the game has the arms now (no join then; a held second hand stays a
+    // while), and how the hands being pulled apart is measured: the two palms (a sword's), or
+    // the support palm from its spot (`apartFromSpot`: a pole's, whose palms are far apart).
+    float gripValue[2] = {-1.0f, -1.0f};
+    bool gameArms = false;
+    bool apartFromSpot = false;
 };
 
 class TwoHand {
 public:
-    // `why` gets why it left (a literal), for the log.
-    TwoEvent Update(const TwoHandInput& in, const HandleSpan& span, const char** why = nullptr) {
+    // `why` gets why it left (a literal), for the log. `rule` (SecondGrip.h, 2026-12-18): the
+    // second hand stays as the first does (its grip debounced, the player's hands pulled apart,
+    // held through a lost hand and the game's arms); null: the rule before (kTwoLetGo from its
+    // spot, the grip or a lost hand at once). `tally` (may be null): for the 10 s log.
+    TwoEvent Update(const TwoHandInput& in, const HandleSpan& span, const char** why = nullptr,
+                    const secondgrip::Config* rule = nullptr, secondgrip::Tally* tally = nullptr) {
+        if (rule) {
+            return Kept(in, span, why, *rule, tally);
+        }
         TwoEvent event = TwoEvent::None;
         const char* reason = "";
         const int other = in.main == 0 ? 1 : in.main == 1 ? 0 : -1;
@@ -219,6 +236,9 @@ public:
     }
 
     bool hold() const { return hold_; }
+    // Why it let go in the last Update (with a rule; Cause::None: it did not), and the number.
+    secondgrip::Cause cause() const { return cause_; }
+    float number() const { return number_; }
     int main() const { return main_; }
     int support() const { return support_; }
     float spot() const { return spot_; }
@@ -238,6 +258,82 @@ public:
     void Clear() { *this = TwoHand(); }
 
 private:
+    // The join as before; the stay by the rule (SecondGrip.h).
+    TwoEvent Kept(const TwoHandInput& in, const HandleSpan& span, const char** why,
+                  const secondgrip::Config& rule, secondgrip::Tally* tally) {
+        TwoEvent event = TwoEvent::None;
+        const char* reason = "";
+        cause_ = secondgrip::Cause::None;
+        number_ = 0.0f;
+        const int other = in.main == 0 ? 1 : in.main == 1 ? 0 : -1;
+        bool pressed = false;
+        if (other >= 0) {
+            pressed = in.grip[other] && !was_[other];
+        }
+        for (int s = 0; s < 2; ++s) {
+            was_[s] = in.grip[s];
+        }
+        if (hold_) {
+            if (!in.held || in.main != main_) {
+                reason = !in.held ? "the main hand let go" : "the weapon changed hands";
+                cause_ = secondgrip::Cause::Main;
+                secondgrip::Keep::Note(cause_, 0.0f, tally);
+            } else {
+                const bool known = other == support_ && in.known[support_];
+                secondgrip::Input s;
+                s.dt = in.dt;
+                s.grip = in.grip[support_];
+                s.value = in.gripValue[support_];
+                s.known = known;
+                s.gameArms = in.gameArms;
+                if (known) {
+                    const float* p = in.palm[support_];
+                    s.away = std::hypot(p[0], p[1], p[2] - spot_);
+                    if (in.apartFromSpot) {
+                        s.apart = s.away;
+                    } else if (in.known[main_]) {
+                        const float* m = in.palm[main_];
+                        s.apart = std::hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]);
+                    }
+                }
+                cause_ = keep_.Update(s, rule, tally);
+                number_ = keep_.number();
+                if (cause_ != secondgrip::Cause::None) {
+                    reason = secondgrip::CauseName(cause_);
+                }
+            }
+            if (reason[0] != '\0') {
+                hold_ = false;
+                event = TwoEvent::Left;
+            }
+        } else if (in.held && !in.gameArms && other >= 0 && pressed && in.free[other] && in.known[other] &&
+                   FromHandle(span, in.palm[other]) <= kJoinReach) {
+            const float at = SupportSpot(span, in.mainAt, in.palm[other][2]);
+            if (std::isfinite(at)) {
+                hold_ = true;
+                main_ = in.main;
+                support_ = other;
+                spot_ = at;
+                event = TwoEvent::Joined;
+                keep_.Start();
+                if (tally) ++tally->taken;
+            } else {
+                reason = "no room for a second fist";
+            }
+        }
+        if (in.dt >= 0.0f && std::isfinite(in.dt)) {
+            time_ = hold_ ? std::fmin(1.0f, time_ + in.dt / kTwoTake)
+                          : std::fmax(0.0f, time_ - in.dt / kTwoLeave);
+        }
+        if (why) {
+            *why = reason;
+        }
+        return event;
+    }
+
+    secondgrip::Keep keep_;
+    secondgrip::Cause cause_ = secondgrip::Cause::None;
+    float number_ = 0.0f;
     bool was_[2] = {true, true};  // a grip that is already down joins nothing
     bool hold_ = false;
     int main_ = -1;

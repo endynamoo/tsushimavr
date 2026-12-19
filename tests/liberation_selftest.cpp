@@ -243,11 +243,95 @@ void TestDebounceAndLimit() {
     Check("tally", Tally(p) == "1 occupied, 0 clearing, 1 freed, 0 raided, 0 lost");
 }
 
+// docs/MACRO-LOOP.md 2.2: the garrison by mission, else by distance.
+void TestGarrisonCount() {
+    int bad = -1;
+    Settings s = Parse("", true, &bad);
+    Check("garrison: by mission by default, rewards on", !s.byDistance && s.rewards && s.swiftS == 90.0f);
+    s = Parse("by_distance no_rewards swift 5000", true, &bad);
+    Check("garrison: the words", s.byDistance && !s.rewards && s.swiftS == 600.0f && bad == 0);
+    Check("garrison: describe", Describe(Parse("", true)).find("the garrison counted by mission") != std::string::npos &&
+                                    Describe(Parse("by_distance", true)).find("by distance (by_distance)") != std::string::npos);
+    // CountBy(byDistanceWord, ready, complete, missionRosters, seenByMission)
+    Check("count: its mission's rosters stand", CountBy(false, true, true, 3, false) == Count::ByMission);
+    Check("count: standing even in an incomplete reading", CountBy(false, true, false, 2, true) == Count::ByMission);
+    Check("count: seen, now none: all down", CountBy(false, true, true, 0, true) == Count::MissionDead);
+    Check("count: never seen: by distance", CountBy(false, true, true, 0, false) == Count::ByDistance);
+    Check("count: incomplete, seen before: not counted", CountBy(false, true, false, 0, true) == Count::Unknown);
+    Check("count: incomplete, never seen: by distance", CountBy(false, true, false, 0, false) == Count::ByDistance);
+    Check("count: not ready: by distance", CountBy(false, false, false, 0, true) == Count::ByDistance);
+    Check("count: by_distance wins", CountBy(true, true, true, 5, true) == Count::ByDistance);
+    Check("count: names", std::string(CountName(Count::ByMission)) == "by mission" &&
+                              std::string(CountName(Count::ByDistance)) == "by distance");
+
+    // An unknown count (-1) neither frees nor resets the empty clock.
+    Settings st = Parse("", true);
+    Watch w;
+    Obs o;
+    o.distM = 50;
+    o.alive = 4;
+    Decide(State::Clearing, false, o, w, st, 1000);
+    o.alive = 0;
+    Decide(State::Clearing, false, o, w, st, 2000);
+    o.alive = -1;
+    Check("count: unknown keeps the clock", Decide(State::Clearing, false, o, w, st, 4000).act == Act::None &&
+                                                w.emptySince == 2000);
+    o.alive = 0;
+    Check("count: then it falls", Decide(State::Clearing, false, o, w, st, 5100).act == Act::Free);
+}
+
+// MACRO-LOOP.md 1.2: Unseen, Swift, Unbroken, Warband.
+void TestVerdicts() {
+    Attempt a;
+    Check("verdict: no stint, nothing judged", !Judge(a, 1000, 90).judged && Judge(a, 1000, 90).Count() == 0);
+    BeginStint(a, 1000);
+    NoteAlarm(a, 1, 2000);
+    Verdict v = Judge(a, 60000, 90);
+    Check("verdict: a quiet fall is Unseen and Unbroken, not Swift", v.judged && v.unseen && !v.swift && v.unbroken &&
+                                                                       !v.warband);
+    Check("verdict: the text", VerdictText(v) == "Unseen, Unbroken");
+    Check("verdict: the banner", FallBanner("Farmstead", v) == "Farmstead freed: Unseen, Unbroken");
+    NoteAlarm(a, 2, 10000);
+    NoteAlarm(a, 3, 20000);
+    Check("verdict: the first alarm kept", a.alarmedMs == 10000 && a.maxAlarm == 3);
+    v = Judge(a, 99000, 90);
+    Check("verdict: loud and quick: Swift, not Unseen", !v.unseen && v.swift && v.unbroken);
+    v = Judge(a, 100001, 90);
+    Check("verdict: loud and slow: neither", !v.unseen && !v.swift);
+    a.reliefArrived = true;
+    Check("verdict: relief arrived first: not Swift", !Judge(a, 20000, 90).swift);
+    // A death: not Unbroken for the rest of the session, a new stint keeps it.
+    a.deaths = 1;
+    BeginStint(a, 200000);
+    Check("verdict: a stint starts clean", a.maxAlarm == -1 && !a.alarmedMs && !a.reliefArrived && !a.spotted && a.deaths == 1);
+    NoteAlarm(a, 0, 200500);
+    v = Judge(a, 260000, 90);
+    Check("verdict: died there before: not Unbroken", v.unseen && !v.unbroken);
+    Check("verdict: the banner without Unbroken", FallBanner("Roadblock", v) == "Roadblock freed: Unseen");
+    // Unseen needs a reading: no alarm ever read is not Unseen. SPOTTED loses it.
+    Attempt b;
+    BeginStint(b, 5);
+    Check("verdict: no alarm read, not Unseen", !Judge(b, 10, 90).unseen);
+    NoteAlarm(b, 1, 6);
+    b.spotted = true;
+    Check("verdict: SPOTTED, not Unseen", !Judge(b, 10, 90).unseen);
+    NoteAlarm(b, 7, 7);
+    Check("verdict: an alarm out of range ignored", b.maxAlarm == 1);
+    // Warband: followers came and none was lost.
+    b.party = 2;
+    Check("verdict: Warband", Judge(b, 10, 90).warband);
+    b.followersLost = 1;
+    Check("verdict: a follower lost: no Warband", !Judge(b, 10, 90).warband);
+    Check("verdict: none earned", FallBanner("Town", Verdict{}) == "Town freed" && VerdictText(Verdict{}).empty());
+}
+
 }  // namespace
 
 int main() {
     TestParse();
     TestKinds();
+    TestGarrisonCount();
+    TestVerdicts();
     TestRegions();
     TestDecide();
     TestVillages();

@@ -72,7 +72,7 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Draw sword | Grip the hilt, pull | `draw-sword.gif` | Right hand to the hilt, grip, pull the katana out and up. |
 | Hold scabbard | Left grip on the scabbard | `hold-scabbard.gif` | Left grip on the scabbard at the left hip, lift it a little. |
 | Thumb push | Left stick in, at scabbard | `thumb-push.gif` | Left hand on the scabbard, click the left stick: the guard pops out. |
-| Mushin | Hold scabbard, push hilt up | `mushin.gif` | Near enemies, left hand on the scabbard, push the left stick up: the hilt pops, the world slows; draw and cut: Jin dashes to the nearest enemy and cuts him down. |
+| Mushin | Weapon held, fists at ribs | `mushin.gif` (to record again: the row has no clip since 2026-12-18) | Near enemies, the katana drawn in the right hand, the left a fist, both chambered at the ribs, thumbs on the rests, held a moment: the world slows; a cut dashes the samurai to the nearest enemy. |
 | Sheathe | Slide the blade in, let go | `sheathe.gif` | Slide the blade back into the scabbard and let go. |
 | Light attack | Swing | `light-attack.gif` | One clean swing into an enemy: the hit lands. |
 | Stab | Thrust the point | `stab.gif` | Thrust the point into an enemy. |
@@ -154,3 +154,21 @@ Then look at every new clip before it ships (a log event is not always a good pi
 | Tabs | Grips | - | No clip: the controller drawing shows the button. |
 | Triggers | Triggers | - | No clip: the controller drawing shows the button. |
 | Cursor | Left stick | - | No clip: the controller drawing shows the button. |
+
+### New rows (2026-12-18, the launcher's controls brought up to date)
+
+| Control | Gesture | Clip | What to record |
+|---|---|---|---|
+| Ki sense | Focus at right ear: Ki marks | `ki-sense.gif` | With `ki_levels.txt` on, hold the grip at the right ear near a camp: the up, down and even marks over the enemies, the Ki over a close one. |
+| Iai Flash | Fast draw, slow-motion chain | `iai-flash.gif` | A fast draw from the scabbard at an enemy ahead: the impact frame, the kill, then a second fast stroke in the slow motion. |
+| Hit the fallen | Cut or strike a corpse | `corpse-hits.gif` | Slash a fallen enemy: the body jolts, blood, the flesh sound. |
+| Shield | Brace a blow, or bash with it | `shield.gif` | With a taken shield, its face to a brute's kick (the shove back), then a run shield-first into an enemy (he flies). |
+| Seal stance | Clap at chest, tip the hands | `seal-stance.gif` | Both hands clasped at the chest, held, then tipped into a sign: a jutsu cast. |
+| One-hand seal | Fist at chest, thumb rest, tip | `one-hand-seal.gif` | A fist at the chest's middle, thumb on the rest, held, then tipped forward: a cast, the other hand holding the katana. |
+| Fist seal | Fists knuckle to knuckle, tip | `fist-seal.gif` | Both fists knuckle to knuckle at the chest, then tipped together: the empowered cast. |
+| Jutsu level | 1, 2 or 3 signs in a row | `jutsu-level.gif` | The same jutsu cast with one sign, then with its chain of three (rank III learned): the stronger effect. |
+| Sign picker | Skills, an art, Signs: record | `sign-picker.gif` | The VR menu's Skills page, an art, Signs, Clap: the menu closes, three signs made, the chain shown. |
+| Gesture guard | A stance keeps its hands | `gesture-guard.gif` | The clap tipped near the mouth: no horse call; fists chambered by the map scroll: no map. |
+
+The challenge's `flash` and `chain-slash` rows are gone (the call mode has none); the Iai Flash row has them.
+Body (the Samurai page's Man or Woman) is a menu row: the controller drawing, no clip.

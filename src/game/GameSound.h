@@ -78,6 +78,13 @@ bool SetSwitchNow(uint32_t group, uint32_t state, uint64_t object);
 // SetRTPCValue / ResetRTPCValue (byte-checked before any hook). True when Wwise took it. Any thread.
 bool SetRtpcNow(uint32_t id, float value, uint64_t object);
 bool ResetRtpcNow(uint32_t id, uint64_t object);
+// Posts a game event on one game object now through AK::SoundEngine::PostEvent(id) (byte-checked
+// before the block list's hook went in, or now). The playing id, 0 when Wwise did not play it (the
+// event not loaded, the object unknown) or the code is not this build's. The post passes the
+// PostEvent hook like the game's own. Any thread (Wwise's API is thread-safe).
+uint32_t PostEventNow(uint32_t event, uint64_t object);
+// Whether the game's sound engine is up (the game's own flag, checked by every game sender). Any thread.
+bool AudioUp();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // the game's own sounds, every image.

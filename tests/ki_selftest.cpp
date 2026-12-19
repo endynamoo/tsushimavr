@@ -33,11 +33,15 @@ void TestDefaults() {
     Check("defaults: on", c.on && !c.free);
     Check("defaults: 5 keys, start 3, floor 2", Near(c.most, 5) && Near(c.start, 3) && Near(c.floor, 2));
     Check("defaults: whole keys", Near(c.cost(Ability::Mushin).ki, 1) && Near(c.cost(Ability::KageKubi).ki, 1) &&
-                                      Near(c.cost(Ability::ChiHomura).ki, 1) && Near(c.cost(Ability::Kemuri).ki, 1) &&
-                                      Near(c.cost(Ability::GhostHost).ki, 2) && Near(c.cost(Ability::SpiritDog).ki, 2) &&
-                                      Near(c.cost(Ability::Genjutsu).ki, 2) &&
-                                      Near(c.cost(Ability::Hachiman).ki, 3));
-    Check("defaults: Iai free (iai.txt's own)", Near(c.cost(Ability::Iai).ki, 0));
+                                      Near(c.cost(Ability::GhostHost).ki, 2) && Near(c.cost(Ability::Genjutsu).ki, 2) &&
+                                      Near(c.cost(Ability::Raiken).ki, 1) && Near(c.cost(Ability::Kanashibari).ki, 1));
+    // The onryō's arts (docs/JUTSU-TREE.md 0): 1 each, Ikazuchi and Tsukumo 2.
+    for (Ability a : {Ability::Urami, Ability::Sumigakure, Ability::Gofu, Ability::Hitodama, Ability::Onibi,
+                      Ability::Kagefumi, Ability::Reigan, Ability::Nukegara, Ability::Shijima}) {
+        Check((std::string("defaults: 1 key: ") + AbilityId(a)).c_str(), Near(c.cost(a).ki, 1));
+    }
+    Check("defaults: Ikazuchi and Tsukumo 2", Near(c.cost(Ability::Ikazuchi).ki, 2) && Near(c.cost(Ability::Tsukumo).ki, 2));
+    Check("defaults: Iai 1 a kill (2026-12-18: the flash's chain)", Near(c.cost(Ability::Iai).ki, 1));
     Check("defaults: gadgets pay, 1 each, a kunai a fifth",
           c.gadgets && Near(c.cost(Ability::Arrow).ki, 1) && Near(c.cost(Ability::Smoke).ki, 1) &&
               Near(c.cost(Ability::Bomb).ki, 1) && Near(c.cost(Ability::Gourd).ki, 1) &&
@@ -50,6 +54,29 @@ void TestDefaults() {
     Check("defaults: no Ki cooldowns (stage 1)", c.cost(Ability::Hachiman).cooldownMs == 0);
     Pool p;
     Check("defaults: the pool starts at `start`", Near(p.Have(), 3) && p.Keys() == 3);
+}
+
+// The rows' ids: each reads back, each has a name, and the four replaced spells' old ids (a player's
+// ki.txt) are the arts that took their places.
+void TestIds() {
+    for (int i = 0; i < kAbilities; ++i) {
+        const Ability a = static_cast<Ability>(i);
+        Ability back = Ability::Count;
+        Check((std::string("ids: round trip: ") + AbilityId(a)).c_str(),
+              AbilityOfId(AbilityId(a), &back) && back == a && std::strcmp(AbilityName(a), "?") != 0);
+    }
+    const struct {
+        const char* old;
+        Ability now;
+    } olds[] = {{"chi_homura", Ability::Urami}, {"kemuri", Ability::Sumigakure}, {"hachiman", Ability::Ikazuchi},
+                {"spirit_dog", Ability::Tsukumo}};
+    for (const auto& o : olds) {
+        Ability a = Ability::Count;
+        Check((std::string("ids: old ") + o.old).c_str(), AbilityOfId(o.old, &a) && a == o.now);
+    }
+    const Config c = Parse("cost chi_homura 2\ncost urami 3\ncooldown kemuri 4\n");
+    Check("ids: an old and a new id are one row", Near(c.cost(Ability::Urami).ki, 3) && c.badLines == 0 &&
+                                                      c.cost(Ability::Sumigakure).cooldownMs == 4000);
 }
 
 void TestKeys() {
@@ -65,8 +92,8 @@ void TestPay() {
     p.Configure(c, true);
     Ask ask;
     Check("pay: 1 of 2", p.Pay(Ability::ChiHomura, 1000, -1.0f, &ask) && ask.ok && Near(p.Have(), 1));
-    Check("pay: hachiman 3 of 1 refused", !p.Pay(Ability::Hachiman, 1000, -1.0f, &ask) &&
-                                              ask.why == Refusal::NotEnough && Near(ask.need, 3) &&
+    Check("pay: ikazuchi 2 of 1 refused", !p.Pay(Ability::Ikazuchi, 1000, -1.0f, &ask) &&
+                                              ask.why == Refusal::NotEnough && Near(ask.need, 2) &&
                                               Near(ask.have, 1) && Near(p.Have(), 1));
     Check("pay: can pay asks the same", !p.CanPay(Ability::Hachiman, 1000).ok &&
                                             p.CanPay(Ability::KageKubi, 1000).ok);
@@ -80,7 +107,47 @@ void TestPay() {
     p.Configure(d, true);
     Check("pay: 0.9995 pays 1", p.Pay(Ability::KageKubi, 1000) && p.Have() <= 0.0f);
     // A cost of 0 always goes.
-    Check("pay: cost 0 at 0", p.Pay(Ability::Iai, 1000) && Near(p.Have(), 0));
+    Check("pay: cost 0 at 0", p.Pay(Ability::Iai, 1000, 0.0f) && Near(p.Have(), 0));
+}
+
+// The extra slot (2026-12-18, the challenge's grant for the Iai chain): one more than `most` while
+// given, filled; taken away, Ki over `most` trimmed.
+void TestExtraMost() {
+    Pool p;
+    Config c;
+    c.most = 5.0f;
+    c.start = 3.0f;
+    p.Configure(c, true);
+    Check("extra: none at first", Near(p.Most(), 5) && Near(p.ExtraMost(), 0));
+    Check("extra: one more slot", Near(p.SetExtraMost(1.0f), 0) && Near(p.Most(), 6));
+    Check("extra: filled to it", Near(p.Fill(), 3) && Near(p.Have(), 6));
+    Check("extra: a gain stops at it", Near(p.Earn(Source::Kill), 0) && Near(p.Have(), 6));
+    Check("extra: a new ki.txt keeps it", (p.Configure(c, false), Near(p.Have(), 6) && Near(p.Most(), 6)));
+    Check("extra: paid from it", p.Pay(Ability::Iai, 1000) && Near(p.Have(), 5));
+    Check("extra: taken away, nothing over most", Near(p.SetExtraMost(0.0f), 0) && Near(p.Have(), 5) && Near(p.Most(), 5));
+    p.SetExtraMost(1.0f);
+    p.Fill();
+    Check("extra: taken away full, trimmed", Near(p.SetExtraMost(0.0f), 1) && Near(p.Have(), 5));
+    Check("extra: not a number is none", (p.SetExtraMost(NAN), Near(p.Most(), 5)));
+}
+
+// ki levels (docs/KI-LEVELS.md 6): the worn gear's Ki slots over `most`, beside the extra slot.
+void TestGearMost() {
+    Pool p;
+    Config c;
+    c.start = 5.0f;
+    p.Configure(c, true);
+    Check("gear: none at first", Near(p.GearMost(), 0) && Near(p.Most(), 5));
+    Check("gear: one slot", Near(p.SetGearMost(1.0f), 0) && Near(p.Most(), 6) && Near(p.Have(), 5));
+    Check("gear: filled to it", Near(p.Fill(), 1) && Near(p.Have(), 6));
+    Check("gear: at most 2", (p.SetGearMost(5.0f), Near(p.GearMost(), 2) && Near(p.Most(), 7)));
+    Check("gear: with the extra slot too", (p.SetExtraMost(1.0f), Near(p.Most(), 8)));
+    Check("gear: a new ki.txt keeps it", (p.Configure(c, false), Near(p.Most(), 8)));
+    p.SetExtraMost(0.0f);
+    p.Fill();
+    Check("gear: taken off full, trimmed", Near(p.SetGearMost(0.0f), 2) && Near(p.Have(), 5) && Near(p.Most(), 5));
+    Check("gear: not a number is none", (p.SetGearMost(NAN), Near(p.Most(), 5)));
+    Check("gear: below 0 is none", (p.SetGearMost(-1.0f), Near(p.GearMost(), 0)));
 }
 
 void TestCooldown() {
@@ -159,6 +226,57 @@ void TestRegenAndFloor() {
     smaller.most = 2.0f;
     p.Configure(smaller, false);
     Check("configure: kept but under most", Near(p.Have(), 2.0f));
+}
+
+// The koiguchi's boost (2026-12-18): in combat, the hilt pushed up, Ki fills at regen x
+// koiguchi_regen, up to the most; nothing out of combat or with Jin down.
+void TestKoiguchi() {
+    Pool p;
+    Config c;
+    c.start = 1.0f;
+    p.Configure(c, true);
+    Check("koiguchi: x2 by default", Near(c.koiguchiRegen, 2.0f));
+    p.KoiguchiRegen(10000);  // 10 s at 0.1
+    Check("koiguchi: 1 Ki in 10 s", Near(p.Have(), 2.0f));
+    p.KoiguchiRegen(600000);
+    Check("koiguchi: up to the most, past regen_to", Near(p.Have(), 5.0f));
+    Config none;
+    none.koiguchiRegen = 0.0f;
+    none.start = 1.0f;
+    Pool q;
+    q.Configure(none, true);
+    Check("koiguchi: 0 adds nothing", Near(q.KoiguchiRegen(10000), 0.0f) && Near(q.Have(), 1.0f));
+
+    KoiguchiBoost b;
+    BoostOut o = b.Update(1000, true, false, false);
+    Check("boost: out of combat: nothing", !o.on && !o.began);
+    o = b.Update(1100, true, true, false);
+    Check("boost: in combat with the hilt up: begins", o.on && o.began && b.since() == 1100);
+    o = b.Update(1200, true, true, false);
+    Check("boost: goes on, begun once", o.on && !o.began);
+    o = b.Update(2000, false, true, false);
+    Check("boost: the hilt down: 1 s more", o.on);
+    o = b.Update(2201, false, true, false);
+    Check("boost: ... then ends", !o.on && o.ended);
+    o = b.Update(3000, false, true, false);
+    Check("boost: no hilt, no boost", !o.on && !o.ended);
+    b.Update(4000, true, true, false);
+    o = b.Update(4100, true, true, true);
+    Check("boost: Jin down ends it", !o.on && o.ended);
+    b.Update(5000, true, true, false);
+    o = b.Update(5100, true, false, false);
+    Check("boost: combat over ends it", !o.on && o.ended);
+    // A flick: up for one look, then the window.
+    KoiguchiBoost f;
+    o = f.Update(6000, true, true, false);
+    Check("boost: a flick begins it", o.began);
+    o = f.Update(6900, false, true, false);
+    Check("boost: a flick lasts the window", o.on);
+
+    Check("parse: koiguchi_regen", Near(Parse("koiguchi_regen 3").koiguchiRegen, 3.0f) &&
+                                       Near(Parse("koiguchi_regen 0").koiguchiRegen, 0.0f));
+    const Config bad = Parse("koiguchi_regen 50");
+    Check("parse: koiguchi_regen out of range", Near(bad.koiguchiRegen, 2.0f) && bad.badLines == 1);
 }
 
 void TestCalm() {
@@ -288,7 +406,10 @@ void TestReadout() {
 }  // namespace
 
 int main() {
+    TestExtraMost();
+    TestGearMost();
     TestDefaults();
+    TestIds();
     TestKeys();
     TestPay();
     TestCooldown();
@@ -296,6 +417,7 @@ int main() {
     TestFree();
     TestEarn();
     TestRegenAndFloor();
+    TestKoiguchi();
     TestCalm();
     TestParse();
     TestTexts();

@@ -1,11 +1,14 @@
 #include "render/GadgetMesh.h"
 #include "render/ShaderSet.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -112,6 +115,17 @@ static_assert(kValues == 56 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36
 
 // torso_gadgets.txt kunai_model (UseOwnKunai): the mod's own kunai by default.
 std::atomic<bool> g_ownKunai{true};
+
+// The runtime shapes (SetRuntimeShape): one store for every painter, each version copied by each
+// painter at its next Draw.
+struct RuntimeStore {
+    std::shared_ptr<const RuntimeModel> model;
+    uint32_t version = 0;
+};
+std::mutex g_runtimeMutex;
+RuntimeStore g_runtime[kShapes];
+std::atomic<uint32_t> g_runtimeOnGpu[kShapes] = {};
+std::atomic<uint32_t> g_runtimeTexturesOnGpu[kShapes] = {};
 constexpr DXGI_FORMAT kGameDepthView = DXGI_FORMAT_R32_FLOAT;
 
 bool Painter::Fail(Error* error, const char* step, HRESULT result) {
@@ -196,9 +210,11 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     const std::vector<Texture>& textures = models ? models->textures : noTextures;
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = 1 + static_cast<UINT>(textures.size()) + kSceneViews + 1 + kSceneViews;
+    heapDesc.NumDescriptors =
+        1 + static_cast<UINT>(textures.size()) + kSceneViews + 1 + kSceneViews + kMostRuntimeTextures;
     sceneBase_ = 1 + static_cast<UINT>(textures.size());
     depthBase_ = sceneBase_ + kSceneViews;
+    runtimeBase_ = depthBase_ + 1 + kSceneViews;
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hr = device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&srvHeap_));
     if (FAILED(hr)) {
@@ -525,6 +541,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         return;
     }
     const bool textured = TexturesReady(0);
+    UpdateRuntime();
     const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
     list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
     list->OMSetRenderTargets(1, &target, FALSE, &dsv);
@@ -619,6 +636,27 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         const float spot[4] = {item.spot[from], item.spot[from + 1], softEdge ? 1.0f : 0.0f,
                                fadeCm};
         list->SetGraphicsRoot32BitConstants(0, 4, spot, kSpotAt);
+        // A runtime shape (the dead samurai): its own buffer, its vertices' colours, then the meshes' again.
+        if (IsRuntimeShape(shape)) {
+            Runtime& r = runtime_[shape];
+            if (r.buffer && r.count > 0) {
+                const bool ready = RuntimeTexturesReady(r);
+                list->IASetVertexBuffers(0, 1, &r.view);
+                for (const Part& part : r.parts) {
+                    const bool own = ready && part.texture >= 0 && part.texture < static_cast<int>(r.textures.size()) &&
+                                     part.texture < kMostRuntimeTextures;
+                    const float paint[4] = {own ? (part.cutout ? 2.0f : 1.0f) : 0.0f, lit ? 1.0f : 0.0f,
+                                            1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)};
+                    list->SetGraphicsRoot32BitConstants(0, 4, paint, kPaintAt);
+                    D3D12_GPU_DESCRIPTOR_HANDLE table = views;
+                    table.ptr += static_cast<UINT64>(own ? runtimeBase_ + part.texture : 0) * srvSize_;
+                    list->SetGraphicsRootDescriptorTable(1, table);
+                    list->DrawInstanced(part.count, 1, part.first, 0);
+                }
+                list->IASetVertexBuffers(0, 1, &view_);
+            }
+            continue;
+        }
         const Range drawn = partRanges_[shape];
         for (uint32_t p = drawn.first; p < drawn.first + drawn.count; ++p) {
             const Part& part = parts_[p];
@@ -634,6 +672,229 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         }
     }
     list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+}
+
+// The runtime textures' copy: done (its queue, list and buffer released) or not yet.
+bool Painter::RuntimeTexturesReady(Runtime& r) {
+    if (r.upload.fence) {
+        if (r.upload.fence->GetCompletedValue() >= 1) {  // also a lost device's, which reads all ones
+            Release(r.upload.list);
+            Release(r.upload.allocator);
+            Release(r.upload.queue);
+            Release(r.upload.fence);
+            Release(r.upload.buffer);
+            if (r.upload.event) CloseHandle(r.upload.event);
+            r.upload = Upload();
+            r.texturesReady = !r.textures.empty();
+            if (headset_) {
+                for (int s = 0; s < kShapes; ++s) {
+                    if (&runtime_[s] == &r) {
+                        g_runtimeTexturesOnGpu[s].store(static_cast<uint32_t>(r.textures.size()), std::memory_order_relaxed);
+                    }
+                }
+            }
+        }
+    }
+    return r.texturesReady;
+}
+
+void Painter::UpdateRuntime() {
+    if (!device_) return;
+    for (int s = 0; s < kShapes; ++s) {
+        if (!IsRuntimeShape(s)) continue;
+        std::shared_ptr<const RuntimeModel> model;
+        uint32_t version = 0;
+        {
+            std::lock_guard lock(g_runtimeMutex);
+            version = g_runtime[s].version;
+            if (version != runtime_[s].version) model = g_runtime[s].model;
+        }
+        if (version == runtime_[s].version) continue;
+        // A new set: the old buffer and textures kept until Stop (an image in flight may read them); a
+        // copy still going is let go of (its queue may still be running it).
+        Runtime& r = runtime_[s];
+        if (r.buffer) retired_.push_back(r.buffer);
+        for (ID3D12Resource* t : r.textures) retired_.push_back(t);
+        if (r.upload.fence) {
+            if (r.upload.fence->GetCompletedValue() >= 1) {
+                Release(r.upload.list);
+                Release(r.upload.allocator);
+                Release(r.upload.queue);
+                Release(r.upload.fence);
+                Release(r.upload.buffer);
+                if (r.upload.event) CloseHandle(r.upload.event);
+            }
+        }
+        r = Runtime{};
+        r.version = version;  // also on a failure below: not tried again every image
+        if (headset_) {
+            g_runtimeOnGpu[s].store(0, std::memory_order_relaxed);
+            g_runtimeTexturesOnGpu[s].store(0, std::memory_order_relaxed);
+        }
+        if (!model || model->vertices.empty()) continue;
+        const UINT64 bytes = model->vertices.size() * sizeof(Vertex);
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+        const D3D12_RESOURCE_DESC desc = BufferDesc(bytes);
+        ID3D12Resource* buffer = nullptr;
+        void* mapped = nullptr;
+        const D3D12_RANGE none{0, 0};
+        if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                    nullptr, IID_PPV_ARGS(&buffer))) ||
+            FAILED(buffer->Map(0, &none, &mapped))) {
+            Release(buffer);
+            continue;
+        }
+        std::memcpy(mapped, model->vertices.data(), static_cast<size_t>(bytes));
+        buffer->Unmap(0, nullptr);
+        r.buffer = buffer;
+        r.view.BufferLocation = buffer->GetGPUVirtualAddress();
+        r.view.SizeInBytes = static_cast<UINT>(bytes);
+        r.view.StrideInBytes = sizeof(Vertex);
+        r.count = static_cast<uint32_t>(model->vertices.size());
+        r.parts = model->parts;
+        if (headset_) g_runtimeOnGpu[s].store(r.count, std::memory_order_relaxed);
+        UploadRuntimeTextures(*model, &r);
+    }
+}
+
+// The runtime shape's textures (block-compressed, their whole chains) into memory the GPU reads fast, by
+// a copy on a queue of their own, not waited for; their views in the heap's runtime slots. Anything that
+// fails leaves the shape untextured (its vertices' colours).
+void Painter::UploadRuntimeTextures(const RuntimeModel& model, Runtime* r) {
+    const size_t count = std::min<size_t>(model.textures.size(), kMostRuntimeTextures);
+    if (count == 0) return;
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts;
+    std::vector<UINT> rows;
+    std::vector<UINT64> rowBytes;
+    std::vector<ID3D12Resource*> made;
+    UINT64 total = 0;
+    const auto fail = [&]() {
+        for (ID3D12Resource*& t : made) Release(t);
+        Release(r->upload.list);
+        Release(r->upload.allocator);
+        Release(r->upload.queue);
+        Release(r->upload.fence);
+        Release(r->upload.buffer);
+        if (r->upload.event) CloseHandle(r->upload.event);
+        r->upload = Upload();
+    };
+    for (size_t t = 0; t < count; ++t) {
+        const RuntimeTexture& tex = model.textures[t];
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = tex.width;
+        desc.Height = tex.height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = static_cast<UINT16>(tex.levels);
+        desc.Format = static_cast<DXGI_FORMAT>(tex.dxgi);
+        desc.SampleDesc = {1, 0};
+        ID3D12Resource* resource = nullptr;
+        if (tex.levels == 0 || FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                       D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                                       IID_PPV_ARGS(&resource)))) {
+            fail();
+            return;
+        }
+        made.push_back(resource);
+        const size_t base = layouts.size();
+        layouts.resize(base + tex.levels);
+        rows.resize(base + tex.levels);
+        rowBytes.resize(base + tex.levels);
+        const UINT64 align = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        UINT64 bytes = 0;
+        device_->GetCopyableFootprints(&desc, 0, tex.levels, (total + align - 1) / align * align, &layouts[base],
+                                       &rows[base], &rowBytes[base], &bytes);
+        total = layouts[base].Offset + bytes;
+    }
+    D3D12_HEAP_PROPERTIES uploadHeap{};
+    uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    const D3D12_RESOURCE_DESC bufferDesc = BufferDesc(total);
+    uint8_t* mapped = nullptr;
+    const D3D12_RANGE none{0, 0};
+    if (FAILED(device_->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                                                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                IID_PPV_ARGS(&r->upload.buffer))) ||
+        FAILED(r->upload.buffer->Map(0, &none, reinterpret_cast<void**>(&mapped)))) {
+        fail();
+        return;
+    }
+    // Each level's rows of blocks, from the texture's bytes (one level after another) to its footprint.
+    size_t at = 0;
+    for (size_t t = 0; t < count; ++t) {
+        const RuntimeTexture& tex = model.textures[t];
+        size_t from = 0;
+        for (uint32_t level = 0; level < tex.levels; ++level, ++at) {
+            const uint32_t lw = std::max(1u, tex.width >> level), lh = std::max(1u, tex.height >> level);
+            const size_t rowSize = static_cast<size_t>((lw + 3) / 4) * tex.blockBytes;
+            const uint32_t blockRows = (lh + 3) / 4;
+            const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& layout = layouts[at];
+            for (uint32_t row = 0; row < blockRows && row < rows[at]; ++row) {
+                if (from + rowSize > tex.data.size()) break;
+                std::memcpy(mapped + layout.Offset + static_cast<size_t>(row) * layout.Footprint.RowPitch,
+                            tex.data.data() + from, std::min<size_t>(rowSize, static_cast<size_t>(rowBytes[at])));
+                from += rowSize;
+            }
+        }
+    }
+    r->upload.buffer->Unmap(0, nullptr);
+    D3D12_COMMAND_QUEUE_DESC queueDesc{};
+    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(device_->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&r->upload.queue))) ||
+        FAILED(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&r->upload.allocator))) ||
+        FAILED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, r->upload.allocator, nullptr,
+                                          IID_PPV_ARGS(&r->upload.list))) ||
+        FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&r->upload.fence)))) {
+        fail();
+        return;
+    }
+    at = 0;
+    std::vector<D3D12_RESOURCE_BARRIER> barriers;
+    for (size_t t = 0; t < count; ++t) {
+        for (uint32_t level = 0; level < model.textures[t].levels; ++level, ++at) {
+            D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+            to.pResource = made[t];
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            to.SubresourceIndex = level;
+            from.pResource = r->upload.buffer;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            from.PlacedFootprint = layouts[at];
+            r->upload.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        }
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = made[t];
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        barriers.push_back(barrier);
+    }
+    r->upload.list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+    if (FAILED(r->upload.list->Close())) {
+        fail();
+        return;
+    }
+    for (size_t t = 0; t < count; ++t) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = static_cast<DXGI_FORMAT>(model.textures[t].dxgi);
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = model.textures[t].levels;
+        D3D12_CPU_DESCRIPTOR_HANDLE slot = srvHeap_->GetCPUDescriptorHandleForHeapStart();
+        slot.ptr += static_cast<SIZE_T>(runtimeBase_ + t) * srvSize_;
+        device_->CreateShaderResourceView(made[t], &view, slot);
+    }
+    ID3D12CommandList* lists[] = {r->upload.list};
+    r->upload.queue->ExecuteCommandLists(1, lists);
+    if (FAILED(r->upload.queue->Signal(r->upload.fence, 1))) {
+        // Sent, with no way to know when it is done: never sampled; nothing it touches is released.
+        made.clear();
+        r->upload = Upload();
+        return;
+    }
+    r->textures = made;
 }
 
 void Painter::Stop() {
@@ -656,6 +917,29 @@ void Painter::Stop() {
     Release(pso_);
     Release(root_);
     Release(vertices_);
+    for (Runtime& r : runtime_) {
+        Release(r.buffer);
+        // A copy still going: waited for a moment; one that never ends leaves what it touches alone.
+        if (r.upload.fence) {
+            if (r.upload.fence->GetCompletedValue() < 1 && r.upload.event &&
+                SUCCEEDED(r.upload.fence->SetEventOnCompletion(1, r.upload.event))) {
+                WaitForSingleObject(r.upload.event, 2000);
+            }
+            if (r.upload.fence->GetCompletedValue() >= 1) {
+                RuntimeTexturesReady(r);
+            } else {
+                r.textures.clear();  // let go of, not released
+            }
+        }
+        for (ID3D12Resource*& t : r.textures) Release(t);
+        r = Runtime{};
+    }
+    for (ID3D12Resource*& b : retired_) Release(b);
+    retired_.clear();
+    if (headset_) {
+        for (auto& g : g_runtimeOnGpu) g.store(0, std::memory_order_relaxed);
+        for (auto& g : g_runtimeTexturesOnGpu) g.store(0, std::memory_order_relaxed);
+    }
     Release(depth_);
     Release(dsvHeap_);
     depthWidth_ = depthHeight_ = 0;
@@ -671,8 +955,61 @@ void Painter::Stop() {
 void UseOwnKunai(bool own) { g_ownKunai.store(own, std::memory_order_relaxed); }
 bool OwnKunai() { return g_ownKunai.load(std::memory_order_relaxed); }
 
+bool SetRuntimeModel(int shape, RuntimeModel model) {
+    if (shape < 0 || shape >= kShapes || !IsRuntimeShape(shape) || model.vertices.size() > kMostRuntimeVertices ||
+        model.vertices.size() % 3 != 0 || model.textures.size() > static_cast<size_t>(kMostRuntimeTextures)) {
+        return false;
+    }
+    for (const Part& p : model.parts) {
+        if (p.count % 3 != 0 || p.first > model.vertices.size() || p.count > model.vertices.size() - p.first ||
+            p.texture >= static_cast<int>(model.textures.size())) {
+            return false;
+        }
+    }
+    for (const RuntimeTexture& t : model.textures) {
+        uint64_t bytes = 0;
+        for (uint32_t l = 0; l < t.levels; ++l) {
+            bytes += static_cast<uint64_t>((std::max(1u, t.width >> l) + 3) / 4) * ((std::max(1u, t.height >> l) + 3) / 4) *
+                     t.blockBytes;
+        }
+        if (t.width == 0 || t.height == 0 || t.levels == 0 || t.levels > 16 || (t.blockBytes != 8 && t.blockBytes != 16) ||
+            bytes > t.data.size()) {
+            return false;
+        }
+    }
+    auto copy = model.vertices.empty() ? nullptr : std::make_shared<const RuntimeModel>(std::move(model));
+    std::lock_guard lock(g_runtimeMutex);
+    g_runtime[shape].model = std::move(copy);
+    ++g_runtime[shape].version;
+    return true;
+}
+
+bool SetRuntimeShape(int shape, const std::vector<Vertex>& vertices) {
+    RuntimeModel model;
+    model.vertices = vertices;
+    if (!vertices.empty()) {
+        Part all;
+        all.first = 0;
+        all.count = static_cast<uint32_t>(vertices.size());
+        model.parts.push_back(all);
+    }
+    return SetRuntimeModel(shape, std::move(model));
+}
+
+uint32_t RuntimeTexturesOnGpu(int shape) {
+    return shape >= 0 && shape < kShapes ? g_runtimeTexturesOnGpu[shape].load(std::memory_order_relaxed) : 0;
+}
+
+uint32_t RuntimeShapeOnGpu(int shape) {
+    return shape >= 0 && shape < kShapes ? g_runtimeOnGpu[shape].load(std::memory_order_relaxed) : 0;
+}
+
 Painter& Headset() {
-    static Painter* painter = new Painter;  // never destroyed: not from DllMain
+    static Painter* painter = [] {
+        Painter* p = new Painter;  // never destroyed: not from DllMain
+        p->MarkHeadset();
+        return p;
+    }();
     return *painter;
 }
 

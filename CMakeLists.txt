@@ -16,6 +16,8 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/core/GameBuild.cpp
+    src/core/GameWrite.cpp
+    src/game/GameWriteGame.cpp
     src/game/AudioProbe.cpp
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
@@ -37,6 +39,7 @@ add_library(tsushimavr SHARED
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
     src/game/FastTravelUnlockGame.cpp
+    src/game/RidgeDrawGame.cpp
     src/game/TaskGraphGateGame.cpp
     src/game/FortressGame.cpp
     src/game/RaidsGame.cpp
@@ -45,6 +48,7 @@ add_library(tsushimavr SHARED
     src/game/FortressReactGame.cpp
     src/game/QuestsGame.cpp
     src/game/GearGame.cpp
+    src/game/KiLevelGame.cpp
     src/game/GameInventoryGame.cpp
     src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
@@ -53,6 +57,7 @@ add_library(tsushimavr SHARED
     src/game/SystemicDumpGame.cpp
     src/game/StoryProbeGame.cpp
     src/game/StoryStampGame.cpp
+    src/game/StoryHideGame.cpp
     src/game/TutorialsGame.cpp
     src/game/GameFadeGame.cpp
     src/game/GamePauseGame.cpp
@@ -66,6 +71,14 @@ add_library(tsushimavr SHARED
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/SamuraiCreatorGame.cpp
+    src/game/ClassesGame.cpp
+    src/game/SpiritCreatorGame.cpp
+    src/game/DeadSamuraiGame.cpp
+    src/game/ReinforceGame.cpp
+    src/game/RigMapGame.cpp
+    src/game/HeroVoiceGame.cpp
+    src/game/ClassBankGame.cpp
+    src/game/ItemModelGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/ItemGrantsGame.cpp
     src/game/HudNoticesGame.cpp
@@ -121,6 +134,7 @@ add_library(tsushimavr SHARED
     src/game/NoGlintsGame.cpp
     src/game/KageKubiGame.cpp
     src/game/IaiGame.cpp
+    src/game/IaiFxGame.cpp
     src/game/ChiHomuraGame.cpp
     src/game/GrassTouchGame.cpp
     src/game/RaikenGame.cpp
@@ -132,6 +146,7 @@ add_library(tsushimavr SHARED
     src/game/SyncStereoGame.cpp
     src/game/StereoBuffersGame.cpp
     src/game/StereoGeometryGame.cpp
+    src/game/LodFlickerGame.cpp
     src/game/StereoHistoryGame.cpp
     src/game/StereoFinishGame.cpp
     src/game/StereoPerfGame.cpp
@@ -158,9 +173,21 @@ add_library(tsushimavr SHARED
     src/game/TrainingYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/ArtFlightGame.cpp
+    src/game/OnibiGame.cpp
+    src/game/EnemyAIGame.cpp
+    src/game/EnemyAIReactGame.cpp
+    src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
+    src/game/SkillTreeGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
+    src/game/UramiGame.cpp
+    src/game/SumigakureGame.cpp
+    src/game/jutsu/GofuGame.cpp
+    src/game/jutsu/ShadowDoubleGame.cpp
+    src/game/jutsu/HitodamaGame.cpp
+    src/game/IkazuchiGame.cpp
     src/game/KiGame.cpp
     src/game/GadgetKiGame.cpp
     src/game/SneakNotice.cpp
@@ -219,9 +246,12 @@ add_library(tsushimavr SHARED
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Flame.cpp
+    src/render/Bolt.cpp
     src/render/Realm.cpp
+    src/render/Paper.cpp
     src/game/JutsuSound.cpp
     src/game/ShieldSoundGame.cpp
+    src/game/HurtReactGame.cpp
     src/render/Vignette.cpp
     src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
@@ -247,7 +277,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame realm gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm menu_lobby ui_window fg_shadow_hold fg_body_hold)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -772,7 +802,7 @@ set_target_properties(capture_recovery_selftest PROPERTIES
 # the laser's hit and the menu's states. Run:
 #   build\bin\vr_main_menu_selftest.exe
 add_executable(vr_main_menu_selftest tests/vr_main_menu_selftest.cpp)
-target_include_directories(vr_main_menu_selftest PRIVATE src)
+target_include_directories(vr_main_menu_selftest PRIVATE src "${TSV_SHADER_GEN}")
 target_compile_options(vr_main_menu_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(vr_main_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
@@ -1368,6 +1398,19 @@ set_target_properties(mushin_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's stance (MushinStance.h, header only, 2026-12-18): Raiken's chamber
+# with a weapon held, what never counts (a guard in front, no weapon, a thumb up), the hold and
+# the toggle, the try log, mushin.txt's stance words and the Focus's stance. Run:
+#   build\bin\mushin_stance_selftest.exe
+add_executable(mushin_stance_selftest tests/mushin_stance_selftest.cpp)
+target_include_directories(mushin_stance_selftest PRIVATE src)
+target_compile_options(mushin_stance_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_stance_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the arm-swing sprint (ArmSprint.h, header only): the detector on made-up
 # arms, the speed mapping, the stick merge, the L3 clicker and the step past the sprint. Run:
 #   build\bin\arm_sprint_selftest.exe
@@ -1659,6 +1702,12 @@ set_target_properties(iai_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the Iai Flash's own look and sound (src/game/IaiFx.h, IaiSynth.h; iai.txt's
+# fx, sound, fx_strength, sound_volume): the arc's path over time, the dash's line, the cut and
+# its glint, the edge pulse, the keys, the scene's room, the two synthesized sounds.
+# Run: build\bin\iai_fx_selftest.exe [--write-wavs <dir>]
+tsv_selftest(iai_fx_selftest)
+
 # Offline checks for Chi-Homura, the blade's life-stealing fire (header only). Run:
 #   build\bin\chi_homura_selftest.exe
 add_executable(chi_homura_selftest tests/chi_homura_selftest.cpp)
@@ -1782,6 +1831,23 @@ tsv_selftest(shadow_mask_probe_selftest)
 # shadow tile cache's places on the game's exe when it is there (refused with a byte changed). Run:
 #   build\bin\stereo_shared_shadows_selftest.exe
 tsv_selftest(stereo_shared_shadows_selftest)
+# Offline checks for Ki levels (src/game/KiLevel.h, KiSense.h, docs/KI-LEVELS.md; header only):
+# ki_levels.txt, the onryo's level from the gear, an enemy's from his place and class, the
+# delta's scales and the perfect-play exemptions, Ki sense and its marks, the drops. Run:
+#   build\bin\ki_level_selftest.exe
+tsv_selftest(ki_level_selftest)
+# Offline checks for LOD flicker (src/game/LodFlicker.h, docs/LOD-FLICKER.md; header only):
+# lod_hold= and lod_probe=, the lazy origin, the flip table, the sway tally, and the places on a
+# made image and on the game's exe when it is there. Run:
+#   build\bin\lod_flicker_selftest.exe
+add_executable(lod_flicker_selftest tests/lod_flicker_selftest.cpp)
+target_include_directories(lod_flicker_selftest PRIVATE src)
+target_compile_options(lod_flicker_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(lod_flicker_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
 # Offline checks for native stereo's workstream B (src/game/StereoGeometry.h, docs/NATIVE-STEREO.md
 # B12-B; header only): its words, the sky query's places on a made image and on the game's exe
 # when it is there, the fold given back to the sun's quad, each eye's off-axis frustum made from
@@ -1914,6 +1980,17 @@ add_executable(native_draw_selftest tests/native_draw_selftest.cpp)
 target_include_directories(native_draw_selftest PRIVATE src)
 target_compile_options(native_draw_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_draw_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the sword on a roof's ridge (ridge_draw.txt, header only). Run:
+#   build\bin\ridge_draw_selftest.exe
+add_executable(ridge_draw_selftest tests/ridge_draw_selftest.cpp)
+target_include_directories(ridge_draw_selftest PRIVATE src)
+target_compile_options(ridge_draw_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ridge_draw_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -2500,6 +2577,29 @@ add_executable(ragdoll_drive_selftest tests/ragdoll_drive_selftest.cpp)
 target_include_directories(ragdoll_drive_selftest PRIVATE src)
 target_compile_options(ragdoll_drive_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(ragdoll_drive_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the ragdoll after death (header only: the dramatic death's kick, the live corpses'
+# budget and waits, the touches, the wake rule, the corpse's cut; docs/RAGDOLL.md "Alive after death").
+# Run: build/bin/ragdoll_alive_selftest.exe
+add_executable(ragdoll_alive_selftest tests/ragdoll_alive_selftest.cpp)
+target_include_directories(ragdoll_alive_selftest PRIVATE src)
+target_compile_options(ragdoll_alive_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ragdoll_alive_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for a hit on a corpse (header only: corpse_hits.txt, the slash and strike test, the
+# kick, the hand's pulse, the game's cues; src/game/CorpseHit.h). Run: build/bin/corpse_hit_selftest.exe
+add_executable(corpse_hit_selftest tests/corpse_hit_selftest.cpp)
+target_include_directories(corpse_hit_selftest PRIVATE src)
+target_compile_options(corpse_hit_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(corpse_hit_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -3151,6 +3251,18 @@ set_target_properties(horse_call_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the gesture guard: the jutsu stances that hold off the horse call, the map
+# scroll, the focus grip and the belt gadgets, and the whistle that holds off the clap (header only). Run:
+#   build\bin\gesture_guard_selftest.exe
+add_executable(gesture_guard_selftest tests/gesture_guard_selftest.cpp)
+target_include_directories(gesture_guard_selftest PRIVATE src)
+target_compile_options(gesture_guard_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(gesture_guard_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the reins you grab to ride: taking them, who wins a grip, and the hands
 # to the steer, the brake and the stick (header only). Run:
 #   build\bin\reins_selftest.exe
@@ -3313,7 +3425,7 @@ target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/
 # Security hardening (audit 2026-12-07): the launcher's own DLL imports load from System32
 # only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32), not from the folder it was started from.
 target_link_options(tsushimavr_launcher PRIVATE /DEPENDENTLOADFLAG:0x800)
-# The version the launcher shows under its name ("Alpha 0.1.0 · build <commit>"), and the
+# The version the launcher shows under its name ("Beta 0.3.6 · build <commit>"), and the
 # commit it was built from. CMake runs again after each commit (HEAD's log is a configure
 # dependency), so the hash stays current.
 # The version is 0.1.x, x = the last 0.1 release tag's x plus the commits since it (the owner,
@@ -3329,12 +3441,16 @@ endif()
 find_package(Git QUIET)
 if(GIT_FOUND)
     if(TSV_VERSION_FROM_GIT)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v0.1.*" HEAD
+        # From 0.3 on (2026-12-18) the releases are numbered by hand (v0.3.6): a build shows the last
+        # release's number, and its commit says how far past it it is.
+        execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v0.*" HEAD
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE TSV_DESCRIBE
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
         if(TSV_DESCRIBE MATCHES "^v0\.1\.([0-9]+)-([0-9]+)-g")
             math(EXPR TSV_PATCH "${CMAKE_MATCH_1} + ${CMAKE_MATCH_2}")
             set(TSUSHIMAVR_VERSION "0.1.${TSV_PATCH}")
+        elseif(TSV_DESCRIBE MATCHES "^v([0-9]+\.[0-9]+\.[0-9]+)")
+            set(TSUSHIMAVR_VERSION "${CMAKE_MATCH_1}")
         endif()
     endif()
     if(TSUSHIMAVR_COMMIT STREQUAL "")
@@ -4035,14 +4151,37 @@ tsv_selftest(fortress_react_selftest)
 # rebuild, the war phase, the ini, the journal's order and labels, the text-id set, the hud rows.
 #   build\bin\quest_book_selftest.exe
 tsv_selftest(quest_book_selftest)
+# The bridge to the game's own tales (src/game/TalesBridge.h, docs/TALES-BRIDGE.md): the tales
+# words, the kinds' groups, the journal's test, the census, the moves, the follow plan, the adopt rule.
+#   build\bin\tales_bridge_selftest.exe
+tsv_selftest(tales_bridge_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
 
 # "Make your samurai" (src/game/SamuraiCreator.h): the meshes' parts, the rows, the plan of
-# groups, creator.txt, the save per slot, the page and the preview's view.
+# groups, creator.txt, the save per slot, the page and the preview's view, and the onryō's voice
+# (src/game/HeroVoice.h: the hero's lines to a class voice or silence).
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
+target_compile_definitions(samurai_creator_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)  # Sneak.h sscanf (Classes.h)
+# The onryō's paths, four classes on the jutsu schools (src/game/Classes.h, docs/CLASSES.md): the table,
+# classes.txt, the costs, the power, the passives' Ki and sneak words.
+#   build\bin\classes_selftest.exe
+tsv_selftest(classes_selftest)
+target_compile_definitions(classes_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)  # Sneak.h sscanf
+# Inventory v2, the items' own game models (src/game/ItemModel.h, ItemModelLoad.h, ItemInk.h, ItemShelf.h,
+# ItemModelTable.h, docs/INVENTORY-3D.md): the mesh and record parsing, the pose, the ink picture, the
+# cells, the item-to-mesh table against the index, the Equipment page's v2 views. `--install <game dir>`
+# reads every indexed mesh from a real install; `--preview <dir>` writes their pictures (PPM).
+#   build\bin\item_model_selftest.exe
+tsv_selftest(item_model_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(item_model_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+# The female samurai's data (src/game/HeroineLooks.h, HeroineView.h, HeroineVoice.h;
+# docs/FEMALE-SAMURAI.md section 7): her groups against the package's counts, her creator rows,
+# the plan of her groups, her head-hide list and eye offset, the voice pairing and the Masako probe.
+#   build\bin\heroine_data_selftest.exe
+tsv_selftest(heroine_data_selftest)
 # The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe
@@ -4056,6 +4195,32 @@ tsv_selftest(raids_selftest)
 # spawns, final death's cost, hard mode's memory.
 #   build\bin\spirit_selftest.exe
 tsv_selftest(spirit_selftest)
+# "Create your samurai" at the spirit start (src/game/SpiritCreator.h, docs/SPIRIT-CREATOR.md):
+# spirit_creator.txt, the moment's stages, the wake's hold, the page's line and Rise.
+#   build\bin\spirit_creator_selftest.exe
+tsv_selftest(spirit_creator_selftest)
+# The dead samurai and the weapons beside it (src/game/DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B):
+# the words, the headings tried, the ground's checks, the layout, the body's vertices from a model.
+#   build\bin\dead_samurai_selftest.exe
+tsv_selftest(dead_samurai_selftest)
+target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Jin's own model as the dead samurai (src/game/HeroBody.h, docs/SPIRIT-CREATOR.md stage C): the matrices,
+# the pose, the laying down, a texture's header, the index; --install reads the default look from an install.
+#   build\bin\hero_body_selftest.exe [--install <game dir>]
+tsv_selftest(hero_body_selftest)
+target_compile_definitions(hero_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The fallen samurai's ragdoll (src/game/FallenRagdoll.h, docs/SPIRIT-CREATOR.md 6.3): flat ground, a slope,
+# a step, the bones' lengths, the seeds, the ground's grid.
+#   build\bin\fallen_ragdoll_selftest.exe
+tsv_selftest(fallen_ragdoll_selftest)
+# Heat at a contested place (src/game/Heat.h, docs/MACRO-LOOP.md 3.1): the inputs, the perks,
+# the cooling and the clamp.
+#   build\bin\heat_selftest.exe
+tsv_selftest(heat_selftest)
+# The relief director (src/game/Reinforce.h, docs/MACRO-LOOP.md 3.2 and 8): reinforce.txt, no alarm
+# no relief, the clock, the wave sizes, the sources, the verdicts, the Relief caller's limits.
+#   build\bin\reinforce_selftest.exe
+tsv_selftest(reinforce_selftest)
 tsv_selftest(liberation_selftest)
 # A new item without a stop (src/game/ItemBanner.h): item_banner.txt, the banner's text, and the
 # pairing of a time stop, a reward screen and the HUD's card.
@@ -4096,11 +4261,67 @@ tsv_selftest(genjutsu_selftest)
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
 
+# Ikazuchi, the lightning (src/game/Ikazuchi.h) and its look (src/render/BoltMath.h): ikazuchi.txt,
+# the aim's cone, II's jumps, the splash's stun (never a boss or duelist), the cost only on a strike,
+# the cast's life, the registration, one bolt for both eyes, the made frame's hold.
+#   build\bin\ikazuchi_selftest.exe
+tsv_selftest(ikazuchi_selftest)
+
+# Onibi, the fire thrown by hand (src/game/Onibi.h), and the thrown arts' shared helpers
+# (src/game/ArtHelp.h): onibi.txt, the throw from the hand's motion, the palm, the carrier, the look.
+#   build\bin\onibi_selftest.exe
+tsv_selftest(onibi_selftest)
+# Tsukumo, the ghost kunai (src/game/Tsukumo.h): tsukumo.txt, the ring and its strikes, who they go
+# at, how the ring keeps clear of the hands and the view, the carrier.
+#   build\bin\tsukumo_selftest.exe
+tsv_selftest(tsukumo_selftest)
+
 # The jutsu's synthesized sounds (src/game/JutsuSynth.h): lengths, peaks, silent ends, the ticks'
 # rising pitch, the drone's seamless loop, the pan and the WAV. `--write-wavs <dir>` writes each
 # (docs/jutsu-sounds/).
 #   build\bin\jutsu_synth_selftest.exe
 tsv_selftest(jutsu_synth_selftest)
+
+# Urami, the blade's grudge (src/game/Urami.h; docs/JUTSU-TREE.md 2.3): urami.txt, Chi-Homura's
+# fire as Urami's, the marks and the burst, Ki for a burst, hits to kill while lit, the flare, the
+# hum, and the II and III upgrades' pure parts.
+#   build\bin\urami_selftest.exe
+tsv_selftest(urami_selftest)
+
+# Sumigakure, the ink smoke (src/game/Sumigakure.h; docs/JUTSU-TREE.md 2.3): sumigakure.txt, how long
+# it lasts and what ends it, the enemies' noticing in it, and its look (the painter's, the wisps).
+#   build\bin\sumigakure_selftest.exe
+tsv_selftest(sumigakure_selftest)
+# Gofu, the ward (src/game/jutsu/Gofu.h, docs/JUTSU-TREE.md 2.3): gofu.txt, the talismans a cast
+# raises, only a blow that lands burning one (the game's estimates of it none), the heavy blow, the
+# break, the fade, the drop, Kaeshi's stagger and Kekkai's stub, who goes first of the lethal guards,
+# the talismans' looks and their burst, its sounds.
+#   build\bin\gofu_selftest.exe
+tsv_selftest(gofu_selftest)
+# Bunshin, the shadow double (src/game/jutsu/ShadowDouble.h): ghost_host.txt's words, the ranks, the
+# echoes counted one a swing, the other enemy picked, the time and the end, its look. Run:
+#   build\bin\shadow_double_selftest.exe
+tsv_selftest(shadow_double_selftest)
+# Gofu's paper talismans drawn (src/render/Paper.cpp, shaders/paper.hlsl) on the software device: the
+# paper, its letter, the burn, the depth's cut, the made frame's hold. PAPER_DUMP=<file.ppm> writes the
+# picture to look at.
+#   build\bin\paper_selftest.exe
+add_executable(paper_selftest tests/paper_selftest.cpp src/render/Paper.cpp src/render/ShaderSet.cpp)
+target_include_directories(paper_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(paper_selftest tsv_shaders)
+target_compile_definitions(paper_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(paper_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(paper_selftest PRIVATE d3d12 d3dcompiler dxgi gdi32)
+set_target_properties(paper_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+# Hitodama, the soul flame (src/game/jutsu/Hitodama.h, docs/JUTSU-TREE.md 2.3): hitodama.txt, full
+# health refused, the heal over its time (never past the most, a hit taken not undone), II's slain
+# near, III's slow mend, the soul flames' paths and their look, and its sound.
+#   build\bin\hitodama_selftest.exe
+tsv_selftest(hitodama_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.
@@ -4112,6 +4333,18 @@ tsv_selftest(switch_migrate_selftest)
 # page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
 #   build\bin\jutsu_loadout_selftest.exe
 tsv_selftest(jutsu_loadout_selftest)
+# The player's own sign chains and the jutsu levels (src/game/JutsuSigns.h, docs/JUTSU-SIGNS.md): the
+# defaults, reserved and unique first signs, settling a newcomer, the tables a level a row driven through
+# the clap's recognizer (rank I casts at once, rank II waits), the recording, the record's lines, and
+# hand_signs.txt's migration.
+#   build\bin\jutsu_signs_selftest.exe
+tsv_selftest(jutsu_signs_selftest)
+# The skill tree (src/game/SkillTree.h, SkillTreeSave.h, SkillSynth.h): the nodes, learn and respec,
+# the deeds, the save's files, the VR menu's Skills page walked through. `--preview <dir>` writes its
+# pictures for tools/menu_ink_image.py, `--write-wav <file>` the "learned" chime.
+#   build\bin\skill_tree_selftest.exe
+tsv_selftest(skill_tree_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(skill_tree_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe
@@ -4155,6 +4388,9 @@ tsv_selftest(pad_press_arbiter_selftest)
 tsv_selftest(npc_trace_selftest)
 # The blade cleaning system (BladeCleaning.h): the flick, the arm wipe's spine rule, the state.
 tsv_selftest(blade_cleaning_selftest)
+# The memory gate (src/core/GameWrite.h, docs/MEMORY-SAFETY.md): the guard logic, and every raw write
+# into game memory in src/ classified in tests/memory_gate_allowlist.h: build\bin\memory_gate_selftest.exe
+tsv_selftest(memory_gate_selftest SOURCE_DIR SOURCES src/core/GameWrite.cpp)
 # The small-block heap's net (src/game/HeapNet.h): build\bin\heap_net_selftest.exe
 tsv_selftest(heap_net_selftest)
 # The small-block heap's tripwire (src/game/HeapWatch.h): build\bin\heap_watch_selftest.exe
@@ -4187,3 +4423,12 @@ tsv_selftest(walkup_selftest)
 # (the live save never touched), the empty folders removed. Run:
 #   build\bin\save_backup_selftest.exe
 tsv_selftest(save_backup_selftest)
+
+# EnemyAI: who an enemy is, his slot, which thrown targets may be taken, and the kunai's pick
+# (EnemyAI.h, EnemyAITargets.h; docs/ENEMY-AI.md). Run: build/bin/enemy_ai_selftest.exe
+tsv_selftest(enemy_ai_selftest)
+
+# EnemyAI's React part: one answer at a swing's start (guard, dodge, soft parry, chased into a parry)
+# and one outcome at the blade's contact (EnemyAIReact.h; docs/ENEMY-REACTIONS.md). Run:
+#   build\bin\enemy_react_selftest.exe
+tsv_selftest(enemy_react_selftest)

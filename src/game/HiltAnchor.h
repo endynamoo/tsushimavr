@@ -15,6 +15,7 @@
 #include "game/NativeArms.h"
 #include "game/NativeDraw.h"
 #include "game/NativeSword.h"
+#include "game/SecondGrip.h"
 
 namespace tsv::hilt {
 
@@ -146,10 +147,26 @@ public:
     static constexpr float kLeave = 0.25f;   // and back
     static constexpr float kTurn = 0.06f;    // s to turn around the hilt with the player
 
-    // `free`: the sword is in his right hand, and his left is free to hold it. `wrist` is
-    // the player's own, in the sword's space. `right` is where the right hand holds it,
-    // and `turn` is from LeftTurnFor.
+    // The rule before 2026-12-18 (second_grip.txt `old`): `free`: the sword is in his right
+    // hand, and his left is free to hold it. `wrist` is the player's own, in the sword's space.
+    // `right` is where the right hand holds it, and `turn` is from LeftTurnFor.
     void Update(bool free, bool grip, const float wrist[3], float right, float turn, float dt) {
+        secondgrip::Config old;
+        old.old = true;
+        secondgrip::Input stay;
+        stay.dt = dt;
+        stay.grip = grip;
+        Update(free, free, stay, wrist, right, turn, old);
+    }
+
+    // The second hand that stays as the first (SecondGrip.h): `sword` the sword is in his right
+    // hand (without it, it lets go at once: Cause::Main); `take` a new press of `stay.grip` may
+    // take the hilt now (the sword there, the arms the player's, the grab allows it). `stay`
+    // without `known`, `away` or `dt`: filled here. `tally` (may be null): for the 10 s log.
+    void Update(bool sword, bool take, secondgrip::Input stay, const float wrist[3], float right,
+                float turn, const secondgrip::Config& rule, secondgrip::Tally* tally = nullptr) {
+        const float dt = stay.dt;
+        const bool grip = stay.grip;
         if (std::isfinite(turn)) {
             const float by = std::remainder(turn - turn_, 6.2831853f);  // the short way
             const float share =
@@ -161,12 +178,26 @@ public:
         const bool pressed = grip && !was_;
         was_ = grip;
         const float next = LeftSlideFor(wrist[2], right);
-        distance_ = free && known ? Away(wrist, next) : kNone;
+        // As before: only where it may be taken (the read of both hands, kBothHandsCm, uses it).
+        distance_ = take && known ? Away(wrist, next) : kNone;
+        why_ = secondgrip::Cause::None;
         if (hold_) {
-            hold_ = free && grip && known && Away(wrist, slide_) <= kLetGo;
-        } else if (pressed && distance_ <= kReach) {
+            if (!sword) {
+                why_ = secondgrip::Cause::Main;
+                number_ = 0.0f;
+                secondgrip::Keep::Note(why_, number_, tally);
+            } else {
+                stay.known = known;
+                stay.away = known ? Away(wrist, slide_) : NAN;
+                why_ = keep_.Update(stay, rule, tally);
+                number_ = keep_.number();
+            }
+            hold_ = why_ == secondgrip::Cause::None;
+        } else if (take && pressed && distance_ <= kReach) {
             hold_ = true;
             slide_ = next;
+            keep_.Start();
+            if (tally) ++tally->taken;
         }
         if (dt >= 0.0f) {  // not NAN
             time_ = hold_ ? std::fmin(1.0f, time_ + dt / kTake)
@@ -181,6 +212,9 @@ public:
     float away(const float wrist[3]) const { return Away(wrist, slide_); }
     float distance() const { return distance_; }  // from where it would take hold
     float weight() const { return nativedraw::SmoothStep(0.0f, 1.0f, time_); }
+    // Why it let go in the last Update (Cause::None: it did not), and the deciding number.
+    secondgrip::Cause why() const { return why_; }
+    float number() const { return number_; }
 
 private:
     float Away(const float wrist[3], float slide) const {
@@ -195,6 +229,9 @@ private:
     float turn_ = 0.0f;
     float distance_ = kNone;
     float time_ = 0.0f;
+    secondgrip::Keep keep_;
+    secondgrip::Cause why_ = secondgrip::Cause::None;
+    float number_ = 0.0f;
 };
 
 // Glides a hand from where it is (share 0) to a grip (1).

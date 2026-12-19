@@ -76,10 +76,34 @@ bool Say(std::atomic<int>& firstLines, const Settings& s) {
 
 // The lethal guards, a chain (SetLethalGuard): Genjutsu's and the training yard's, in the order
 // they were set; each gets the damage the one before it left. Empty slots are nullptr.
-constexpr int kMostGuards = 4;
+constexpr int kMostGuards = 6;  // ki_levels.txt (KiLevelGame.cpp) takes one more (2026-12-18)
 std::atomic<LethalGuard> g_guards[kMostGuards] = {};
+std::atomic<int> g_guardOrder[kMostGuards] = {};  // SetLethalGuard's `order` (JinBuffs.h GuardOrder)
 std::atomic<bool> g_anyGuard{false};
 std::atomic<LethalGuard> g_harm{nullptr};   // Kanashibari's (SetHarmGuard)
+
+DamageStep g_step;  // the step the guards are asked about (the game's thread: StepNow)
+
+// The step's request and caller (JinBuffs.h "What one damage step is").
+DamageStep ReadStep(const safetyhook::Context& ctx, uintptr_t jin) {
+    DamageStep s;
+    __try {
+        const uintptr_t after = *reinterpret_cast<const uintptr_t*>(ctx.rsp + kStepReturn);
+        uint8_t code[7] = {};
+        if (after > g_base + 0x1000 && after < g_base + 0x4000000) {
+            std::memcpy(code, reinterpret_cast<const void*>(after), sizeof(code));
+            s.kind = StepKindOf(code);
+        }
+        const uintptr_t request = *reinterpret_cast<const uintptr_t*>(ctx.rbp - kStepRequest);
+        if (request >= 0x10000 && *reinterpret_cast<const uintptr_t*>(request + kStepStruck) == jin) {
+            s.striker = *reinterpret_cast<const uintptr_t*>(request + kStepStriker);
+            s.weapon = *reinterpret_cast<const uintptr_t*>(request + kStepWeapon);
+            s.move = *reinterpret_cast<const uint64_t*>(request + kStepMove);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return s;
+}
 
 // The damage step's join (+0x854533): r12 the target, r13 it again when it is a hero, xmm7 the
 // health damage, xmm9 the block damage. jin_buffs.txt's scaling first, then the lethal guard.
@@ -113,11 +137,21 @@ void OnDamage(safetyhook::Context& ctx) {
         if (now != hp && std::isfinite(now)) ctx.xmm7.f32[0] = now;
     }
     if (guarded) {
-        for (const auto& slot : g_guards) {
-            const LethalGuard guard = slot.load(std::memory_order_acquire);
-            if (!guard) continue;
+        // Lower order first (Gofu's ward before Genjutsu's swap); each gets what the one before left.
+        g_step = ReadStep(ctx, jin);
+        LethalGuard guards[kMostGuards] = {};
+        bool used[kMostGuards] = {};
+        int order[kMostGuards] = {};
+        for (int i = 0; i < kMostGuards; ++i) {
+            guards[i] = g_guards[i].load(std::memory_order_acquire);
+            used[i] = guards[i] != nullptr;
+            order[i] = g_guardOrder[i].load(std::memory_order_relaxed);
+        }
+        int calls[kMostGuards] = {};
+        const int n = GuardOrder(used, order, kMostGuards, calls);
+        for (int k = 0; k < n; ++k) {
             const float hp = ctx.xmm7.f32[0];
-            const float spared = guard(jin, hp);
+            const float spared = guards[calls[k]](jin, hp);
             if (spared != hp && std::isfinite(spared)) ctx.xmm7.f32[0] = spared;
         }
     }
@@ -354,7 +388,9 @@ bool SetHarmGuard(LethalGuard guard) {
     return true;
 }
 
-bool SetLethalGuard(LethalGuard guard) {
+const DamageStep& StepNow() { return g_step; }
+
+bool SetLethalGuard(LethalGuard guard, int order) {
     if (!guard) {
         ClearGuards();
         return true;
@@ -384,9 +420,11 @@ bool SetLethalGuard(LethalGuard guard) {
             Log("%s: the lethal guard chain is full (%d): NOT added", kTag, kMostGuards);
             return false;
         }
+        g_guardOrder[free].store(order, std::memory_order_relaxed);
         g_guards[free].store(guard, std::memory_order_release);
         g_anyGuard.store(true, std::memory_order_release);
-        Log("%s: a lethal guard added to the chain (slot %d of %d)", kTag, free + 1, kMostGuards);
+        Log("%s: a lethal guard added to the chain (slot %d of %d, order %d: lower first)", kTag, free + 1, kMostGuards,
+            order);
     }
     return true;
 }

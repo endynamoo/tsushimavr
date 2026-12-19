@@ -6,8 +6,8 @@
 //
 // One pool the mod owns (a float, never written to the game): each whole unit is a key, at most
 // `most` (5). Abilities cost whole keys by default (Mushin 1 to begin, then its drain; Kage-Kubi 1;
-// Chi-Homura 1; kemuri 1 without a smoke bomb; Ghost Host 2; spirit dog 2; Genjutsu 2;
-// Hachiman 3). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
+// Bunshin (ghost_host) 2; Genjutsu 2; the onryō's arts 1, Ikazuchi and Tsukumo 2; Sumigakure 1 without a
+// smoke bomb). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
 // 0.1, a kill 0.25) and, out of combat, slowly back up to 1 key. After a load or a respawn it is
 // at least `floor` keys.
 // The game's own Resolve (the revive, the Ghost weapons) is not touched.
@@ -26,9 +26,14 @@
 //   floor <keys>             at least this after a load or a respawn (2)
 //   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
 //   calm <s>                 out of combat: no aware enemy for this long (10)
-//   cost <ability> <keys>    mushin kage_kubi iai chi_homura ghost_host kemuri hachiman spirit_dog
-//                            genjutsu raiken kanashibari, and the gadgets: arrow kunai smoke
-//                            bomb gourd (0: free)
+//   koiguchi_regen <x>       in combat, while the thumb holds the katana's hilt up (the koiguchi,
+//                            Koiguchi.h: the left grip on the scabbard and L3) and 1 s after, Ki
+//                            fills at `regen` times this (2: 0.1 Ki/s), up to `most`; 0: none
+//   cost <ability> <keys>    mushin kage_kubi iai raiken, and the jutsu: gofu hitodama urami onibi
+//                            ikazuchi tsukumo sumigakure ghost_host genjutsu kagefumi reigan
+//                            nukegara shijima kanashibari (the old chi_homura kemuri hachiman
+//                            spirit_dog are read as urami sumigakure ikazuchi tsukumo), and the
+//                            gadgets: arrow kunai smoke bomb gourd (0: free)
 //   gadgets ki | ammo        what pays for the gadgets: Ki (the default), or the game's own
 //                            ammunition and the heal's Resolve, as before 2026-12-17
 //   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1); no gadgets
@@ -51,11 +56,16 @@ namespace tsv::ki {
 
 inline constexpr const char* kName = "ki";
 
+// The jutsu's rows (2026-12-16, docs/JUTSU-TREE.md): the four Legends copies' rows are the arts
+// that took their place (Urami, Sumigakure, Ikazuchi, Tsukumo; their old ids still read in
+// ki.txt), then the new arts.
 enum class Ability : uint8_t {
-    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Genjutsu, Raiken,
-    Kanashibari,
-    // The gadgets (GadgetKi.h), last: one use each.
-    Arrow, Kunai, Smoke, Bomb, Gourd, Count
+    Mushin, KageKubi, Iai, Urami, GhostHost, Sumigakure, Ikazuchi, Tsukumo, Genjutsu, Raiken,
+    Kanashibari, Gofu, Hitodama, Onibi, Kagefumi, Reigan, Nukegara, Shijima,
+    // The gadgets (GadgetKi.h), last (IsGadget): one use each.
+    Arrow, Kunai, Smoke, Bomb, Gourd, Count,
+    // The replaced rows' names, for the code not moved yet: each is the art that took its place.
+    ChiHomura = Urami, Kemuri = Sumigakure, Hachiman = Ikazuchi, SpiritDog = Tsukumo,
 };
 inline constexpr int kAbilities = static_cast<int>(Ability::Count);
 inline constexpr bool IsGadget(Ability a) { return a >= Ability::Arrow && a < Ability::Count; }
@@ -75,14 +85,21 @@ inline const char* AbilityId(Ability a) {
         case Ability::Mushin: return "mushin";
         case Ability::KageKubi: return "kage_kubi";
         case Ability::Iai: return "iai";
-        case Ability::ChiHomura: return "chi_homura";
+        case Ability::Urami: return "urami";
         case Ability::GhostHost: return "ghost_host";
-        case Ability::Kemuri: return "kemuri";
-        case Ability::Hachiman: return "hachiman";
-        case Ability::SpiritDog: return "spirit_dog";
+        case Ability::Sumigakure: return "sumigakure";
+        case Ability::Ikazuchi: return "ikazuchi";
+        case Ability::Tsukumo: return "tsukumo";
         case Ability::Genjutsu: return "genjutsu";
         case Ability::Raiken: return "raiken";
         case Ability::Kanashibari: return "kanashibari";
+        case Ability::Gofu: return "gofu";
+        case Ability::Hitodama: return "hitodama";
+        case Ability::Onibi: return "onibi";
+        case Ability::Kagefumi: return "kagefumi";
+        case Ability::Reigan: return "reigan";
+        case Ability::Nukegara: return "nukegara";
+        case Ability::Shijima: return "shijima";
         case Ability::Arrow: return "arrow";
         case Ability::Kunai: return "kunai";
         case Ability::Smoke: return "smoke";
@@ -97,14 +114,21 @@ inline const char* AbilityName(Ability a) {
         case Ability::Mushin: return "Mushin";
         case Ability::KageKubi: return "Kage-Kubi";
         case Ability::Iai: return "Iai";
-        case Ability::ChiHomura: return "Chi-Homura";
-        case Ability::GhostHost: return "Ghost Host";
-        case Ability::Kemuri: return "Kemuri";
-        case Ability::Hachiman: return "Hachiman's Fury";
-        case Ability::SpiritDog: return "Spirit Dog";
+        case Ability::Urami: return "Urami";
+        case Ability::GhostHost: return "Bunshin";
+        case Ability::Sumigakure: return "Sumigakure";
+        case Ability::Ikazuchi: return "Ikazuchi";
+        case Ability::Tsukumo: return "Tsukumo";
         case Ability::Genjutsu: return "Genjutsu";
         case Ability::Raiken: return "Raiken";
         case Ability::Kanashibari: return "Kanashibari";  // ASCII: the Ki banner's font
+        case Ability::Gofu: return "Gofu";
+        case Ability::Hitodama: return "Hitodama";
+        case Ability::Onibi: return "Onibi";
+        case Ability::Kagefumi: return "Kagefumi";
+        case Ability::Reigan: return "Reigan";
+        case Ability::Nukegara: return "Nukegara";
+        case Ability::Shijima: return "Shijima";
         case Ability::Arrow: return "Arrow";
         case Ability::Kunai: return "Kunai";
         case Ability::Smoke: return "Smoke bomb";
@@ -158,6 +182,25 @@ inline const char* RefusalName(Refusal r) {
     return "?";
 }
 
+// The old ids of the replaced rows (2026-12-16): ki.txt's `cost chi_homura 1` is Urami's.
+inline bool OldAbilityId(const std::string& id, Ability* out) {
+    struct Old {
+        const char* id;
+        Ability now;
+    };
+    static constexpr Old kOld[] = {{"chi_homura", Ability::Urami},
+                                   {"kemuri", Ability::Sumigakure},
+                                   {"hachiman", Ability::Ikazuchi},
+                                   {"spirit_dog", Ability::Tsukumo}};
+    for (const Old& o : kOld) {
+        if (id == o.id) {
+            if (out) *out = o.now;
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool AbilityOfId(const std::string& id, Ability* out) {
     for (int i = 0; i < kAbilities; ++i) {
         if (id == AbilityId(static_cast<Ability>(i))) {
@@ -165,7 +208,7 @@ inline bool AbilityOfId(const std::string& id, Ability* out) {
             return true;
         }
     }
-    return false;
+    return OldAbilityId(id, out);
 }
 
 inline bool SourceOfId(const std::string& id, Source* out) {
@@ -192,6 +235,7 @@ struct Ask {
 };
 
 inline constexpr float kMostKeys = 10.0f;
+inline constexpr float kMostGearMost = 2.0f;  // the most slots gear adds (Pool::SetGearMost)
 inline constexpr float kMostCost = 10.0f;
 inline constexpr float kMostGain = 5.0f;
 inline constexpr float kSlack = 1e-3f;  // 0.999 keys is a key (float sums)
@@ -200,16 +244,27 @@ inline Cost DefaultCost(Ability a) {
     switch (a) {
         case Ability::Mushin: return Cost{1.0f, 0};
         case Ability::KageKubi: return Cost{1.0f, 0};
-        case Ability::Iai: return Cost{0.0f, 0};  // not routed in stage 1: iai.txt's own (0)
-        case Ability::ChiHomura: return Cost{1.0f, 0};
+        // 2026-12-18: per KILL by the Iai Flash, which pays for its slow motion and chain (the owner:
+        // "Let the slomo and iai flash chain cost 1 ki per kill"); a flash that does not kill: 0.
+        case Ability::Iai: return Cost{1.0f, 0};
         case Ability::GhostHost: return Cost{2.0f, 0};
-        case Ability::Kemuri: return Cost{1.0f, 0};
-        case Ability::Hachiman: return Cost{3.0f, 0};
-        case Ability::SpiritDog: return Cost{2.0f, 0};
         case Ability::Genjutsu: return Cost{2.0f, 0};
         case Ability::Raiken: return Cost{1.0f, 0};  // Raiken.h: 1 once, no drain (as Mushin)
         // Kanashibari.h: nothing to open the realm; this is each kill's inside it.
         case Ability::Kanashibari: return Cost{1.0f, 0};
+        // The onryō's arts (docs/JUTSU-TREE.md 0): Urami 1 to light (then its bursts' own),
+        // Ikazuchi 2 (Hachiman's Fury, whose row it took, was 3), Tsukumo 2 (the Spirit Dog's).
+        case Ability::Urami: return Cost{1.0f, 0};
+        case Ability::Sumigakure: return Cost{1.0f, 0};
+        case Ability::Ikazuchi: return Cost{2.0f, 0};
+        case Ability::Tsukumo: return Cost{2.0f, 0};
+        case Ability::Gofu: return Cost{1.0f, 0};
+        case Ability::Hitodama: return Cost{1.0f, 0};
+        case Ability::Onibi: return Cost{1.0f, 0};
+        case Ability::Kagefumi: return Cost{1.0f, 0};
+        case Ability::Reigan: return Cost{1.0f, 0};
+        case Ability::Nukegara: return Cost{1.0f, 0};
+        case Ability::Shijima: return Cost{1.0f, 0};
         // GadgetKi.h: one use each (the owner, 2026-12-17: "1 ki per gadet or arrow or kunai or
         // smoke or black bomb or gourd"; then "all 5 cost 1 ki, but 1/5th for individual").
         case Ability::Kunai: return Cost{0.2f, 0};
@@ -246,6 +301,10 @@ struct Config {
     float floor = 2.0f;
     float regenTo = 1.0f;      // regen stops at this many keys
     uint64_t calmMs = 10000;   // out of combat after this long with no aware enemy
+    // The koiguchi's boost (2026-12-18, the owner: "bring back the hilt flick up ... and make it so
+    // that gives you increase ki regen during combat"): `regen` times this in combat while the
+    // hilt is up (KoiguchiBoost); 0: none.
+    float koiguchiRegen = 2.0f;
     float mushinDrain = 0.0f;  // s per key while Mushin runs (0: its cost once at the start)
     float mushinSwing = 0.0f;  // more per Mushin draw-cut
     Cost costs[kAbilities];
@@ -329,6 +388,9 @@ inline Config Parse(const std::string& text) {
             } else if (w == "regen_to" && v >= 0.0 && v <= kMostKeys) {
                 c.regenTo = static_cast<float>(v);
                 ok = true;
+            } else if (w == "koiguchi_regen" && v >= 0.0 && v <= 20.0) {
+                c.koiguchiRegen = static_cast<float>(v);
+                ok = true;
             } else if (w == "calm" && v >= 0.0 && v <= 600.0) {
                 c.calmMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
                 ok = true;
@@ -393,7 +455,7 @@ public:
         std::lock_guard lock(lock_);
         config_ = c;
         if (fresh) have_ = c.start;
-        if (have_ > c.most) have_ = c.most;
+        if (have_ > CapLocked()) have_ = CapLocked();
         ++version_;
     }
 
@@ -452,7 +514,7 @@ public:
         readyAt_[i] = 0;
         if (back > 0.0f) {
             have_ += back;
-            if (have_ > config_.most) have_ = config_.most;
+            if (have_ > CapLocked()) have_ = CapLocked();
             ++version_;
         }
         return back;
@@ -467,7 +529,45 @@ public:
     // Ibuki (Ibuki.h): the pool to `most` at once. Returns what was added (0: it was full).
     float Fill() {
         std::lock_guard lock(lock_);
-        return AddLocked(config_.most - have_);
+        return AddLocked(CapLocked() - have_);
+    }
+
+    // A slot more than `most` for a while (2026-12-18, the challenge's grant for the Iai chain: "give
+    // you one extra ki and fill it for the iai flash, after the flash max ki goes back to what it
+    // was before"). 0 takes it away: Ki over `most` is trimmed to it. Returns the Ki trimmed.
+    float SetExtraMost(float extra) {
+        std::lock_guard lock(lock_);
+        extra_ = extra > 0.0f && std::isfinite(extra) ? (extra < kMostKeys ? extra : kMostKeys) : 0.0f;
+        float trimmed = 0.0f;
+        if (have_ > CapLocked()) {
+            trimmed = have_ - CapLocked();
+            have_ = CapLocked();
+        }
+        ++version_;
+        return trimmed;
+    }
+    float ExtraMost() const {
+        std::lock_guard lock(lock_);
+        return extra_;
+    }
+
+    // ki levels (docs/KI-LEVELS.md 6): the slots the worn gear adds over `most` (the Ki-slot perk,
+    // at most 2), while it is worn. 0 takes them away: Ki over the new most is trimmed to it.
+    // Returns the Ki trimmed.
+    float SetGearMost(float slots) {
+        std::lock_guard lock(lock_);
+        gear_ = slots > 0.0f && std::isfinite(slots) ? (slots < kMostGearMost ? slots : kMostGearMost) : 0.0f;
+        float trimmed = 0.0f;
+        if (have_ > CapLocked()) {
+            trimmed = have_ - CapLocked();
+            have_ = CapLocked();
+        }
+        ++version_;
+        return trimmed;
+    }
+    float GearMost() const {
+        std::lock_guard lock(lock_);
+        return gear_;
     }
 
     // Out of combat: `ms` of the regen, up to `regenTo` keys (never takes Ki away).
@@ -477,6 +577,15 @@ public:
         float add = config_.regen() * static_cast<float>(ms) / 1000.0f;
         if (have_ + add > config_.regenTo) add = config_.regenTo - have_;
         return AddLocked(add);
+    }
+
+    // In combat, the koiguchi's boost (KoiguchiBoost): `ms` at `regen` x `koiguchiRegen`, up to
+    // `most` (never takes Ki away). Returns what was added.
+    float KoiguchiRegen(uint64_t ms) {
+        std::lock_guard lock(lock_);
+        const float rate = config_.regen() * config_.koiguchiRegen;
+        if (!(rate > 0.0f) || have_ >= CapLocked()) return 0.0f;
+        return AddLocked(rate * static_cast<float>(ms) / 1000.0f);
     }
 
     // A load or a respawn: at least `floor` keys. Returns what was added.
@@ -490,9 +599,10 @@ public:
         std::lock_guard lock(lock_);
         return have_;
     }
+    // `most`, with the extra slot while it is given and the gear's slots while worn.
     float Most() const {
         std::lock_guard lock(lock_);
-        return config_.most;
+        return CapLocked();
     }
     int Keys() const { return KeysOf(Have()); }
     bool Free() const {
@@ -527,13 +637,17 @@ private:
         if (!(add > 0.0f)) return 0.0f;
         const float before = have_;
         have_ += add;
-        if (have_ > config_.most) have_ = config_.most;
+        if (have_ > CapLocked()) have_ = CapLocked();
         if (have_ != before) ++version_;
         return have_ - before;
     }
 
+    float CapLocked() const { return config_.most + extra_ + gear_; }
+
     mutable std::mutex lock_;
     Config config_;
+    float extra_ = 0.0f;  // SetExtraMost
+    float gear_ = 0.0f;   // SetGearMost
     float have_ = 0.0f;
     float last_[kAbilities] = {};
     uint64_t readyAt_[kAbilities] = {};
@@ -554,6 +668,39 @@ public:
 private:
     uint64_t lastCombat_ = 0;
     bool seen_ = false;
+};
+
+// --- The koiguchi's boost, in combat -------------------------------------------------------------
+
+// The thumb pushes the katana's hilt up (Koiguchi.h, the left grip on the scabbard and L3): in
+// combat (an aware enemy near, Jin up) Ki fills while it is up and kKoiguchiWindowMs after it
+// comes down (a flick counts). Nothing out of combat (the calm's regen is the one there).
+inline constexpr uint64_t kKoiguchiWindowMs = 1000;
+
+struct BoostOut {
+    bool on = false;     // the boost runs this look
+    bool began = false;  // ... and began now (the pulse, the log)
+    bool ended = false;  // it ended now
+};
+
+class KoiguchiBoost {
+public:
+    BoostOut Update(uint64_t now, bool up, bool combat, bool down) {
+        BoostOut out;
+        if (up) lastUp_ = now ? now : 1;
+        out.on = combat && !down && lastUp_ != 0 && now >= lastUp_ && now - lastUp_ <= kKoiguchiWindowMs;
+        out.began = out.on && !on_;
+        out.ended = !out.on && on_;
+        if (out.began) since_ = now;
+        on_ = out.on;
+        return out;
+    }
+    uint64_t since() const { return since_; }
+
+private:
+    uint64_t lastUp_ = 0;
+    uint64_t since_ = 0;
+    bool on_ = false;
 };
 
 // --- What the player reads -------------------------------------------------------------------

@@ -17,6 +17,7 @@
 
 #include "game/CameraProbe.h"
 #include "game/PoseFresh.h"
+#include "game/RigMapGame.h"
 #include "game/TrainingYardGame.h"
 #include "game/PracticeYardGame.h"
 #include "feature/Features.h"
@@ -59,6 +60,8 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "core/GameWrite.h"
+#include "game/GameWriteGame.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
@@ -68,6 +71,8 @@
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
+#include "game/jutsu/ShadowDoubleGame.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
@@ -98,14 +103,17 @@
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/GenjutsuGame.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
 #include "game/JinBuffsGame.h"
+#include "game/KiLevelGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/SignPose.h"
+#include "game/SkillTreeGame.h"
 #include "game/ForcePull.h"
 #include "game/WeaponObjects.h"
 #include "game/SheatheGuard.h"
@@ -113,6 +121,7 @@
 #include "game/ThrowRelease.h"
 #include "game/SpotProbe.h"
 #include "game/TwoHand.h"
+#include "game/SecondGrip.h"
 #include "game/Weapon.h"
 #include "game/BladeBodyGame.h"
 #include "game/ShieldStopGame.h"
@@ -128,6 +137,7 @@
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/DeadSamuraiGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
@@ -145,6 +155,7 @@
 #include "game/TorsoGadgets.h"
 #include "game/HandTouch.h"
 #include "game/HeroRig.h"
+#include "game/HeroineView.h"  // the eye offset and eye height on the heroine's body
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
 #include "game/ForearmTwist.h"  // forearm-twist
@@ -171,18 +182,26 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/SumigakureGame.h"
+#include "game/jutsu/GofuGame.h"
+#include "game/jutsu/HitodamaGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/HandDepth.h"
 #include "game/KunaiArc.h"
+#include "game/EnemyAIGame.h"
+#include "game/EnemyAITargets.h"
 #include "game/KunaiHand.h"
 #include "render/GadgetShade.h"
 #include "game/MultiHold.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritGame.h"
 #include "game/HorseSword.h"
+#include "game/IaiFxGame.h"
 #include "game/IaiGame.h"
 #include "game/GadgetCounts.h"
 #include "game/GadgetKiGame.h"
@@ -202,6 +221,7 @@
 #include "game/EnemyReactionGame.h"
 #include "game/EnemyDodge.h"
 #include "game/RealHit.h"
+#include "game/RidgeDrawGame.h"
 #include "game/CombatArbiter.h"
 #include "game/FakeAttack.h"
 #include "game/MoveSolveGame.h"
@@ -245,6 +265,7 @@
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
 #include "game/WeaponPhysics.h"
+#include "game/WeaponJoint.h"  // one joint path for every weapon: his numbers on the rig worn
 #include "game/ShadowDistance.h"
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
@@ -719,6 +740,31 @@ std::atomic<int> g_poseLatency{0};
 std::atomic<float> g_gazeMinusCamera{0.0f};
 std::atomic<float> g_eyeForward{0.0f};  // head joint to eyes, cm (eye_offset.txt)
 std::atomic<float> g_eyeUp{8.0f};
+
+// The body the VR body is posed on now: the heroine's while her 658-joint rig is mapped
+// (RigMapGame.h, creator.txt `body heroine`), else the hero's.
+heroine::Body PosedBody() {
+    return rigmap::ArmedCount() == static_cast<uint32_t>(heroine::kHeroineJoints) ? heroine::Body::Heroine
+                                                                                   : heroine::Body::Hero;
+}
+
+// The eye offset from the head joint for the body posed now (HeroineView.h EyeOffsetFor):
+// eye_offset.txt is tuned on the hero's head; on the heroine's her eyes sit 1.04 cm back and 2.14 cm
+// down from her head joint against his. The hero's: the file's numbers as they are. Logged once
+// each time the body changes.
+heroine::EyeOffset EyeOffsetNow() {
+    const heroine::EyeOffset file{g_eyeForward.load(std::memory_order_relaxed),
+                                  g_eyeUp.load(std::memory_order_relaxed)};
+    const heroine::Body body = PosedBody();
+    const heroine::EyeOffset out = heroine::EyeOffsetFor(body, file);
+    static std::atomic<int> said{static_cast<int>(heroine::Body::Hero)};
+    if (said.exchange(static_cast<int>(body), std::memory_order_relaxed) != static_cast<int>(body)) {
+        Log("camera: the eye offset on the %s body: %.2f forward %.2f up cm (eye_offset.txt %.2f, %.2f%s)",
+            body == heroine::Body::Heroine ? "heroine's" : "hero's", out.forwardCm, out.upCm, file.forwardCm,
+            file.upCm, body == heroine::Body::Heroine ? " with her eyes' -1.04, -2.14 against his" : "");
+    }
+    return out;
+}
 std::atomic<bool> g_fillView{true};
 std::atomic<bool> g_hideHead{true};  // his head out of the view (no show_head.txt)
 // This pose's head joints were collapsed: the old way, only while head_view.txt's view hide is
@@ -1015,6 +1061,13 @@ std::atomic<uint64_t> g_fistAt{0};
 // A weapon in that hand (the katana, the tanto, a pulled weapon), from the same PoseFingers;
 // the seal stance's "no weapon" (WeaponInHand, game/HandSigns.h).
 std::atomic<bool> g_handWeapon[2] = {};
+// Mushin's stance (MushinStance.h, HandHoldsWeapon / HandOnSecondGrip): a melee weapon as the
+// hand's real grip (the katana, the tanto, an enemy's; not the scabbard, a gadget or a pull on
+// its way), and the hand as the second grip on a handle (the left on the hilt, a fake grip).
+std::atomic<bool> g_handBlade[2] = {};
+std::atomic<bool> g_handSecond[2] = {};
+// The koiguchi (Koiguchi.h): the thumb holds the hilt up now (KoiguchiUp; Ki's in-combat boost).
+std::atomic<uint64_t> g_koiguchiUpAt{0};
 // no_katana.txt (JinArms.h Mode, docs/NO-KATANA.md): Jin owns no katana (the game's object stays
 // in his things, hidden: it lends the hits). Read with the other switches.
 std::atomic<bool> g_noKatana{false};
@@ -1248,6 +1301,40 @@ std::atomic<float> g_leftSlide{0.0f};  // where along the hilt it holds (hilt::L
 // a pair while one hand holds the sword.
 std::atomic<float> g_leftControl{1.0f};
 std::atomic<float> g_leftShare{0.0f};  // how far it is on the hilt: 0 to 1
+// The second hand that stays as the first (SecondGrip.h, second_grip.txt's live words; the owner,
+// 2026-12-18: "the 2nd grip stays on the hilt as good as the first grip"): the rule, what the
+// second hands did for the 10 s line, and LeftHold's last let-go (its cause, secondgrip::Cause,
+// and number) for the two-hand line.
+std::mutex g_secondGripMutex;
+secondgrip::Config g_secondGrip;
+secondgrip::Tally g_secondTally;
+std::atomic<int> g_leftWhy{0};
+std::atomic<float> g_leftWhyNumber{0.0f};
+
+secondgrip::Config SecondGripRule() {
+    std::lock_guard lock(g_secondGripMutex);
+    return g_secondGrip;
+}
+
+// The second hands' 10 s line (SecondGrip.h Tally), from whichever of them updates it.
+void LogSecondGrip() {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    secondgrip::Tally tally;
+    secondgrip::Config rule;
+    {
+        std::lock_guard lock(g_secondGripMutex);
+        if (last == 0) last = now;
+        if (now - last < 10000) return;
+        last = now;
+        tally = g_secondTally;
+        g_secondTally = secondgrip::Tally{};
+        rule = g_secondGrip;
+    }
+    if (tally.Any()) {
+        Log("second grip: 10 s: %s", secondgrip::Describe(tally, rule).c_str());
+    }
+}
 // blade_wipe.txt (BladeWipe.h): its settings, and what the last image's wipe did. The game's
 // share of each arm (0 left, 1 right) is used by PoseOneArm in the next image; the pinch is
 // the left fingers' grip on the blade.
@@ -2342,7 +2429,7 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     }
     // The resting eye, without the player's lean, in his root frame. The eye offset
     // from the head joint (eye_offset.txt) is taken off again.
-    const float forward = g_eyeForward.load(std::memory_order_relaxed);
+    const float forward = EyeOffsetNow().forwardCm;
     const float eye[3] = {frame.eyeFromRoot[0] - std::cos(frame.facing) * forward,
                           frame.eyeFromRoot[1] - std::sin(frame.facing) * forward,
                           frame.eyeFromRoot[2]};
@@ -2359,8 +2446,7 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
     const float moved = CentreSafely(joints, count, eye, world, stance.upright * share,
                                      stance.weight, stance.turn, saddle, up, gap, &left);
     const float lift =
-        saddle ? LiftSeatSafely(joints, count, eye, world,
-                                g_eyeUp.load(std::memory_order_relaxed), up)
+        saddle ? LiftSeatSafely(joints, count, eye, world, EyeOffsetNow().upCm, up)
                : 0.0f;
     g_seatLift.store(std::isfinite(lift) ? lift : 0.0f, std::memory_order_relaxed);
     static std::atomic<uint64_t> lastLog{0};
@@ -2821,7 +2907,8 @@ int SwordDrawn() {
         !ReadPointer(sword + kAttachedTo, &joint)) {
         return -1;
     }
-    return static_cast<uint32_t>(joint) == nativesword::kProps[0] ? 1 : 0;
+    // Its joint is the worn rig's number (the heroine's 639 for his 637): his, to compare (WeaponJoint.h).
+    return weapons::HisJoint(static_cast<uint32_t>(joint)) == nativesword::kProps[0] ? 1 : 0;
 }
 
 // The sword in his hand, in joint 592's frame, from the last image it was there.
@@ -3839,6 +3926,35 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         in.restOnHilt = true;
         in.busy = true;
     }
+    // The roof's ridge (ridge_draw.txt, RidgeDraw.h): where the game's no-weapon key is on Jin it
+    // puts the katana away and refuses its draw; the mod then holds it itself (Input keepOut). Its
+    // answer to the game's own ask of that key is published after the step (below).
+    const ridgedraw::Settings ridge = ridgedraw::Now();
+    ridgedraw::Where ridgeWhere;
+    const uintptr_t ridgeJin = g_heroPawn.load(std::memory_order_acquire);
+    {
+        ridgedraw::Begin(g_mainImageBase, g_dir);
+        ridgeWhere.onFoot = riding == 0;
+        ridgeWhere.cutscene = CutscenePovActive();
+        ridgeWhere.climbing = g_climbing.load(std::memory_order_relaxed);
+        ridgeWhere.down = realhit::JinIsDown();
+        ridgeWhere.bowBusy = in.busy;
+        ridgeWhere.standoff = in.standoff;
+        int ctlMode = -1;
+        static int ctlModeWas = -2;
+        static uint64_t ctlModeRead = 0;
+        // The controller mode only for the lines (a walk of his skills): at most twice a second.
+        if (ridge.on && in.now - ctlModeRead >= 500) {
+            ctlModeRead = in.now;
+            mushinloco::Stance stance;
+            ctlModeWas = mushinloco::StanceNow(&stance) ? stance.ctlMode : -1;
+        }
+        ctlMode = ctlModeWas;
+        ridgeWhere.tagged = ridge.on && !noKatana &&
+                            ridgedraw::Tagged(ridgeJin, in.now, ridge.probe, ctlMode, HeroOnThatch());
+        in.keepOut = !noKatana && ridgedraw::KeepOut(ridge, ridgeWhere);
+        in.holdOnRefusal = !noKatana && ridgedraw::HoldOnRefusal(ridge, ridgeWhere);
+    }
     // The lethal tanto's put-back (Backstab.h): the katana back in the hand it had, held by that
     // hand whatever its grip until the grip is down again.
     {
@@ -3870,13 +3986,107 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         }
         restoreWas = in.restore;
     }
+    // spirit_creator.txt `weapons` (DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B): the katana laid
+    // beside the dead samurai: from the scabbard straight to Dropped, falling from just above the
+    // ground there (the drop's own rays land it). Only from the belt (Stored or Sheathed), with no
+    // hand on it, the scabbard on the belt and nothing on the ground; the ask waits otherwise.
+    if (read && !noKatana && !in.giveBack && !in.death && !fallen.active() && !fallenScabbard.active() &&
+        (last.state == State::Stored || last.state == State::Sheathed) && !last.hold[0] && !last.hold[1]) {
+        float at[16];
+        if (deadsamurai::TakeLay(deadsamurai::kKatana, at)) {
+            nativedrop::Body katana = nativedrop::kKatana;
+            katana.point = g_bladeStick.load(std::memory_order_relaxed);
+            const float still[3] = {};
+            const bool fell = fallen.Drop(at, still, still, root[14], katana, WeaponPhysicsConfig());
+            if (fell && sword.PlaceDropped()) {
+                ++drops[0];
+                AskFirst(0, drops[0], fallen);
+                LogPhysicsStart(fallen, "katana", at[14] - root[14]);
+                deadsamurai::NoteLaid(deadsamurai::kKatana, true, "");
+            } else {
+                fallen.Clear();
+                deadsamurai::NoteLaid(deadsamurai::kKatana, false,
+                                      fell ? "the draw machine refused (a hand on it, or the scabbard off the belt)"
+                                           : "its place is not a frame");
+            }
+        }
+    }
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    // The koiguchi up (the thumb on the guard, the hilt out of the scabbard's mouth): Ki's boost.
+    if (out.thumbUp > 0.5f) g_koiguchiUpAt.store(GetTickCount64(), std::memory_order_relaxed);
     if (noKatana) {
         out.reach[0] = -1.0f;
         out.reach[1] = -1.0f;
         out.inReach[0] = false;
         out.inReach[1] = false;
         out.pressDraw = false;
+    }
+    {
+        // ridge_draw.txt: the mod's hold, the draws on the ridge, and the answer to the game's ask.
+        using ridgedraw::DrawOutcome;
+        static uint64_t holdSince = 0;
+        static uint64_t ridgeDrawAt = 0;  // a hand draw started with the key on Jin (0: none)
+        static uint64_t lostAt = 0;       // a held sword went out of sight then
+        if (out.modHoldStarted != nativedraw::ModHold::None) {
+            holdSince = in.now;
+            Log("draw: the MOD HOLDS the sword (%s): the game has it put away%s; shown in the hand all the "
+                "same (its thing on joint 637), the game asked to take it over once the key is gone",
+                nativedraw::ModHoldName(out.modHoldStarted),
+                in.keepOut ? " (the ridge: the game's no-weapon key on Jin)" : " (ridge_draw.txt any_refusal)");
+            if (out.modHoldStarted == nativedraw::ModHold::Kept) {
+                ridgedraw::NoteDraw(DrawOutcome::Kept);
+            } else if (out.modHoldStarted == nativedraw::ModHold::Restored) {
+                ridgedraw::NoteDraw(DrawOutcome::Restored);
+            }
+        }
+        if (out.modHoldEnded != nativedraw::ModHoldEnd::None) {
+            Log("draw: the mod's hold ENDS after %.1f s: %s", holdSince ? (in.now - holdSince) / 1000.0 : 0.0,
+                nativedraw::ModHoldEndName(out.modHoldEnded));
+            holdSince = 0;
+        }
+        if (out.handBack) {
+            Log("draw: the held sword offered to the game (one press of %s, its no-weapon key %s on Jin)",
+                horsesword::Name(plan.button[0]), ridgeWhere.tagged ? "still" : "no longer");
+        }
+        if (last.state != State::Drawing && out.state == State::Drawing && ridgeWhere.tagged) {
+            ridgeDrawAt = in.now;
+            ridgedraw::NoteDraw(DrawOutcome::Asked);
+            Log("ridge: a hand draw ON THE RIDGE (the game's no-weapon key on Jin): the game's draw pressed; "
+                "the mod holds it itself after 250 ms if the game does not draw (hold %s, the key answered no "
+                "%llu times so far, its hook %s)",
+                ridge.hold ? "on" : "off", static_cast<unsigned long long>(ridgedraw::Answers()),
+                ridgedraw::HookIn() ? "in" : "NOT in");
+        }
+        if (ridgeDrawAt != 0 && out.state != State::Drawing) {
+            const uint64_t ms = in.now - ridgeDrawAt;
+            const DrawOutcome how = out.modHold && out.modHoldStarted != nativedraw::ModHold::None
+                                        ? DrawOutcome::ModHeld
+                                    : in.drawn == 1 ? DrawOutcome::GameDrew
+                                                    : DrawOutcome::Refused;
+            ridgedraw::NoteDraw(how);
+            Log("ridge: that hand draw on the ridge: %s after %llu ms (now %s)",
+                how == DrawOutcome::ModHeld    ? "the game did NOT draw it, so the MOD HOLDS it"
+                : how == DrawOutcome::GameDrew ? "the GAME DREW it (its no-weapon key answered no)"
+                                               : "NOT drawn: back in the scabbard (hold off, or let go)",
+                static_cast<unsigned long long>(ms),
+                out.state == State::Sliding ? "sliding out" : out.state == State::Held ? "in the hand"
+                                                                                       : "stored");
+            ridgeDrawAt = 0;
+        }
+        if (last.state == State::Held && out.state == State::Unknown) {
+            lostAt = in.now;  // out of sight while held (the hop onto the ridge)
+        } else if (out.state == State::Held) {
+            lostAt = 0;
+        }
+        // The answer: while the katana is in a hand (the game's or the mod's), drawn by hand, or
+        // held just before it went out of sight with the grip still down.
+        const bool held = out.state == State::Held || out.state == State::Sliding ||
+                          out.state == State::Dropped || out.modHold;
+        const bool wanted = ridgedraw::Want(held, out.state == State::Drawing, in.now, lostAt, xr::GripHeld(1));
+        const bool allowed = ridgedraw::Allowed(ridgeWhere) && !noKatana;
+        ridgedraw::Publish(ridgeJin, ridgedraw::AnswerNo(ridge, ridgeJin != 0, ridgedraw::kNoWeaponKey, wanted,
+                                                         allowed),
+                           in.now);
     }
     {
         static uint64_t refusedSaid = 0;
@@ -4036,37 +4246,14 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             std::memcpy(spin, realSpin, sizeof(spin));
         }
         if (realhit::JinIsDown()) {
+            // Away from his body, up and out, tumbling end over end (JinDown.h Fling; the point-down
+            // roll below stops the tumble if it comes).
             static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
-            tossSeed = tossSeed * 1664525u + 1013904223u;
-            const float r1 = static_cast<float>((tossSeed >> 8) & 0xFFFF) / 65535.0f;
-            const float r2 = static_cast<float>((tossSeed >> 20) & 0xFFF) / 4095.0f;
-            float away[2] = {place[12] - root[12], place[13] - root[13]};
-            float len = std::hypot(away[0], away[1]);
-            if (len < 5.0f) {  // the hand over his middle: along the blade instead
-                away[0] = place[0];
-                away[1] = place[1];
-                len = std::hypot(away[0], away[1]);
-            }
-            if (len > 1e-3f) {
-                const float turn = (r1 - 0.5f) * 1.2f;  // up to about 35 degrees either way
-                const float c = std::cos(turn), s = std::sin(turn);
-                const float x = away[0] / len, y = away[1] / len;
-                const float across = 220.0f + 180.0f * r2;  // cm/s
-                flung[0] += (x * c - y * s) * across;
-                flung[1] += (x * s + y * c) * across;
-            }
-            flung[2] += 260.0f + 120.0f * r1;
-            // And it tumbles end over end, 4 to 8 rad/s, about the level line across it
-            // (weapon_physics.txt; the point-down roll below stops the tumble if it comes).
-            float across[3] = {place[9], -place[8], 0.0f};
-            const float size = std::hypot(across[0], across[1]);
-            if (size > 0.1f) {
-                for (int i = 0; i < 2; ++i) {
-                    spin[i] += across[i] / size * (4.0f + 4.0f * r2);
-                }
-            }
-            Log("drop: on his death or down the sword flies out of his hand at %.0f cm/s",
-                std::hypot(flung[0], flung[1], flung[2]));
+            const float hand = std::hypot(flung[0], flung[1], flung[2]);
+            jindown::Fling(place, root, jindown::NextToss(&tossSeed), flung, spin);
+            Log("drop: on his %s the sword flies out of his hand at %.0f cm/s (the hand %.0f, %s)",
+                realhit::JinIsDead() ? "death" : "DOWN", std::hypot(flung[0], flung[1], flung[2]), hand,
+                fromHand ? "its own launch" : "its tracked speed");
             v = flung;
         }
         nativedrop::Body katana = nativedrop::kKatana;
@@ -5574,12 +5761,19 @@ bool PoseOneArm(uintptr_t joints, uint32_t count, int side, float control,
 
 // The left arm, when it waits for the sword's last place (see PoseLateArm).
 struct LateArm {
+    // PoseJinArms got as far as `waits` (false: it stopped early, nothing below is known; the
+    // second hand on the hilt stays then, SecondGrip.h), and whether it stopped because the game
+    // has both arms (a finisher, a climb, a roll).
+    bool filled = false;
+    bool gameHas = false;
     bool waits = false;
     bool seen = false;  // the rest is only known then
     float control = 0.0f;
     float world[16] = {};  // Jin's root
     nativespine::Torso torso;
     nativearms::HandTarget real{};    // the player's
+    nativearms::HandTarget other{};   // the player's right hand (SecondGrip.h: the hands apart)
+    bool otherSeen = false;           // and whether it is tracked
     nativearms::HandTarget target{};  // and where the drawn one starts from
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
     float rein = 0.0f;     // how far the hand is on the reins (ReinAnchor.h), 0 to 1
@@ -6125,6 +6319,9 @@ struct AttachJob {
 AttachJob g_attachJobs[16];
 // A Field try's write, to put back.
 uintptr_t g_attachWritten = 0;
+// The same field for the put-back, through the memory gate (core/GameWrite.h): a plain field (no
+// vtable of its own), so the world generation guards it: no put-back after a death or a load.
+game::GameObjectRef g_attachRef;
 uint8_t g_attachOriginal[4] = {};
 uint8_t g_attachValue[4] = {};
 size_t g_attachSize = 0;
@@ -6206,13 +6403,14 @@ void AttachPutBack(const char* why) {
     uint8_t now[4] = {};
     const bool same = ReadBytes(g_attachWritten, now, g_attachSize) &&
                       std::memcmp(now, g_attachValue, g_attachSize) == 0;
-    const bool back = same && WriteBytesSafe(g_attachWritten, g_attachOriginal, g_attachSize);
+    const bool back = same && g_attachRef.Write(0, g_attachOriginal, g_attachSize, "rein attach probe: put back");
     uint32_t original = 0;
     std::memcpy(&original, g_attachOriginal, g_attachSize);
     Log("rein attach probe: OFF (%s): %llX back to 0x%X%s", why,
         static_cast<unsigned long long>(g_attachWritten), original,
         back ? "" : same ? " (NOT WRITTEN)" : " (the game changed it: left alone)");
     g_attachWritten = 0;
+    g_attachRef.Reset();
 }
 
 void PollReinAttachProbe() {
@@ -6559,6 +6757,7 @@ void ReinAttachJin(uintptr_t job, uintptr_t joints, uint32_t count) {
             const size_t size = reinattach::Encode(plan, value);
             if (at && !g_attachWritten && ReadBytes(at, g_attachOriginal, size)) {
                 g_attachWritten = at;
+                g_attachRef.TakePlain(at);
                 g_attachSize = size;
                 std::memcpy(g_attachValue, value, size);
                 uint32_t original = 0;
@@ -7514,12 +7713,29 @@ int ListThings(CarriedThing* out, int most) {
                       std::isfinite(t.box[6]) && t.box[2] < t.box[6];
         }
         ReadBytes(t.item + 0xF0, &t.joint, 4);
+        t.joint = weapons::HisJoint(t.joint);  // the worn rig's number -> his (WeaponJoint.h): every weapon's
         // Only a carried thing (its vtable) is placed: anything else is logged, never moved.
         t.placed = t.vtable == kCarriedThingVtable && ReadFloats(t.item + 0x150, t.world, 16) &&
                    nativesword::Rigid(t.world);
         out[n++] = t;
     }
     return n;
+}
+
+// Whether `item` is one of the hero's carried things NOW (the game's own list, read again): a
+// thing the mod remembers may have been freed since (a death, a load) and its memory given to
+// something else. 2026-12-18 (bout 394, crash 14:40:31 at +0xC007AC writing 0x4780000025A): the
+// tanto's "back on its own joint 594" was written into a remembered tanto after a death had
+// freed it; the 4 bytes of 594 landed in another object's pointer, which the game used later.
+// Never write into a remembered thing without asking this first.
+bool StillCarried(uintptr_t item) {
+    if (!item) return false;
+    CarriedThing things[64];
+    const int n = ListThings(things, 64);
+    for (int i = 0; i < n; ++i) {
+        if (things[i].item == item) return things[i].vtable == kCarriedThingVtable;
+    }
+    return false;
 }
 
 // The katana's thing is on 637 for the thumb's koiguchi (RaiseKatana), not the game's draw.
@@ -7542,9 +7758,12 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     static uint32_t own = 0;            // and the joint it came from (592)
     static uint32_t rewrites = 0;
     static uint64_t rewriteLog = 0;
+    // The mod's hold (ridge_draw.txt, NativeDraw.h modHold): the game has it put away, and the
+    // sword is shown out of the scabbard, in the hand or where it fell, all the same.
     const bool raised =
-        (draw.state == nativedraw::State::Stored || draw.state == nativedraw::State::Drawing) &&
-        draw.travel > kRaised;
+        ((draw.state == nativedraw::State::Stored || draw.state == nativedraw::State::Drawing) &&
+         draw.travel > kRaised) ||
+        (draw.modHold && draw.state != nativedraw::State::Stored);
     if (!raised && !item) {  // the usual case: nothing to read
         g_katanaRaised.store(false, std::memory_order_relaxed);
         return;
@@ -7592,7 +7811,9 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     }
     const uint32_t target = nativesword::kProps[0];
     if (!want) {
-        WriteBytesSafe(item + 0xF0, &own, 4);
+        // katana->item == item, found in the game's list again in this call (FRESH).
+        const uint32_t ownWorn = weapons::Joint(own);  // his number -> the worn rig's (WeaponJoint.h)
+        WriteBytesSafe(katana->item + 0xF0, &ownWorn, 4);
         Log("draw: the hilt is back in: the katana's thing is on its own joint %u again (%s%s)",
             own, bowOut ? "the bow is out" : tantoOut ? "the tanto is out" : "all the way in",
             drawn < 0 ? ", the game's sword not read" : "");
@@ -7611,7 +7832,8 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
         ++rewrites;
     }
     if (katana->joint != target) {
-        WriteBytesSafe(item + 0xF0, &target, 4);
+        const uint32_t targetWorn = weapons::Joint(target);  // his 637 -> the worn rig's (WeaponJoint.h)
+        WriteBytesSafe(katana->item + 0xF0, &targetWorn, 4);  // == item, from the list this call (FRESH)
     }
     g_katanaRaised.store(true, std::memory_order_relaxed);
     const uint64_t tick = GetTickCount64();
@@ -7986,7 +8208,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static bool offsetKnown = false;
     static float rootWas[16] = {};
     static LARGE_INTEGER lastTime{};
-    static uintptr_t attachedItem = 0;
+    static game::CarriedThingRef attachedItem;  // the memory gate (GameWriteGame.h): bout 394
     static uint32_t attachedFrom = 0;
     static tanto::AttachLatch latch;  // its joint while out, chosen as it leaves its sheath
     static bool sharedSaid = false;
@@ -8061,7 +8283,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     // Its own joint (594, with its sheath): while it is put on another one (`attach`), the
     // one it came from. Its sheath stays there, and so does where it is put back.
-    const uint32_t own = !thing ? 0 : attachedItem == thing->item ? attachedFrom : thing->joint;
+    const uint32_t own = !thing ? 0 : attachedItem.Address() == thing->item ? attachedFrom : thing->joint;
     float objModel[16]{}, jointModel[16]{};
     bool known = thing && own < count &&
                  nativesword::Carry(thing->world, root, kIdentity, objModel) &&
@@ -8100,7 +8322,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     std::memcpy(rootWas, root, sizeof(rootWas));
     // Not just after it was shown out of its sheath: its place is read one image late.
     storedImages = blade.state() == State::Stored ? (storedImages < 1000 ? storedImages + 1 : 1000) : 0;
-    if (known && still && storedImages > 10 && !attachedItem && !sheathMovedWas) {
+    if (known && still && storedImages > 10 && attachedItem.Empty() && !sheathMovedWas) {
         float local[16];
         if (nativesword::Carry(objModel, jointModel, kIdentity, local)) {
             if (!offsetKnown || !nativedraw::Blend(offset, local, 0.2f, offset)) {
@@ -9003,6 +9225,25 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             }
         }
     }
+    // spirit_creator.txt `weapons` (DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B): the tanto laid
+    // beside the dead samurai, as the put-back above (from its sheath straight to Dropped), falling
+    // from just above the ground there. Only from its sheath; the ask waits otherwise.
+    if (known && blade.state() == State::Stored && !in.giveBack && !in.dead && !fallen.active()) {
+        float at[16];
+        if (deadsamurai::TakeLay(deadsamurai::kTanto, at)) {
+            const nativedrop::Body body = heldblade::DropBody(spec, g_bladeStick.load(std::memory_order_relaxed));
+            const float still[3] = {};
+            const bool fell = fallen.Drop(at, still, root[14], body);
+            if (fell && blade.PlaceDropped()) {
+                ++drops;
+                deadsamurai::NoteLaid(deadsamurai::kTanto, true, "");
+            } else {
+                fallen.Clear();
+                deadsamurai::NoteLaid(deadsamurai::kTanto, false,
+                                      fell ? "the tanto was not in its sheath" : "its place is not a frame");
+            }
+        }
+    }
     // Kage-Kubi from the hip (KageKubiGame.h AutoDrawWanted, R3Tap.h): the tanto snatched from
     // its sheath into the right hand during the blink, once the right grip is down, as the pinch's
     // snatch (no slide); never into a hand that holds the katana or a gadget, or its sheath.
@@ -9110,6 +9351,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                         weapon::TantoDef(handle, length, cfg.grip, cfg.weight).throwScale, real, realSpin)) {
             v = real;
             turning = realSpin;
+        }
+        // On the samurai's down or death it flies out as the katana does (JinDown.h Fling, 2026-12-18:
+        // "The held weapons needs to fly out too to reflect the death").
+        float flung[3] = {v[0], v[1], v[2]}, flungSpin[3] = {turning[0], turning[1], turning[2]};
+        if (in.dead && shownKnown) {
+            static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            const float hand = std::hypot(v[0], v[1], v[2]);
+            jindown::Fling(place, root, jindown::NextToss(&tossSeed), flung, flungSpin);
+            v = flung;
+            turning = flungSpin;
+            Log("tanto: on the samurai's %s it flies out of the %s hand at %.0f cm/s (the hand %.0f)",
+                realhit::JinIsDead() ? "death" : "DOWN", dualwield::SideName(side), std::hypot(v[0], v[1], v[2]),
+                hand);
         }
         const bool ok = shownKnown && fallen.Drop(place, v, turning, root[14],
                                                   heldblade::DropBody(
@@ -9248,8 +9502,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         target != own) {
         uint32_t on = tanto::kNoJoint;
         ReadBytes(thing->item + 0xF0, &on, 4);
-        if (attachedItem != thing->item) {
-            attachedItem = thing->item;
+        on = weapons::HisJoint(on);  // the worn rig's number -> his (WeaponJoint.h)
+        if (attachedItem.Address() != thing->item) {
+            // Its vtable as the list just read it (thing->placed: a carried thing's).
+            attachedItem.Take(thing->item, g_mainImageBase + kCarriedThingVtable);
             attachedFrom = own;
             rewrites = 0;
             Log("tanto: put on joint %u while out (from its own %u, with its sheath)%s", target,
@@ -9257,8 +9513,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         } else if (on != target) {
             ++rewrites;
         }
-        if (on != target) {
-            const uint32_t value = target;
+        // thing->item is FRESH (the list, this call); only while the ref holds it, so that its own
+        // joint is always written back (a take refused: its vtable unreadable, nothing moved).
+        if (on != target && attachedItem.Address() == thing->item) {
+            const uint32_t value = weapons::Joint(target);  // his number -> the worn rig's (WeaponJoint.h)
             WriteBytesSafe(thing->item + 0xF0, &value, 4);
         }
         const uint64_t tick = GetTickCount64();
@@ -9268,11 +9526,17 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             rewrites = 0;
         }
     }
-    if (attachedItem && (out.state == State::Stored || !cfg.on || !thing ||
-                         thing->item != attachedItem)) {
-        WriteBytesSafe(attachedItem + 0xF0, &attachedFrom, 4);
-        Log("tanto: back on its own joint %u", attachedFrom);
-        attachedItem = 0;
+    if (!attachedItem.Empty() && (out.state == State::Stored || !cfg.on || !thing ||
+                                  thing->item != attachedItem.Address())) {
+        // Only into the very thing, still his: else it may be freed (bout 394's crash). The ref
+        // asks StillCarried and its vtable; a refusal is logged by the gate and writes nothing.
+        if (attachedItem.WriteValue<uint32_t>(0xF0, weapons::Joint(attachedFrom), "tanto: back on its own joint")) {
+            Log("tanto: back on its own joint %u", attachedFrom);
+        } else {
+            Log("tanto: its thing is no longer his (a death, a load, a drop): its joint NOT written back "
+                "(the memory may be another object's now)");
+        }
+        attachedItem.Reset();
     }
 
     switch (out.event) {
@@ -9845,7 +10109,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.state = out.state;
     p.travel = out.travel;
     p.turn = out.turn;
-    p.attach = attachedItem != 0;
+    p.attach = !attachedItem.Empty();
     p.joint = p.attach ? target : own;
     p.safe = p.attach ? target < count : sharedWith < 0 && !reserved && offsetKnown;
     std::memcpy(p.sheath, sheath, sizeof(p.sheath));
@@ -10137,6 +10401,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
             shownState = p.state;
             uint32_t on = tanto::kNoJoint;
             ReadBytes(p.item + 0xF0, &on, 4);
+            on = weapons::HisJoint(on);  // his number, as the rest of the line (WeaponJoint.h)
             Log("tanto: %s (%s), shown %.1f cm from where the mod put it (on joint %u)",
                 tanto::StateName(p.state), p.safe ? "moved" : "NOT moved", gap, on);
         }
@@ -10330,8 +10595,12 @@ void PoleTwoHand(int of, const foreignweapon::Now& now, int side, const foreignw
     in.mainAt = mainAt;
     in.dt = dt;
     float supportPalm[3] = {NAN, NAN, NAN};
+    // The support hand stays as the first (SecondGrip.h): a pole's palms are far apart, so the
+    // pull apart is its palm from its (slid) spot.
+    in.apartFromSpot = true;
     for (int s = 0; s < 2; ++s) {
         in.grip[s] = xr::GripHeld(s);
+        in.gripValue[s] = xr::GripValue(s);
         float joint[16], frame[16];
         if (PlayerHandJoint(s, joint) &&
             weapon::FrameFromHand(def, s, weapon::Grip::Forward, 0.0f, joint, frame)) {
@@ -10353,7 +10622,11 @@ void PoleTwoHand(int of, const foreignweapon::Now& now, int side, const foreignw
                      !(other == 0 && (BowOnHand() || xr::BowGripHeld())) &&
                      !(other == 0 ? g_sheathHeld : g_sheathHeldRight).load(std::memory_order_relaxed);
     const char* why = "";
-    const weapon::TwoEvent e = machine.Update(in, def.handle, &why);
+    weapon::TwoEvent e = weapon::TwoEvent::None;
+    {
+        std::lock_guard tally(g_secondGripMutex);
+        e = machine.Update(in, def.handle, &why, &g_secondGrip, &g_secondTally);
+    }
     if (e == weapon::TwoEvent::Joined) {
         training::Note(training::Skill::TwoHands);
         Log("two-hand: %s %s + %s at %.1f cm along the haft (the main at %.1f; axis from both hands, the "
@@ -10361,8 +10634,13 @@ void PoleTwoHand(int of, const foreignweapon::Now& now, int side, const foreignw
             def.name, dualwield::SideName(side), dualwield::SideName(other), machine.spot(), mainAt,
             dualwield::SideName(side));
     } else if (e == weapon::TwoEvent::Left) {
-        Log("two-hand: %s %s + %s: one hand again (%s)", def.name, dualwield::SideName(side),
-            dualwield::SideName(other), why);
+        char decided[96] = "";
+        if (secondgrip::CauseUnit(machine.cause())[0] != '\0') {
+            std::snprintf(decided, sizeof(decided), ": %.2f %s", machine.number(),
+                          secondgrip::CauseUnit(machine.cause()));
+        }
+        Log("two-hand: %s %s + %s: one hand again (%s%s)", def.name, dualwield::SideName(side),
+            dualwield::SideName(other), why, decided);
     }
     if (machine.hold() && in.known[other]) {
         // The haft slides through the support hand: its place from how far apart the palms are.
@@ -10756,7 +11034,19 @@ void PoseForeignHand(uintptr_t job, int of, const foreignweapon::Now& now, bool 
         // On his death too, as a release of the grip (ThrowRelease.h DeathEdge, 2026-12-10).
         const bool launched = known && now.phase == foreignweapon::Phase::Held &&
                               ThrowLaunch(def.name, side, world, def.spec.balance, def.throwScale, v, spin);
-        foreignweapon::Let(now.take, launched ? v : nullptr, launched ? spin : nullptr, why);
+        // On his death, or a down with final death, it flies out as the katana does (JinDown.h Fling,
+        // 2026-12-18), a shield too; a down with a revive possible lets it fall as before.
+        const bool flung = hands.dead && (realhit::JinIsDead() || spirit::DeathIsFinal()) && known &&
+                           now.phase == foreignweapon::Phase::Held;
+        if (flung) {
+            static uint32_t tossSeed = static_cast<uint32_t>(GetTickCount64()) | 1u;
+            const float hand = std::hypot(v[0], v[1], v[2]);
+            jindown::Fling(world, root, jindown::NextToss(&tossSeed), v, spin);
+            Log("foreign: on the samurai's %s %s flies out of the %s hand at %.0f cm/s (the hand %.0f%s)",
+                realhit::JinIsDead() ? "death" : "DOWN", def.name, dualwield::SideName(side),
+                std::hypot(v[0], v[1], v[2]), hand, launched ? "" : ", its launch not known");
+        }
+        foreignweapon::Let(now.take, launched || flung ? v : nullptr, launched || flung ? spin : nullptr, why);
         gliding = 0;
         return;
     }
@@ -12334,6 +12624,32 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
 }
 // --- back-slot: end --------------------------------------------------------------------------------
 
+// The down is the dying (JinDown.h HandsLetGoInDown, 2026-12-18): the game's down has his arms
+// (TurnJin: control 0), so PoseJinArms returns before DriveDraw, and the hands' release waited for
+// his death (08:54:57.701 downed, 08:55:01.299 the katana flew out). With final death the release
+// runs here through the down: DriveDraw (its DeathEdge, and the fallen sword's fall) and DriveTanto,
+// with no hand of the player's (the launch is the drawn hands' own motion, TrackThrowHands). An
+// enemy's weapon lets go in PoseForeign as before. Nothing of the arms is posed.
+void DownRelease(uintptr_t joints, uint32_t count, const float world[16], float scabbard[16]) {
+    static bool was = false;
+    const bool now = jindown::HandsLetGoInDown(realhit::JinIsDowned(), spirit::DeathIsFinal());
+    if (now != was) {
+        was = now;
+        if (now) {
+            Log("down: the samurai is down and death is final: the hands let go now, not at the death (the game "
+                "has the arms; the katana's and the tanto's release runs through the down)");
+        }
+    }
+    if (!now) {
+        return;
+    }
+    const float wrists[2][3] = {};
+    const bool tracked[2] = {false, false};
+    float leftHand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const nativedraw::SwordDraw::Output draw = DriveDraw(joints, world, wrists, leftHand, tracked, scabbard);
+    DriveTanto(joints, count, world, wrists, tracked, draw, leftHand);
+}
+
 nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint32_t count,
                                           const HandFrame& frame,
                                           const nativesword::Before& before, float scabbard[16],
@@ -12404,6 +12720,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // still runs, so the burn is not stalled (bout 293, 12:47:19: Chi-Homura ENDED 1.2 s
         // into a finisher because only the pair's return below said so).
         chihomura::PoseJobAlive();
+        if (late) late->gameHas = true;  // the second hand on the hilt stays a while (SecondGrip.h)
+        DownRelease(joints, count, world, scabbard);  // a down with final death: the hands let go
         return {};  // climbing, rolling or a finisher: the game has his arms
     }
     ProbeReinJoints(joints, count, false);  // bout 139
@@ -12470,6 +12788,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         }
         mushin::Drive(g_mainImageBase, mushin::Hands{});  // the focus goes on (see above)
         chihomura::PoseJobAlive();  // a kill move is no stall: the burn goes on through it
+        DownRelease(joints, count, world, scabbard);  // a pair's kill move on the downed samurai
         return {};
     }
     // The left hand as it will be drawn, like joint 513: X along the fingers, Z away from
@@ -12577,6 +12896,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     // Not with the katana in the left hand itself (dual_wield.txt): no second hand on it then.
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
     const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+    late->filled = true;
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] && katanaSide == 1 &&
                   (draw.state == nativedraw::State::Held ||
                    g_leftShare.load(std::memory_order_relaxed) > 0.0f);
@@ -12681,29 +13001,46 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             // The katana in the right hand with the left as the second: LeftHold's.
             const bool leftHolds = isKatana && mainSide == 1;
             weapon::TwoHandInput in;
-            // Pinched beside the katana (the pinch): no second hand on the tanto.
-            in.held = on && held && !leftHolds && control >= 1.0f &&
+            // Pinched beside the katana (the pinch): no second hand on the tanto. The game's
+            // arms (control under 1) join nothing, and a held second hand stays a while
+            // (SecondGrip.h); before 2026-12-18 they let it go at once.
+            in.held = on && held && !leftHolds &&
                       !(k == 1 && g_tantoPinch.load(std::memory_order_relaxed));
+            in.gameArms = !(control >= 1.0f);
             in.main = mainSide;
             in.mainAt = isKatana ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
                                  : tantoBlade.hand;
             in.dt = 1.0f / 90.0f;
             for (int s = 0; s < 2; ++s) {
                 in.grip[s] = xr::GripHeld(s);
+                in.gripValue[s] = xr::GripValue(s);
                 in.free[s] = free[s];
                 in.known[s] = frame.valid[s] && held &&
                               nativedraw::ToLocal(gripsAt[s], frameNow, in.palm[s]);
             }
             const char* why = "";
-            const weapon::TwoEvent e = machine[k].Update(in, spans[k], &why);
+            weapon::TwoEvent e = weapon::TwoEvent::None;
+            {
+                std::lock_guard tally(g_secondGripMutex);
+                e = machine[k].Update(in, spans[k], &why, &g_secondGrip, &g_secondTally);
+            }
             if (e == weapon::TwoEvent::Joined) {
                 Log("two-hand: %s %s + %s at %.1f cm along the handle (the main hand at %.1f)",
                     kNamesTwo[k], dualwield::SideName(machine[k].main()),
                     dualwield::SideName(machine[k].support()), machine[k].spot(), in.mainAt);
             } else if (e == weapon::TwoEvent::Left) {
-                Log("two-hand: %s %s + %s: one hand again (%s)", kNamesTwo[k],
-                    dualwield::SideName(machine[k].main()), dualwield::SideName(machine[k].support()),
-                    why);
+                const secondgrip::Cause cause = machine[k].cause();
+                char decided[96] = "";
+                if (secondgrip::CauseUnit(cause)[0] != '\0') {
+                    std::snprintf(decided, sizeof(decided), ": %.2f %s", machine[k].number(),
+                                  secondgrip::CauseUnit(cause));
+                }
+                Log("two-hand: %s %s + %s: one hand again (%s%s; its grip %s, value %.2f; the arms %.0f%% "
+                    "the player's)",
+                    kNamesTwo[k], dualwield::SideName(machine[k].main()),
+                    dualwield::SideName(machine[k].support()), why, decided,
+                    xr::GripHeld(machine[k].support()) ? "held" : "up", xr::GripValue(machine[k].support()),
+                    control * 100.0f);
             }
             TwoHandNow& t = two[k];
             t.katana = isKatana;
@@ -12714,8 +13051,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 const float share = g_leftShare.load(std::memory_order_relaxed);
                 const bool holds = g_leftOnHilt.load(std::memory_order_relaxed);
                 if (holds != leftHoldWas) {
-                    Log("two-hand: the katana right + left %s %.1f cm along the handle",
-                        holds ? "at" : "lets go:", hilt::kLeftWrist[2] + g_leftSlide.load(std::memory_order_relaxed));
+                    // Why it let go: PoseLateArm's (SecondGrip.h), one image ago.
+                    const auto cause = static_cast<secondgrip::Cause>(g_leftWhy.load(std::memory_order_relaxed));
+                    char why[160] = "";
+                    if (!holds && secondgrip::CauseUnit(cause)[0] != '\0') {
+                        std::snprintf(why, sizeof(why), " (%s: %.2f %s)", secondgrip::CauseName(cause),
+                                      g_leftWhyNumber.load(std::memory_order_relaxed), secondgrip::CauseUnit(cause));
+                    } else if (!holds) {
+                        std::snprintf(why, sizeof(why), " (%s)", secondgrip::CauseName(cause));
+                    }
+                    Log("two-hand: the katana right + left %s %.1f cm along the handle%s",
+                        holds ? "at" : "lets go:", hilt::kLeftWrist[2] + g_leftSlide.load(std::memory_order_relaxed),
+                        why);
                 }
                 leftHoldWas = holds;
                 t.active = on && katanaFrameKnown && share > 0.0f;
@@ -13089,6 +13436,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             late->bladeBuzz = side == secondSide ? stopBlade(side, true, tantoBlade, &target) : 0.0f;
             late->seen = true;
             late->real = targets[0];
+            late->other = targets[1];
+            late->otherSeen = frame.valid[1];
             late->control = leftControl;
             std::memcpy(late->world, world, sizeof(late->world));
             late->torso = torso;
@@ -13323,6 +13672,17 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 toModel(shift, late->recoil);
                 for (int k = 0; k < 3; ++k) {
                     target.wrist[k] += late->recoil[k];
+                }
+            }
+        }
+        // 2026-12-18, the shield brace (ShieldBrace.h): the hand that holds a shield is knocked back
+        // by an enemy's bash it braced, and springs back; the shield follows the hand (PoseForeign).
+        if ((side == 0 ? leftControl : control) >= 1.0f && !realhit::Finishing()) {
+            float shove[3], inModel[3];
+            if (blockhit::ShieldShove(side, shove)) {
+                toModel(shove, inModel);
+                for (int k = 0; k < 3; ++k) {
+                    target.wrist[k] += inModel[k];
                 }
             }
         }
@@ -13732,7 +14092,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         const int tells = sneak::TakeTell(&who, &meter);
         if (tells > 0) {
             const bool fight = roommove::InFight();
-            if (sneak::TellNow(settings.tell, fight, now, lastTell)) {
+            if (sneak::TellNow(settings.tell, fight, now, lastTell, sneak::TellGapMs(settings))) {
                 lastTell = now;
                 xr::CuePulse(settings.tellStrength, 90);
                 Log("sneak: TELL: %llX starts noticing the samurai (his meter %.2f, past %.2f; %d "
@@ -13946,7 +14306,7 @@ herorig::Use FilterHeroRig(uint32_t count) {
     {
         std::lock_guard lock(mutex);
         ignoredBefore = filter.ignored;
-        use = filter.Note(count, now, ahead, &changed);
+        use = filter.Note(count, now, ahead, &changed, rigmap::ArmedCount());
         state = filter.state;
         if (use == herorig::Use::Ignore) {
             ++ignoredUnsaid;
@@ -15062,7 +15422,35 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
                                         static_cast<double>(frequency.QuadPart));
     lastTime = time;
     const bool was = hold.hold();
-    if (!late.waits) {
+    // The second hand stays as the first (SecondGrip.h, second_grip.txt): its rule, and one
+    // image's time for its timers (never a long gap at once: a pause is not a held-up grip).
+    const secondgrip::Config rule = SecondGripRule();
+    const float stayDt = std::isfinite(dt) && dt > 0.0f ? std::fmin(dt, 0.1f) : 0.0f;
+    static uint64_t heldSince = 0;  // when the left hand took the hilt, for the let-go's line
+    const char* mainWhy = "";  // the main hand's let-go, in words
+    float apartNow = NAN, awayNow = NAN;
+    if (!late.filled && hold.hold()) {
+        // Not known this image (PoseJinArms stopped early: the game has both arms in a finisher
+        // or a climb, or the hands are not fresh): the hold stays as a lost hand's does, its grip
+        // and the game's arms counted (SecondGrip.h), and nothing is posed.
+        secondgrip::Input stay;
+        stay.dt = stayDt;
+        stay.grip = xr::GripHeld(0);
+        stay.value = xr::GripValue(0);
+        stay.gameArms = late.gameHas;
+        const float unknown[3] = {NAN, NAN, NAN};
+        std::lock_guard tally(g_secondGripMutex);
+        hold.Update(true, false, stay, unknown, g_hiltSlide.load(std::memory_order_relaxed), NAN, rule,
+                    &g_secondTally);
+    } else if (!late.waits) {
+        if (was) {
+            mainWhy = draw.state != nativedraw::State::Held ? "the sword left the right hand"
+                      : draw.hold[0]                       ? "the left hand took the scabbard"
+                      : !g_anchors.load(std::memory_order_relaxed) ? "anchors.txt is off"
+                                                                   : "the sword is not in the right hand";
+            std::lock_guard tally(g_secondGripMutex);
+            secondgrip::Keep::Note(secondgrip::Cause::Main, 0.0f, &g_secondTally);
+        }
         hold = hilt::LeftHold();
         known = false;
         // The left hand's wipe of the katana in the right (any other is PoseJinArms').
@@ -15076,10 +15464,20 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             pulled = g_forcePull.active();
         }
         float sword[16]{}, wrist[3] = {NAN, NAN, NAN};
-        const bool held = draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
-                          !pulled && late.control >= 1.0f &&
-                          ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
-                          nativedraw::ToLocal(late.real.wrist, sword, wrist);
+        // The sword in the right hand (else the second hand lets go at once, as before); the
+        // player's left wrist on it (else the hold stays, as for a lost hand); the arms the
+        // player's (else a held hilt stays a while, SecondGrip.h game_arms).
+        const bool swordIn = draw.state == nativedraw::State::Held && !(draw.place > 0.0f) && !pulled;
+        const bool wristKnown = swordIn && ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
+                                nativedraw::ToLocal(late.real.wrist, sword, wrist);
+        if (!wristKnown) {
+            wrist[0] = wrist[1] = wrist[2] = NAN;
+        }
+        const bool held = wristKnown && late.control >= 1.0f;  // as before
+        if (!swordIn && was) {
+            mainWhy = pulled ? "a force pull" : draw.place > 0.0f ? "the sword is going into its scabbard"
+                                                                  : "the sword left the right hand";
+        }
         // grab_system.txt (phase 3): a new press takes the hilt as the second hand only when
         // the core hovers the katana for the left hand; a hold goes on as before.
         // Bout 227 ("all the two-handing is broken"): the core seldom hovers a blade the other
@@ -15089,9 +15487,25 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         // Not while the left hand pinches the blade to wipe it (the last image's wipe).
         const bool wiping = g_wipeHolds.load(std::memory_order_relaxed) &&
                             g_wipeSide.load(std::memory_order_relaxed) == 0;
-        hold.Update(second, xr::GripHeld(0) && !wiping, wrist,
-                    g_hiltSlide.load(std::memory_order_relaxed),
-                    held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
+        secondgrip::Input stay;
+        stay.dt = stayDt;
+        stay.grip = xr::GripHeld(0) && !wiping;
+        stay.value = wiping ? -1.0f : xr::GripValue(0);
+        stay.gameArms = late.control < 1.0f;
+        // The player's two hands, never the shown hilt: a swing, a blade stopped in a body or at
+        // a shield, or the arm's reach moves that, not the hands.
+        if (late.otherSeen) {
+            apartNow = std::hypot(late.real.wrist[0] - late.other.wrist[0], late.real.wrist[1] - late.other.wrist[1],
+                                  late.real.wrist[2] - late.other.wrist[2]);
+            stay.apart = apartNow;
+        }
+        awayNow = was && wristKnown ? hold.away(wrist) : NAN;
+        {
+            std::lock_guard tally(g_secondGripMutex);
+            hold.Update(swordIn, second, stay, wrist, g_hiltSlide.load(std::memory_order_relaxed),
+                        held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, rule,
+                        &g_secondTally);
+        }
         nativearms::HandTarget target = late.target;
         if (hold.weight() > 0.0f) {
             if (held) {
@@ -15162,6 +15576,27 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             bent = unturned = 0.0f;
         }
     }
+    // Each let-go of the second hand, why and its deciding number (SecondGrip.h).
+    if (was && !hold.hold()) {
+        const secondgrip::Cause why = mainWhy[0] != '\0' ? secondgrip::Cause::Main : hold.why();
+        const float number = mainWhy[0] != '\0' ? 0.0f : hold.number();
+        g_leftWhy.store(static_cast<int>(why), std::memory_order_relaxed);
+        g_leftWhyNumber.store(number, std::memory_order_relaxed);
+        char decided[96] = "";
+        if (secondgrip::CauseUnit(why)[0] != '\0') {
+            std::snprintf(decided, sizeof(decided), " (%.2f %s)", number, secondgrip::CauseUnit(why));
+        }
+        Log("second grip: the left hand lets go of the katana's hilt (the right hand's): %s%s%s%s; held "
+            "%.2f s, the player's hands %.1f cm apart, %.1f cm from its place on the shown hilt, the "
+            "grip %s (value %.2f), the arms %.0f%% the player's%s",
+            secondgrip::CauseName(why), mainWhy[0] != '\0' ? ": " : "", mainWhy, decided,
+            heldSince ? static_cast<double>(GetTickCount64() - heldSince) / 1000.0 : 0.0, apartNow, awayNow,
+            xr::GripHeld(0) ? "held" : "up", xr::GripValue(0), late.control * 100.0f,
+            rule.old ? " (second_grip.txt old)" : "");
+    } else if (!was && hold.hold()) {
+        heldSince = GetTickCount64();
+    }
+    LogSecondGrip();
     g_leftToHilt.store(hold.distance(), std::memory_order_relaxed);
     g_leftOnHilt.store(hold.hold(), std::memory_order_relaxed);
     g_leftSlide.store(hold.slide(), std::memory_order_relaxed);
@@ -15506,6 +15941,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);
         g_handWeapon[side].store(known && (holds[side] || pulled[side] || lent[side].coming),
                                  std::memory_order_relaxed);
+        g_handBlade[side].store(known && !pulled[side] &&
+                                    ((katanaHolds && katanaSide == side && !fake[side]) ||
+                                     (tantoHolds && tantoSide == side && !fake[side]) || lent[side].held),
+                                std::memory_order_relaxed);
+        g_handSecond[side].store(known && (fake[side] || (side == 0 && onHilt)), std::memory_order_relaxed);
         g_fistAt.store(GetTickCount64(), std::memory_order_relaxed);
         const float fist = fistEase[side].Update(fisting || reinFist, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
@@ -16180,6 +16620,9 @@ bool CollapseHeadInPlay() {
     return CollapseHeadNow();
 }
 
+void PoseHero(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count);
+void PoseMapped(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count);
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     TSV_PERF("pose: a pose job (OnModelPoseDone)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -16219,12 +16662,23 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (use == herorig::Use::Ignore) {
         return;  // another rig's job on his palette, or not yet steady: nothing of it is used
     }
-    g_heroJoints.store(count, std::memory_order_relaxed);
+    // A mapped rig (RigMap.h, the heroine's) is posed as his 655 below: the rest of the mod reads it so.
+    g_heroJoints.store(use == herorig::Use::Mapped ? kHeroJoints : count, std::memory_order_relaxed);
     g_heroJointsTick.store(GetTickCount64(), std::memory_order_relaxed);
     if (use == herorig::Use::Foreign) {
         PublishForeignHead(job, joints, count);  // young Jin in the flashback (HeroRig.h)
         return;
     }
+    if (use == herorig::Use::Mapped) {
+        PoseMapped(job, output, joints, count);  // the worn model's rig by name, through a copy in his order
+        return;
+    }
+    PoseHero(job, output, joints, count);
+}
+
+// The grown Jin's pose (655 joints at `joints`): every edit of the VR body. Also a mapped rig's,
+// on its copy in his order (PoseMapped).
+void PoseHero(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count) {
     NoteHeroRig(count, herorig::Verdict::Grown);
     NotePoseGap(GetTickCount64());  // the game's pose gaps: how long a pose of his stays fresh
     ReinRopeOrder(reinrope::Who::Hero);  // rein_rope_probe.txt: the pose order
@@ -16457,6 +16911,46 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// The worn model's rig mapped by name (RigMap.h; the Legends heroine's 658 joints, creator.txt
+// `body heroine`): its pose gathered into his order, every edit of the VR body made there as on his
+// (PoseHero), then each shared joint written back at its own number and its own joints (her face)
+// moved as their nearest shared joint moved. Only while rigmap::Armed has a usable map for it.
+void PoseMapped(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count) {
+    const rigmap::Map* map = rigmap::Armed(count);
+    if (!map) {
+        return;
+    }
+    static std::mutex mutex;
+    static float copy[kHeroJoints * 16];
+    static float before[kHeroJoints * 16];
+    static float its[appearance::kMostJoints * 16];
+    static uint64_t lastLog = 0;
+    static uint64_t poses = 0, failed = 0;
+    std::lock_guard lock(mutex);
+    if (count > appearance::kMostJoints || !CopyPoseSafely(its, reinterpret_cast<const float*>(joints),
+                                                           static_cast<size_t>(count) * 16 * sizeof(float))) {
+        ++failed;
+        return;
+    }
+    rigmap::Gather(*map, its, copy);
+    std::memcpy(before, copy, sizeof(copy));
+    PoseHero(job, output, reinterpret_cast<uintptr_t>(copy), kHeroJoints);
+    const int moved = rigmap::Scatter(*map, before, copy, its);
+    if (!CopyPoseSafely(reinterpret_cast<float*>(joints), its, static_cast<size_t>(count) * 16 * sizeof(float))) {
+        ++failed;
+    }
+    ++poses;
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 10000) {
+        lastLog = now;
+        Log("rigmap: %llu pose(s) of the %u-joint rig made through his order in the last 10 s (%llu NOT read or "
+            "written); its own joints moved with their shared one this pose: %d",
+            static_cast<unsigned long long>(poses), count, static_cast<unsigned long long>(failed), moved);
+        poses = 0;
+        failed = 0;
+    }
 }
 
 // no_katana.txt (JinArms.h ShowOnBelt, docs/NO-KATANA.md): what Jin does not own is not on his
@@ -16752,7 +17246,8 @@ bool ReadHero(uintptr_t view, float liveRoot[3], float root[3], float head[3],
     UpdateHorse(pawn);
     if (!ReadFloats(pawn + kPawnPosition, liveRoot, 3) ||
         !ReadFloats(palette + 0x30, root, 3) ||
-        !ReadFloats(palette + (kHeadJoint + 1) * 0x40 + 0x30, head, 3)) {
+        // His head joint on the worn rig (the heroine's: her 16, RigMapGame.h WornJoint; his: 18).
+        !ReadFloats(palette + (rigmap::WornJoint(kHeadJoint) + 1) * 0x40 + 0x30, head, 3)) {
         return false;
     }
     float matrix[12]{};  // rows forward, left, up
@@ -18162,6 +18657,7 @@ uintptr_t FindThing(int32_t wanted, uint32_t* joint) {
             ReadPointer(item + 0x28, &data) && data && ReadBytes(data + 0x330, &type, 4) &&
             type == wanted) {
             ReadBytes(item + 0xF0, joint, 4);
+            *joint = weapons::HisJoint(*joint);  // the worn rig's number -> his (WeaponJoint.h)
             return item;
         }
     }
@@ -18317,7 +18813,7 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
         ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
         ReadPointer(parent + kParentJoints, &joints) && joints &&
-        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+        ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(joint)) + 1) * 0x40, jointAt, 16);
     // Where the game draws its mouth now (for the reach, the arrows and the watch).
     float drawnMouth[3] = {}, drawnZ[3] = {0.0f, 0.0f, 1.0f};
     if (readable && qp::DrawnMouth(thing, settings.mouth, drawnMouth, drawnZ) &&
@@ -18433,7 +18929,8 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         }
     } else {
         float anchor[16];
-        if (!ReadFloats(joints + (static_cast<uintptr_t>(j) + 1) * 0x40, anchor, 16) ||
+        if (!ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(static_cast<uint32_t>(j))) + 1) * 0x40, anchor,
+                        16) ||
             !qp::JointLike(anchor)) {
             putBack("its joint cannot be read");
             if (lastWhy != 3) {
@@ -18665,7 +19162,7 @@ void MoveBow(uintptr_t item, uint32_t joint, const float root[16], const torsoga
         ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
         ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
         ReadPointer(parent + kParentJoints, &joints) && joints &&
-        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+        ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(joint)) + 1) * 0x40, jointAt, 16);
     float drawnZ[3] = {0.0f, 0.0f, 1.0f};  // its length as drawn, his model space
     if (readable && nativedraw::ToLocal(thing + 12, root, seen->grip)) {
         seen->drawn = true;
@@ -19963,6 +20460,7 @@ HeldWorld g_handWorld[2];
 // their enemies (KunaiTick, the game's thread only); the game's arrow speed at Jin's last launch.
 std::mutex g_kunaiMutex;
 kunai::Config g_kunaiConfig;
+enemyai::ThrownConfig g_kunaiThrown;  // kunai_pick, kunai_animals (EnemyAITargets.h), under g_kunaiMutex
 kunai::Field g_kunaiField;
 std::atomic<float> g_arrowSpeed{0.0f};
 struct KunaiFlight {
@@ -19973,6 +20471,7 @@ struct KunaiFlight {
     kunai::Arc arc;
     int64_t qpc = 0;            // its launch
     float closest = 1.0e9f;     // cm, the nearest it came to his chest
+    float aimCm = kunai::kChestCm;  // his chest above his feet (EnemyAI.h AimHeightCm: animals lower)
     float last[3] = {};         // its place, last read
     float lastV[3] = {};        // its velocity, last read (cm/s): the way it went into him
     float lastSpeed = 0.0f;
@@ -20027,6 +20526,7 @@ MultiNock g_multiNock;
 std::mutex g_arrowAimMutex;
 arrowaim::Config g_arrowAim;
 std::atomic<bool> g_arrowAimOn{true};
+std::atomic<bool> g_arrowAnimals{true};  // arrow_aim_animals (EnemyAITargets.h)
 std::atomic<uint32_t> g_arrowVolley{0};
 struct ArrowQueued {
     uintptr_t object = 0;
@@ -20759,7 +21259,7 @@ void KunaiTick(uintptr_t jin) {
         float chest[3] = {};
         bool down = false;
         const bool enemy = f.who && debugtools::PersonNow(f.who, chest, &down);
-        chest[2] += kunai::kChestCm;
+        chest[2] += f.aimCm;
         const char* end = nullptr;
         if (!alive) {
             end = "it left the game's update list (it hit something)";
@@ -20967,9 +21467,17 @@ bool ArrowWatchWaiting(uintptr_t arrow);  // FollowArrow has not put the game's 
 
 // `who`'s aim point now (ArrowAim.h AimPoint): false when he is no longer a person. `feet` his feet,
 // `down` whether he is down or dead, `bone` whether his bones gave it. The game's thread.
+// `animalCm`: an animal's aim height over his feet (EnemyAI.h AimHeightCm; his bones are not a
+// person's, so not read), -1 for a person.
 bool ArrowAimPoint(uintptr_t who, uintptr_t jin, arrowaim::Target target, float out[3], float feet[3], bool* down,
-                   bool* bone) {
+                   bool* bone, float animalCm) {
     if (!debugtools::PersonNow(who, feet, down)) return false;
+    if (animalCm >= 0.0f) {
+        std::memcpy(out, feet, 3 * sizeof(float));
+        out[2] += animalCm;
+        *bone = false;
+        return true;
+    }
     int16_t roles[ragdoll::kRoles];
     uint32_t joints = 0;
     float head[16], neck[16], chest[16];
@@ -21011,6 +21519,7 @@ void ArrowAimTick(uintptr_t jin) {
         int64_t qpc = 0;        // the arc's start
         float cone = 8.0f;
         float closest = 1.0e9f; // cm, the nearest its sweep came to his aim point
+        float animalCm = -1.0f; // an animal taken: his aim height (EnemyAI.h); -1 a person
         float last[3] = {};
         bool lastKnown = false;
         int steered = 0, refused = 0;
@@ -21077,7 +21586,8 @@ void ArrowAimTick(uintptr_t jin) {
             lookKnown = true;
         }
     }
-    debugtools::NearFoe foesNear[32];
+    enemyai::Target foesNear[32];
+    enemyai::Counted foesCounted;
     float points[32][3];
     int foes = -1;  // read once, when an arrow needs them
     for (int pass = 0; pass < 2; ++pass) {
@@ -21123,13 +21633,16 @@ void ArrowAimTick(uintptr_t jin) {
             }
             f.cone = arrowaim::ConeFor(ac, f.q.count);
             if (foes < 0) {
-                debugtools::FoeCount census;
-                foes = debugtools::AllFoesNear(foesNear, 32, ac.rangeCm + 300.0f, &census);
+                // EnemyAI's list (EnemyAIGame.h): the hostile people, and the animals unless
+                // arrow_aim_animals is no (never Jin's horse, any horse or ox).
+                foes = enemyai::TargetsNear(foesNear, 32, ac.rangeCm + 300.0f,
+                                            g_arrowAnimals.load(std::memory_order_relaxed), &foesCounted);
                 const float height = ac.target == arrowaim::Target::Head ? arrowaim::kHeadCm : arrowaim::kChestCm;
                 for (int i = 0; i < foes; ++i) {
                     points[i][0] = feet[0] + foesNear[i].dx;
                     points[i][1] = feet[1] + foesNear[i].dy;
-                    points[i][2] = feet[2] + foesNear[i].dz + height;
+                    points[i][2] = feet[2] + foesNear[i].dz +
+                                   (enemyai::IsAnimal(foesNear[i].is) ? foesNear[i].aimCm : height);
                 }
             }
             // A multi-nock's arrows each take their own where there are enough (as the kunai's volley).
@@ -21147,7 +21660,9 @@ void ArrowAimTick(uintptr_t jin) {
             float aim[3] = {}, hisFeet[3] = {};
             bool down = false, bone = false;
             const uintptr_t who = choice.pick.index >= 0 ? foesNear[choice.pick.index].who : 0;
-            const bool known = who && ArrowAimPoint(who, jin, ac.target, aim, hisFeet, &down, &bone);
+            const enemyai::Target* taken1 = choice.pick.index >= 0 ? &foesNear[choice.pick.index] : nullptr;
+            const float animalCm = taken1 && enemyai::IsAnimal(taken1->is) ? taken1->aimCm : -1.0f;
+            const bool known = who && ArrowAimPoint(who, jin, ac.target, aim, hisFeet, &down, &bone, animalCm);
             if (who && !known) std::memcpy(aim, points[choice.pick.index], sizeof(aim));
             kunai::Arc arc;
             const bool arcMade = who && arrowaim::MakeArc(at, v, aim, speed, gravity, &arc);
@@ -21169,6 +21684,7 @@ void ArrowAimTick(uintptr_t jin) {
             f.steering = true;
             f.vtable = vtable;
             f.who = who;
+            f.animalCm = animalCm;
             f.arc = arc;
             f.qpc = qpc.QuadPart;
             std::memcpy(f.last, at, sizeof(f.last));
@@ -21185,14 +21701,19 @@ void ArrowAimTick(uintptr_t jin) {
             }
             float end[3];
             kunai::EndOf(arc, aim, end);
-            Log("bow: arrow aim: ARROW %llX (%s, %s) TAKES %llX at %.1f m, %.1f deg off its line (the %.0f deg cone; "
-                "%s), at his %s (%s); %d hostile within %.0f m, %d in range, %d in the cone; its own %.0f cm/s and "
-                "gravity %.0f (draw %.2f): the arc bows %.0f cm over %.2f s",
+            Log("bow: arrow aim: ARROW %llX (%s, %s) TAKES %llX (%s, %s) at %.1f m, %.1f deg off its line (the %.0f deg "
+                "cone; %s), at his %s (%s); %d hostile within %.0f m (%d of them animals), %d in range, %d in the cone; "
+                "its own %.0f cm/s and gravity %.0f (draw %.2f): the arc bows %.0f cm over %.2f s",
                 static_cast<unsigned long long>(object), kind, className ? className : "not a known ammo class",
-                static_cast<unsigned long long>(who), choice.pick.cm / 100.0f, choice.pick.offDeg, f.cone, why,
-                arrowaim::TargetName(ac.target),
-                bone ? "his joint" : (known ? "a height over his feet, his bones not read" : "a height over his feet"),
-                foes, (ac.rangeCm + 300.0f) / 100.0f, choice.pick.inRange, choice.pick.inCone, speed, gravity,
+                static_cast<unsigned long long>(who), enemyai::KindName(taken1->is.kind), animal::Name(taken1->archetype),
+                choice.pick.cm / 100.0f, choice.pick.offDeg, f.cone, why,
+                animalCm >= 0.0f ? "chest" : arrowaim::TargetName(ac.target),
+                animalCm >= 0.0f ? "an animal's height over his feet"
+                : bone           ? "his joint"
+                : known          ? "a height over his feet, his bones not read"
+                                 : "a height over his feet",
+                foes, (ac.rangeCm + 300.0f) / 100.0f, foesCounted.animals, choice.pick.inRange, choice.pick.inCone,
+                speed, gravity,
                 f.q.tension, kunai::Bow(arc, end), arc.seconds);
         }
     }
@@ -21210,7 +21731,7 @@ void ArrowAimTick(uintptr_t jin) {
                            std::isfinite(at[0] + at[1] + at[2]);
         float aim[3] = {}, hisFeet[3] = {};
         bool down = false, bone = false;
-        const bool known = ArrowAimPoint(f.who, jin, ac.target, aim, hisFeet, &down, &bone);
+        const bool known = ArrowAimPoint(f.who, jin, ac.target, aim, hisFeet, &down, &bone, f.animalCm);
         if (alive) {
             if (known) {
                 const float d = f.lastKnown ? arrowaim::SweptDistance(f.last, at, aim) : kunai::Dist(at, aim);
@@ -21374,9 +21895,11 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         ask.thrower = jin;
         const bool isKunai = item == tg::Item::Kunai;
         kunai::Config kc;
+        enemyai::ThrownConfig kt;
         {
             std::lock_guard kunaiLock(g_kunaiMutex);
             kc = g_kunaiConfig;
+            kt = g_kunaiThrown;
         }
         // A kunai let go without a throw: it drops to the ground below the hand, its count spent
         // (picked up again in KunaiTick).
@@ -21403,23 +21926,30 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                               : "");
             continue;
         }
-        // A kunai's enemy: the nearest living hostile within range and the cone of the throw
-        // (KunaiArc.h PickTarget), and its speed the bow's arrows' (LaunchSpeed).
+        // A kunai's enemy: of the living hostiles and animals within range and the cone of the
+        // throw (EnemyAI's list, EnemyAIGame.h), the one nearest the throw's line (kunai_pick aim,
+        // EnemyAITargets.h PickThrown) or the nearest (kunai_pick nearest); and its speed the bow's
+        // arrows' (LaunchSpeed).
         uintptr_t who = 0;
         float chest[3] = {};
+        float whoAimCm = kunai::kChestCm;
+        const char* whoKind = "";
+        const char* whoClass = "";
         kunai::Pick pick;
         const char* speedWhy = "";
         float speed = 0.0f;
         int foes = 0;
+        enemyai::Counted counted;
         if (isKunai && jinPlaced) {
-            debugtools::NearFoe foesNear[32];
-            debugtools::FoeCount census;
-            foes = debugtools::AllFoesNear(foesNear, 32, kc.rangeCm + 300.0f, &census);
+            enemyai::Target foesNear[32];
+            foes = enemyai::TargetsNear(foesNear, 32, kc.rangeCm + 300.0f, kt.animals, &counted);
             float chests[32][3];
+            enemyai::Tier tiers[32];
             for (int i = 0; i < foes; ++i) {
                 chests[i][0] = feet[0] + foesNear[i].dx;
                 chests[i][1] = feet[1] + foesNear[i].dy;
-                chests[i][2] = feet[2] + foesNear[i].dz + kunai::kChestCm;
+                chests[i][2] = feet[2] + foesNear[i].dz + foesNear[i].aimCm;
+                tiers[i] = foesNear[i].tier;
             }
             // multi_hold.txt: the kunai of one volley each take their own enemy where there are
             // enough (MultiHold.h PickUntaken); on its own, the nearest in its cone.
@@ -21436,11 +21966,14 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                     taken[i] = taken[i] || foesNear[i].who == volleyTaken[t];
                 }
             }
-            pick = release.volley ? multihold::PickUntaken(ask.place, ask.line, chests, foes, kc.rangeCm,
-                                                           kc.coneDeg, taken)
-                                  : kunai::PickTarget(ask.place, ask.line, chests, foes, kc.rangeCm, kc.coneDeg);
+            pick = enemyai::PickThrown(ask.place, ask.line, chests, tiers, foes, kc.rangeCm, kc.coneDeg,
+                                       release.volley ? taken : nullptr, kt.rule)
+                       .pick;
             if (pick.index >= 0) {
                 who = foesNear[pick.index].who;
+                whoAimCm = foesNear[pick.index].aimCm;
+                whoKind = enemyai::KindName(foesNear[pick.index].is.kind);
+                whoClass = animal::Name(foesNear[pick.index].archetype);
                 std::memcpy(chest, chests[pick.index], sizeof(chest));
                 if (release.volley && volleyTakenCount < kMostReleases) {
                     volleyTaken[volleyTakenCount++] = who;
@@ -21504,6 +22037,7 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                 f.object = made.object;
                 ReadPointer(made.object, &f.vtable);
                 f.who = who;
+                f.aimCm = whoAimCm;
                 f.arc = arc;
                 f.qpc = qpc.QuadPart;
                 std::memcpy(f.last, ask.place, sizeof(f.last));
@@ -21511,8 +22045,8 @@ void ThrowReleasedGadgets(uintptr_t jin) {
             }
             char targetText[160] = "";
             if (who) {
-                std::snprintf(targetText, sizeof(targetText), " %llX at %.1f m, %.0f deg off the throw",
-                              static_cast<unsigned long long>(who), pick.cm / 100.0f, pick.offDeg);
+                std::snprintf(targetText, sizeof(targetText), " %llX (%s, %s) at %.1f m, %.0f deg off the throw",
+                              static_cast<unsigned long long>(who), whoKind, whoClass, pick.cm / 100.0f, pick.offDeg);
             }
             if (release.volley) {
                 const size_t used = std::strlen(targetText);
@@ -21521,12 +22055,15 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                               release.count, release.volley);
             }
             Log("kunai: thrown at %.1f m/s by the hand%s: released YES from %s at %.0f m/s (%s); "
-                "target %s (%d hostile within %.0f m, %d in range, %d in the %.0f deg cone)%s; arc %s, "
-                "%.0f cm of bend over %.2f s, assist %.2f",
+                "target %s (%d hostile within %.0f m, %d of them animals, %d animals or horses left out; %d in "
+                "range, %d in the %.0f deg cone)%s; arc %s, %.0f cm of bend over %.2f s, assist %.2f",
                 release.speed, release.tracked ? "" : " (NOT tracked at the let-go: its last speed)",
                 from, made.speed / 100.0f, speedWhy,
-                who ? "the nearest enemy" : "none: straight along the throw", foes,
-                (kc.rangeCm + 300.0f) / 100.0f, pick.inRange, pick.inCone, kc.coneDeg,
+                !who                                  ? "none: straight along the throw"
+                : kt.rule == enemyai::PickRule::Aim ? "the enemy nearest the throw's line (kunai_pick aim)"
+                                                      : "the nearest enemy (kunai_pick nearest)",
+                foes, (kc.rangeCm + 300.0f) / 100.0f, counted.animals, counted.left, pick.inRange, pick.inCone,
+                kc.coneDeg,
                 targetText,
                 arcMade ? (arc.aimed ? "bends into him" : "straight") : "NOT made (not steered)",
                 arcMade ? kunai::Bow(arc, end) : 0.0f, arc.seconds, kc.assist);
@@ -22573,6 +23110,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float* elbow, const float* neck, const float* forearmTop) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
+    kilevel::Update(GetTickCount64());  // ki_levels.txt: the levels met and Ki sense's marks (off without it)
     const tg::Config config = xr::GadgetConfig();
     static std::mutex mutex;
     std::lock_guard lock(mutex);
@@ -24664,8 +25202,8 @@ void ProbeBow() {
     }
     float object[16]{}, at639[16]{}, hand[16]{};
     const bool haveObject = ReadMatrix(bow + 0x150, object);
-    const bool have639 = ReadMatrix(palette + (kBowJoint + 1) * 0x40, at639);
-    const bool haveHand = ReadMatrix(palette + (kLeftHand + 1) * 0x40, hand);
+    const bool have639 = ReadMatrix(palette + (weapons::Joint(kBowJoint) + 1) * 0x40, at639);
+    const bool haveHand = ReadMatrix(palette + (weapons::Joint(kLeftHand) + 1) * 0x40, hand);
     uintptr_t rig = 0, rigPalette = 0;
     float rigRoot[16]{};
     const bool haveRig = ReadPointer(bow + 0x38, &rig) && rig &&
@@ -24709,10 +25247,28 @@ std::mutex g_bowShotMutex;
 BowShot g_bowShot;
 std::atomic<uintptr_t> g_turnedArrow{0};  // the last arrow OnArrowTurn turned
 
+// A remembered piece of the game's ammo (an arrow, a kunai: the memory gate, core/GameWrite.h): a
+// write into it goes through only while its vtable is the one taken, the world generation is the
+// same, and it is still on the game's update list (its slot +0x598 not -1, as KunaiTick asks).
+class AmmoRef final : public game::GameObjectRef {
+public:
+    bool Valid(const char** why = nullptr) const override {
+        if (!GameObjectRef::Valid(why)) return false;
+        int32_t slot = -1;
+        if (!game::RawRead(Address() + smokeatpoint::kListSlotAt, &slot, 4) || slot == -1) {
+            if (why) *why = "no longer on the game's update list (it hit, or left)";
+            return false;
+        }
+        return true;
+    }
+    const char* Kind() const override { return "ammo"; }
+};
+
 // An arrow of Jin's just launched, followed for a moment (FollowArrow): where the game
 // really sends it, and to put its start on the arrow's line (7th number 2).
 struct ArrowWatch {
     uintptr_t arrow = 0;
+    AmmoRef ref;            // the arrow, for the write onto the line (the memory gate)
     uintptr_t vtable = 0;
     uint64_t tick = 0;      // its launch, ms
     int step = 0;           // 0 waiting for the next image, 1 for 120 ms later, 2 done
@@ -24850,11 +25406,13 @@ void FollowArrow(uint64_t now) {
                 at[k] = shot.rest[k] + shot.dir[k] * along;
                 shift[k] = at[k] - place[k];
             }
-            moved = WriteFloat(w.arrow + 0x120, at[0]) && WriteFloat(w.arrow + 0x124, at[1]) &&
-                    WriteFloat(w.arrow + 0x128, at[2]);
+            // Through the gate: the arrow was taken at its launch, images ago (REMEMBERED).
+            static const char* const kSite = "bow: the arrow moved onto the knuckles' line";
+            moved = w.ref.WriteValue<float>(0x120, at[0], kSite) && w.ref.WriteValue<float>(0x124, at[1], kSite) &&
+                    w.ref.WriteValue<float>(0x128, at[2], kSite);
             for (int k = 0; k < 3 && moved; ++k) {
-                WriteFloat(w.arrow + 0x630 + k * 4, placed[k] + shift[k]);
-                WriteFloat(w.arrow + 0x640 + k * 4, launched[k] + shift[k]);
+                w.ref.WriteValue<float>(0x630 + k * 4, placed[k] + shift[k], kSite);
+                w.ref.WriteValue<float>(0x640 + k * 4, launched[k] + shift[k], kSite);
                 place[k] = at[k];
             }
         }
@@ -25327,6 +25885,7 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         g_arrowWatch = ArrowWatch();
         g_arrowWatch.arrow = arrow;
         ReadPointer(arrow, &g_arrowWatch.vtable);
+        g_arrowWatch.ref.Take(arrow);
         g_arrowWatch.tick = now;
         g_arrowWatch.shot = shot;
     }
@@ -25599,8 +26158,9 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
         std::lock_guard settingsLock(g_povSettingsMutex);
         settings = g_povSettings;
     }
-    settings.eyeForward = g_eyeForward.load(std::memory_order_relaxed);
-    settings.eyeUp = g_eyeUp.load(std::memory_order_relaxed);
+    const heroine::EyeOffset eyeNow = EyeOffsetNow();  // the body's (HeroineView.h)
+    settings.eyeForward = eyeNow.forwardCm;
+    settings.eyeUp = eyeNow.upCm;
     cutscenepov::AddSite(settings.povSites, kCinematicReturn);
 
     LARGE_INTEGER time{}, frequency{};
@@ -25908,6 +26468,35 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                 ++rendered.meshes.count;
             }
         }
+        // Tsukumo's spirit kunai (TsukumoGame.h), last: one set of places for both images of a pair.
+        {
+            static std::mutex spiritMutex;
+            static uint64_t spiritPair = 0;
+            static int spiritCount = 0;
+            static gadgetmesh::Placed spirits[tsukumo::kMostKunai];
+            std::lock_guard lock(spiritMutex);
+            if (rendered.pair == 0 || rendered.pair != spiritPair) {
+                spiritPair = rendered.pair;
+                spiritCount = tsukumo::Placed(spirits, tsukumo::kMostKunai);
+            }
+            for (int i = 0; i < spiritCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                if (gadgetmesh::Project(spirits[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                        &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera,
+                                        sunUsed)) {
+                    ++rendered.meshes.count;
+                }
+            }
+        }
+        // The dead samurai at the spirit start (spirit_creator.txt `body`, DeadSamurai.h): one place in
+        // the world, projected with this image's own camera (each eye of a pair its own).
+        {
+            gadgetmesh::Placed body;
+            if (rendered.meshes.count < gadgetmesh::kMostShown && deadsamurai::Placed(t_pose + 12, &body) &&
+                gadgetmesh::Project(body, t_pose, tangents[0], tangents[1], 0.9f,
+                                    &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera, sunUsed)) {
+                ++rendered.meshes.count;
+            }
+        }
     }
     {
         // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
@@ -25934,6 +26523,26 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
             finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
                                   tangents[0], tangents[1], &rendered.markers[i]);
             rendered.markers[i].hue = markHue[i];  // a gear item's rarity (GearLook.h)
+        }
+    }
+    {
+        // Ki sense's marks over the enemies near (ki_levels.txt, KiSense.h): none without its word.
+        static_assert(sizeof(rendered.kiMarks) / sizeof(rendered.kiMarks[0]) == kisense::kMostMarks,
+                      "FrameCapture.h's kiMarks has a place for each of Ki sense's marks");
+        static_assert(sizeof(rendered.kiDigits) / sizeof(rendered.kiDigits[0]) ==
+                          kisense::kMostMarks * kisense::kDigitsPerMark,
+                      "FrameCapture.h's kiDigits has the places for each mark's Ki");
+        kisense::Mark kiMarks[kisense::kMostMarks];
+        const int kiCount = kilevel::Marks(kiMarks, kisense::kMostMarks);
+        for (int i = 0; i < kisense::kMostMarks; ++i) {
+            rendered.kiMarks[i] = glow::Glow();
+            glow::Glow* digits = &rendered.kiDigits[i * kisense::kDigitsPerMark];
+            if (i < kiCount) {
+                kisense::Project(kiMarks[i], t_pose, tangents[0], tangents[1], &rendered.kiMarks[i]);
+                kisense::ProjectDigits(kiMarks[i], t_pose, tangents[0], tangents[1], digits);
+            } else {
+                for (int j = 0; j < kisense::kDigitsPerMark; ++j) digits[j] = glow::Glow();
+            }
         }
     }
     glow::Line mount;
@@ -25972,13 +26581,15 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         }
         burst.seed = met.number;
     }
-    // sparks.txt: and where the blade met something solid. The newest two at once.
-    sparks::Burst all[3], two[2];
-    float ages[3], twoAges[2];
+    // sparks.txt: and where the blade met something solid. The newest two at once. And a talisman of
+    // Gofu's ward burning (game/jutsu/GofuGame.h WardBurst).
+    sparks::Burst all[4], two[2];
+    float ages[4], twoAges[2];
     all[0] = burst;
     ages[0] = burst.power > 0.0f ? age : -1.0f;
     blockhit::ContactBursts(all + 1, ages + 1);
-    sparks::Newest(all, ages, 3, two, twoAges);
+    gofu::WardBurst(GetTickCount64(), t_pose, &all[3], &ages[3]);
+    sparks::Newest(all, ages, 4, two, twoAges);
     static std::mutex sparksMutex;
     static sparks::ForPair forPair;
     std::lock_guard sparksLock(sparksMutex);
@@ -25998,6 +26609,53 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
+        // The onryō's arts (OnibiGame.h, TsukumoGame.h), each its own ramp, the same way.
+        static flame::ForPair firePair, spiritPair;
+        flame::Scene art;
+        onibi::FireScene(flameNow, &art);
+        firePair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(firePair.scene(), firePair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuFire);
+        tsukumo::SpiritScene(flameNow, &art);
+        shadowdouble::AddToScene(flameNow, &art);  // Bunshin's double, in the same spirit fire
+        deadsamurai::AddToScene(flameNow, &art);   // the dead samurai's wake after Rise (spirit_creator.txt)
+        spiritPair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(spiritPair.scene(), spiritPair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuSpirit);
+    }
+    // Ikazuchi's lightning (render/BoltMath.h, IkazuchiGame.h BoltScene): one scene (the aim's line
+    // and the bolts, jagged in the world) for both images of a pair, each projected with its own camera.
+    {
+        static std::mutex boltMutex;
+        static bolt::ForPair boltPair;
+        std::lock_guard boltLock(boltMutex);
+        if (boltPair.Need(rendered.pair)) {
+            bolt::Scene& boltScene = boltPair.Fill(rendered.pair);
+            ikazuchi::BoltScene(GetTickCount64(), &boltScene);
+            // The Iai Flash's arc, dash line, slash and glint (IaiFxGame.h), the same painter in
+            // its steel colour, after Ikazuchi's while there is room.
+            iaifx::AddToScene(t_pose, &boltScene);
+        }
+        bolt::Project(boltPair.scene(), t_pose, tangents[0], tangents[1], &rendered.bolt);
+    }
+    // The Spirit school's looks (game/jutsu): Gofu's talismans round the chest, as paper (render/Paper.h)
+    // or as lights, and Hitodama's soul flames flying in: each one scene and one time for both images of a
+    // pair, the lights with the flame's painter in their own colours.
+    {
+        const uint64_t spiritNow = GetTickCount64();
+        flame::Scene wardScene, soulScene;
+        paper::Scene papers;
+        gofu::WardPapers(spiritNow, t_pose, &papers);
+        gofu::WardScene(spiritNow, t_pose, &wardScene);
+        hitodama::SoulScene(spiritNow, t_pose, &soulScene);
+        static std::mutex spiritMutex;
+        static flame::ForPair wardPair, soulPair;
+        static paper::ForPair paperPair;
+        std::lock_guard spiritLock(spiritMutex);
+        wardPair.Update(rendered.pair, wardScene, flame::ShaderTime(spiritNow));
+        soulPair.Update(rendered.pair, soulScene, flame::ShaderTime(spiritNow));
+        paperPair.Update(rendered.pair, papers, flame::ShaderTime(spiritNow));
+        paper::Project(paperPair.scene(), paperPair.time(), t_pose, tangents[0], tangents[1], &rendered.paper);
+        flame::Project(wardPair.scene(), wardPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[0]);
+        flame::Project(soulPair.scene(), soulPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[1]);
     }
     // Kanashibari's Shura realm (render/RealmMath.h, KanashibariGame.h RealmScene): one scene (the
     // bound's joints, the crows, leaves and smoke) for both images of a pair, each projected with
@@ -26008,8 +26666,16 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         std::lock_guard realmLock(realmMutex);
         if (realmPair.Need(rendered.pair)) {
             realm::Scene& realmScene = realmPair.Fill(rendered.pair);
+            realmScene.look = realm::Look();  // the last scene's may be the ink's
+            realmScene.sunKnown = false;
+            realmScene.ink = false;
+            const uint64_t realmNow = GetTickCount64();
             // The black sun where the game's sun (or moon) is (the shadow hold's own read).
-            if (kanashibari::RealmScene(GetTickCount64(), &realmScene)) realmScene.sunKnown = SunToward(realmScene.sun);
+            if (kanashibari::RealmScene(realmNow, &realmScene)) {
+                realmScene.sunKnown = SunToward(realmScene.sun);
+            } else {
+                sumigakure::InkScene(realmNow, &realmScene);  // Sumigakure's ink, with the same painter
+            }
         }
         realm::Project(realmPair.scene(), t_pose, tangents[0], tangents[1], &rendered.realm);
     }
@@ -26090,6 +26756,9 @@ void OnSetPose(SafetyHookContext& ctx) {
                 image.jin = pawn;
             }
         }
+        // The memory gate's world generation (core/GameWrite.h): a death, the respawn, a new
+        // hero, the title, a load's pause; before any row of this image writes through a ref.
+        game::NoteWorld(image.jin, image.menu, image.nowMs);
         feature::Table().Image(image);
     }
     g_lastView.store(view, std::memory_order_relaxed);
@@ -26137,6 +26806,16 @@ void OnSetPose(SafetyHookContext& ctx) {
             vtable == g_mainImageBase + kHeroVtable && ReadPointer(pawn + 0x328, &body) &&
             body && ReadPointer(body + 0x40, &ignore)) {
             groundray::AnswerAll(ignore);
+        }
+    }
+    // The dead samurai's place (spirit_creator.txt, DeadSamurai.h): its rays on this thread, the
+    // ground check's ignore read fresh here (reads only).
+    if (deadsamurai::WantsGround()) {
+        uintptr_t pawn = 0, vtable = 0, body = 0, ignore = 0;
+        if (ReadPointer(view + kViewPawn, &pawn) && pawn && ReadPointer(pawn, &vtable) &&
+            vtable == g_mainImageBase + kHeroVtable && ReadPointer(pawn + 0x328, &body) &&
+            body && ReadPointer(body + 0x40, &ignore)) {
+            deadsamurai::FindGround(ignore);
         }
     }
 
@@ -26524,11 +27203,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         const bool foreignRig = onHero && HeroRigForeign();
         const bool bodyHero = onHero && !foreignRig;
         if (onHero) {
-            const float eyeForward = g_eyeForward.load(std::memory_order_relaxed) +
-                                     (foreignRig ? herorig::kEyeForwardCm : 0.0f);
+            const heroine::EyeOffset eyeNow = EyeOffsetNow();  // the body's (HeroineView.h)
+            const float eyeForward = eyeNow.forwardCm + (foreignRig ? herorig::kEyeForwardCm : 0.0f);
             eye[12] += std::cos(facing) * eyeForward;
             eye[13] += std::sin(facing) * eyeForward;
-            eye[14] += g_eyeUp.load(std::memory_order_relaxed);
+            eye[14] += eyeNow.upCm;
         }
         thread_local float t_pose[16];
         float centre[16];
@@ -29595,6 +30274,9 @@ void ControlThread() {
                 switches::Stream file(g_dir, L"sneak.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
+            // The skill tree's stealth skills (SkillTree.h): their words after the player's, a word
+            // the player's file names left to it.
+            text += "\n" + skills::SneakWords(text);
             const sneak::Settings settings = sneak::Parse(text);
             bool changed = false;
             {
@@ -29610,11 +30292,13 @@ void ControlThread() {
                 Log("sneak: in VR: notice_creep=%.2f (standing under %.0f cm/s) notice_sprint=%.2f "
                     "(%.0f cm/s and over) notice_duck=%.2f (crouched, the head %.0f%% down) "
                     "notice_cover=%.2f (the game's hidden stance) tell=%d tell_at=%.2f "
-                    "tell_strength=%.2f cover_assassinate=%d behind_reach=%.0f cm",
-                    settings.noticeCreep, sneak::kCreepSpeed, settings.noticeSprint,
+                    "tell_strength=%.2f tell_gap=%.1f s cover_assassinate=%d behind_reach=%.0f cm "
+                    "crouch_run=x%.2f grace=%.1f s at x%.2f",
+                    settings.noticeCreep, settings.creepSpeed, settings.noticeSprint,
                     sneak::kSprintSpeed, settings.noticeDuck, 100.0f * settings.duckShare,
                     settings.noticeCover, settings.tell ? 1 : 0, settings.tellAt,
-                    settings.tellStrength, settings.coverAssassinate ? 1 : 0, settings.behindReach);
+                    settings.tellStrength, settings.tellGapS, settings.coverAssassinate ? 1 : 0,
+                    settings.behindReach, settings.crouchRun, settings.graceS, settings.graceScale);
             }
             if (changed) {
                 Log("sneak: keep=%d (the body's crouch the game ended is put back) body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "
@@ -30441,6 +31125,14 @@ void ControlThread() {
             }
             {
                 const arrowaim::Config aim = arrowaim::Parse(text.c_str());
+                const bool animals = enemyai::ParseArrowAnimals(text.c_str());
+                static bool animalsSaid = false;
+                if (g_arrowAnimals.exchange(animals) != animals || !animalsSaid) {
+                    animalsSaid = true;
+                    Log("bow: arrow aim %s animals (arrow_aim_animals; EnemyAITargets.h: never a horse, an ox or "
+                        "Jin's own)",
+                        animals ? "takes" : "does NOT take");
+                }
                 arrowaim::Config was;
                 {
                     std::lock_guard lock(g_arrowAimMutex);
@@ -30663,11 +31355,25 @@ void ControlThread() {
                 // The kunai's words (KunaiArc.h): its arc's assist, the most carried, its speed,
                 // the enemy's range and cone, the recovery's reach.
                 const kunai::Config kc = kunai::Parse(text.c_str());
+                const enemyai::ThrownConfig kt = enemyai::ParseKunai(text.c_str());
                 kunai::Config was;
+                enemyai::ThrownConfig ktWas;
                 {
                     std::lock_guard kunaiLock(g_kunaiMutex);
                     was = g_kunaiConfig;
                     g_kunaiConfig = kc;
+                    ktWas = g_kunaiThrown;
+                    g_kunaiThrown = kt;
+                }
+                static bool pickSaid = false;
+                if (!pickSaid || ktWas.rule != kt.rule || ktWas.animals != kt.animals) {
+                    pickSaid = true;
+                    Log("kunai: the target pick is %s (kunai_pick %s; EnemyAITargets.h), animals %s (kunai_animals; "
+                        "hostile ones as any enemy, wildlife only with no enemy in the cone, never a horse, an ox "
+                        "or Jin's own)",
+                        kt.rule == enemyai::PickRule::Aim ? "the enemy nearest the throw's line"
+                                                          : "the nearest enemy in the cone, as before 2026-12-18",
+                        enemyai::PickRuleName(kt.rule), kt.animals ? "taken" : "NOT taken (as before 2026-12-18)");
                 }
                 // kunai_model: the mod's own kunai (the default) or the models file's.
                 gadgetmesh::UseOwnKunai(kc.ownModel);
@@ -30967,6 +31673,36 @@ void ControlThread() {
         if (g_twoHand.exchange(twoHand) != twoHand) {
             Log("two-hand: either weapon, either hand first: %s",
                 twoHand ? "ON" : "off (no_two_hand.txt: the katana's left hand only)");
+        }
+        // second_grip.txt (SecondGrip.h): when a second hand on a two-handed grip lets go; no
+        // file: the shipped numbers. Its words are live.
+        {
+            bool secondOn = false;
+            const std::string secondText = switches::SwitchText(g_dir, L"second_grip.txt", &secondOn);
+            const secondgrip::Config rule = secondgrip::Parse(secondOn ? secondText : std::string());
+            static bool secondSaid = false;
+            bool changed = false;
+            {
+                std::lock_guard lock(g_secondGripMutex);
+                changed = !secondSaid || !secondgrip::Same(rule, g_secondGrip);
+                g_secondGrip = rule;
+            }
+            if (changed) {
+                secondSaid = true;
+                if (rule.old) {
+                    Log("second grip: the OLD rule (second_grip.txt old): the second hand lets go at its "
+                        "grip's first image up, %.0f cm from its place on the shown handle, a lost hand or "
+                        "the game's arms",
+                        secondgrip::kOldLetGo);
+                } else {
+                    Log("second grip: the second hand stays as the first: it lets go when its grip has "
+                        "been up (under %.2f) for %.2f s, or the player's hands are over %.0f cm apart "
+                        "for %.2f s; held through a lost hand, swings and blade corrections, and the "
+                        "game's arms for up to %.1f s (second_grip.txt%s)",
+                        rule.release, rule.debounce, rule.apart, rule.apartFor, rule.gameArms,
+                        secondOn ? "" : " not there: the shipped numbers");
+                }
+            }
         }
         // no_weapon_collide.txt: the weapon system's collision layer off (WeaponCollide.h): the
         // held weapons pass through each other, and only the first held blade stops at Jin and
@@ -31659,6 +32395,11 @@ void ControlThread() {
 
 }  // namespace
 
+// The memory gate (GameWriteGame.h CarriedThingRef): StillCarried for the other files.
+bool HeroCarries(uintptr_t item) {
+    return StillCarried(item);
+}
+
 bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
     const float palm = g_palmLength.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
@@ -31671,6 +32412,8 @@ bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
             *jin = autocal::JinFromShoulders(left.shoulder, right.shoulder, palm);
         }
     }
+    // The heroine's body: her eyes 1.5 cm lower over the same shoulders (HeroineView.h EyeUpCmFor).
+    jin->dropCm += heroine::EyeUpCmFor(PosedBody(), autocal::kJinEyeUpCm) - autocal::kJinEyeUpCm;
     std::lock_guard lock(g_chaseMutex);
     if (!g_chaseTick || now - g_chaseTick > 200) {
         return false;
@@ -31729,7 +32472,7 @@ void Start(const std::wstring& moduleDir) {
             char date[16];
             std::snprintf(date, sizeof(date), "%04u%02u%02u", now.wYear, now.wMonth, now.wDay);
             int changed = 0;
-            for (const migrate::Report& r : migrate::Apply(g_dir, date)) {
+            for (const migrate::Report& r : migrate::Apply(g_dir, date, jutsu::SignLineFits)) {
                 const std::string line = migrate::LogLine(r);
                 if (!line.empty()) Log("%s", line.c_str());
                 if (!r.failed && (r.outcome == migrate::Outcome::Replaced || r.outcome == migrate::Outcome::Merged)) ++changed;
@@ -32012,6 +32755,63 @@ bool HandFree(int side) {
     return g_handFree[side].load(std::memory_order_relaxed);
 }
 
+bool HandHoldsWeapon(int side) {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
+    return g_handBlade[side].load(std::memory_order_relaxed);
+}
+
+bool HandOnSecondGrip(int side) {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
+    return g_handSecond[side].load(std::memory_order_relaxed);
+}
+
+bool KoiguchiUp() {
+    const uint64_t at = g_koiguchiUpAt.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= 150;
+}
+
+bool AimFrameNow(AimFrame* out) {
+    *out = AimFrame();
+    HandFrame frame;
+    {
+        std::lock_guard lock(g_handMutex);
+        frame = g_handFrame;
+    }
+    const uint64_t now = GetTickCount64();
+    if (frame.tick == 0 || now - frame.tick > 500) return false;
+    out->turn = frame.turn;
+    for (int k = 0; k < 3; ++k) {
+        out->eye[k] = frame.root[k] + frame.viewFromRoot[k];
+        out->forward[k] = frame.viewForward[k];
+    }
+    HeldWorld hands[2];
+    {
+        std::lock_guard lock(g_releaseMutex);
+        hands[0] = g_handWorld[0];
+        hands[1] = g_handWorld[1];
+    }
+    float head[3] = {}, headTurn[4] = {};
+    const bool headKnown = xr::HeadPose(head, headTurn);
+    for (int side = 0; side < 2; ++side) {
+        if (hands[side].tick != 0 && now - hands[side].tick <= 300) {
+            std::memcpy(out->at[side], hands[side].at, sizeof(out->at[side]));
+            out->hand[side] = out->placed[side] = true;
+            continue;
+        }
+        float at[3] = {}, turn[4] = {};
+        if (headKnown && xr::HandPose(side, at, turn)) {
+            const float room[3] = {at[0] - head[0], at[1] - head[1], at[2] - head[2]};
+            float game[3];
+            torsogadgets::RoomToGame(room, frame.turn, game);
+            for (int k = 0; k < 3; ++k) out->at[side][k] = out->eye[k] + game[k] * 100.0f;
+            out->hand[side] = std::isfinite(out->at[side][0] + out->at[side][1] + out->at[side][2]);
+        }
+    }
+    return true;
+}
+
 bool TantoAtHip() {
     const uint64_t at = g_tantoAtHip.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= 200;
@@ -32147,6 +32947,23 @@ uint64_t GadgetLaunchFound() {
 }
 
 bool DirectThrowReady() { return smokeatpoint::ThrowReady(); }
+
+bool HandGripWorld(int side, float at[3], uint64_t freshMs) {
+    if (side < 0 || side > 1 || !at) return false;
+    std::lock_guard lock(g_releaseMutex);
+    const HeldWorld& h = g_handWorld[side];
+    if (h.tick == 0 || GetTickCount64() - h.tick > freshMs) return false;
+    std::memcpy(at, h.at, sizeof(h.at));
+    return true;
+}
+
+bool RoomTurn(float* turn, uint64_t freshMs) {
+    if (!turn) return false;
+    std::lock_guard lock(g_handMutex);
+    if (g_handFrame.tick == 0 || GetTickCount64() - g_handFrame.tick > freshMs) return false;
+    *turn = g_handFrame.turn;
+    return true;
+}
 
 void ReleaseGadget(const GadgetRelease& release) {
     std::lock_guard lock(g_releaseMutex);

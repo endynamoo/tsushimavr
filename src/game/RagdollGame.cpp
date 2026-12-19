@@ -16,13 +16,21 @@
 #include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/AnimalKind.h"  // kArchetype, Name (a corpse's cut)
 #include "game/BlockHit.h"  // GameTimeScale
+#include "game/ChiHomuraGame.h"  // SoundPlayOnce (a hit on a corpse, CorpseHit.h)
+#include "game/CorpseHit.h"
+#include "game/DamagePowerGame.h"  // a corpse's cut: the blade's power
 #include "game/DeathProbe.h"
+#include "game/GashGame.h"  // a slash on a corpse: the game's blood along it
 #include "game/GroundRay.h"
 #include "game/LiveRagdoll.h"
+#include "game/RagdollAlive.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
+#include "game/RigMapGame.h"  // HisNamesFor: his names while the heroine's model is worn
 #include "game/Suffering.h"
 #include "game/SufferingGame.h"
+#include "xr/HeadTracking.h"  // PunchPulse (a hit on a corpse)
 
 namespace tsv::ragdoll {
 namespace {
@@ -50,6 +58,9 @@ std::atomic<bool> g_installed{false};
 std::mutex g_lock;
 Switch g_switch;  // g_lock
 bool g_said = false;
+// corpse_hits.txt (CorpseHit.h): the control thread sets it, the camera update reads it.
+corpsehit::Settings g_hitsSet;  // g_lock
+bool g_hitsSaid = false;
 
 // No C++ objects here: they must not need unwinding.
 bool Read(uintptr_t address, void* out, size_t size) {
@@ -118,7 +129,14 @@ void LearnJin(uintptr_t jin) {
     g_jinHashesKnown = false;
     int32_t count = 0;
     uintptr_t hashes = 0;
-    if (!RigOf(jin, &count, &hashes) || static_cast<uint32_t>(count) != kJinRig.joints) {
+    const bool read = RigOf(jin, &count, &hashes);
+    // The heroine's model worn (creator.txt `body heroine`): the hero's own names (RigMapGame.h).
+    if (read && rigmap::HisNamesFor(&count, &hashes)) {
+        Log("%s: the player wears the heroine's 658-joint rig: the hero's own names (read earlier) used for the "
+            "enemies' rigs",
+            kSwitchName);
+    }
+    if (!read || static_cast<uint32_t>(count) != kJinRig.joints) {
         Log("%s: Jin's rig NOT read (%d joints): no enemy rig can be mapped", kSwitchName, count);
         return;
     }
@@ -219,6 +237,25 @@ struct alignas(64) Slot {
     // He is downed, not dead: his pose goes back to the game from this time (Seconds()), eased
     // (Suffering.h BackWeight); 0 not.
     double backAt = 0.0;
+    // Handed back to the game for a new death (RagdollAlive.h HandBack), eased by backAt.
+    bool leaving = false;
+    // The dramatic death (RagdollAlive.h DeathKick): the spin goes in at Init with the throw (in
+    // blow.throwV) and the blow's push at the point times kick.pointScale.
+    alive::Kick kick{};
+    // Touches waiting for the next job (the camera's, RagdollAlive.h): world m and N s, per body.
+    Vec3 touchJ[kBodies], touchAt[kBodies];
+    bool touched = false;
+    // A hit on the corpse (CorpseHit.h KickOf), for the next job: world N s at a world m point on
+    // body `kickBody`, `kickSpread` of it shared by the whole man.
+    Vec3 kickJ, kickAt;
+    int kickBody = -1;
+    float kickSpread = 0.0f;
+    bool kicked = false;
+    // Published every job for the camera's touches: each body's capsule in the world (m), its ends'
+    // velocities (m/s) and its mass.
+    alive::Shape shape[kBodies];
+    float bodyMass[kBodies] = {};
+    bool shaped = false;
     liveragdoll::Settings liveSet{};
     Vec3 liveAt, liveImpulse;  // world m, N s
     // The solver's local frame (RagdollDrive.h AnchorOf): world = local + anchor.
@@ -252,6 +289,20 @@ struct alignas(64) Slot {
 Slot g_slots[kMostLive];
 std::atomic<int> g_live{0};
 
+// The census (every 10 s, RagdollAlive.h): the solver's time on the pose jobs, the camera's touch
+// time, and what happened since the last line.
+std::atomic<uint64_t> g_simNs{0}, g_simMostNs{0};
+struct Census {
+    double last = 0.0;
+    uint32_t frames = 0;
+    double touchSeconds = 0.0, touchMost = 0.0;
+    uint32_t back = 0, backNear = 0, touches = 0, woken = 0, bodyTouches = 0, cuts = 0, late = 0, waited = 0;
+    // corpse_hits.txt (CorpseHit.h): slashes (firm ones), strikes, sounds played and not, blood given.
+    uint32_t slashes = 0, firm = 0, strikes = 0, sounds = 0, silent = 0, bled = 0;
+    char lastBack[96] = "";
+};
+Census g_census;
+
 // The camera's view of each slot.
 struct Track {
     bool on = false;
@@ -262,6 +313,12 @@ struct Track {
     bool stickSaid = false;
     uint32_t stepsAtLog = 0;
     suffering::Net net;  // a downed man drawn away from where the game has him
+    // Touch (RagdollAlive.h): which of his bodies each source was in the image before (bit per body),
+    // when a cut on him was last tried, and whether his last waking was said.
+    uint16_t inside[8] = {};
+    double lastCut = -1e9;
+    double lastWakeSaid = -1e9;
+    double lastHit = -1e9;  // corpse_hits.txt: his last hit (CorpseHit.h Judge's gap)
 };
 Track g_tracks[kMostLive];
 
@@ -335,7 +392,11 @@ void Release(int i, const char* why) {
     tsv::heapwatch::Event("ragdoll: released");
     Slot& s = g_slots[i];
     std::lock_guard guard(s.lock);
-    if (s.output.exchange(0, std::memory_order_acq_rel)) g_live.fetch_sub(1, std::memory_order_relaxed);
+    if (s.output.exchange(0, std::memory_order_acq_rel)) {
+        g_live.fetch_sub(1, std::memory_order_relaxed);
+        ++g_census.back;
+        std::snprintf(g_census.lastBack, sizeof(g_census.lastBack), "%s", why);
+    }
     if (g_tracks[i].on) {
         const double avg = s.steps ? s.simSeconds / s.steps : 0.0;
         Log("%s: %llX released (%s) at %.1f s: %u jobs, %u steps, %u writes, %u leash pulls; %.0f us a step "
@@ -347,6 +408,10 @@ void Release(int i, const char* why) {
     g_tracks[i] = Track{};
     s.state = State::Free;
     s.person = 0;
+    s.leaving = false;
+    s.shaped = false;
+    s.touched = false;
+    s.kicked = false;
 }
 
 // Ground rays (the camera update, where the game casts).
@@ -380,6 +445,7 @@ SlotView ViewOf(int i, uintptr_t jin) {
         v.asleep = s.asleep;
         v.judged = s.treeTried;
         v.writes = s.sw.mode == Mode::On && s.treeOk;
+        v.leaving = s.leaving;
         who = s.person;
     }
     v.start = g_tracks[i].start;
@@ -390,10 +456,37 @@ SlotView ViewOf(int i, uintptr_t jin) {
     return v;
 }
 
+// A corpse goes back to the game for a new death (RagdollAlive.h HandBack): eased over 0.3 s when
+// he is near (no pop), else at once.
+void BeginLeaving(int i, const char* why, float distanceCm) {
+    Slot& s = g_slots[i];
+    uintptr_t who = 0;
+    {
+        std::lock_guard guard(s.lock);
+        if (s.leaving) return;
+        s.leaving = true;
+        s.backAt = Seconds();
+        who = s.person;
+    }
+    ++g_census.backNear;
+    Log("%s: %llX goes back to the game over %.1f s (%s, %.0f cm from Jin): its slot goes to a new death",
+        kSwitchName, static_cast<unsigned long long>(who), static_cast<double>(suffering::kBackSeconds), why,
+        distanceCm);
+}
+
+bool AnyLeaving() {
+    for (const Slot& s : g_slots) {
+        if (s.output.load(std::memory_order_acquire) && s.leaving) return true;
+    }
+    return false;
+}
+
+enum class Armed : uint8_t { Taken, Refused, WaitSlot, WaitFinisher };
+
 // `step`: he died standing, or on the ground when his suffering ended (Suffering.h): then the throw
-// is a small one.
-void Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch& sw, uintptr_t jin,
-         uintptr_t ignore, uint64_t tick) {
+// is a small one. `late`: taken after a finisher's pair move let him go (he lies: no blow, no throw).
+Armed Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch& sw, uintptr_t jin,
+          uintptr_t ignore, uint64_t tick, bool late) {
     for (int i = 0; i < kMostLive; ++i) {
         Slot& s = g_slots[i];
         if (!s.output.load(std::memory_order_acquire) || s.person != person) continue;
@@ -402,7 +495,7 @@ void Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch&
             std::lock_guard guard(s.lock);
             live = s.live;
         }
-        if (!live) return;
+        if (!live) return Armed::Refused;
         s.giveBack.store(true, std::memory_order_relaxed);
         Release(i, "he died: the live ragdoll ends, his death is judged as any");
     }
@@ -416,27 +509,38 @@ void Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch&
     const uintptr_t finishing = realhit::FinishTarget();
     d.finisher = realhit::Finishing() && (finishing == 0 || finishing == person);
     HitSeen hit{};
-    {
+    if (!late) {
         std::lock_guard guard(g_hitLock);
         for (const HitSeen& h : g_hits) {
             if (h.blow.target == person && h.tick && tick - h.tick <= kBlowWindowMs && h.tick >= hit.tick) hit = h;
         }
     }
-    // Full: a corpse that writes nothing, else the farthest asleep one beyond 8 m, gives its slot up
-    // (SlotToFree).
-    if (d.live >= sw.most) {
+    // Full (RagdollAlive.h HandBack): a new death always gets a slot. One far, or that writes nothing,
+    // goes back at once; one near eases back and the death waits for its slot.
+    if (d.live >= sw.most && !d.finisher && sw.mode != Mode::Off && !AnyLeaving()) {
         SlotView views[kMostLive];
         for (int i = 0; i < kMostLive; ++i) views[i] = ViewOf(i, jin);
-        const int i = SlotToFree(views, kMostLive);
-        if (i >= 0) {
-            g_slots[i].giveBack.store(true, std::memory_order_relaxed);
-            Release(i, views[i].judged && !views[i].writes
-                           ? "it wrote nothing: its slot went to a new death"
-                           : "far and asleep: its slot went to a new death");
+        const alive::HandBackPick pick = alive::HandBack(views, kMostLive, sw.keep, Seconds());
+        if (pick.slot >= 0 && pick.ease) {
+            BeginLeaving(pick.slot, pick.why, views[pick.slot].distanceCm);
+            return Armed::WaitSlot;
+        }
+        if (pick.slot >= 0) {
+            g_slots[pick.slot].giveBack.store(true, std::memory_order_relaxed);
+            char why[160];
+            std::snprintf(why, sizeof(why), "%s: its slot went to a new death", pick.why);
+            Release(pick.slot, why);
             d.live = g_live.load(std::memory_order_relaxed);
         }
     }
     Skip skip = Judge(sw, d);
+    if (skip == Skip::Finisher) {
+        Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: NOT taken yet, a finisher's pair move has him; "
+            "taken lying when it lets him go",
+            kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance);
+        return Armed::WaitFinisher;
+    }
+    if (skip == Skip::Full && AnyLeaving()) return Armed::WaitSlot;
     const RigEntry* rig = nullptr;
     if (skip == Skip::None) {
         rig = MapRig(person);
@@ -455,22 +559,112 @@ void Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch&
             Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: NOT taken, %s; the game's death plays",
                 kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance, SkipName(skip));
         }
-        return;
+        return Armed::Refused;
     }
     Blow blow = hit.tick ? BlowFrom(hit.blow.at, hit.blow.move, hit.blow.power, sw.hit) : Blow{};
     Vec3 fromJin{};
     if (placed && jin && Read(jin + kPlace, jinPlace, sizeof(jinPlace))) {
         fromJin = V3(place[0] - jinPlace[0], place[1] - jinPlace[1], 0.0f);
     }
-    blow.throwV = ThrowOf(blow, fromJin, sw.hit) * suffering::ThrowShare(step, blow.known);
+    const float share = late ? 0.0f : suffering::ThrowShare(step, blow.known);
+    // The dramatic death (RagdollAlive.h DeathKick): his middle about a metre above his feet.
+    const Vec3 centre = V3(place[0], place[1], place[2] + 100.0f) * 0.01f;
+    const alive::Kick kick =
+        alive::DeathKick(blow, ThrowOf(blow, fromJin, sw.hit) * share, centre, sw.impulse, sw.lift, sw.spin, share);
+    blow.throwV = kick.throwV;
     const bool cast = Take(si, person, *rig, sw, blow, place, placed, ignore, palette, false, Vec3{}, Vec3{});
     Slot& s = g_slots[si];
-    Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN (%s) on the %u-joint rig; ground %s; "
-        "the blow %s; thrown at %.1f m/s (%.1f up)",
-        kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance, ModeName(sw.mode),
-        rig->map.joints, cast ? "from a 3x3 grid of rays" : "flat at his feet (no rays)",
+    {
+        std::lock_guard guard(s.lock);
+        s.kick = kick;
+    }
+    if (late) ++g_census.late;
+    Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN%s (%s) on the %u-joint rig; ground %s; "
+        "the blow %s; thrown at %.1f m/s (%.1f up), spun at %.1f rad/s, the blow's push x%.2f",
+        kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance,
+        late ? " LATE, lying (the finisher's pair move let him go)" : "", ModeName(sw.mode), rig->map.joints,
+        cast ? "from a 3x3 grid of rays" : "flat at his feet (no rays)",
         s.blow.known ? (hit.blow.killed ? "the mod's killing hit" : "the mod's last hit") : "none (the game's kill)",
-        Length(V3(blow.throwV.x, blow.throwV.y, 0.0f)), blow.throwV.z);
+        Length(V3(kick.throwV.x, kick.throwV.y, 0.0f)), kick.throwV.z, Length(kick.spin), kick.pointScale);
+    return Armed::Taken;
+}
+
+// Deaths waiting for a slot or for a finisher's pair move to let them go (RagdollAlive.h RetryOf).
+struct Waiting {
+    uintptr_t person = 0;
+    int from = -1, to = -1;
+    suffering::Step step = suffering::Step::None;
+    alive::WaitFor why = alive::WaitFor::Slot;
+    bool late = false;  // it waited for a finisher: taken lying
+    uint64_t since = 0, clearSince = 0;
+};
+Waiting g_waiting[8];
+
+void Wait(uintptr_t person, int from, int to, suffering::Step step, alive::WaitFor why, bool late, uint64_t since) {
+    Waiting* free = nullptr;
+    for (Waiting& w : g_waiting) {
+        if (w.person == person) {
+            free = &w;
+            break;
+        }
+        if (!w.person && !free) free = &w;
+    }
+    if (!free) {
+        Log("%s: %llX: NOT taken, eight deaths wait already", kSwitchName, static_cast<unsigned long long>(person));
+        return;
+    }
+    free->person = person;
+    free->from = from;
+    free->to = to;
+    free->step = step;
+    free->why = why;
+    free->late = late;
+    free->since = since;
+    free->clearSince = 0;
+}
+
+void StepWaiting(const Switch& sw, uintptr_t jin, uintptr_t ignore, uint64_t tick) {
+    for (Waiting& w : g_waiting) {
+        if (!w.person) continue;
+        int32_t life = -1;
+        if (!ReadValue(w.person + kLifeState, &life) || life != gamemove::kDead) {
+            Log("%s: %llX no longer waits for %s: %s", kSwitchName, static_cast<unsigned long long>(w.person),
+                alive::WaitName(w.why), life < 0 ? "he is gone" : "he is not dead now");
+            w = Waiting{};
+            continue;
+        }
+        bool clear = false;
+        if (w.why == alive::WaitFor::Finisher) {
+            const uintptr_t finishing = realhit::FinishTarget();
+            clear = !(realhit::Finishing() && (finishing == 0 || finishing == w.person));
+        } else {
+            clear = !AnyLeaving() && g_live.load(std::memory_order_relaxed) < sw.most;
+        }
+        if (!clear) w.clearSince = 0;
+        else if (!w.clearSince) w.clearSince = tick;
+        switch (alive::RetryOf(w.why, tick, w.since, w.clearSince)) {
+            case alive::Retry::Wait: break;
+            case alive::Retry::Drop:
+                Log("%s: %llX: NOT taken, waited %.1f s for %s; the game's death plays", kSwitchName,
+                    static_cast<unsigned long long>(w.person), static_cast<double>(tick - w.since) / 1000.0,
+                    alive::WaitName(w.why));
+                w = Waiting{};
+                break;
+            case alive::Retry::Now: {
+                const Waiting was = w;
+                w = Waiting{};
+                ++g_census.waited;
+                const bool late = was.late || was.why == alive::WaitFor::Finisher;
+                const Armed r = Arm(was.person, was.from, was.to, was.step, sw, jin, ignore, tick, late);
+                if (r == Armed::WaitSlot || r == Armed::WaitFinisher) {
+                    Wait(was.person, was.from, was.to, was.step,
+                         r == Armed::WaitSlot ? alive::WaitFor::Slot : alive::WaitFor::Finisher, late,
+                         r == Armed::WaitSlot && was.why == alive::WaitFor::Slot ? was.since : tick);
+                }
+                break;
+            }
+        }
+    }
 }
 
 // Hands slot `si` to `person` (a corpse's, or with `live` a living man's moment). True if the
@@ -495,6 +689,14 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.blow = blow;
         s.live = live;
         s.backAt = 0.0;
+        s.leaving = false;
+        s.kick = alive::Kick{};
+        s.touched = false;
+        s.kicked = false;
+        s.kickJ = s.kickAt = Vec3{};
+        s.kickBody = -1;
+        s.shaped = false;
+        for (int b = 0; b < kBodies; ++b) s.touchJ[b] = s.touchAt[b] = Vec3{};
         s.liveSet = liveragdoll::Settings{};
         s.liveSet.hold = sw.liveHold;
         s.liveAt = liveAt;
@@ -708,17 +910,38 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         if (s.live) {
             s.rd.ApplyImpulse(s.liveAt - s.anchor, s.liveImpulse, -1, 0.2f);
         } else {
-            if (s.blow.known) s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power);
+            // The dramatic death (RagdollAlive.h DeathKick): the blow's push at the point times
+            // `impulse`, the throw (made in Arm), and the whole body's turn at his hips.
+            if (s.blow.known) {
+                s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power,
+                              alive::DramaTuning(s.kick.pointScale));
+            }
             // The throw: every body by its mass (spread 1), so the whole man goes (ThrowOf).
             if (Length(s.blow.throwV) > 0.0f) {
                 s.rd.ApplyImpulse(local.bone[kPelvis].p, s.blow.throwV * s.rd.config().mass, -1, 1.0f);
             }
+            if (Length(s.kick.spin) > 0.0f) s.rd.ApplySpin(s.kick.spin, local.bone[kPelvis].p);  // he turns at the hips
         }
         s.state = State::Running;
     } else {
         if (s.groundNew) {
             s.rd.SetGround(localGround());
             s.groundNew = false;
+        }
+        // The camera's touches since the last job (RagdollAlive.h): each wakes him.
+        if (s.touched) {
+            for (int b = 0; b < kBodies; ++b) {
+                if (Length(s.touchJ[b]) > 0.0f) s.rd.ApplyImpulse(s.touchAt[b] - s.anchor, s.touchJ[b], b, 0.0f);
+                s.touchJ[b] = s.touchAt[b] = Vec3{};
+            }
+            s.touched = false;
+        }
+        // A hit on him (CorpseHit.h): the slash's push at its body, `kickSpread` to the whole man.
+        if (s.kicked) {
+            if (Length(s.kickJ) > 0.0f) s.rd.ApplyImpulse(s.kickAt - s.anchor, s.kickJ, s.kickBody, s.kickSpread);
+            s.kickJ = s.kickAt = Vec3{};
+            s.kickBody = -1;
+            s.kicked = false;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
         if (s.live || s.rd.Time() < s.rd.config().limp) s.rd.SetTargets(local);
@@ -735,11 +958,32 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             ++s.steps;
             s.simSeconds += took;
             if (took > s.simMost) s.simMost = took;
+            const uint64_t ns = static_cast<uint64_t>(took * 1e9);
+            g_simNs.fetch_add(ns, std::memory_order_relaxed);
+            uint64_t most = g_simMostNs.load(std::memory_order_relaxed);
+            while (ns > most && !g_simMostNs.compare_exchange_weak(most, ns, std::memory_order_relaxed)) {
+            }
         }
     }
     Pose rag, out;
     s.rd.GetPose(&rag);
     ShiftPose(&rag, s.anchor);
+    // The capsules for the camera's touches (world m, m/s): a corpse's, not a living man's moment.
+    if (!s.live && s.rd.ready()) {
+        for (int b = 0; b < kBodies; ++b) {
+            const Ragdoll::Body& body = s.rd.body(b);
+            Vec3 a, z;
+            s.rd.Capsule(b, &a, &z);
+            alive::Shape& sh = s.shape[b];
+            sh.va = body.v + Cross(body.w, a - body.x);
+            sh.vb = body.v + Cross(body.w, z - body.x);
+            sh.a = a + s.anchor;
+            sh.b = z + s.anchor;
+            sh.radius = body.radius;
+            s.bodyMass[b] = body.mass;
+        }
+        s.shaped = true;
+    }
     s.time = s.rd.Time();
     s.weight = s.live ? liveragdoll::Weight(s.liveSet, s.time) : BlendWeight(s.time, s.sw.blendMs);
     if (s.live && liveragdoll::Over(s.liveSet, s.time)) {
@@ -749,7 +993,8 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     if (s.backAt > 0.0) {
         const float back = suffering::BackWeight(wall - s.backAt);
         if (!(back > 0.0f)) {
-            GiveBack(s, "he is downed, not dead: the game has his body again (it was back at weight 0)");
+            GiveBack(s, s.leaving ? "handed back to the game for a new death (eased, it was back at weight 0)"
+                                  : "he is downed, not dead: the game has his body again (it was back at weight 0)");
             return;
         }
         s.weight *= back;
@@ -973,8 +1218,623 @@ void OnLife(Watched& w, int32_t life, const Switch& sw, uintptr_t jin, uintptr_t
         case suffering::Step::None:
             break;
     }
-    if (suffering::MayTake(step)) Arm(w.person, w.life, life, step, sw, jin, ignore, tick);
+    if (suffering::MayTake(step)) {
+        const Armed r = Arm(w.person, w.life, life, step, sw, jin, ignore, tick, false);
+        if (r == Armed::WaitSlot || r == Armed::WaitFinisher) {
+            Wait(w.person, w.life, life, step, r == Armed::WaitSlot ? alive::WaitFor::Slot : alive::WaitFor::Finisher,
+                 false, tick);
+        }
+    }
     w.life = life;
+}
+
+// --- The corpse that stays a ragdoll: touches, cuts and the census (RagdollAlive.h) ---------------
+
+// The player's sources: 0 the katana's blade, 1 the tanto's, 2-3 the hands (the forearm's lower
+// half to 8 cm past the hand), 4-5 the feet (the shin's lower half to the ankle). World m.
+constexpr int kSources = 6;
+constexpr float kBladeRadius = 0.02f, kHandRadius = 0.05f, kFootRadius = 0.07f;
+constexpr float kSnapSpeed = 20.0f;  // m/s: faster between two images is a snap (a teleport), no push
+constexpr float kCorpseReach = 1.3f;  // m from a corpse's middle: farther touches nothing of his
+struct Source {
+    bool ok = false;
+    alive::By kind = alive::By::Blade;
+    alive::Shape shape;
+    alive::Shape back;  // half an image back (a fast blade between two images)
+    bool tanto = false;
+};
+// This image's hands (world m), for the hand a blade's hit pulses (CorpseHit.h BladeHand).
+Vec3 g_handAt[2];
+bool g_handOk[2] = {};
+struct SourcePrev {
+    Vec3 a, b;
+    bool ok = false;
+};
+SourcePrev g_srcPrev[kSources];
+double g_srcPrevAt = 0.0;
+
+bool JinJoint(uintptr_t palette, int joint, Vec3* out) {
+    float p[3];
+    if (joint < 0 || !Read(palette + kPaletteFirst + static_cast<uintptr_t>(joint) * 0x40 + 0x30, p, sizeof(p))) {
+        return false;
+    }
+    *out = V3(p[0], p[1], p[2]) * 0.01f;
+    return Finite(*out);
+}
+
+// This image's sources with their velocities from the image before. True if any is known.
+bool Sources(uintptr_t jin, double now, Source out[kSources]) {
+    Vec3 a[kSources], b[kSources];
+    bool ok[kSources] = {};
+    float f[3], l[3];
+    g_handOk[0] = g_handOk[1] = false;
+    if (realhit::HeldBladeEnds(false, f, l)) {
+        a[0] = V3(f[0], f[1], f[2]) * 0.01f;
+        b[0] = V3(l[0], l[1], l[2]) * 0.01f;
+        ok[0] = Finite(a[0]) && Finite(b[0]);
+    }
+    if (realhit::HeldBladeEnds(true, f, l)) {
+        a[1] = V3(f[0], f[1], f[2]) * 0.01f;
+        b[1] = V3(l[0], l[1], l[2]) * 0.01f;
+        ok[1] = Finite(a[1]) && Finite(b[1]);
+    }
+    uintptr_t palette = 0;
+    if (jin && jin == g_hashJin && g_roleHashKnown && ReadValue(jin + kPalette, &palette) && palette >= 0x10000) {
+        for (int side = 0; side < 2; ++side) {
+            Vec3 fore, hand, knee, foot;
+            const int i = 2 + side, k = 4 + side;
+            if (JinJoint(palette, kJinRig.role[side ? kForearmR : kForearmL], &fore) &&
+                JinJoint(palette, kJinRig.role[side ? kHandR : kHandL], &hand)) {
+                a[i] = alive::Lerp(fore, hand, 0.5f);
+                b[i] = hand + Unit(hand - fore, V3(0.0f, 0.0f, -1.0f)) * 0.08f;
+                ok[i] = true;
+                g_handAt[side] = hand;
+                g_handOk[side] = true;
+            }
+            if (JinJoint(palette, kJinRig.role[side ? kShinR : kShinL], &knee) &&
+                JinJoint(palette, kJinRig.role[side ? kFootR : kFootL], &foot)) {
+                a[k] = alive::Lerp(knee, foot, 0.5f);
+                b[k] = foot;
+                ok[k] = true;
+            }
+        }
+    }
+    const double dt = now - g_srcPrevAt;
+    const bool fresh = dt > 1e-4 && dt <= 0.1;
+    bool any = false;
+    for (int i = 0; i < kSources; ++i) {
+        Source& s = out[i];
+        s = Source{};
+        s.kind = i < 2 ? alive::By::Blade : i < 4 ? alive::By::Hand : alive::By::Foot;
+        s.tanto = i == 1;
+        s.ok = ok[i];
+        if (!ok[i]) {
+            g_srcPrev[i].ok = false;
+            continue;
+        }
+        any = true;
+        s.shape.a = a[i];
+        s.shape.b = b[i];
+        s.shape.radius = i < 2 ? kBladeRadius : i < 4 ? kHandRadius : kFootRadius;
+        if (fresh && g_srcPrev[i].ok) {
+            const float inv = static_cast<float>(1.0 / dt);
+            s.shape.va = (a[i] - g_srcPrev[i].a) * inv;
+            s.shape.vb = (b[i] - g_srcPrev[i].b) * inv;
+            if (!(Length(s.shape.va) < kSnapSpeed) || !(Length(s.shape.vb) < kSnapSpeed)) s.shape.va = s.shape.vb = Vec3{};
+        }
+        s.back = s.shape;
+        const float half = fresh ? static_cast<float>(dt) * 0.5f : 0.0f;
+        s.back.a = s.shape.a - s.shape.va * half;
+        s.back.b = s.shape.b - s.shape.vb * half;
+        g_srcPrev[i].a = a[i];
+        g_srcPrev[i].b = b[i];
+        g_srcPrev[i].ok = true;
+    }
+    g_srcPrevAt = now;
+    return any;
+}
+
+// A blade entered a corpse's neck or arm (RagdollAlive.h CutsCorpse): a cut for the dismemberment,
+// which decides it as any cut (its power, the angle across, the rows, the Blood option, the parts
+// already off him) and logs why not.
+// The blade's contact with a corpse's body as a hit (dismember.txt's and gash.txt's Blow): `via` says
+// what it is for the log; `swung` gets the swing's speed and height (DamagePower.h).
+dismember::Blow CorpseBlow(uintptr_t person, uintptr_t jin, const alive::Contact& c, const alive::Shape& body,
+                           const Source& blade, const char* via, damagepower::Swing* swungOut) {
+    dismember::Blow b;
+    b.target = person;
+    b.jin = jin;
+    b.via = via;
+    const Vec3 carry = alive::Lerp(body.va, body.vb, c.along);
+    const auto cm = [](Vec3 v, float out[3]) {
+        out[0] = v.x * 100.0f;
+        out[1] = v.y * 100.0f;
+        out[2] = v.z * 100.0f;
+    };
+    cm(c.at, b.at);
+    cm(c.rel, b.move);
+    cm(blade.shape.b - blade.shape.a, b.blade);
+    cm(blade.shape.a, b.hilt);
+    cm(body.b - body.a, b.axis);
+    cm(carry, b.carry);
+    b.weapon = realhit::JinWeapon();
+    b.bladeId = blade.tanto ? 1 : 0;
+    float feet[3];
+    b.height = Read(person + kPlace, feet, sizeof(feet)) ? b.at[2] - feet[2] : NAN;
+    damagepower::Swing swung;
+    swung.speed = Length(c.rel) * 100.0f;
+    swung.height = std::isfinite(b.height) ? b.height : 0.0f;
+    b.power = damagepower::Power(damagepower::Current(), swung);
+    b.killed = true;
+    b.corpse = true;
+    int32_t archetype = -1;
+    b.archetype = ReadValue(person + animal::kArchetype, &archetype) ? animal::Name(archetype) : "unknown";
+    b.boss = realhit::IsBoss(person);
+    if (swungOut) *swungOut = swung;
+    return b;
+}
+
+void CutCorpse(uintptr_t person, uintptr_t jin, alive::CutAt at, const alive::Contact& c, const alive::Shape& body,
+               const Source& blade) {
+    damagepower::Swing swung;
+    dismember::Blow b = CorpseBlow(person, jin, c, body, blade, "a cut on a corpse (the ragdoll)", &swung);
+    const Vec3 carry = alive::Lerp(body.va, body.vb, c.along);
+    b.part = at == alive::CutAt::Neck ? dismember::Part::Head : dismember::Part::Arm;
+    b.side = at == alive::CutAt::ArmL ? dismember::Side::Left
+             : at == alive::CutAt::ArmR ? dismember::Side::Right
+                                        : dismember::Side::Any;
+    ++g_census.cuts;
+    Log("%s: %llX: the %s's blade entered the corpse's %s at %.0f cm/s (power %.2f, the body moving %.0f cm/s): "
+        "a cut for the dismemberment",
+        kSwitchName, static_cast<unsigned long long>(person), blade.tanto ? "tanto" : "katana", alive::CutName(at),
+        static_cast<double>(swung.speed), b.power, Length(carry) * 100.0f);
+    dismember::NoteHit(b);
+}
+
+// --- A hit on a corpse (corpse_hits.txt, CorpseHit.h) ------------------------------------------------
+
+// corpse_hits.txt as the camera update uses it: copied when the control thread changed it.
+std::atomic<uint32_t> g_hitsVersion{0};
+uint32_t g_hitsSeen = ~0u;
+corpsehit::Settings g_hitsCam;
+const corpsehit::Settings& HitsNow() {
+    const uint32_t v = g_hitsVersion.load(std::memory_order_acquire);
+    if (v != g_hitsSeen) {
+        std::lock_guard guard(g_lock);
+        g_hitsCam = g_hitsSet;
+        g_hitsSeen = v;
+    }
+    return g_hitsCam;
+}
+
+// RealHit's rays that met a dead man (NoteDeadHit), for the next camera update.
+struct DeadHit {
+    uintptr_t person = 0;
+    Vec3 at;        // world m
+    Vec3 velocity;  // m/s; `known` false: the blade's own (its track here)
+    bool known = false;
+    alive::By kind = alive::By::Blade;
+    char what[32] = "";
+    uint64_t tick = 0;
+};
+constexpr int kMostDeadHits = 8;
+constexpr uint64_t kDeadHitMs = 300;
+DeadHit g_deadHits[kMostDeadHits];
+std::mutex g_deadHitLock;
+
+// A dead man who is not a ragdoll (no slot: the game's own body) still takes a hit's sound, pulse
+// and blood: the last hit of each of a few, for corpse_hits.txt's gap.
+struct Recent {
+    uintptr_t person = 0;
+    double at = -1e9;
+};
+Recent g_recent[8];
+double* RecentOf(uintptr_t person) {
+    Recent* oldest = &g_recent[0];
+    for (Recent& r : g_recent) {
+        if (r.person == person) return &r.at;
+        if (r.at < oldest->at) oldest = &r;
+    }
+    *oldest = Recent{person, -1e9};
+    return &oldest->at;
+}
+
+// One hit found this image, done after the touches (its sound, push, pulse, blood and line).
+struct HitDone {
+    int slot = -1;  // the corpse's ragdoll slot, or -1 (the game's own body: no push)
+    uintptr_t person = 0;
+    int body = -1;
+    alive::Contact contact;
+    alive::Shape shape;  // the body's capsule (or a point at the contact)
+    corpsehit::Hit hit;
+    alive::By kind = alive::By::Blade;
+    int source = -1;   // the player's source (Sources), or -1
+    bool ray = false;  // from RealHit's ray (NoteDeadHit), not the ragdoll's own touch
+    char what[32] = "";
+};
+double g_lastHitSound = -1e9, g_lastHitLog = -1e9;
+uint32_t g_hitsUnsaid = 0;
+
+const char* HitWhat(const HitDone& d, const Source* src) {
+    if (d.ray && d.what[0]) return std::strncmp(d.what, "a ", 2) == 0 ? d.what + 2 : d.what;  // "a fist": "fist"
+    if (d.kind == alive::By::Blade) return d.source >= 0 && src[d.source].tanto ? "tanto" : "katana";
+    if (d.kind == alive::By::Hand) return d.source == 2 ? "left fist" : "right fist";
+    return d.source == 4 ? "left foot" : "right foot";
+}
+
+// The hit's sound, pulse, blood and line. The push is given by the caller (into the slot).
+void DoHit(const corpsehit::Settings& hs, const HitDone& d, const Source* src, uintptr_t jin, double now,
+           Vec3 kick) {
+    if (d.kind == alive::By::Blade) {
+        ++g_census.slashes;
+        if (d.hit.tier == corpsehit::Tier::Firm) ++g_census.firm;
+    } else {
+        ++g_census.strikes;
+    }
+    // The sound: the game's own cues at the contact (CorpseHit.h CuesOf), one hit's across all corpses
+    // each kSoundGapS.
+    char heard[160] = "no sound";
+    const corpsehit::Cues cues = corpsehit::CuesOf(hs, d.kind, d.hit);
+    if (cues.count > 0 && jin && now - g_lastHitSound >= corpsehit::kSoundGapS) {
+        g_lastHitSound = now;
+        const float at[3] = {d.contact.at.x * 100.0f, d.contact.at.y * 100.0f, d.contact.at.z * 100.0f};
+        int len = 0;
+        for (int k = 0; k < cues.count; ++k) {
+            const int made = chihomura::SoundPlayOnce(jin, cues.id[k], at);
+            if (made == 1) ++g_census.sounds;
+            else ++g_census.silent;
+            len += std::snprintf(heard + len, sizeof(heard) - static_cast<size_t>(len), "%sthe game's %s %s",
+                                 k ? " and " : "", cues.name[k],
+                                 made == 1 ? "played" : made < 0 ? "NOT played (no audio code)" : "NOT played");
+            if (len < 0 || len >= static_cast<int>(sizeof(heard))) break;
+        }
+    } else if (cues.count > 0) {
+        std::snprintf(heard, sizeof(heard), "%s", jin ? "no sound (another hit's just played)" : "no sound (no Jin)");
+    }
+    // The pulse: the hand nearest the blade's hilt (or the fist's own hand; a foot none).
+    int hand = -1;
+    if (d.kind == alive::By::Blade) {
+        Vec3 hilt = d.contact.at;
+        if (d.source >= 0 && src[d.source].ok) hilt = src[d.source].shape.a;
+        hand = corpsehit::BladeHand(hilt, g_handOk[0], g_handAt[0], g_handOk[1], g_handAt[1]);
+    } else if (d.kind == alive::By::Hand) {
+        hand = d.source == 2 ? 0 : d.source == 3 ? 1
+             : corpsehit::BladeHand(d.contact.at, g_handOk[0], g_handAt[0], g_handOk[1], g_handAt[1]);
+    }
+    const float pulse = corpsehit::PulseOf(hs, d.kind, d.hit);
+    if (hand >= 0 && pulse > 0.0f) xr::PunchPulse(hand, pulse);
+    // The blood: a slash's, through gash.txt's own path (as a real hit's: blood.txt and the game's
+    // Blood option decide, the blade gets its blood too).
+    int spots = -1;
+    if (hs.blood && d.kind == alive::By::Blade) {
+        Source blade;
+        if (d.source >= 0 && src[d.source].ok) {
+            blade = src[d.source];
+        } else {
+            blade.shape.a = blade.shape.b = d.contact.at;
+        }
+        dismember::Blow b = CorpseBlow(d.person, jin, d.contact, d.shape, blade, "a slash on a corpse", nullptr);
+        spots = gash::NoteHit(b);
+        if (spots > 0) ++g_census.bled;
+    }
+    // The line: at most one each 0.3 s (the rest counted, and in the census).
+    if (now - g_lastHitLog >= 0.3) {
+        g_lastHitLog = now;
+        Log("%s: %llX: corpse hit: the %s %s his %s at %.0f cm/s (%s%s): %s; push %.1f N s%s; pulse %.2f in the %s "
+            "hand; blood %s",
+            kSwitchName, static_cast<unsigned long long>(d.person), HitWhat(d, src),
+            d.kind == alive::By::Blade ? "slashed" : "struck", d.body >= 0 ? kBodyDefs[d.body].name : "body",
+            d.hit.speed * 100.0f, corpsehit::TierName(d.hit.tier), d.ray ? ", RealHit's ray (he has no health)" : "",
+            heard, Length(kick), d.slot < 0 ? " (not pushed: no ragdoll body of his near the point)" : "", pulse,
+            hand == 0 ? "left" : hand == 1 ? "right" : "no", spots < 0 ? "not asked" : spots > 0 ? "given" : "none");
+        if (g_hitsUnsaid) {
+            Log("%s: corpse hits: %u more since the last line (in the census)", kSwitchName, g_hitsUnsaid);
+            g_hitsUnsaid = 0;
+        }
+    } else {
+        ++g_hitsUnsaid;
+    }
+}
+
+// The camera update: the player's blade, hands and feet, and the corpses against each other. The
+// impulses go to each corpse's next pose job. At most kMostLive corpses, 6 sources, 12 bodies each.
+void Touch(const Switch& sw, uintptr_t jin, double now) {
+    const double t0 = Seconds();
+    Source src[kSources];
+    const bool sources = Sources(jin, now, src);
+    const corpsehit::Settings& hs = HitsNow();
+    HitDone done[kMostLive + kMostDeadHits];
+    int doneCount = 0;
+    struct Corpse {
+        bool on = false, asleep = false;
+        uintptr_t person = 0;
+        alive::Shape shape[kBodies];
+        float mass[kBodies] = {};
+        Vec3 centre;
+    };
+    Corpse cs[kMostLive];
+    int count = 0;
+    for (int i = 0; i < kMostLive; ++i) {
+        Slot& s = g_slots[i];
+        if (!s.output.load(std::memory_order_acquire)) continue;
+        std::lock_guard guard(s.lock);
+        if (s.live || s.leaving || !s.shaped || s.state != State::Running || s.sw.mode != Mode::On || !s.treeOk) continue;
+        Corpse& c = cs[i];
+        c.on = true;
+        c.asleep = s.asleep;
+        c.person = s.person;
+        std::memcpy(c.shape, s.shape, sizeof(c.shape));
+        std::memcpy(c.mass, s.bodyMass, sizeof(c.mass));
+        c.centre = alive::Lerp(s.shape[kBAbdomen].a, s.shape[kBAbdomen].b, 0.5f);
+        ++count;
+    }
+    DeadHit rays[kMostDeadHits];
+    {
+        std::lock_guard guard(g_deadHitLock);
+        for (int i = 0; i < kMostDeadHits; ++i) {
+            rays[i] = g_deadHits[i];
+            g_deadHits[i] = DeadHit{};
+        }
+    }
+    const uint64_t tickNow = GetTickCount64();
+    bool anyRay = false;
+    for (const DeadHit& r : rays) anyRay = anyRay || (r.person && tickNow - r.tick <= kDeadHitMs);
+    if ((count == 0 && !(hs.on && anyRay)) || !(sw.push > 0.0f || sw.corpseCut > 0.0f || hs.on)) {
+        for (Track& t : g_tracks) std::memset(t.inside, 0, sizeof(t.inside));
+        return;
+    }
+    Vec3 addJ[kMostLive][kBodies], addAt[kMostLive][kBodies];
+    bool add[kMostLive] = {};
+    const auto give = [&](int i, int b, Vec3 j, Vec3 at) {
+        addJ[i][b] += j;
+        addAt[i][b] = at;
+        add[i] = true;
+    };
+    for (int i = 0; i < kMostLive && sources; ++i) {
+        if (!cs[i].on) continue;
+        Corpse& c = cs[i];
+        Track& t = g_tracks[i];
+        for (int k = 0; k < kSources; ++k) {
+            const Source& so = src[k];
+            uint16_t in = 0;
+            float sa = 0.0f, sb = 0.0f;
+            if (so.ok) ClosestSegments(so.shape.a, so.shape.b, c.centre, c.centre, &sa, &sb);
+            if (!so.ok || Length(alive::Lerp(so.shape.a, so.shape.b, sa) - c.centre) > kCorpseReach) {
+                t.inside[k] = 0;
+                continue;
+            }
+            for (int b = 0; b < kBodies; ++b) {
+                alive::Contact ct = alive::Meet(so.shape, c.shape[b]);
+                if (!ct.met && so.kind == alive::By::Blade) ct = alive::Meet(so.back, c.shape[b]);
+                if (!ct.met) continue;
+                in = static_cast<uint16_t>(in | (1u << b));
+                const bool wasIn = (t.inside[k] >> b) & 1u;
+                if (alive::CutsCorpse(so.kind, ct, wasIn, sw.corpseCut, b) && now - t.lastCut >= alive::kCutGapS) {
+                    t.lastCut = now;
+                    CutCorpse(c.person, jin, alive::CutAtBody(b), ct, c.shape[b], so);
+                }
+                // corpse_hits.txt (CorpseHit.h): a slash or a strike entering him, heard and felt.
+                if (hs.on && doneCount < kMostLive + kMostDeadHits) {
+                    const corpsehit::Hit h = corpsehit::Judge(hs, so.kind, ct, wasIn, now - t.lastHit);
+                    if (h.hit) {
+                        t.lastHit = now;
+                        HitDone& d = done[doneCount++];
+                        d.slot = i;
+                        d.person = c.person;
+                        d.body = b;
+                        d.contact = ct;
+                        d.shape = c.shape[b];
+                        d.hit = h;
+                        d.kind = so.kind;
+                        d.source = k;
+                    }
+                }
+                const Vec3 j = alive::PushOf(so.kind, ct, c.mass[b], sw.push);
+                if (!alive::Takes(c.asleep, j, c.mass[b])) continue;
+                give(i, b, j, ct.at);
+                ++g_census.touches;
+                if (c.asleep) {
+                    ++g_census.woken;
+                    if (now - t.lastWakeSaid >= 1.0) {
+                        t.lastWakeSaid = now;
+                        Log("%s: %llX: the corpse WAKES to the player's %s (%.1f N s on his %s, %.1f m/s)", kSwitchName,
+                            static_cast<unsigned long long>(c.person), alive::ByName(so.kind), Length(j),
+                            kBodyDefs[b].name, Length(ct.rel));
+                    }
+                    c.asleep = false;  // one wake for this image
+                }
+            }
+            t.inside[k] = in;
+        }
+    }
+    // Corpses against each other: a body falling on another, one rolled into the next.
+    for (int i = 0; i < kMostLive && sw.push > 0.0f; ++i) {
+        if (!cs[i].on) continue;
+        for (int k = i + 1; k < kMostLive; ++k) {
+            if (!cs[k].on || (cs[i].asleep && cs[k].asleep) || Length(cs[i].centre - cs[k].centre) > 2.0f * kCorpseReach) {
+                continue;
+            }
+            for (int bi = 0; bi < kBodies; ++bi) {
+                for (int bk = 0; bk < kBodies; ++bk) {
+                    const alive::Contact ct = alive::Meet(cs[i].shape[bi], cs[k].shape[bk]);
+                    if (!ct.met) continue;
+                    const Vec3 j = alive::BodyPush(ct, cs[i].mass[bi], cs[k].mass[bk], sw.push);
+                    if (!(Length(j) > 0.0f)) continue;
+                    bool took = false;
+                    if (alive::Takes(cs[k].asleep, j, cs[k].mass[bk])) {
+                        give(k, bk, j, ct.at);
+                        took = true;
+                    }
+                    if (alive::Takes(cs[i].asleep, j * -1.0f, cs[i].mass[bi])) {
+                        give(i, bi, j * -1.0f, ct.at);
+                        took = true;
+                    }
+                    if (took) ++g_census.bodyTouches;
+                }
+            }
+        }
+    }
+    // RealHit's rays that met a dead man (NoteDeadHit): the ragdoll's own touch may have missed him (his
+    // drawn body is elsewhere than the game's, or the blade passed between two images), so each is a
+    // hit too unless he had one within `gap`.
+    for (const DeadHit& r : rays) {
+        if (!hs.on || !r.person || tickNow - r.tick > kDeadHitMs || doneCount >= kMostLive + kMostDeadHits) continue;
+        int32_t life = -1;
+        if (!ReadValue(r.person + kLifeState, &life) || life < gamemove::kDead) continue;  // downed: not here
+        int slot = -1;
+        for (int i = 0; i < kMostLive; ++i) {
+            if (cs[i].on && cs[i].person == r.person) slot = i;
+        }
+        double* last = slot >= 0 ? &g_tracks[slot].lastHit : RecentOf(r.person);
+        // His body nearest the point (a ragdoll's), and the motion across him.
+        int body = -1;
+        float best = 0.6f;  // m: farther, the ray met the game's body away from the drawn one
+        if (slot >= 0) {
+            for (int b = 0; b < kBodies; ++b) {
+                float sa = 0.0f, sb = 0.0f;
+                ClosestSegments(r.at, r.at, cs[slot].shape[b].a, cs[slot].shape[b].b, &sa, &sb);
+                const float dist = Length(alive::Lerp(cs[slot].shape[b].a, cs[slot].shape[b].b, sb) - r.at);
+                if (dist < best) {
+                    best = dist;
+                    body = b;
+                }
+            }
+        }
+        int source = -1;
+        Vec3 velocity = r.velocity;
+        if (r.kind == alive::By::Blade) {
+            float nearest = 1e9f;
+            for (int k = 0; k < 2; ++k) {
+                if (!src[k].ok) continue;
+                float sa = 0.0f, sb = 0.0f;
+                ClosestSegments(src[k].shape.a, src[k].shape.b, r.at, r.at, &sa, &sb);
+                const float dist = Length(alive::Lerp(src[k].shape.a, src[k].shape.b, sa) - r.at);
+                if (dist < nearest) {
+                    nearest = dist;
+                    source = k;
+                    if (!r.known) velocity = alive::Lerp(src[k].shape.va, src[k].shape.vb, sa);
+                }
+            }
+        }
+        alive::Contact ct;
+        ct.met = true;
+        ct.at = r.at;
+        ct.rel = Finite(velocity) ? velocity : Vec3{};
+        alive::Shape shape;
+        shape.a = shape.b = r.at;
+        if (body >= 0) {
+            shape = cs[slot].shape[body];
+            float sa = 0.0f, sb = 0.0f;
+            ClosestSegments(r.at, r.at, shape.a, shape.b, &sa, &sb);
+            ct.along = sb;
+            ct.rel = ct.rel - alive::Lerp(shape.va, shape.vb, sb);
+            if (!Finite(ct.rel)) ct.rel = Vec3{};
+            ct.normal = Unit(alive::Lerp(shape.a, shape.b, sb) - r.at, ct.rel);
+        } else {
+            ct.normal = Unit(ct.rel, V3(0.0f, 0.0f, -1.0f));
+        }
+        // A blade cuts in any direction; a blunt blow's speed is along its own way (into him).
+        if (r.kind != alive::By::Blade) ct.normal = Unit(ct.rel, ct.normal);
+        const corpsehit::Hit h = corpsehit::Judge(hs, r.kind, ct, false, now - *last);
+        if (!h.hit) continue;
+        *last = now;
+        HitDone& d = done[doneCount++];
+        d.slot = body >= 0 ? slot : -1;
+        d.person = r.person;
+        d.body = body;
+        d.contact = ct;
+        d.shape = shape;
+        d.hit = h;
+        d.kind = r.kind;
+        d.source = source;
+        d.ray = true;
+        std::snprintf(d.what, sizeof(d.what), "%s", r.what);
+    }
+    // The hits: their pushes into the slots (with the touches below), then each one's sound, pulse,
+    // blood and line.
+    Vec3 kickJ[kMostLive], kickAt[kMostLive];
+    int kickBody[kMostLive];
+    bool kicked[kMostLive] = {};
+    for (int n = 0; n < doneCount; ++n) {
+        const HitDone& d = done[n];
+        Vec3 j;
+        if (d.slot >= 0 && d.body >= 0) {
+            j = corpsehit::KickOf(hs, d.kind, d.contact, d.hit.speed);
+            if (Length(j) > 0.0f) {
+                kickJ[d.slot] = kicked[d.slot] ? kickJ[d.slot] + j : j;
+                kickAt[d.slot] = d.contact.at;
+                kickBody[d.slot] = d.body;
+                kicked[d.slot] = true;
+                add[d.slot] = true;
+            }
+        }
+        DoHit(hs, d, src, jin, now, j);
+    }
+    for (int i = 0; i < kMostLive; ++i) {
+        if (!add[i]) continue;
+        Slot& s = g_slots[i];
+        std::lock_guard guard(s.lock);
+        if (s.person != cs[i].person || s.state != State::Running) continue;
+        if (kicked[i]) {
+            s.kickJ = s.kicked ? s.kickJ + kickJ[i] : kickJ[i];
+            s.kickAt = kickAt[i];
+            s.kickBody = kickBody[i];
+            s.kickSpread = hs.jolt;
+            s.kicked = true;
+        }
+        for (int b = 0; b < kBodies; ++b) {
+            if (!(Length(addJ[i][b]) > 0.0f)) continue;
+            s.touchJ[b] += addJ[i][b];
+            s.touchAt[b] = addAt[i][b];
+            s.touched = true;
+        }
+    }
+    const double took = Seconds() - t0;
+    g_census.touchSeconds += took;
+    if (took > g_census.touchMost) g_census.touchMost = took;
+}
+
+// Every 10 s while any corpse is live or anything happened: how many, and what they cost.
+void SayCensus(double now) {
+    ++g_census.frames;
+    if (g_census.last == 0.0) g_census.last = now;
+    if (now - g_census.last < 10.0) return;
+    int used = 0, awake = 0, asleep = 0, leaving = 0, moments = 0;
+    for (const Slot& s : g_slots) {
+        if (!s.output.load(std::memory_order_acquire)) continue;
+        if (s.live) {
+            ++moments;
+            continue;
+        }
+        ++used;
+        leaving += s.leaving ? 1 : 0;
+        if (s.asleep) ++asleep;
+        else ++awake;
+    }
+    const uint64_t simNs = g_simNs.exchange(0, std::memory_order_relaxed);
+    const uint64_t mostNs = g_simMostNs.exchange(0, std::memory_order_relaxed);
+    Census& c = g_census;
+    const bool news = used || moments || c.back || c.touches || c.bodyTouches || c.cuts || c.late || c.waited ||
+                      c.slashes || c.strikes;
+    if (news) {
+        const double frames = c.frames ? static_cast<double>(c.frames) : 1.0;
+        Log("%s: corpses now: %d live (%d moving, %d asleep, %d going back), %d live moments; in the last %.0f s: %u "
+            "handed back (%u eased; the last: %s), %u touches by the player (%u woke a sleeper), %u between bodies, "
+            "%u cuts on corpses, %u taken late, %u after a wait; the solver %.1f us an image (the most %.0f us a step), "
+            "the touches %.1f us an image (the most %.0f us)",
+            kSwitchName, used, awake, asleep, leaving, moments, now - c.last, c.back, c.backNear,
+            c.lastBack[0] ? c.lastBack : "none", c.touches, c.woken, c.bodyTouches, c.cuts, c.late, c.waited,
+            static_cast<double>(simNs) / 1000.0 / frames, static_cast<double>(mostNs) / 1000.0,
+            c.touchSeconds * 1e6 / frames, c.touchMost * 1e6);
+        if (c.slashes || c.strikes) {
+            Log("%s: corpse hits in the last %.0f s: %u slashes (%u firm), %u strikes; %u sounds played, %u NOT "
+                "played; blood given %u times",
+                kSwitchName, now - c.last, c.slashes, c.firm, c.strikes, c.sounds, c.silent, c.bled);
+        }
+    }
+    Census next;
+    next.last = now;
+    g_census = next;
 }
 
 }  // namespace
@@ -998,7 +1858,7 @@ void SetFile(bool exists, const std::string& text) {
     if (g_said && next == g_switch) return;
     g_said = true;
     g_switch = next;
-    char words[320];
+    char words[640];
     DescribeSwitch(next, words, sizeof(words));
     Log("%s: %s%s", kSwitchName, words, exists ? " (ragdoll.txt)" : " (no ragdoll.txt)");
 }
@@ -1015,6 +1875,42 @@ void NoteHit(const dismember::Blow& blow) {
     g_hitNext = (g_hitNext + 1) % 16;
     h.blow = blow;
     h.tick = GetTickCount64();
+}
+
+void SetHitsFile(bool exists, const std::string& text) {
+    const corpsehit::Settings next = corpsehit::Parse(exists, text);
+    {
+        std::lock_guard guard(g_lock);
+        if (g_hitsSaid && next == g_hitsSet) return;
+        g_hitsSaid = true;
+        g_hitsSet = next;
+    }
+    g_hitsVersion.fetch_add(1, std::memory_order_release);
+    char words[512];
+    corpsehit::Describe(next, words, sizeof(words));
+    Log("%s: corpse hits %s%s", kSwitchName, words, exists ? " (corpse_hits.txt)" : " (no corpse_hits.txt)");
+}
+
+void NoteDeadHit(uintptr_t person, const float atCm[3], const float* velocityCmS, int kind, const char* what) {
+    if (!person || !atCm || !std::isfinite(atCm[0] + atCm[1] + atCm[2])) return;
+    const uint64_t tick = GetTickCount64();
+    std::lock_guard guard(g_deadHitLock);
+    DeadHit* into = nullptr;
+    for (DeadHit& h : g_deadHits) {
+        if (h.person == person && tick - h.tick <= kDeadHitMs) return;  // one a man until it is taken
+        if (!into && (!h.person || tick - h.tick > kDeadHitMs)) into = &h;
+    }
+    if (!into) return;
+    *into = DeadHit{};
+    into->person = person;
+    into->at = V3(atCm[0], atCm[1], atCm[2]) * 0.01f;
+    if (velocityCmS && std::isfinite(velocityCmS[0] + velocityCmS[1] + velocityCmS[2])) {
+        into->velocity = V3(velocityCmS[0], velocityCmS[1], velocityCmS[2]) * 0.01f;
+        into->known = true;
+    }
+    into->kind = kind == 0 ? alive::By::Blade : alive::By::Hand;
+    std::snprintf(into->what, sizeof(into->what), "%s", what ? what : "");
+    into->tick = tick;
 }
 
 void Step(uintptr_t jin, uintptr_t ignore) {
@@ -1034,6 +1930,7 @@ void Step(uintptr_t jin, uintptr_t ignore) {
             if (sw.mode == Mode::Off) {
                 for (Watched& w : g_watched) w = Watched{};
             }
+            for (Waiting& w : g_waiting) w = Waiting{};
         }
         g_lastMode = sw.mode;
     }
@@ -1096,7 +1993,10 @@ void Step(uintptr_t jin, uintptr_t ignore) {
     for (const Pending& p : waiting) {
         if (p.person && tick - p.tick <= kPendingMs && sw.live) TakeLive(p, sw, jin, ignore);
     }
+    StepWaiting(sw, jin, ignore, tick);
+    Touch(sw, jin, now);
     for (int i = 0; i < kMostLive; ++i) Follow(i, sw, jin, ignore, now);
+    SayCensus(now);
 }
 
 const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], const float fistCmS[3]) {
@@ -1190,6 +2090,19 @@ public:
                 }
             }
             ragdoll::SetFile(exists, text);
+        }
+        // corpse_hits.txt (CorpseHit.h): a hit on a corpse heard and felt; nothing of it without the file.
+        {
+            switches::Stream file(v.Dir(), L"corpse_hits.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) {
+                    text.resize(4096);
+                }
+            }
+            ragdoll::SetHitsFile(exists, text);
         }
     }
 };

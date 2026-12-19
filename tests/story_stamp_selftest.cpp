@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "game/IkiGate.h"
+#include "game/StoryHide.h"
 #include "game/StoryProbe.h"
 #include "game/StoryStamp.h"
 
@@ -104,6 +106,209 @@ void TestWords() {
                                         Parse("probe voices stamp", true, &bad).stamp && bad == 0);
     Parse("stamp stamps", true, &bad);
     Check("words: stamps is not a word", bad == 1);
+    // After the beach (StoryHide.h): on with the stamp unless keep_story / keep_exile.
+    const auto shipped = Parse("stamp\n", true, &bad);
+    Check("words: the shipped stamp hides the story", shipped.hideStory && shipped.exileOpen && bad == 0);
+    Check("words: keep_story", !Parse("stamp keep_story", true, &bad).hideStory && bad == 0);
+    Check("words: keep_story keeps the exile answer word apart",
+          Parse("stamp keep_story", true, &bad).exileOpen);
+    Check("words: keep_exile", !Parse("stamp keep_exile", true, &bad).exileOpen &&
+                                   Parse("stamp keep_exile", true, &bad).hideStory && bad == 0);
+    Check("words: hide_story after keep_story", Parse("keep_story hide_story stamp", true, &bad).hideStory);
+    Check("words: exile after keep_exile", Parse("keep_exile exile stamp", true, &bad).exileOpen && bad == 0);
+    // The act on the map card: on with the shipped stamp unless keep_act.
+    Check("words: the shipped stamp hides the act", shipped.hideAct);
+    Check("words: keep_act", !Parse("stamp keep_act", true, &bad).hideAct &&
+                                 Parse("stamp keep_act", true, &bad).hideStory && bad == 0);
+    Check("words: hide_act after keep_act", Parse("keep_act hide_act stamp", true, &bad).hideAct && bad == 0);
+}
+
+// The act on the map card (StoryHide.h): the game's act text ids, our text, the words' match.
+void TestActCard() {
+    using tsv::storyhide::ActForm;
+    using tsv::storyhide::ActTextByWords;
+    using tsv::storyhide::ActTextFor;
+    using tsv::storyhide::ActWordAt;
+    using tsv::storyhide::FindActText;
+    using tsv::storyhide::kActTextCount;
+    using tsv::storyhide::kActTexts;
+    using tsv::storyhide::OurActText;
+    using tsv::storyhide::WarCount;
+    // The ids: twelve, none twice; "Act III" and "Act 3: ..." among them.
+    Check("act: twelve ids", kActTextCount == 12);
+    std::set<uint64_t> ids;
+    for (const auto& a : kActTexts) ids.insert(a.tbid);
+    Check("act: no id twice", ids.size() == kActTextCount);
+    Check("act: Act III bare", FindActText(0xC3145DE58193F760ull) &&
+                                   FindActText(0xC3145DE58193F760ull)->form == ActForm::Bare);
+    Check("act: Act 3 titled", FindActText(0x384FAC3F863ACB44ull) &&
+                                   FindActText(0x384FAC3F863ACB44ull)->form == ActForm::Titled);
+    Check("act: two lines", FindActText(0xAFC0F74B6D2EEC8Bull) &&
+                                FindActText(0xAFC0F74B6D2EEC8Bull)->form == ActForm::TwoLines);
+    Check("act: the Map tab is not an act", !FindActText(0x493A7ABD1845E903ull));
+    Check("act: no id (-1)", !FindActText(~0ull));
+    // Our text, with and without the war's count.
+    const WarCount none{};
+    const WarCount some{3, 40};
+    Check("ours: bare, no book", OurActText(ActForm::Bare, none) == "Tsushima");
+    Check("ours: bare, the count", OurActText(ActForm::Bare, some) == "Tsushima: 3 of 40 freed");
+    Check("ours: titled", OurActText(ActForm::Titled, some) == "Retake Tsushima: 3 of 40 freed");
+    Check("ours: two lines", OurActText(ActForm::TwoLines, some) == "Retake Tsushima\n3 of 40 freed");
+    Check("ours: titled, no book", OurActText(ActForm::Titled, none) == "Retake Tsushima");
+    Check("ours: held above the total is the total", OurActText(ActForm::Bare, WarCount{50, 40}) ==
+                                                         "Tsushima: 40 of 40 freed");
+    Check("ours: held below 0 is 0", OurActText(ActForm::Bare, WarCount{-2, 40}) == "Tsushima: 0 of 40 freed");
+    for (const auto& a : kActTexts) {
+        const std::string t = OurActText(a.form, some);
+        Check("ours: never the word Act", t.find("Act") == std::string::npos);
+        Check("ours: no he or Jin", t.find("Jin") == std::string::npos && t.find(" he ") == std::string::npos);
+    }
+    // The words.
+    Check("word: Act III", ActWordAt("Act III", 0) == 7);
+    Check("word: Act IV", ActWordAt("Act IV", 0) == 6);
+    Check("word: Act 3:", ActWordAt("Act 3: x", 0) == 5);
+    Check("word: ACT II", ActWordAt("ACT II", 0) == 6);
+    Check("word: not Actor", ActWordAt("Actor 3", 0) == 0);
+    Check("word: not Class Act", ActWordAt("Class Act", 6) == 0);
+    Check("word: not Act now", ActWordAt("Act now", 0) == 0);
+    Check("word: not Act 12", ActWordAt("Act 12", 0) == 0);
+    Check("word: not Act IIx", ActWordAt("Act IIx", 0) == 0);
+    Check("word: not mid-word", ActWordAt("xAct 3", 1) == 0);
+    Check("word: Act with no number", ActWordAt("Act", 0) == 0 && ActWordAt("Act ", 0) == 0);
+    std::string out;
+    Check("by words: Act 3", ActTextByWords("Act 3", some, &out) && out == "Tsushima: 3 of 40 freed");
+    Check("by words: Act III: ...", ActTextByWords("Act III: Something", some, &out) &&
+                                        out == "Retake Tsushima: 3 of 40 freed");
+    Check("by words: Act 1 newline ...", ActTextByWords("Act 1\nSomething", some, &out) &&
+                                             out == "Retake Tsushima\n3 of 40 freed");
+    Check("by words: inside a label", ActTextByWords("Kamiagata - Act III", some, &out) && out == "Kamiagata");
+    Check("by words: inside, two lines", ActTextByWords("Kamiagata\nAct III", some, &out) && out == "Kamiagata");
+    Check("by words: lead, more words", ActTextByWords("Act III Complete", some, &out) && out == "Complete");
+    Check("by words: Class Act is kept", !ActTextByWords("Class Act", some, &out));
+    Check("by words: no act", !ActTextByWords("Track Location", some, &out));
+    Check("by words: empty", !ActTextByWords("", some, &out));
+    // By id first (any language's text), then by words.
+    const tsv::storyhide::ActText* byId = nullptr;
+    Check("for: by id, any text", ActTextFor(0xC3145DE58193F760ull, "III. Akt", some, &out, &byId) && byId &&
+                                      out == "Tsushima: 3 of 40 freed");
+    Check("for: by id, no text read", ActTextFor(0x384FAC3F863ACB44ull, "", none, &out) && out == "Retake Tsushima");
+    Check("for: by words, unknown id", ActTextFor(0x1234ull, "Act II", some, &out, &byId) && !byId);
+    Check("for: neither", !ActTextFor(0x1234ull, "Map", some, &out));
+}
+
+// After the beach (StoryHide.h): the story list, the flags, the followed tale, what is open, why not.
+void TestHide() {
+    using tsv::storyhide::DecideFollow;
+    using tsv::storyhide::Follow;
+    using tsv::storyhide::Hidden;
+    using tsv::storyhide::Inputs;
+    using tsv::storyhide::IsHidden;
+    using tsv::storyhide::IsStory;
+    using tsv::storyhide::kActive;
+    using tsv::storyhide::kAvailable;
+    using tsv::storyhide::kComplete;
+    using tsv::storyhide::kStorm;
+    using tsv::storyhide::kStory;
+    using tsv::storyhide::kStoryCount;
+    using tsv::storyhide::MayPutBack;
+    using tsv::storyhide::Mission;
+    using tsv::storyhide::NewlyOpen;
+    using tsv::storyhide::OpenText;
+    using tsv::storyhide::PastPrologue;
+    using tsv::storyhide::StoryIndex;
+    using tsv::storyhide::WantsBackup;
+    using tsv::storyhide::WhyNot;
+    // The list: 51 missions, no id twice, every name m_gp_*; the prologue's and Iki's gate missions in it.
+    Check("hide: 51 story missions", kStoryCount == 51);
+    bool unique = true, named = true;
+    for (size_t i = 0; i < kStoryCount; ++i) {
+        named = named && std::string(kStory[i].name).rfind("m_gp_", 0) == 0;
+        for (size_t j = i + 1; j < kStoryCount; ++j) unique = unique && kStory[i].id != kStory[j].id;
+    }
+    Check("hide: no id twice", unique);
+    Check("hide: every one is m_gp_*", named);
+    bool prologue = true;
+    for (size_t m = 0; m + 1 < kMissionCount; ++m) prologue = prologue && IsStory(kMissions[m].id);  // not the systemics switch
+    Check("hide: the eight prologue missions are story", prologue);
+    Check("hide: the systemics switch is not story", !IsStory(kMissions[kMissionCount - 1].id));
+    Check("hide: the temple is not story", !IsStory(kTemple.id));
+    int ikiMissions = 0;
+    for (const auto& g : tsv::ikigate::kGate) {
+        if (std::string(g.name).rfind("m_gp_", 0) == 0) {
+            ++ikiMissions;
+            Check("hide: Iki's gate missions are story", IsStory(g.id));
+        }
+    }
+    Check("hide: Iki's gate has its three story missions", ikiMissions == 3);
+    Check("hide: m_gp_storm is the prologue's end", StoryIndex(kStorm) >= 0 &&
+                                                        std::string(kStory[StoryIndex(kStorm)].name) == "m_gp_storm");
+    Check("hide: m_gp_pass (the exile's next) is story", IsStory(0x1085E523DC17C299ull));
+    Check("hide: m_gp_exile is story", IsStory(0x84D36725928D9A45ull));
+    Check("hide: a loose task is not story", !IsStory(kLoose[0].id));
+    Check("hide: 0 is not story", !IsStory(0));
+
+    // The flags: our five bits in, the game's others kept; put back only over our own byte.
+    Check("hide: flags 0 -> 0x1F", Hidden(0) == 0x1F);
+    Check("hide: the game's 0x40 kept", Hidden(0x40) == 0x5F);
+    Check("hide: 0x1F reads hidden", IsHidden(0x1F) && IsHidden(0xFF));
+    Check("hide: 0x08 alone is not hidden", !IsHidden(0x08));
+    Check("hide: put back over our byte", MayPutBack(0x5F, 0x5F));
+    Check("hide: the game wrote since: left", !MayPutBack(0x40, 0x5F));
+
+    // The followed tale.
+    Check("follow: off passes", DecideFollow(false, true, true) == Follow::Pass);
+    Check("follow: a tale of ours passes", DecideFollow(true, false, true) == Follow::Pass);
+    Check("follow: the game's unfollow passes", DecideFollow(true, false, false) == Follow::Pass);
+    Check("follow: a story mission refused", DecideFollow(true, true, false) == Follow::Refuse);
+    Check("follow: a story mission over a story mission: let go",
+          DecideFollow(true, true, true) == Follow::Unfollow);
+
+    // What is open (the owner's save after the camps: story_tasks_199).
+    const uint64_t pass = 0x1085E523DC17C299ull, eagle = 0x5E56CF798AF9AECCull, exile = 0x84D36725928D9A45ull;
+    std::vector<Mission> before = {{kStorm, kComplete}, {exile, kComplete}, {pass, 0}, {eagle, 0}, {0x1234, kAvailable}};
+    std::vector<Mission> now = {{kStorm, kComplete}, {exile, kComplete}, {pass, kAvailable}, {eagle, kActive},
+                                {0x1234, kAvailable}};
+    Check("open: none before", OpenText(before).empty());
+    Check("open: pass and eagle", OpenText(now) == "m_gp_iki_eagle Active, m_gp_pass Available" ||
+                                      OpenText(now) == "m_gp_pass Available, m_gp_iki_eagle Active");
+    Check("open: newly open names both", NewlyOpen(before, now) == OpenText(now));
+    Check("open: nothing new the second time", NewlyOpen(now, now).empty());
+    std::vector<Mission> later = now;
+    later[2].state = kActive;  // m_gp_pass started
+    Check("open: Available -> Active is new", NewlyOpen(now, later) == "m_gp_pass Active");
+    Check("open: past the prologue", PastPrologue(now));
+    std::vector<Mission> ride = {{kStorm, 0}, {kMissions[kInvasion].id, kActive}};
+    Check("open: the beach ride is not past", !PastPrologue(ride));
+    Check("open: no storm read is not past", !PastPrologue({}));
+
+    // Why not.
+    Inputs in;
+    in.on = in.gate = in.graph = in.past = true;
+    in.backup = 1;
+    Check("why: all hold", std::string(WhyNot(in)).empty());
+    Check("why: all hold: no backup wanted", !WantsBackup(in));
+    Inputs b = in;
+    b.backup = 0;
+    Check("why: the backup first", !std::string(WhyNot(b)).empty() && WantsBackup(b));
+    b.backup = -1;
+    Check("why: a failed backup stops it", !std::string(WhyNot(b)).empty() && !WantsBackup(b));
+    Inputs t = in;
+    t.title = true;
+    Check("why: the title", !std::string(WhyNot(t)).empty());
+    Inputs h = in;
+    h.stampHolds = true;
+    h.backup = 0;
+    Check("why: the spirit start runs: no hide, no backup yet", !std::string(WhyNot(h)).empty() && !WantsBackup(h));
+    Inputs p = in;
+    p.past = false;
+    p.backup = 0;
+    Check("why: the prologue: no hide, no backup", !std::string(WhyNot(p)).empty() && !WantsBackup(p));
+    Inputs g = in;
+    g.gate = false;
+    Check("why: the game's own save folder", !std::string(WhyNot(g)).empty());
+    Inputs o = in;
+    o.on = false;
+    Check("why: keep_story", !std::string(WhyNot(o)).empty());
 }
 
 void TestGuard() {
@@ -360,6 +565,8 @@ int main() {
     TestVerify();
     TestBackup();
     TestShore();
+    TestHide();
+    TestActCard();
     std::printf("story_stamp_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -436,8 +436,16 @@ inline Key KeyFor(bool on, bool haveId, int ordinal, bool found) {
 // [static, our own code: HeadTracking.cpp PaceGamePresent, g_capAlternating]. pace=pair: only a
 // pair's first present (place 0) waits on the grid; its second goes at once. The cap stays the
 // headset's rate, fixed: nothing here lowers it or makes it follow the load.
-inline bool PaceSkips(bool pacePair, bool pairsPerTick, bool haveId, int ordinal) {
-    return pacePair && pairsPerTick && haveId && ordinal >= 1;
+// fix/heroine-body (bouts 393/394, 2026-12-18): with the game's frame generation the presents come
+// from AMD's presenter thread and the cap waits on the game's own thread instead, at each render's
+// frame-generation configure call (UpscaleGame.cpp PaceOnGameThread), where no present id is
+// known: every render waited, so a pair took two slots again ("pace=pair: 0 right-eye presents
+// not paced" in every bout; at the runtime's 45 Hz the pairs were held to exactly 22.5 a second,
+// the second render 22.15 ms = one slot). `secondRender`: the wait is asked while the pair's
+// second render runs (syncstereo::InSecondRender): it goes at once too.
+inline bool PaceSkips(bool pacePair, bool pairsPerTick, bool haveId, int ordinal,
+                      bool secondRender = false) {
+    return pacePair && pairsPerTick && ((haveId && ordinal >= 1) || secondRender);
 }
 
 // --- The hang guard ----------------------------------------------------------------------------

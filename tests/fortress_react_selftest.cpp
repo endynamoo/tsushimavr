@@ -267,9 +267,10 @@ void TestBook() {
     Check("at least: never lowered", k.AtLeast(3, 1, 1) && k.Get(3, &p) && p.fort == 2 && p.fails == 2);
     Check("at least: unknown", !k.AtLeast(8, 1, 1));
 
-    // v2 round trip.
+    // v2's fields round trip (the book is written as version 3 since 12-18: territory_selftest
+    // covers v2 <-> v3).
     const std::string v2 = b.Save();
-    Check("saved as version 2", v2.rfind("territory 2\n", 0) == 0);
+    Check("saved as version 3", v2.rfind("territory 3\n", 0) == 0);
     tt::Book c;
     Check("v2 loads", c.Load(v2) == 0 && c.Get(1, &p) && p.fort == 1 && p.fails == 5 && c.Get(2, &p) &&
                           p.restore == 2 && p.fort == 1 && p.fails == 2);
@@ -311,6 +312,85 @@ void TestBook() {
         }
     }
     Check("v2 into a v1 reader", read == 2 && wrong == 0);
+}
+
+// docs/MACRO-LOOP.md 2.2: freeing a place softens its region; Unbroken softens the nearest dug-in
+// place; one death-fortify per place per hour of play; level 2 not alarmed on approach.
+void TestPressure() {
+    std::vector<tt::Place> places;
+    const auto add = [&](uint64_t id, tt::Kind k, int region, int fort, State s, float xM, float yM) {
+        tt::Place p = MakePlace(id, k);
+        p.region = region;
+        p.fort = fort;
+        p.state = s;
+        p.x = xM * 100.0f;
+        p.y = yM * 100.0f;
+        places.push_back(p);
+    };
+    add(1, tt::Kind::Camp, 0, 2, State::Clearing, 0, 0);     // the one that falls
+    add(2, tt::Kind::Camp, 0, 2, State::Occupied, 300, 0);   // region 0, dug in 2
+    add(3, tt::Kind::Camp, 0, 0, State::Occupied, 400, 0);   // region 0, level 0: nothing
+    add(4, tt::Kind::Village, 0, 1, State::Occupied, 900, 0);  // the region's village, dug in 1
+    add(5, tt::Kind::Camp, 0, 3, State::Freed, 200, 0);      // region 0, yours: left
+    add(6, tt::Kind::Camp, 1, 3, State::Occupied, 100, 0);   // another region: left
+    add(7, tt::Kind::Camp, 0, 1, State::Lost, 1200, 0);      // region 0, retaken, dug in 1
+    std::vector<Relief> r = PressureRelief(places, 1);
+    bool two = false, four = false, seven = false, others = false;
+    for (const Relief& x : r) {
+        two = two || (x.id == 2 && x.from == 2 && x.to == 1);
+        four = four || (x.id == 4 && x.from == 1 && x.to == 0);
+        seven = seven || (x.id == 7 && x.from == 1 && x.to == 0);
+        others = others || x.id == 1 || x.id == 3 || x.id == 5 || x.id == 6;
+    }
+    Check("relief: its region's dug-in places, one level each", r.size() == 3 && two && four && seven && !others);
+    places[0].region = -1;
+    Check("relief: a place in no region softens nothing", PressureRelief(places, 1).empty());
+    Check("relief: an unknown place", PressureRelief(places, 99).empty());
+
+    float d = 0.0f;
+    Check("unbroken: the nearest dug-in Mongol place", UnbrokenTarget(places, 1, 1500.0f, &d) == 6 && d > 99.0f &&
+                                                           d < 101.0f);
+    places[5].fort = 0;  // camp 6 no longer dug in: camp 2 at 300 m
+    Check("unbroken: the next nearest", UnbrokenTarget(places, 1, 1500.0f, &d) == 2);
+    Check("unbroken: none within reach", UnbrokenTarget(places, 1, 250.0f) == 0);
+    {
+        std::vector<tt::Place> few;
+        tt::Place a = MakePlace(20, tt::Kind::Camp);
+        a.state = State::Freed;
+        tt::Place b = MakePlace(21, tt::Kind::Camp);  // yours, dug in 3 from before: skipped
+        b.state = State::Freed;
+        b.fort = 3;
+        b.x = 5000;
+        tt::Place c = MakePlace(22, tt::Kind::Camp);  // the Mongols', dug in 1, farther
+        c.fort = 1;
+        c.x = 12000;
+        few = {a, b, c};
+        Check("unbroken: a freed place is never softened", UnbrokenTarget(few, 20, 1500.0f) == 22);
+    }
+
+    const uint64_t hour = 3600000;
+    Check("ceiling: the first death fortifies", DeathFortifyAllowed(0, 5000, hour));
+    Check("ceiling: not again within the hour", !DeathFortifyAllowed(1000, 1000 + hour - 1, hour));
+    Check("ceiling: again after an hour of play", DeathFortifyAllowed(1000, 1000 + hour, hour));
+    Check("ceiling: death_every 0 is no ceiling", DeathFortifyAllowed(1000, 1001, 0));
+    Check("ceiling: the verdict on the play clock", DeathVerdict(State::Occupied, 100, 120, 400, 2, false, 1000, 1000 + hour / 2,
+                                                                 hour) == DeathAct::None &&
+                                                        DeathVerdict(State::Occupied, 100, 120, 400, 2, false, 1000,
+                                                                     1000 + hour, hour) == DeathAct::Fortify);
+    Check("ceiling: the death's reason", std::string(kDeathWhy) == "Jin died in it");
+
+    int bad = -1;
+    Settings s = Parse("on\n", true, &bad);
+    Check("words: the defaults", s.relief && s.deathEveryMin == 60 && !s.oldAlarm && !Level2Alarms(s) && bad == 0);
+    s = Parse("no_relief death_every 15 old_alarm\n", true, &bad);
+    Check("words: no_relief, death_every, old_alarm", !s.relief && s.deathEveryMin == 15 && s.oldAlarm && Level2Alarms(s) &&
+                                                          bad == 0);
+    Check("words: death_every clamped", Parse("death_every 9000", true).deathEveryMin == 600 &&
+                                            Parse("death_every 0", true).deathEveryMin == 0);
+    const std::string text = Describe(Parse("on\n", true));
+    Check("describe: the new rules", text.find("softens its region") != std::string::npos &&
+                                         text.find("once per place per 60 min of play") != std::string::npos &&
+                                         text.find("not alarmed on approach") != std::string::npos);
 }
 
 void TestTally() {
@@ -395,6 +475,7 @@ int main() {
     TestRestore();
     TestBook();
     TestTally();
+    TestPressure();
     std::printf("fortress_react_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

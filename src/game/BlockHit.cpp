@@ -5,6 +5,7 @@
 #include "game/SlowMotion.h"
 
 #include <windows.h>
+#include <intrin.h>  // _ReturnAddress
 
 #include <atomic>
 #include <cmath>
@@ -36,8 +37,14 @@
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
 #include "game/ParriesOnly.h"
+#include "game/Lunge.h"
+#include "game/NoGlintsGame.h"
+#include "game/RoomMove.h"
+#include "game/ShieldBrace.h"
 #include "game/ShieldGuard.h"
+#include "game/HurtReactGame.h"
 #include "game/ShieldSoundGame.h"
+#include "game/SpiritGame.h"
 #include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -1594,6 +1601,91 @@ void TakeBlocked(double now) {
 }
 
 // Whether the real blade meets the attack that this request is for.
+// --- The shield brace (ShieldBrace.h, 2026-12-18) ----------------------------------------------
+
+std::mutex g_braceLock;
+shieldbrace::Shove g_braceShove[2];  // under g_braceLock
+uint32_t g_braceNumber = 0;          // the camera update's
+constexpr float kBraceBlow = 600.0f;  // cm/s: the blow's speed for its sound and feel (not measured)
+
+// What kind of attack the hit of `address` (his gadget) is: the game's "can Jin block it" and
+// whether the gadget is a shield.
+shieldbrace::Kind BraceKind(uintptr_t address, int32_t* type, int* canBlock) {
+    uintptr_t data = 0;
+    *type = -1;
+    if (ReadValue(address + 0x28, &data)) {
+        ReadValue(data + 0x330, type);  // as Look
+    }
+    *canBlock = noglints::CanBlock(address, g_jin);
+    return shieldbrace::KindOf(*canBlock, *type >= 0 && weapontypes::Is(*type, weapontypes::Kind::Shield));
+}
+
+// The held shield best turned toward `owner` (either hand), and how.
+struct Brace {
+    bool held = false;
+    realhit::HeldShieldNow shield;
+    shieldbrace::Facing facing;
+};
+Brace BraceToward(uintptr_t owner) {
+    Brace best;
+    float him[3] = {};
+    const bool where = Read(owner + 0x180, him, sizeof(him));
+    for (int side = 0; side < 2; ++side) {
+        realhit::HeldShieldNow now;
+        if (!realhit::HeldShield(side, &now)) continue;
+        shieldbrace::Facing f;
+        if (where) {
+            f = shieldbrace::Faces(now.normal, now.centre, him);
+        } else {
+            f.why = "where he is is not known";
+        }
+        if (!best.held || (f.ok && !best.facing.ok) || (f.ok == best.facing.ok && f.off < best.facing.off)) {
+            best.held = true;
+            best.shield = now;
+            best.facing = f;
+        }
+    }
+    return best;
+}
+
+// The impact of a braced bash on the player: the body shoved back along the blow (the attack
+// lunge's push), the shield arm knocked back (ShieldShove), a hard thump in that hand and both.
+// Its words into `out` for the log.
+void BraceShove(int side, uintptr_t owner, float mass, const shieldbash::Config& config, char* out, size_t size) {
+    float him[3] = {}, mine[3] = {}, away[2] = {0.0f, 0.0f};
+    const bool wayKnown = g_jin && Read(owner + 0x180, him, sizeof(him)) && Read(g_jin + 0x180, mine, sizeof(mine)) &&
+                          shieldbrace::Away(him, mine, away);
+    const shieldbash::Config c = shieldbash::Valid(config);
+    const float body = wayKnown ? shieldbrace::PushCm(c.bracePush, mass) : 0.0f;
+    if (body > 0.0f) {
+        lunge::Request r;
+        r.aim.toward = lunge::Toward::None;
+        r.aim.who = 0;
+        r.aim.way[0] = away[0];
+        r.aim.way[1] = away[1];
+        r.aim.gap = -1.0f;
+        r.source = lunge::Source::Blunt;
+        r.number = 0xB8000000u | (++g_braceNumber & 0x00FFFFFFu);
+        r.speed = kBraceBlow;
+        r.distance = body;
+        r.seconds = shieldbrace::kPushSeconds;
+        r.stopShort = 0.0f;
+        roommove::Lunge(r);  // refused (and said) by the lunge's own gates: riding, a pair, a wall
+    }
+    const float arm = shieldbrace::ArmCm(mass);
+    if (wayKnown && (side == 0 || side == 1)) {
+        const float way[3] = {away[0], away[1], 0.0f};
+        std::lock_guard lock(g_braceLock);
+        g_braceShove[side].Start(way, arm, Now());
+    }
+    xr::PunchPulse(side == 0 ? 0 : 1, 1.0f);  // a hard thump in the shield's hand
+    xr::CuePulse(0.8f, 160, haptics::Category::Impact);  // and the blow through both
+    std::snprintf(out, size, "the body shoved %.0f cm back over %.2f s (shield_brace_push %.0f, x%.2f by his weapon), "
+                  "the shield arm %.0f cm, a hard thump%s",
+                  body, shieldbrace::kPushSeconds, c.bracePush, shieldbrace::Weight(mass), wayKnown ? arm : 0.0f,
+                  wayKnown ? "" : " (no way from him to the player: no shove)");
+}
+
 bool Meets(uintptr_t request) {
     uintptr_t target = 0, address = 0;
     uint32_t id = kNoId;
@@ -1857,6 +1949,68 @@ bool Meets(uintptr_t request) {
         }
         return false;
     }
+    // 2026-12-18, the shield brace (ShieldBrace.h): an enemy's bash, kick or smash (the game says no
+    // guard stops it) or his shield's blow, met by a held shield's face turned toward him, is
+    // BLOCKED: no damage, and the player takes its impact. Else as before (the guards below).
+    int32_t braceType = -1;
+    int canBlock = 99;
+    const shieldbrace::Kind bashKind = BraceKind(address, &braceType, &canBlock);
+    Brace brace;
+    if (shieldbrace::IsBash(bashKind)) {
+        brace = BraceToward(owner);
+        const char* no = shieldbrace::WhyNot(!brace.held || brace.shield.bash.brace, brace.held, bashKind,
+                                             brace.facing);
+        const float mass = recoil::Mass(recoil::ClassOf(braceType >= 0 ? braceType : weapon->type, weapon->length));
+        if (!no) {
+            const int side = brace.shield.side;
+            char shove[224];
+            BraceShove(side, owner, mass, brace.shield.bash, shove, sizeof(shove));
+            NoteGuard(weapon, owner, blade::Guard::Block, true, now);
+            weapon->cover.Set(now);
+            weapon->metId = id;  // the rest of it stays the mod's (MetHolds)
+            weapon->metAt = now;
+            weapon->metShut = false;
+            weapon->metLogged = false;
+            weapon->landed = true;
+            StartGuarding(swing::GuardingWhy::Met, owner);
+            Met met = MetBy(weapon, owner, blade::Guard::Block, Source::Met, blade::Crossing{});
+            std::memcpy(met.at, brace.shield.centre, sizeof(met.at));
+            float him[3] = {};
+            if (Read(owner + 0x180, him, sizeof(him))) {
+                float away[2];
+                if (shieldbrace::Away(him, brace.shield.centre, away)) {
+                    met.move[0] = away[0] * kBraceBlow;  // the blow's way, for its sound and feel
+                    met.move[1] = away[1] * kBraceBlow;
+                    met.move[2] = 0.0f;
+                }
+            }
+            met.twoHands = false;
+            met.swing = 0.0f;
+            met.arm = side;
+            if (braceType >= 0) met.type = braceType;
+            CountAttack(blade::Guard::Block, false);
+            if (!g_arms.shield[side]) {
+                // Its own block sound even when the forearm guards are not on (ShowMet asks g_arms).
+                shieldsound::GuardMet(side, brace.shield.name, owner, met.at, kBraceBlow, false, "the brace");
+            }
+            ShowMet(met, 0.0f, nullptr);
+            Log("shield brace: %s by %llX (his gadget type %d, can Jin block it %d) met by %s (the %s hand; its "
+                "face %.0f deg off him, %.0f cm from him): BLOCKED, no damage; %s",
+                shieldbrace::KindName(bashKind), static_cast<unsigned long long>(owner), braceType, canBlock,
+                brace.shield.name, unarmed::HandName(side), brace.facing.off, brace.facing.distance, shove);
+            return true;
+        }
+        char shieldWas[160] = "";
+        if (brace.held) {
+            std::snprintf(shieldWas, sizeof(shieldWas), " (%s in the %s hand: its face %.0f deg off him, %.0f cm from him)",
+                          brace.shield.name, unarmed::HandName(brace.shield.side), brace.facing.off,
+                          brace.facing.distance);
+        }
+        Log("shield brace: %s by %llX (his gadget type %d, can Jin block it %d): NOT braced: %s%s; left to the "
+            "guards (the blade: %s)",
+            shieldbrace::KindName(bashKind), static_cast<unsigned long long>(owner), braceType, canBlock, no,
+            shieldWas, held ? blade::Name(guard) : "none in the hand");
+    }
     // The forearms (hand_to_hand.txt): one of them takes it when it is the nearest guard that
     // met it. The mod meets it: no LB here (the katana may be stored; LB would draw it).
     if (arms) {
@@ -1879,6 +2033,20 @@ bool Meets(uintptr_t request) {
             if (g_arms.shield[side] && (armGuard == blade::Guard::Soft || armGuard == blade::Guard::Perfect)) {
                 NoteShieldParry(owner, side, armGuard, armSwing, g_arms.shieldName[side]);
             }
+            // 2026-12-18: a held shield's guard met a bash (ShieldBrace.h): its impact too.
+            if (g_arms.shield[side] && shieldbrace::IsBash(bashKind)) {
+                realhit::HeldShieldNow s;
+                const shieldbash::Config config = realhit::HeldShield(side, &s) ? s.bash : shieldbash::Config{};
+                if (config.brace) {
+                    char shove[224];
+                    BraceShove(side, owner,
+                               recoil::Mass(recoil::ClassOf(braceType >= 0 ? braceType : weapon->type, weapon->length)),
+                               config, shove, sizeof(shove));
+                    Log("shield brace: %s by %llX met by the shield's own guard (%s): %s",
+                        shieldbrace::KindName(bashKind), static_cast<unsigned long long>(owner),
+                        blade::Name(armGuard), shove);
+                }
+            }
             weapon->cover.Set(now);
             weapon->metId = id;  // the rest of it stays the mod's (MetHolds)
             weapon->metAt = now;
@@ -1897,6 +2065,17 @@ bool Meets(uintptr_t request) {
         }
     }
     if (guard == blade::Guard::None) {
+        // 2026-12-18 (ShieldBrace.h): an ordinary strike that lands past a held shield turned toward
+        // him is not braced (only bashes are); said, so a bash the game calls blockable shows here.
+        if (!shieldbrace::IsBash(bashKind)) {
+            const Brace past = BraceToward(owner);
+            if (past.held && past.facing.ok) {
+                Log("shield brace: an ordinary strike by %llX (his gadget type %d, can Jin block it %d) LANDS past "
+                    "%s (the %s hand; its face %.0f deg off him, %.0f cm from him): not a bash, the guards' alone",
+                    static_cast<unsigned long long>(owner), braceType, canBlock, past.shield.name,
+                    unarmed::HandName(past.shield.side), past.facing.off, past.facing.distance);
+            }
+        }
         LogArmsMissed(weapon, owner, now);
         NoteHitNotMet(owner, held ? "the blade did not meet it" : "no blade", -1.0, now);
         weapon->unmetAt = now;  // it struck: no guard is judged against it now (Press)
@@ -1919,7 +2098,43 @@ bool Meets(uintptr_t request) {
     return true;
 }
 
+// The down is the dying (JinDown.h, 2026-12-18): with final death, an attack's blow on the downed
+// samurai (an enemy's weapon, an arrow) is dropped here (no damage, no reaction: the game's down is
+// not started again) and brings the death closer (SpiritGame.cpp OnDownHit); the downed update's
+// own killing hit (`from`, its return address) and a pair's kill move go to the game. The game's
+// thread only, as Meets.
+bool DropOnDown(uintptr_t request, uintptr_t from) {
+    if (!realhit::JinIsDowned() || GetCurrentThreadId() != g_thread.load(std::memory_order_relaxed) || !g_jin) {
+        return false;
+    }
+    uintptr_t target = 0, address = 0;
+    uint32_t id = kNoId;
+    if (!ReadValue(request + kTarget, &target) || target != g_jin) {
+        return false;
+    }
+    const uintptr_t killReturn = spirit::DownKillReturn();
+    const bool fromDownEnd = killReturn && from == killReturn;
+    // The striker: an attack's hit (an id), by the owner of its weapon, or its thing (an arrow's)
+    // when that is no weapon of a person's. Without an id (a fall, fire): none, as before.
+    uintptr_t striker = 0;
+    if (!fromDownEnd && ReadValue(request + kBy, &address) && ReadValue(request + kId, &id) && id != kNoId &&
+        address) {
+        const uintptr_t owner = OwnerOf(address);
+        striker = owner ? owner : address;
+    }
+    if (striker == g_jin) striker = 0;
+    int32_t pair = -1;
+    uintptr_t comp = 0;
+    if (ReadValue(g_jin + 0x9C8, &comp) && comp >= 0x10000) {  // his comp, +0x10B0 its pair state
+        ReadValue(comp + 0x10B0, &pair);                         // (EnemyReaction.h kComp, kPairState)
+    }
+    return spirit::OnDownHit(striker, id, fromDownEnd, pair) == jindown::DownHit::Drop;
+}
+
 uintptr_t OnSubmit(uintptr_t request, int mode) {
+    if (DropOnDown(request, reinterpret_cast<uintptr_t>(_ReturnAddress()))) {
+        return 0;
+    }
     return Meets(request) ? 0 : g_hook.call<uintptr_t>(request, mode);
 }
 
@@ -2707,6 +2922,13 @@ void SetHeldGuard(const float* from, const float* to, bool blade) {
     }
 }
 
+bool ShieldShove(int side, float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    if (side != 0 && side != 1) return false;
+    std::lock_guard lock(g_braceLock);
+    return g_braceShove[side].At(Now(), out);
+}
+
 void SetArmGuards(const ArmGuards& arms) {
     // Said when it changes, at most every 5 s (it is off while the game has his arms, too).
     static bool said = false;
@@ -2728,6 +2950,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     shieldsound::Tick(jin);
+    hurtreact::Tick(jin);  // a real hit's sound and its `hit reaction:` line (HurtReactGame.h)
     if (jin != g_jin) {  // after a load, for example
         for (Weapon& weapon : g_weapons) {
             weapon = Weapon();

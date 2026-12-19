@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -181,6 +182,17 @@ struct Settings {
     // kBehindCone of the middle of his back) the neck may be `behind_reach` cm further.
     bool coverAssassinate = true;
     float behindReach = 10.0f;  // cm, 0 to 30
+
+    // --- The skill tree's stealth skills (2026-12-16, SkillTree.h; docs/JUTSU-TREE.md 3) ------
+    // Words of their own so the tree can move them (Kagebashiri, Mimi, Kasumi); the defaults are
+    // the numbers before the tree.
+    float creepSpeed = 150.0f;  // cm/s: under this a creep (kCreepSpeed; 100 to 250)
+    float crouchRun = 1.0f;     // a crouched run's noticing: notice_stand times this (0.5 to 1)
+    float tellGapS = 4.0f;      // s at least between two tells (kTellGapMs; 1 to 10)
+    // A grace: each enemy's meter for the samurai fills at `grace_scale` for his first `grace` s of
+    // noticing (0: none; 0 to 3 s; the scale 0.1 to 1). GraceBook below.
+    float graceS = 0.0f;
+    float graceScale = 0.5f;
 };
 
 inline float Clamp(float v, float lo, float hi) { return v >= lo ? (v <= hi ? v : hi) : lo; }
@@ -221,6 +233,11 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "tell_strength")) s.tellStrength = value;
         else if (!std::strcmp(name, "cover_assassinate")) s.coverAssassinate = value != 0.0f;
         else if (!std::strcmp(name, "behind_reach")) s.behindReach = value;
+        else if (!std::strcmp(name, "creep_speed")) s.creepSpeed = value;
+        else if (!std::strcmp(name, "crouch_run")) s.crouchRun = value;
+        else if (!std::strcmp(name, "tell_gap")) s.tellGapS = value;
+        else if (!std::strcmp(name, "grace")) s.graceS = value;
+        else if (!std::strcmp(name, "grace_scale")) s.graceScale = value;
     }
     s.bodyDrop = Clamp(s.bodyDrop, 10.0f, 80.0f);
     s.notice = Clamp(s.notice, 0.1f, 1.0f);
@@ -235,6 +252,11 @@ inline Settings Parse(const std::string& text) {
     s.tellAt = Clamp(s.tellAt, 0.05f, 0.9f);
     s.tellStrength = Clamp(s.tellStrength, 0.05f, 1.0f);
     s.behindReach = Clamp(s.behindReach, 0.0f, 30.0f);
+    s.creepSpeed = std::isfinite(s.creepSpeed) ? Clamp(s.creepSpeed, 100.0f, 250.0f) : 150.0f;
+    s.crouchRun = std::isfinite(s.crouchRun) ? Clamp(s.crouchRun, 0.5f, 1.0f) : 1.0f;
+    s.tellGapS = std::isfinite(s.tellGapS) ? Clamp(s.tellGapS, 1.0f, 10.0f) : 4.0f;
+    s.graceS = std::isfinite(s.graceS) ? Clamp(s.graceS, 0.0f, 3.0f) : 0.0f;
+    s.graceScale = std::isfinite(s.graceScale) ? Clamp(s.graceScale, 0.1f, 1.0f) : 0.5f;
     return s;
 }
 
@@ -281,9 +303,11 @@ inline constexpr float kSprintSpeed = 500.0f;  // cm/s: at or over this, a sprin
 
 enum class Gait : uint8_t { Unknown, Creep, Walk, Run, Sprint };
 
-inline Gait GaitOf(float speed) {
+// `creep`: sneak.txt's creep_speed (the tree's Kagebashiri raises it).
+inline Gait GaitOf(float speed, float creep = kCreepSpeed) {
     if (!std::isfinite(speed) || speed < 0.0f) return Gait::Unknown;
-    if (speed < kCreepSpeed) return Gait::Creep;
+    if (!std::isfinite(creep) || creep <= 0.0f) creep = kCreepSpeed;
+    if (speed < creep) return Gait::Creep;
     if (speed < kRunSpeed) return Gait::Walk;
     if (speed < kSprintSpeed) return Gait::Run;
     return Gait::Sprint;
@@ -314,24 +338,35 @@ struct NoticeWhy {
     Gait gait = Gait::Unknown;
     bool duck = false;   // notice_duck applied
     bool cover = false;  // notice_cover applied
+    float quiet = 1.0f;  // the worn gear's Quiet perk (GearQuiet), applied when under 1
 };
 
 inline constexpr float kLeastScale = 0.05f;  // the product never goes under this
 
+// Equipment v2 (perks.txt; docs/MACRO-LOOP.md 4.3): the worn gear's Quiet perk as one multiplier on
+// the noticing (Gear.h QuietScale: 1 - the pieces' Quiet, 0.5 to 1), set by the gear's side
+// (GearGame.cpp) when the worn pieces change; 1 with no Quiet worn. Any thread.
+inline std::atomic<float>& GearQuiet() {
+    static std::atomic<float> scale{1.0f};
+    return scale;
+}
+
 // The noticing's multiplier (SneakNotice.cpp OnRate):
-//   crouched: `notice` at a creep or a walk; a crouch-run is as loud as standing (`notice_stand`),
-//             a sprint `notice_sprint`;
+//   crouched: `notice` at a creep or a walk; a crouch-run is as loud as standing (`notice_stand`,
+//             times `crouch_run`), a sprint `notice_sprint`;
 //   standing: a creep `notice_creep` (quiet movement counts as sneaking), a walk or speed not
 //             known `notice_stand`, a run `notice_run`, a sprint `notice_sprint`;
 //   then times `notice_duck` when crouched and the player's head is down by `duck_share`, and
-//   times `notice_cover` in the game's hidden stance. Each 0.1 to 1; the product 0.05 to 1.
+//   times `notice_cover` in the game's hidden stance, and times the worn gear's Quiet (GearQuiet,
+//   0.5 to 1). Each 0.1 to 1; the product 0.05 to 1.
 inline NoticeWhy NoticeScaleFor(const Settings& s, const Posture& p) {
     const auto clean = [](float n) { return std::isfinite(n) ? Clamp(n, 0.1f, 1.0f) : 1.0f; };
     NoticeWhy w;
-    w.gait = GaitOf(p.speed);
+    w.gait = GaitOf(p.speed, s.creepSpeed);
     if (p.crouched) {
+        const float crouchRun = std::isfinite(s.crouchRun) ? Clamp(s.crouchRun, 0.5f, 1.0f) : 1.0f;
         w.base = w.gait == Gait::Sprint ? clean(s.noticeSprint)
-                 : w.gait == Gait::Run  ? clean(s.noticeStand)
+                 : w.gait == Gait::Run  ? clean(clean(s.noticeStand) * crouchRun)
                                         : clean(s.notice);
     } else {
         w.base = w.gait == Gait::Creep    ? clean(s.noticeCreep)
@@ -344,6 +379,9 @@ inline NoticeWhy NoticeScaleFor(const Settings& s, const Posture& p) {
     if (w.duck) scale *= clean(s.noticeDuck);
     w.cover = p.cover;
     if (w.cover) scale *= clean(s.noticeCover);
+    const float quiet = GearQuiet().load(std::memory_order_relaxed);
+    w.quiet = std::isfinite(quiet) ? Clamp(quiet, 0.5f, 1.0f) : 1.0f;
+    scale *= w.quiet;
     w.scale = Clamp(scale, kLeastScale, 1.0f);
     return w;
 }
@@ -404,8 +442,56 @@ inline const char* CoverName(int stance, uint64_t setKey) {
 // kTellGapMs, and never in a fight (every meter is full there, and the fight has its own sting).
 inline constexpr uint64_t kTellGapMs = 4000;
 
-inline bool TellNow(bool on, bool fight, uint64_t now, uint64_t lastMs) {
-    return on && !fight && (lastMs == 0 || now < lastMs || now - lastMs >= kTellGapMs);
+// `gapMs`: sneak.txt's tell_gap (the tree's Mimi shortens it).
+inline bool TellNow(bool on, bool fight, uint64_t now, uint64_t lastMs, uint64_t gapMs = kTellGapMs) {
+    return on && !fight && (lastMs == 0 || now < lastMs || now - lastMs >= gapMs);
+}
+
+inline uint64_t TellGapMs(const Settings& s) {
+    const float g = std::isfinite(s.tellGapS) ? Clamp(s.tellGapS, 1.0f, 10.0f) : 4.0f;
+    return static_cast<uint64_t>(g * 1000.0f + 0.5f);
+}
+
+// --- The grace (the skill tree's Kasumi, 2026-12-16) -----------------------------------------
+// Each onlooker's first noticing of the samurai: his meter fills at `grace_scale` for his first
+// `grace` s (SneakNotice.cpp OnRate). An onlooker whose meter has not filled for kGraceForgetMs
+// starts a new grace when he notices again. A fixed book of kGraceSlots: the one longest quiet is
+// taken for a new onlooker. Plain data: the caller keeps it behind its own lock.
+inline constexpr int kGraceSlots = 32;
+inline constexpr uint64_t kGraceForgetMs = 3000;
+
+class GraceBook {
+public:
+    // When `who` began noticing (now, if this is his first fill or the first after a quiet).
+    uint64_t FirstSeen(uintptr_t who, uint64_t now) {
+        int free = -1;
+        for (int i = 0; i < kGraceSlots; ++i) {
+            Slot& s = slots_[i];
+            if (s.who == who && who != 0) {
+                if (now < s.last || now - s.last > kGraceForgetMs) s.first = now;
+                s.last = now;
+                return s.first;
+            }
+            if (free < 0 || s.who == 0 || (slots_[free].who != 0 && s.last < slots_[free].last)) free = i;
+        }
+        if (free >= 0) slots_[free] = Slot{who, now, now};
+        return now;
+    }
+
+private:
+    struct Slot {
+        uintptr_t who = 0;
+        uint64_t first = 0;
+        uint64_t last = 0;
+    };
+    Slot slots_[kGraceSlots];
+};
+
+// The grace's multiplier for a fill now, `firstMs` when that onlooker began (1: none).
+inline float GraceScale(uint64_t now, uint64_t firstMs, float graceS, float scale) {
+    if (!std::isfinite(graceS) || graceS <= 0.0f || now < firstMs) return 1.0f;
+    if (static_cast<float>(now - firstMs) >= graceS * 1000.0f) return 1.0f;
+    return std::isfinite(scale) ? Clamp(scale, 0.1f, 1.0f) : 1.0f;
 }
 
 // Assassinations from cover: the tanto's neck touch is armed when the player's own body is down

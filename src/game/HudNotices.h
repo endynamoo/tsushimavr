@@ -93,11 +93,16 @@ inline const char* GroupName(Group g) {
 // "STANDOFF" prompt and the button hints. The prompt itself still works; only its text is not shown.
 inline constexpr int kInputHint = 11, kStandoff = 78;
 
-// Stamped with no word about it: every item, unlock and tutorial kind, and the two above. The
-// pick-up tickers (Loot*), the objectives, the other prompts (LOW HEALTH is an Alert, 9) and the
-// story's titles stay the game's.
+// The pick-up tickers: Loot 26, LootAmmo 27, LootCommon 28, LootUncommon 29, LootRare 30 and
+// IngredientCollected 52. The owner, 2026-12-18 (bout 407): "When I picked up a resource the game's
+// resource banner pops up really big in white" and "it blocks the view substantially".
+inline bool PickupKind(int kind) { return (kind >= 26 && kind <= 30) || kind == 52; }
+
+// Stamped with no word about it: every item, unlock and tutorial kind, the two above, and the
+// pick-up tickers (bout 407). The objectives, the other prompts (LOW HEALTH is an Alert, 9) and the
+// story's titles stay the game's; `show <kind>` in items.txt brings any kind back.
 inline bool StampedByDefault(int kind) {
-    return GroupOf(kind) != Group::Other || kind == kInputHint || kind == kStandoff;
+    return GroupOf(kind) != Group::Other || kind == kInputHint || kind == kStandoff || PickupKind(kind);
 }
 
 // The name of a place entered again ("KOMODA TOWN"), at the bottom right: HerodestAdvertise,

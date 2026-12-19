@@ -26,7 +26,8 @@
 // Views (the side layout, InGameMenu.h PageContent::side: text left, rows right):
 //   Top    the totals and the five groups (a row each, with its count), Sort, Equipment
 //   Group  six entries a part (pieces numbered, read-only lines as they are); Inspect n, Next, Back
-//   Item   one piece (the Equipment page's item text); Equip or Unequip, Drop, Back
+//   Item   one piece (the Equipment page's item text); Equip or Unequip, Drop, Smith, Back
+//   Smith, Reroll  equipment v2: the Equipment page's smith's views (InGameMenuEquipment.h), its rows
 //
 // Player-facing text is gender-neutral. Pure: in_game_menu_selftest.
 
@@ -76,13 +77,15 @@ inline Group GroupOfItem(const gear::Item& item) {
     }
 }
 
-enum class View : uint8_t { Top, Group, Item };
+enum class View : uint8_t { Top, Group, Item, Smith, Reroll };
 
 inline const char* ViewName(View v) {
     switch (v) {
         case View::Top: return "top";
         case View::Group: return "group";
         case View::Item: return "item";
+        case View::Smith: return "smith";
+        case View::Reroll: return "reroll";
     }
     return "?";
 }
@@ -94,6 +97,7 @@ struct State {
     uint32_t id = 0;  // Item: the piece shown
     int part = 0;     // Next: which part of a group
     gear::SortBy sort = gear::SortBy::Newest;
+    uint32_t confirm = 0;  // equipment v2: the piece whose Salvage was pressed once (Confirm shown)
 };
 
 inline constexpr int kPerPart = 6;  // a group's entries per part (rows: + Next, Back = 8)
@@ -191,10 +195,14 @@ inline Counts CountsOf(const In& in) {
 
 // What a row asks for (its id).
 struct RowAsk {
-    enum class What : uint8_t { None, Group, Open, Next, Sort, Back, Wear, Stash, Drop, Link } what = What::None;
+    // Equipment v2: the smith's rows (InGameMenuEquipment.h ParseForge's ids).
+    enum class What : uint8_t {
+        None, Group, Open, Next, Sort, Back, Wear, Stash, Drop, Link, Smith, Rerolls, Upgrade, Reroll, Revalue, Salvage, Scrap
+    } what = What::None;
     Group group = Group::Worn;
     uint32_t id = 0;
     std::string page;
+    int perk = 0;  // Reroll, Revalue: the perk's place
 };
 
 inline const char* WhatName(RowAsk::What w) {
@@ -209,6 +217,13 @@ inline const char* WhatName(RowAsk::What w) {
         case RowAsk::What::Stash: return "unequip";
         case RowAsk::What::Drop: return "drop";
         case RowAsk::What::Link: return "link";
+        case RowAsk::What::Smith: return "smith";
+        case RowAsk::What::Rerolls: return "rerolls";
+        case RowAsk::What::Upgrade: return "upgrade";
+        case RowAsk::What::Reroll: return "reroll";
+        case RowAsk::What::Revalue: return "revalue";
+        case RowAsk::What::Salvage: return "salvage";
+        case RowAsk::What::Scrap: return "salvage (confirmed)";
     }
     return "?";
 }
@@ -252,14 +267,47 @@ inline RowAsk ParseRow(const std::string& id) {
         a.page = id.substr(5);
     } else if (idAfter("open:", RowAsk::What::Open) || idAfter("wear:", RowAsk::What::Wear) ||
                idAfter("stash:", RowAsk::What::Stash) || idAfter("drop:", RowAsk::What::Drop)) {
+    } else {
+        // Equipment v2: the smith's rows, as the Equipment page's.
+        equip::RowAsk::What w = equip::RowAsk::What::None;
+        uint32_t piece = 0;
+        int perk = 0;
+        if (equip::ParseForge(id, &w, &piece, &perk)) {
+            a.id = piece;
+            a.perk = perk;
+            switch (w) {
+                case equip::RowAsk::What::Smith: a.what = RowAsk::What::Smith; break;
+                case equip::RowAsk::What::Rerolls: a.what = RowAsk::What::Rerolls; break;
+                case equip::RowAsk::What::Upgrade: a.what = RowAsk::What::Upgrade; break;
+                case equip::RowAsk::What::Reroll: a.what = RowAsk::What::Reroll; break;
+                case equip::RowAsk::What::Revalue: a.what = RowAsk::What::Revalue; break;
+                case equip::RowAsk::What::Salvage: a.what = RowAsk::What::Salvage; break;
+                case equip::RowAsk::What::Scrap: a.what = RowAsk::What::Scrap; break;
+                default: a.id = 0; break;
+            }
+        }
     }
     return a;
 }
 
-// The view a navigation row leads to (Group, Open, Next, Sort, Back); the actions leave the view
-// to AfterAction.
+// The view a navigation row leads to (Group, Open, Next, Sort, Back; equipment v2: Smith, Rerolls,
+// and Salvage's first press, which shows Confirm); the actions leave the view to AfterAction.
 inline void Navigate(State* s, const RowAsk& a) {
+    if (a.what != RowAsk::What::Salvage) s->confirm = 0;
     switch (a.what) {
+        case RowAsk::What::Smith:
+            s->view = View::Smith;
+            s->id = a.id;
+            break;
+        case RowAsk::What::Rerolls:
+            s->view = View::Reroll;
+            s->id = a.id;
+            break;
+        case RowAsk::What::Salvage:
+            s->view = View::Smith;
+            s->id = a.id;
+            s->confirm = a.id;
+            break;
         case RowAsk::What::Group:
             s->view = View::Group;
             s->group = a.group;
@@ -288,11 +336,13 @@ inline void Navigate(State* s, const RowAsk& a) {
     }
 }
 
-// After an Equip, Unequip or Drop was asked: back to the group the piece was in (it has moved).
+// After an Equip, Unequip, Drop or Salvage was asked: back to the group the piece was in (it has
+// moved). (Upgrade and Reroll keep the view: the piece stays where it is.)
 inline void AfterAction(State* s) {
     s->view = View::Group;
     s->id = 0;
     s->part = 0;
+    s->confirm = 0;
 }
 
 namespace detail {
@@ -343,8 +393,11 @@ inline PageContent Build(const State& st, const In& in) {
             } else if (gameinv::Reads(in.mode)) {
                 p.lines.push_back(equip::detail::GameNotRead(in));
             }
-            p.lines.push_back(StatsText(inv));
+            p.lines.push_back(StatsLine(inv, in.kiLine));
             p.lines.push_back("Pick a group, then a piece to inspect it.");
+            p.art = "satchel";  // the satchel's picture, how full it is beside it
+            p.artCaption = std::to_string(c.carried) + " / " + std::to_string(gear::kSatchelSize);
+            p.artNote = "carried";
             if (!in.last.empty()) p.lines.push_back(in.last);
             readOnly(&p);
             for (int k = 0; k < kGroups; ++k) {
@@ -390,6 +443,23 @@ inline PageContent Build(const State& st, const In& in) {
                 const std::string n = std::to_string(++number);
                 p.lines.push_back(n + ". " + e.text);
                 detail::Row(&p, "open:" + std::to_string(e.id), "Inspect " + n + (e.fresh ? " (new)" : ""));
+                gear::Item item;
+                if (in.inv && equip::Find(*in.inv, e.id, nullptr, nullptr, &item)) {
+                    SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
+                    p.rows.back().icon = ItemIcon(item);
+                    // The piece as a picture (InGameMenu.h grid) standing for its line: its rarity's
+                    // frame, its Ki level under it; its line under the grid while its row is lit.
+                    GridCell cell;
+                    cell.icon = ItemIcon(item);
+                    cell.frame = static_cast<int>(item.rarity);
+                    cell.caption = "Ki " + std::to_string(item.level);
+                    cell.badge = e.fresh ? "NEW" : n;
+                    cell.line = static_cast<int>(p.lines.size()) - 1;
+                    cell.row = "open:" + std::to_string(e.id);
+                    cell.detail = e.text;
+                    if (in.models) cell.mesh = itemmodel::MeshOf(item);
+                    p.grid.push_back(cell);
+                }
             }
             if (entries.empty()) {
                 switch (st.group) {
@@ -408,6 +478,7 @@ inline PageContent Build(const State& st, const In& in) {
             if (!in.last.empty()) p.lines.push_back(in.last);
             if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             detail::Row(&p, "back", "Back");
+            AddGridModels(&p);
             break;
         }
         case View::Item: {
@@ -427,6 +498,11 @@ inline PageContent Build(const State& st, const In& in) {
             }
             p.title = text.title;
             p.lines = text.lines;
+            p.lineIcons = text.lineIcons;
+            p.art = text.art;
+            p.artFrame = text.artFrame;
+            p.artCaption = text.artCaption;
+            p.artNote = text.artNote;
             const bool worn = slot != gear::Slot::Count;
             const std::string id = std::to_string(item.id);
             if (worn) {
@@ -439,8 +515,29 @@ inline PageContent Build(const State& st, const In& in) {
                 detail::Row(&p, "wear:" + id, "Equip", acts && to != gear::Slot::Count && !refused);
             }
             detail::Row(&p, "drop:" + id, "Drop", acts);
+            equip::detail::IconRow(&p, "smith:" + id, "Smith", in.forge && in.gearOn, "fortify");  // equipment v2
             detail::Row(&p, "back", "Back");
             if (!acts) readOnly(&p);
+            break;
+        }
+        case View::Smith:
+        case View::Reroll: {
+            // Equipment v2: the Equipment page's smith's views; Back to the piece.
+            gear::Slot slot = gear::Slot::Count;
+            gear::Item item;
+            if (!equip::Find(inv, st.id, &slot, nullptr, &item)) {
+                p.title = kPageName;
+                p.lines.push_back("That piece is no longer there.");
+                if (!in.last.empty()) p.lines.push_back(in.last);
+                detail::Row(&p, "back", "Back");
+                break;
+            }
+            if (st.view == View::Smith) {
+                equip::detail::SmithView(&p, item, slot != gear::Slot::Count, in, st.confirm == item.id,
+                                         "open:" + std::to_string(item.id));
+            } else {
+                equip::detail::RerollView(&p, item, in);
+            }
             break;
         }
     }

@@ -6,7 +6,12 @@
 #include <cmath>
 #include <cstdio>
 
+#include <cstring>
+#include <vector>
+
 #include "game/HeroRig.h"
+#include "game/RigMap.h"
+#include "game/WeaponJoint.h"
 #include "xr/FreezePrompt.h"
 
 using namespace tsv;
@@ -267,8 +272,234 @@ void FreezeChecks() {
 
 }  // namespace
 
+// The role map (RigMap.h) on a rig built like the heroine's: the 83 roles at her numbers (4 foot
+// helpers she has none of), 511 more of his names elsewhere, her 68 own joints after her head (her
+// face), his 65 own (the 4 helpers and 61 of his face) nowhere.
+struct Rigs {
+    std::vector<uint64_t> his, hers;
+};
+Rigs MakeRigs() {
+    namespace ap = appearance;
+    Rigs r;
+    r.his.resize(rigmap::kJin);
+    for (uint32_t i = 0; i < rigmap::kJin; ++i) r.his[i] = 0x5000000ull + i;
+    std::vector<bool> role(rigmap::kJin, false);
+    for (const ap::Role& x : ap::kRoles) {
+        r.his[x.jin] = x.hash;
+        role[x.jin] = true;
+    }
+    r.hers.assign(ap::kHeroineJoints, 0);
+    std::vector<bool> used(ap::kHeroineJoints, false);
+    for (const ap::Role& x : ap::kRoles) {
+        if (x.heroine < 0) continue;
+        r.hers[x.heroine] = x.hash;
+        used[x.heroine] = true;
+    }
+    for (uint32_t j = 17; j < 17 + 68; ++j) {
+        r.hers[j] = 0x9000000ull + j;  // her own (her face)
+        used[j] = true;
+    }
+    int hisOnly = 0;
+    uint32_t next = 0;
+    for (uint32_t i = 0; i < rigmap::kJin; ++i) {
+        if (role[i]) continue;
+        if (i >= 19 && hisOnly < 61) {
+            ++hisOnly;  // his own (his face)
+            continue;
+        }
+        while (next < ap::kHeroineJoints && used[next]) ++next;
+        if (next >= ap::kHeroineJoints) break;
+        r.hers[next] = r.his[i];
+        used[next] = true;
+    }
+    return r;
+}
+
+void Translation(float* m, float x, float y, float z) {
+    std::memset(m, 0, 16 * sizeof(float));
+    m[0] = m[5] = m[10] = m[15] = 1.0f;
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+}
+
+bool Near3(const float* a, float x, float y, float z) {
+    return std::fabs(a[0] - x) < 1e-3f && std::fabs(a[1] - y) < 1e-3f && std::fabs(a[2] - z) < 1e-3f;
+}
+
+void RigMapChecks() {
+    namespace ap = appearance;
+    const Rigs r = MakeRigs();
+    rigmap::Map m;
+    Check("map: built", rigmap::Build(r.his.data(), rigmap::kJin, r.hers.data(), ap::kHeroineJoints, &m));
+    Check("map: 590 shared, 65 his own, 68 hers", m.shared == 590 && m.hisOnly == 65 && m.itsOnly == 68);
+    Check("map: every needed role (the 4 foot helpers optional), many elsewhere",
+          m.kind == ap::RigKind::Remapped && m.missing == 0 && m.moved > 70);
+    Check("map: usable", rigmap::Usable(m));
+    // The early read's check (fix/heroine-body): a rig's names, not zeros or repeats.
+    Check("names: his rig's names look valid", rigmap::NamesLookValid(r.his.data(), rigmap::kJin));
+    {
+        std::vector<uint64_t> bad(r.his.begin(), r.his.end());
+        bad[10] = 0;
+        Check("names: a zero is not a rig", !rigmap::NamesLookValid(bad.data(), rigmap::kJin));
+        bad[10] = bad[11];
+        Check("names: a repeat is not a rig", !rigmap::NamesLookValid(bad.data(), rigmap::kJin));
+        Check("names: none is not a rig", !rigmap::NamesLookValid(nullptr, 0));
+    }
+    Check("map: her R hand at his number", m.fromJin[561] == 582 && m.toJin[582] == 561);
+    Check("map: her face follows her head", m.follows[17] == 16 && m.follows[84] == 16 && m.follows[16] == -1);
+    Check("map: his own stand-ins are shared joints", m.fromJin[m.standIn[20]] >= 0 && m.standIn[18] == 18);
+    // His numbers on her palette, for the readers outside the pose hook (GrassTouchGame.cpp's arms,
+    // CameraProbe.cpp's head fallback: RigMapGame.h WornJoint).
+    Check("worn: his R hand is her 582, his head her 16", rigmap::WornOf(m, 561) == 582 && rigmap::WornOf(m, 18) == 16);
+    Check("worn: one of his own joints is her joint for its stand-in",
+          rigmap::WornOf(m, 20) == m.fromJin[m.standIn[20]] && rigmap::WornOf(m, 20) >= 0);
+    Check("worn: the root's -1 and numbers past his rig unchanged",
+          rigmap::WornOf(m, -1) == -1 && rigmap::WornOf(m, 700) == 700);
+    {
+        rigmap::Map own;
+        rigmap::Build(r.his.data(), rigmap::kJin, r.his.data(), rigmap::kJin, &own);
+        bool same = true;
+        for (int i = 0; i < static_cast<int>(rigmap::kJin); ++i) same = same && rigmap::WornOf(own, i) == i;
+        Check("worn: on his own rig every joint is itself", same);
+    }
+    // The weapons' joints (WeaponJoint.h, the owner 2026-12-18: the katana and the tanto broke on her
+    // rig): his numbers written into a thing on her rig go to her joints of the same names, and a
+    // thing's number read on her rig comes back as his.
+    {
+        Check("weapons: the scabbard 592 is her 606, the sheath 594 her 608",
+              weapons::WornFor(&m, 592) == 606u && weapons::WornFor(&m, 594) == 608u);
+        Check("weapons: prop 1 637 is her 639, prop 2 639 her 641",
+              weapons::WornFor(&m, 637) == 639u && weapons::WornFor(&m, 639) == 641u);
+        Check("weapons: the back 5 is her 4, the hands 513/561 her 543/582",
+              weapons::WornFor(&m, 5) == 4u && weapons::WornFor(&m, 513) == 543u && weapons::WornFor(&m, 561) == 582u);
+        Check("weapons: read back, her 606/608/639/641/4 are his 592/594/637/639/5",
+              weapons::HisFor(&m, 606) == 592u && weapons::HisFor(&m, 608) == 594u && weapons::HisFor(&m, 639) == 637u &&
+                  weapons::HisFor(&m, 641) == 639u && weapons::HisFor(&m, 4) == 5u);
+        // The bug itself: his numbers on her rig are other bones (a finger, her prop 1).
+        Check("weapons: her 592 is not his scabbard, her 639 not his prop 2",
+              weapons::HisFor(&m, 592) != 592u && weapons::HisFor(&m, 639) != 639u);
+        bool all = true, round = true;
+        for (const weapons::Named& j : weapons::kJoints) {
+            bool missing = true;
+            const uint32_t worn = weapons::WornFor(&m, j.his, &missing);
+            all = all && !missing && m.fromJin[j.his] >= 0;
+            round = round && weapons::HisFor(&m, worn) == j.his;
+        }
+        Check("weapons: every weapon joint found on her rig by name", all);
+        Check("weapons: every weapon joint goes there and back", round);
+        bool every = true;
+        for (uint32_t i = 0; i < rigmap::kJin; ++i) {
+            if (m.fromJin[i] >= 0) every = every && weapons::HisFor(&m, weapons::WornFor(&m, i)) == i;
+        }
+        Check("weapons: every shared joint goes there and back", every);
+        // Her own joint (her face, 17): read as one of hers, matching none of his; written back as itself.
+        const uint32_t own = weapons::HisFor(&m, 17);
+        Check("weapons: her own joint reads as none of his, and goes back as itself",
+              own >= static_cast<uint32_t>(rigmap::kOwnBase) && weapons::WornFor(&m, own) == 17u);
+        Check("weapons: on no joint (0xFFFFFFFF) and past her rig unchanged",
+              weapons::HisFor(&m, 0xFFFFFFFFu) == 0xFFFFFFFFu && weapons::WornFor(&m, 0xFFFFFFFFu) == 0xFFFFFFFFu &&
+                  weapons::HisFor(&m, 700) == 700u && weapons::WornFor(&m, 700) == 700u);
+        Check("weapons: no map (his own rig): every number itself",
+              weapons::WornFor(nullptr, 637) == 637u && weapons::HisFor(nullptr, 639) == 639u &&
+                  weapons::WornFor(nullptr, 0xFFFFFFFFu) == 0xFFFFFFFFu);
+        rigmap::Map own2;
+        rigmap::Build(r.his.data(), rigmap::kJin, r.his.data(), rigmap::kJin, &own2);
+        bool same = true;
+        for (const weapons::Named& j : weapons::kJoints) {
+            same = same && weapons::WornFor(&own2, j.his) == j.his && weapons::HisFor(&own2, j.his) == j.his;
+        }
+        Check("weapons: on his own rig mapped, every weapon joint itself", same);
+        // A rig without a name for his scabbard: his number back, said missing (the caller logs it).
+        std::vector<uint64_t> noScabbard = r.hers;
+        noScabbard[606] = 0x66;
+        rigmap::Map ns;
+        rigmap::Build(r.his.data(), rigmap::kJin, noScabbard.data(), ap::kHeroineJoints, &ns);
+        bool missing = false;
+        const uint32_t got = weapons::WornFor(&ns, 592, &missing);
+        Check("weapons: a weapon joint the rig has no name for: stood in, not missing",
+              !missing && got == static_cast<uint32_t>(rigmap::WornOf(ns, 592)) && ns.fromJin[592] < 0);
+    }
+
+    std::vector<float> hers(ap::kHeroineJoints * 16), copy(rigmap::kJin * 16), before;
+    for (uint32_t j = 0; j < ap::kHeroineJoints; ++j) {
+        Translation(&hers[j * 16], static_cast<float>(j), 2.0f * j, 3.0f * j);
+    }
+    rigmap::Gather(m, hers.data(), copy.data());
+    Check("gather: her R hand (582) at his 561", Near3(&copy[561 * 16 + 12], 582.0f, 1164.0f, 1746.0f));
+    Check("gather: her head (16) at his 18", Near3(&copy[18 * 16 + 12], 16.0f, 32.0f, 48.0f));
+    before = copy;
+    // The body code's edit: the head turned 90 degrees about z and moved 10 cm forward.
+    float* head = &copy[18 * 16];
+    const float hx = head[12], hy = head[13], hz = head[14];
+    float turned[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, hx + 10.0f, hy, hz, 1};
+    std::memcpy(head, turned, sizeof(turned));
+    Translation(&copy[561 * 16], 1.0f, 2.0f, 3.0f);  // the hand put somewhere
+    const std::vector<float> herBefore = hers;
+    const int moved = rigmap::Scatter(m, before.data(), copy.data(), hers.data());
+    Check("scatter: the shared joints back at her numbers",
+          Near3(&hers[582 * 16 + 12], 1.0f, 2.0f, 3.0f) && Near3(&hers[16 * 16 + 12], hx + 10.0f, hy, hz));
+    // Her face joint 20 was 4 cm (x), 8 (y), 12 (z) from her head: now turned with it and moved.
+    const float* face = &hers[20 * 16];
+    Check("scatter: her own joints moved with the head (68)", moved == 68 &&
+                                                                 Near3(face + 12, hx + 10.0f - 8.0f, hy + 4.0f, hz + 12.0f) &&
+                                                                 std::fabs(face[1] - 1.0f) < 1e-4f);
+    Check("scatter: a joint of hers far from the edit kept",
+          std::memcmp(&hers[0], &herBefore[0], 16 * sizeof(float)) == 0);
+
+    // Her blocks (kHeroineBlocks): her own joints follow the innermost block's joint. Her last
+    // joint (657) a helper of her own under her chest, a twist joint of her own in her forearm.
+    {
+        std::vector<uint64_t> withHelpers = r.hers;
+        withHelpers[657] = 0x9900001ull;
+        withHelpers[538] = 0x9900002ull;
+        rigmap::Map b, n;
+        rigmap::Build(r.his.data(), rigmap::kJin, withHelpers.data(), ap::kHeroineJoints, &b, rigmap::kHeroineBlocks,
+                      rigmap::kHeroineBlockCount);
+        rigmap::Build(r.his.data(), rigmap::kJin, withHelpers.data(), ap::kHeroineJoints, &n);
+        Check("blocks: her 657 follows her chest (8), her twist her forearm (537), her face her head (16)",
+              b.follows[657] == 8 && b.follows[538] == 537 && b.follows[40] == 16 && b.byBlock == 70);
+        Check("blocks: without them, the nearest shared joint before", n.follows[657] == 656 && n.byBlock == 0 &&
+                                                                          n.follows[538] == 537);
+        Check("blocks: still usable", rigmap::Usable(b));
+        bool valid = true;
+        for (const rigmap::Block& x : rigmap::kHeroineBlocks) {
+            bool role = false;
+            for (const ap::Role& y : ap::kRoles) role = role || y.heroine == x.joint;
+            valid = valid && role && x.ranges[0].first == x.joint && x.ranges[0].last < 658;
+        }
+        Check("blocks: each a role's joint, its subtree from it", valid);
+    }
+
+    // His own rig: every joint at its own number.
+    rigmap::Map self;
+    rigmap::Build(r.his.data(), rigmap::kJin, r.his.data(), rigmap::kJin, &self);
+    Check("map: his own rig is his", self.kind == ap::RigKind::Jin && self.shared == 655 && rigmap::Usable(self));
+    // A rig without her L hand: refused.
+    std::vector<uint64_t> handless = r.hers;
+    handless[543] = 0x77;
+    rigmap::Map no;
+    rigmap::Build(r.his.data(), rigmap::kJin, handless.data(), ap::kHeroineJoints, &no);
+    Check("map: a needed role missing is not usable", no.kind == ap::RigKind::Partial && !rigmap::Usable(no));
+    Check("map: his table not 655, nothing", !rigmap::Build(r.his.data(), 650, r.hers.data(), 658, &no) &&
+                                                 !rigmap::Usable(no));
+
+    // The filter: her jobs the body's only while her rig is mapped.
+    using herorig::Use;
+    herorig::RigFilter f;
+    bool changed = false;
+    Check("filter: her 658 ignored without the map", f.Note(658, 1000, false) == Use::Ignore);
+    Check("filter: her 658 the body's with it", f.Note(658, 1016, false, &changed, 658) == Use::Mapped && changed &&
+                                                    f.state == Use::Mapped);
+    Check("filter: the grown Jin's still his", f.Note(herorig::kGrownJoints, 1032, false, nullptr, 658) == Use::Grown);
+    Check("filter: an enemy's 650 still ignored", f.Note(650, 1048, false, nullptr, 658) == Use::Ignore);
+    Check("filter: never a map of 655 or 634", f.Note(634, 1064, true, nullptr, 634) != Use::Mapped &&
+                                                   f.Note(herorig::kGrownJoints, 1080, true, nullptr, 655) == Use::Grown);
+}
+
 int main() {
     RigChecks();
+    RigMapChecks();
     FilterChecks();
     PaletteChecks();
     FreezeChecks();

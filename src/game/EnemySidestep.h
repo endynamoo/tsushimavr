@@ -199,6 +199,11 @@ struct Holds {
         uintptr_t movement = 0;  // the movement of kind 7 it was asked for with
         uint64_t since = 0;
         int held = 0;          // his AI's requests that waited
+        // Where he stood when it started (x, y, z), for "how far it carried him" at its end
+        // (enemy_react.txt dodge_cm, 2026-12-18); `stretch` the direction's length asked.
+        float from[3] = {};
+        bool fromKnown = false;
+        float stretch = 1.0f;
     };
     Entry entries[kMost];
 
@@ -236,7 +241,12 @@ struct Holds {
                 }
             }
         }
-        *slot = Entry{ctrl, person, action, movement, now, 0};
+        *slot = Entry{};
+        slot->ctrl = ctrl;
+        slot->person = person;
+        slot->action = action;
+        slot->movement = movement;
+        slot->since = now;
         return slot;
     }
     void Remove(Entry* e) {

@@ -15,11 +15,13 @@
 #include "common/Log.h"
 #include "game/HeapWatchGame.h"
 #include "game/BlockHit.h"     // GameTimeScale
+#include "game/BloodGame.h"    // Bloodless (blood.txt none)
 #include "game/DeathProbe.h"   // the job's and the person's offsets
 #include "game/Dismember.h"    // kHeadJoint
 #include "game/GashGame.h"     // NeckSpots
 #include "game/GroundRay.h"    // CastSolid
 #include "game/RagdollDrive.h" // Clock
+#include "game/RigMapGame.h"   // HisNamesFor: his names while the heroine's model is worn
 
 // The flying head (Decap.h has the rules; docs/DECAPITATION.md the research).
 namespace tsv::decap {
@@ -114,7 +116,9 @@ void LearnJin(uintptr_t jin) {
     g_lastHash = 0;
     int32_t count = 0;
     uintptr_t hashes = 0;
-    if (RigOf(jin, &count, &hashes) && count == kJinJoints &&
+    const bool read = RigOf(jin, &count, &hashes);
+    if (read) rigmap::HisNamesFor(&count, &hashes);  // the heroine's rig worn: the hero's own names
+    if (read && count == kJinJoints &&
         Read(hashes + static_cast<uintptr_t>(kJinSkull) * 8, g_jinHead, sizeof(g_jinHead)) &&
         Read(hashes + static_cast<uintptr_t>(kJinNeck) * 8, g_jinNeck, sizeof(g_jinNeck))) {
         g_lastHash = g_jinHead[kJinHeads - 1];
@@ -314,6 +318,7 @@ int CallSpray(uintptr_t psys, uintptr_t person, uint64_t joint) {
 // One spray on `person` at `joint` (a name hash). `why` the reason when none.
 bool Spray(const Settings& s, uintptr_t person, uint64_t joint, char* why, size_t size) {
     if (!s.spray) return std::snprintf(why, size, "`head_spray off`"), false;
+    if (blood::Bloodless()) return std::snprintf(why, size, "bloodless (blood.txt none)"), false;
     if (!g_spray.ok) return std::snprintf(why, size, "the spray's code was not found"), false;
     if (g_sprayFaulted) return std::snprintf(why, size, "the spray faulted earlier"), false;
     if (!joint) return std::snprintf(why, size, "no joint for it"), false;

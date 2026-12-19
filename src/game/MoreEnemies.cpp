@@ -1631,6 +1631,9 @@ void HordeTick(const float eye[3], float yaw, bool playing) {
     if (!g_hordeReady) {
         return;
     }
+    // The headset's view for the spawn system's never-in-view rule (SpawnView.h), and what leaves
+    // Jin out of rays (the camera update's, realhit::RayIgnore: the world between the eyes and a spot).
+    if (eye && playing) spawnsys::NoteView(eye, yaw, realhit::RayIgnore());
     // The spawn system first: the frame rate (each game frame), and every member of the mod's
     // (appeared, died, retired) four times a second, before its callers look.
     spawnsys::Tick(playing);

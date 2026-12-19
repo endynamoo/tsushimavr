@@ -31,13 +31,18 @@ void SetExtra(const Settings& extra, const std::string& who);
 
 // The lethal guards: a hit on Jin that would kill him may be spared. Genjutsu's (Genjutsu.h) and
 // the training yard's (PracticeYardGame.cpp: health kept at 1 or above while it runs). A chain:
-// each `guard` set is ADDED (once; up to 4), and in the damage step's join (the game's thread,
+// each `guard` set is ADDED (once; up to 6), and in the damage step's join (the game's thread,
 // after jin_buffs.txt's own scaling) each is called in the order set, with Jin and the health
 // damage the one before left, and returns the damage to do instead (the same: unchanged). Puts
 // the damage hook in if it is not (never in safe mode); false if it is not in (the code not
 // found) or the chain is full. nullptr: every guard taken out. Any thread.
+// `order`: lower first (JinBuffs.h GuardOrder; a tie in the order set): Gofu's ward (-100, the
+// jutsu's shield: a blow it takes does nothing) before Genjutsu's death swap and the yard's (0).
 using LethalGuard = float (*)(uintptr_t jin, float damage);
-bool SetLethalGuard(LethalGuard guard);
+bool SetLethalGuard(LethalGuard guard, int order = 0);
+// Only inside a guard's call (the game's thread): the step it is asked about: a blow that lands, or
+// the game's own estimate of one still coming (JinBuffs.h StepKind), and who strikes with what.
+const DamageStep& StepNow();
 // Shuradō: Kanashibari (Kanashibari.h): any hit on Jin may be changed (a bound enemy's does
 // nothing). Called in the same join before the lethal guard, with the same rules; its own slot,
 // so Genjutsu's is kept. nullptr: none. Any thread.

@@ -164,6 +164,8 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"highlight", L"no_highlight_pipeline.txt"},  // the scabbard's highlight
     {"sparks", L"no_sparks_pipeline.txt"},        // the sparks of a block
     {"flame", L"no_flame_pipeline.txt"},          // Chi-Homura's own fire (render/FlameMath.h)
+    {"bolt", L"no_bolt_pipeline.txt"},            // Ikazuchi's lightning (render/BoltMath.h)
+    {"paper", L"no_paper_pipeline.txt"},          // Gofu's paper talismans (render/PaperMath.h)
     {"panel", L"no_panel_pipeline.txt"},          // the old world-space menu (not drawn now)
     {"gadget_meshes", L"no_gadget_meshes_pipeline.txt"},  // the torso gadgets' meshes
     {"hud", L"no_hud_pipeline.txt"},              // the HUD's quads (the floating UI, hud.txt)
@@ -185,6 +187,8 @@ inline constexpr OverlayPipeline kOverlayPipelines[] = {
     {"sharpen", L"no_sharpen_pipeline.txt"},
     // the VR main menu's realm (render/MenuRealm.h); without it, the boot's black behind the menu
     {"menu_realm", L"no_menu_realm_pipeline.txt"},
+    // the VR main menu's 3D lobby (render/MenuLobby.h); without it, the realm flat
+    {"menu_lobby", L"no_menu_lobby_pipeline.txt"},
 };
 
 // The overlay pipeline with this name, or nullptr. The window's copy of one for recordings

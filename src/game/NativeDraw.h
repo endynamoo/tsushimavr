@@ -95,6 +95,30 @@ inline constexpr float kProgress = 1.0f;  // cm of travel that counts as moving
 
 enum class Escape { None, Sheathe, Draw };
 
+// The mod's own hold of the sword where the game will not have it drawn (RidgeDraw.h, the roof's
+// ridge): why it started, and why it ended.
+enum class ModHold { None, Ridge, Refused, Kept, Restored };
+enum class ModHoldEnd { None, GameDrew, PutAway, Lost };
+inline const char* ModHoldName(ModHold why) {
+    switch (why) {
+        case ModHold::Ridge: return "a hand draw on the ridge the game did not take";
+        case ModHold::Refused: return "a hand draw the game refused";
+        case ModHold::Kept: return "the game put it away while it was in the hand";
+        case ModHold::Restored: return "lost for a moment while held (the grip still down)";
+        case ModHold::None: break;
+    }
+    return "none";
+}
+inline const char* ModHoldEndName(ModHoldEnd why) {
+    switch (why) {
+        case ModHoldEnd::GameDrew: return "the game drew it: the sword is the game's again";
+        case ModHoldEnd::PutAway: return "put back in the scabbard";
+        case ModHoldEnd::Lost: return "not known (a load, a menu or the game's body)";
+        case ModHoldEnd::None: break;
+    }
+    return "none";
+}
+
 // Once it is free, the rest of the blade (36 cm after a 60% pull) comes out by itself, on
 // the scabbard's line. It used to stop dead there and then shoot out along a fixed curve in
 // 0.21 s, up to 265 cm/s whatever the hand did: a 50 cm/s pull was overtaken by 26 cm, and
@@ -465,6 +489,15 @@ public:
         // "wipe: ENDED, the sword left the right hand"): neither the mouth nor the escape
         // puts it away while it is pinched (the holding hand's own let-go still drops it).
         bool wiping = false;
+        // The roof's ridge (RidgeDraw.h KeepOut): the game's no-weapon key is on Jin, and the game
+        // will not have its sword drawn here. A hand draw comes out anyway kModWaitMs after the
+        // press (the mod holds it: Output modHold), a sword in the hand the game puts away stays
+        // there, and one lost for a moment (the hop onto it) with the grip still down comes back.
+        // No draw is pressed while it lasts; once it ends, the game is asked to take it over.
+        bool keepOut = false;
+        // A hand draw the game refused (after WaitMs) becomes the mod's hold too, instead of going
+        // back into the scabbard (RidgeDraw.h HoldOnRefusal: the ridge, or any_refusal).
+        bool holdOnRefusal = false;
     };
     struct Output {
         State state = State::Unknown;
@@ -508,11 +541,48 @@ public:
         bool watchdog = false;         // the watchdog (kWatchdogMs) fired in this image
         State stalled = State::Unknown;  // and the state that had not moved
         uint64_t stalledMs = 0;
+        // The mod holds the sword itself: the game has it put away (Input keepOut,
+        // holdOnRefusal). Shown in the hand all the same (the katana's thing on 637, RaiseKatana).
+        bool modHold = false;
+        ModHold modHoldStarted = ModHold::None;   // it started in this image, and why
+        ModHoldEnd modHoldEnded = ModHoldEnd::None;  // it ended in this image, and why
+        bool handBack = false;  // the game is asked to take a held sword over (this image's press)
     };
 
-    Output Update(const Input& in) {
-        if (in.drawn < 0 || !(in.dt >= 0.0f && in.dt <= 0.5f)) {
-            return Restart(in);
+    // spirit_creator.txt `weapons` (game/DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B): the katana
+    // laid on the ground beside the dead samurai, from the scabbard straight to Dropped, as if it had
+    // fallen there (its Fallen is set where it lies by the caller). Then as any dropped sword: the
+    // game is asked to draw it (Step's redraw), it is shown where it lies, picked up or pulled. Only
+    // from Stored or Sheathed, with no hand on it, the scabbard on the belt and no mod hold; false,
+    // and nothing changes, otherwise.
+    bool PlaceDropped() {
+        if ((state_ != State::Stored && state_ != State::Sheathed) || hold_[0] || hold_[1] || scabDropped_ ||
+            modHold_ || inserting_) {
+            return false;
+        }
+        state_ = State::Dropped;
+        Let();
+        redrawing_ = false;
+        redrawn_ = 0;
+        return true;
+    }
+
+    Output Update(const Input& raw) {
+        if (raw.drawn < 0 || !(raw.dt >= 0.0f && raw.dt <= 0.5f)) {
+            return Restart(raw);
+        }
+        modStarted_ = ModHold::None;
+        modEnded_ = ModHoldEnd::None;
+        if (modHold_ && raw.drawn == 1) {
+            EndModHold(ModHoldEnd::GameDrew);  // the game took it over: its own from here
+        }
+        if (!raw.grip[1]) {
+            lostHeld_ = 0;  // a held sword lost from sight is wanted back only with the grip down
+        }
+        // The mod's hold plays the game's part: drawn, for everything below.
+        Input in = raw;
+        if (modHold_ && in.drawn == 0) {
+            in.drawn = 1;
         }
         if (state_ == State::Unknown) {
             state_ = After(in.giveBack && before_ == State::Dropped ? State::Unknown : before_,
@@ -732,6 +802,7 @@ public:
         } else if (out.redrawing) {
             out.pressDraw = Pressing(in.now - redrawn_, in.tries, &out.drawTry);
         }
+        StepModHold(raw, &out);
         return out;
     }
 
@@ -744,6 +815,14 @@ private:
     static constexpr uint64_t kRetryMs = 150;
     static constexpr uint64_t kRetryDownMs = 90;
     static constexpr int kMostTries = 16;
+    // The mod's hold (Input keepOut): on the ridge the game has this long to draw a hand draw
+    // itself (it draws within 35 ms when it will: 2026-12-18 09:26:35.896 DRAWING, .931 drawn).
+    static constexpr uint64_t kModWaitMs = 250;
+    // A sword held when it was lost from sight comes back within this, the grip down all along
+    // (the thatch climb before the ridge put it away at 09:26:44.352, the ridge came after it).
+    static constexpr uint64_t kRestoreMs = 4000;
+    // Off the ridge, a sword the mod holds is offered to the game (one press) this often.
+    static constexpr uint64_t kHandBackMs = 3000;
 
     static int Tries(int tries) { return tries < 1 ? 1 : tries > kMostTries ? kMostTries : tries; }
     // How long the game has to draw it: after the last press, as long as after one.
@@ -779,6 +858,19 @@ private:
         next.haveGrip_ = haveGrip_;
         std::memcpy(next.grip_, grip_, sizeof(grip_));
         next.before_ = in.drawn < 0 ? before : State::Unknown;
+        // A sword in the hand lost from sight (the hop onto the ridge): when, and whether the mod
+        // held it, for the restore (Step, Stored). Kept through every image it stays not known.
+        // Only while the grip stays down the whole time: let go, it is no longer wanted out.
+        if (state_ == State::Held && !in.giveBack && in.grip[1]) {
+            next.lostHeld_ = in.now ? in.now : 1;
+            next.lostHeldMod_ = modHold_;
+        } else if (!in.giveBack && in.grip[1]) {
+            next.lostHeld_ = lostHeld_;
+            next.lostHeldMod_ = lostHeldMod_;
+        }
+        if (modHold_) {
+            next.modEnded_ = ModHoldEnd::Lost;
+        }
         for (int side = 0; side < 2; ++side) {
             next.was_[side] = in.grip[side];  // a grip already held takes nothing
         }
@@ -793,6 +885,8 @@ private:
         out.state = state_;
         out.place = place_;
         out.scabbardDropped = scabDropped_;
+        out.modHoldEnded = modEnded_;
+        modEnded_ = ModHoldEnd::None;
         return out;
     }
 
@@ -1254,7 +1348,14 @@ private:
         if (in.restore && Restore(in)) {
             return;
         }
+        // The ridge (keepOut): a sword out of the scabbard the game puts away stays where it is,
+        // held by the mod (no press: the game would refuse it there).
+        const bool keepItOut = in.keepOut && !in.asked && !in.busy && !in.standoff;
         if ((state_ == State::Dropped || (state_ == State::Held && scabDropped_)) &&
+            in.drawn == 0 && keepItOut) {
+            StartModHold(ModHold::Kept, in.now);
+            redrawing_ = false;
+        } else if ((state_ == State::Dropped || (state_ == State::Held && scabDropped_)) &&
             in.drawn == 0) {
             // The game may refuse for a while, such as with the bow out. That must not
             // give it back, so this asks again later, but not while the bow is used. It
@@ -1266,6 +1367,9 @@ private:
                 redrawing_ = true;
                 redrawn_ = in.now;
             }
+        } else if (Out() && in.drawn == 0 && keepItOut) {
+            StartModHold(ModHold::Kept, in.now);
+            redrawing_ = false;
         } else if (Out() && in.drawn == 0) {
             if (!redrawing_) {
                 // `busy`: the bow is up (LT, or the left grip holds it). The game puts the
@@ -1281,9 +1385,13 @@ private:
                 redrawn_ = in.now;
             } else if (in.now - redrawn_ >= WaitMs(in.tries)) {
                 redrawing_ = false;
-                state_ = State::Stored;  // the game refused
-                Let();
-                return;
+                if (in.holdOnRefusal && !in.asked && !in.busy && !in.standoff) {
+                    StartModHold(ModHold::Refused, in.now);  // it stays in the hand, the mod's
+                } else {
+                    state_ = State::Stored;  // the game refused
+                    Let();
+                    return;
+                }
             }
         } else {
             redrawing_ = false;
@@ -1300,7 +1408,16 @@ private:
             (!in.restOnHilt || in.early || pullRate_ >= kDeliberatePull);
         switch (state_) {
         case State::Stored:
-            if (in.drawn == 1 && in.standoff && hold_[1]) {
+            if (in.drawn == 0 && lostHeld_ != 0 && in.now >= lostHeld_ &&
+                in.now - lostHeld_ <= kRestoreMs && in.grip[1] && known_[1] && !in.asked &&
+                (keepItOut || (lostHeldMod_ && in.holdOnRefusal && !in.busy && !in.standoff))) {
+                // Held when it was lost from sight (the hop onto the ridge), put away by the
+                // game meanwhile, the grip still down: back in the hand, the mod's.
+                StartModHold(ModHold::Restored, in.now);
+                Hold();
+                armed_ = true;  // away from the mouth: not put back by holding still
+                lostHeld_ = 0;
+            } else if (in.drawn == 1 && in.standoff && hold_[1]) {
                 Hold();  // the game drew for its standoff strike: it is in his hand at once
             } else if (in.drawn == 1) {
                 state_ = State::Sheathed;  // the game drew it, not the player
@@ -1328,9 +1445,17 @@ private:
         case State::Drawing:
             if (in.drawn == 1) {
                 state_ = State::Sliding;
+            } else if (in.keepOut && !in.busy && !in.standoff && in.now - since_ >= kModWaitMs) {
+                StartModHold(ModHold::Ridge, in.now);  // the ridge: out by the mod's hand
+                state_ = State::Sliding;
             } else if (in.now - since_ >= WaitMs(in.tries)) {
-                state_ = State::Stored;  // the game refused: take hold again to retry
-                Let();
+                if (in.holdOnRefusal && !in.busy && !in.standoff) {
+                    StartModHold(ModHold::Refused, in.now);
+                    state_ = State::Sliding;
+                } else {
+                    state_ = State::Stored;  // the game refused: take hold again to retry
+                    Let();
+                }
             }
             break;
         case State::Sliding:
@@ -1611,11 +1736,63 @@ private:
         koi_.Release();
     }
 
+    // The mod's hold (Input keepOut, holdOnRefusal).
+    void StartModHold(ModHold why, uint64_t now) {
+        if (modHold_) {
+            return;
+        }
+        modHold_ = true;
+        modStarted_ = why;
+        handBackAt_ = now ? now : 1;  // the first offer to the game a while from now
+        redrawing_ = false;
+    }
+    void EndModHold(ModHoldEnd why) {
+        if (!modHold_) {
+            return;
+        }
+        modHold_ = false;
+        modEnded_ = why;
+        handBackAt_ = 0;
+    }
+    // After the image's step: the end once it is back in the scabbard, the offers to the game off
+    // the ridge (one press each, no more than every kHandBackMs), and the output.
+    void StepModHold(const Input& raw, Output* out) {
+        if (modHold_ && (state_ == State::Stored || (state_ == State::Sheathed && !inserting_))) {
+            EndModHold(ModHoldEnd::PutAway);
+        }
+        if (modHold_) {
+            if (raw.keepOut) {
+                // Leaving the ridge offers it at once.
+                handBackAt_ = raw.now > kHandBackMs ? raw.now - kHandBackMs : 1;
+            } else if (!raw.busy && !raw.standoff && state_ != State::Sliding &&
+                       raw.now >= handBackAt_ + kHandBackMs) {
+                handBackAt_ = raw.now ? raw.now : 1;
+                out->handBack = true;
+            }
+            int which = 0;
+            if (!raw.keepOut && !raw.busy && !raw.standoff && handBackAt_ != 0 &&
+                raw.now >= handBackAt_ && Pressing(raw.now - handBackAt_, 1, &which)) {
+                out->pressDraw = true;
+                out->drawTry = 0;
+            }
+        }
+        out->modHold = modHold_;
+        out->modHoldStarted = modStarted_;
+        out->modHoldEnded = modEnded_;
+    }
+
     State state_ = State::Unknown;
     State before_ = State::Unknown;  // Held or Dropped, before it was not known
     uint64_t since_ = 0;
     uint64_t redrawn_ = 0;  // when the mod last drew it again
     bool redrawing_ = false;
+    // The mod's hold (Input keepOut): the game has it put away, the mod shows it held.
+    bool modHold_ = false;
+    ModHold modStarted_ = ModHold::None;
+    ModHoldEnd modEnded_ = ModHoldEnd::None;
+    uint64_t handBackAt_ = 0;   // the last offer to the game (0: none due)
+    uint64_t lostHeld_ = 0;     // a held sword was lost from sight then (Restart)
+    bool lostHeldMod_ = false;  // and the mod held it
     bool was_[2] = {};
     bool known_[2] = {};
     bool inReach_[2] = {};

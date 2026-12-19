@@ -1,5 +1,7 @@
-// The realm behind the VR main menu (docs/VR-MAIN-MENU.md 3.2, src/render/MenuRealm.h, whose
-// cpu::Shade is a copy of this for the self-test: keep the two in step). One full-screen pass
+// The flat realm behind the VR main menu (docs/VR-MAIN-MENU.md 3.2, src/render/MenuRealm.h, whose
+// cpu::Shade is a copy of this for the self-test: keep the two in step): what `lobby flat` in
+// main_menu.txt shows, and what is shown when the 3D lobby (shaders/menu_lobby.hlsl, which
+// draws its own sky and ground) could not be made. One full-screen pass
 // per eye, opaque, with that eye's rays: a sky from black to a red haze, a dark red ground at
 // the player's floor with paper scraps, a pillar of red light ahead, and three rings of paper
 // and ink flakes drifting up round the menu's spot. No textures, no game files.

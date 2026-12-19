@@ -1,6 +1,8 @@
 #include "game/HitLog.h"
 #include "core/PerfHook.h"  // perf/game-thread
 #include "game/ThreatCues.h"
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
 
 #include <windows.h>
 
@@ -22,6 +24,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/KanashibariGame.h"
+#include "game/HurtReactGame.h"
 #include "game/KnockDownGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
@@ -260,6 +263,16 @@ void OnDamage(safetyhook::Context& ctx) {
     // damage.txt: the mod's strike lands at least its least (HitsToKillGame.h); a swapped Oni's
     // was already made good in legends' OnDamage.
     hitskill::OnDamage(target, hit);
+    // Urami (UramiGame.h): a blade's cut that does damage marks him, or bursts the grudge on him (its
+    // extra strike is mostly in the amount already, RealHit.cpp StrikeFloor).
+    urami::OnDamage(target, hit);
+    // Sumigakure (SumigakureGame.h): a strike of the onryō's own ends the ink.
+    {
+        uintptr_t by = 0;
+        if (Read(hit + 0x48, &by, 8) && VtableOf(by) == kHeroVtable && VtableOf(target) == kEnemyVtable) {
+            sumigakure::OnStrike(target, hit);
+        }
+    }
     // A kill of the mod's in Mushin, a dash or a chain kills for real, and never leaves him downed
     // and moaning (Suffering.h). After the amounts above, for its line.
     {
@@ -272,6 +285,9 @@ void OnDamage(safetyhook::Context& ctx) {
     // chi_homura.txt: while Chi-Homura burns, a hit Jin lands gives him back a share of the
     // health it takes (ChiHomuraGame.h). Before the damage: the amount and his health now.
     chihomura::OnDamage(target, hit);
+    // enemy_react.txt hurt_way (HurtReactGame.h): the mod's own hit on a man it watches gets its stun's
+    // way (the way the blow drove him), before his stun skill reads it.
+    hurtreact::OnDamage(target, hit);
     // The stun the game gave a person (KnockDownGame.h): `stun:` lines, read only.
     knockdown::OnDamage(target, hit);
     {
@@ -289,11 +305,6 @@ void OnDamage(safetyhook::Context& ctx) {
                 }
             } else if (t == kHeroVtable && b == kEnemyVtable) {
                 realhit::NoteFoe(by);
-                // Ghost Host (GhostHost.h) drains Resolve for each hit Jin takes with damage.
-                float amount = 0.0f;
-                if (Read(hit + 0x94, &amount, 4) && std::isfinite(amount)) {
-                    realhit::NoteJinStruck(amount);
-                }
             }
         }
     }

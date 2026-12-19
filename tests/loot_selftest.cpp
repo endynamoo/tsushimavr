@@ -144,6 +144,45 @@ void TestKept() {
                                            back.satchel[0].name == "enemy's round shield");
 }
 
+// Equipment v2 (perks.txt; docs/MACRO-LOOP.md 4.2 and 4.4): a drop's perks by rarity, none added
+// with perks off, and the held place's fortress level by distance.
+void TestPerksAndFort() {
+    gr::Rng rng(5150u);
+    bool counts = true, offOne = true, primary = true;
+    int byRarity[gr::kRarities] = {}, perksByRarity[gr::kRarities] = {};
+    for (int i = 0; i < 20000; ++i) {
+        const gr::Item item = lt::RollLoot(rng, hk::Kind::Boss, 1, gr::kFromAll, 0, 1, true);
+        if (!item.Valid()) continue;
+        gr::Item bare = item;
+        bare.extras = 0;
+        gr::Stat pool[gr::kStats];
+        const int most = 1 + gr::SecondaryPool(bare, pool);
+        const int want = gr::PerksFor(item.rarity) < most ? gr::PerksFor(item.rarity) : most;
+        counts = counts && gr::PerkCount(item) == want;
+        primary = primary && gr::V1Stat(item.stat);
+        ++byRarity[static_cast<int>(item.rarity)];
+        perksByRarity[static_cast<int>(item.rarity)] += gr::PerkCount(item);
+    }
+    Check("v2 loot: 1/1/2/2/3 perks by rarity (fewer only where the kind has no more)", counts);
+    Check("v2 loot: the first perk an older build reads", primary);
+    Check("v2 loot: a legendary averages over two perks",
+          byRarity[4] > 0 && static_cast<float>(perksByRarity[4]) / static_cast<float>(byRarity[4]) > 2.0f);
+    gr::Rng off(5150u);
+    for (int i = 0; i < 5000; ++i) {
+        const gr::Item item = lt::RollLoot(off, hk::Kind::Boss, 1, gr::kFromAll, 0, 1, false);
+        if (item.Valid()) offOne = offOne && gr::PerkCount(item) == 1;
+    }
+    Check("v2 loot: perks off: one perk a drop", offOne);
+    // The fortress level where he died.
+    const lt::HeldPlace held[3] = {{0.0f, 0.0f, 2}, {20000.0f, 0.0f, 3}, {9000.0f, 0.0f, 9}};
+    int which = -2;
+    Check("v2 fort: the nearest held place within 150 m", lt::FortAt(held, 3, 1000.0f, 0.0f, lt::kFortRadiusCm, &which) == 2 &&
+                                                              which == 0);
+    Check("v2 fort: its level kept in 0..3", lt::FortAt(held, 3, 9500.0f, 0.0f) == 3);
+    Check("v2 fort: none near: 0", lt::FortAt(held, 3, 0.0f, 50000.0f, lt::kFortRadiusCm, &which) == 0 && which == -1);
+    Check("v2 fort: no places: 0", lt::FortAt(nullptr, 0, 0.0f, 0.0f) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -152,6 +191,7 @@ int main() {
     TestRolls();
     TestTakenType();
     TestKept();
+    TestPerksAndFort();
     std::printf("loot_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

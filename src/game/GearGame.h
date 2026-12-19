@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "game/Gear.h"
+#include "game/GearForge.h"
 #include "render/GadgetMeshData.h"
 
 namespace tsv::feature {
@@ -150,13 +151,45 @@ bool MenuInventory(Inventory* out);
 // full. Each result is logged ("gear: ... from the VR menu"), ticked on the right hand, and kept
 // for the page (LastMenuResult).
 // equip-loot: Seen clears piece `id`'s "new" marker (it was opened on the page).
-enum class MenuAction : uint8_t { Wear, Stash, Drop, Seen };
+// Equipment v2 (perks.txt; GearForge.h): the smith's work, from the item's page: Upgrade (Ki +5),
+// Reroll (perk `perk` a new stat and value), Revalue (perk `perk`'s value only), Salvage (into
+// materials; the page asked twice). Paid through the forge bank (below); each result logged
+// ("forge: ..."), kept for the page and shown on the banner.
+enum class MenuAction : uint8_t { Wear, Stash, Drop, Seen, Upgrade, Reroll, Revalue, Salvage };
 const char* MenuActionName(MenuAction a);
-bool RequestFromMenu(MenuAction what, uint32_t id);
+bool RequestFromMenu(MenuAction what, uint32_t id, int perk = 0);
 std::string LastMenuResult();
 // equip-loot: for the page, the game weapon types on you now (held or slung) and the back slot's
 // weapon by name ("" none), as of the last image. Any thread.
 void MenuOnYou(std::vector<int32_t>* present, std::string* onBack);
+
+// --- Equipment v2: perks.txt, the forge's purse and its cap ---------------------------------
+// perks.txt (on with no file; "off"): drops roll their secondary perks by rarity (1/1/2/2/3), and
+// the smith's work (upgrade, reroll, salvage) is offered on the item pages. Off: one perk a drop,
+// as before, and no smith's work; the perks already on your pieces stay and act. Any thread.
+bool PerksOn();
+
+// What the smith's work pays with and salvage gives to. Until the game's own counts can be paid
+// from (the craft bank: docs/MACRO-LOOP.md 5.3, WP0-A then WP4), the mod's own LEDGER: its stock of
+// the materials, kept in the gear save (Gear.h Inventory::stock). A later part sets its own bank
+// here (SetForgeBank); a bank whose `read` is nullptr puts the ledger back. The calls come on the
+// game's thread with the gear's lock held: a bank must not call back into the gear.
+struct ForgeBank {
+    const char* name = "the ledger";
+    bool (*read)(forge::Purse* out) = nullptr;     // what it holds now; false: not known
+    bool (*pay)(const forge::Cost& cost) = nullptr;   // all or nothing; false: nothing taken
+    bool (*give)(const forge::Cost& cost) = nullptr;  // false: not given
+};
+void SetForgeBank(const ForgeBank& bank);
+
+// For the pages: what the forge's purse holds now and its bank's name ("the ledger"); false while
+// the gear is off or not read. Any thread.
+bool MenuPurse(forge::Purse* out, std::string* bank);
+
+// The chapter's gear cap the upgrade stops at (docs/MACRO-LOOP.md 1.1; KiLevel's chapters, WP7).
+// Until a part sets its source, 120 (the gear's most; the +30-over-the-drop limit still holds).
+void SetGearCapSource(int (*cap)());
+int GearCap();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): gear.txt's read, and its install.

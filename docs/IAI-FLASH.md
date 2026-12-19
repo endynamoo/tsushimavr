@@ -1,8 +1,106 @@
 # Iai Flash (居合): the draw that is the cut
 
-> **Status (2026-12-15):** 🟡 built and on, the detection and targeting rework of 2026-12-15 not confirmed in the headset. In a challenge every draw is a flash (✅).
+> **Status (2026-12-18):** 🟡 built and on, the detection and targeting rework of 2026-12-15 not confirmed in the headset; its own look and sound (2026-12-18) untested. In a challenge every draw is a flash (✅).
 
 In a challenge every draw is a flash, whatever its speed: [CHALLENGE.md](CHALLENGE.md).
+
+## Sword style: pulls in hand, impact frame, slow motion, the Ki chain (2026-12-18, second round, UNTESTED IN GAME)
+
+The owner: "Iai flash should do an impact frame and a bit of slowmo for 3 seconds or 2 seconds and it
+needs a synthesized close lightning sound, so like a electromagnetic Zap hitting mixed with unsheathing
+sound. Also has some weird threshold that doesn't let you re do until you resheathe the weapon. Any
+fast pull should trigger it so it's more of a sword style." Then: "Let the slomo and iai flash chain
+cost 1 ki per kill so it can replace the stand off system of more of a natural fast draw that is
+always accessible." And: "Challenge at this point can be just a thumbrest trigger to call all enemies
+toward you and give you one extra ki and fill it for the iai flash, after the flash max ki goes back
+to what it was before."
+
+**The threshold** was the trigger itself: a flash was decided only as the blade left the scabbard
+(Sliding -> Held), so a second one needed a sheathe. Now (`Iai.h PullWatch`), with the katana in hand:
+
+| Stroke | What counts | A flash? |
+|---|---|---|
+| a draw | the blade leaves the scabbard (as before) | yes |
+| a **PULL** | the drawing wrist was within `pull_zone` (35 cm) of the hilt's place at the hip (learned where the hand holds the sheathed hilt), and within `pull_time` (0.3 s) of last being there it reaches `speed`, at least half of it **away** from the hip | yes, `pull_cooldown` (1 s) after the last flash; back into the zone for the next |
+| a **CHAIN** stroke | inside the slow motion after a paid kill: any new fast stroke (the wrist under half of `speed` since the last flash), from anywhere | yes, `chain_gap` (0.3 s) apart |
+| a swing | anything else at `speed` or more (a cut from the guard, a stroke toward the hip, too long after the hip) | no (counted in a 10 s line) |
+
+**The chain and Ki:** a flash that **kills** pays `cost iai` Ki (1, ki.txt; the shipped default is now
+1, per kill) and starts the slow motion (or begins it again): the world at `slow_depth` (0.3) for `slow_time`
+(2 s, the last 0.5 s easing back), the samurai at real speed (the focus slot, beside Mushin's, the air
+dash's and the perfect parry's: the least wins). In it every fast stroke flashes at the one looked at.
+With less than the cost the kill stands, but nothing is charged and no slow motion starts (one running
+is not begun again). A flash that does not kill costs nothing and slows nothing.
+
+**The impact frame:** at the cut, a white flash over the whole view for 22 ms, then an ink (near black)
+frame for 22 ms, then the pale edge pulse (the comfort vignette's sting ring stretched over the view;
+an empty flash: a weaker white only). Nothing of the headset's image is held or repeated.
+
+**The sound:** the cut is now a close ZAP (a broadband snap, a flickering 110 Hz arc buzz with crackles,
+a sizzle tail) over the deep thump, mixed with the steel's shing; the draw keeps its steel ring.
+
+**The challenge** (challenge.txt `mode call`, the default; `mode classic` the old one): the thumb-rest
+start alerts the enemies as before and gives ONE more Ki slot, filled; it goes back (Ki over the old
+most trimmed) when the chain's slow motion is over, or with no kill by a flash within the challenge's
+`time` (30 s). No flashes or chain-slash of its own.
+
+New iai.txt words: `impact on|off`, `pull on|off`, `pull_zone <cm>` (0: every fast stroke is a pull),
+`pull_time <s>`, `pull_cooldown <s>`, `slow_time <s>` (0 none, 1 to 3; not `slow`, an old word still ignored), `slow_depth <0.05..0.9>`,
+`chain on|off`, `chain_gap <s>`.
+
+Log: `Iai: the hilt's place at the hip learned ...`; each flash `Iai: draw #N by the right hand: FLASH:
+a PULL in hand: 412 cm/s, 380 away from the hip, 12 cm from it 140 ms before, on ...` (or `from the
+scabbard: ...`, `a CHAIN stroke in the slow motion: ...`); refusals `Iai: a PULL in hand ...: NOT a
+flash: the pull's cooldown (pull_cooldown) (0.4 s since the last)`; `Iai: 10 s: N fast stroke(s) in
+hand that were not pulls ...`; the chain `Iai: CHAIN link 1: a kill on X: 1.0 Ki paid (3.00 -> 2.00);
+the slow motion STARTS (0.30 for 2.0 s ...)`, `Iai: the slow motion: the world at 0.30 ...`, `Iai: the
+slow motion ENDS after 2000 ms: the chain had N paid kill(s) ...`; not enough `Iai: a kill by the flash
+on X, but 0.40 Ki of 1.0: nothing charged, no slow motion`; the challenge `ki: an EXTRA SLOT for the
+challenge ...: most 5 -> 6, filled (...)` and `ki: the extra slot taken back (...): most 6 -> 5, Ki
+... trimmed`.
+
+## Its own look and sound (2026-12-18, feat/iai-feedback, UNTESTED IN GAME)
+
+The owner: "Iai flash needs some audio and visual feedback to show it's different." Until now a
+flash played like any cut. Now, on every flash (and every empty flash):
+
+- **The draw's ring** (`src/game/IaiSynth.h`, synthesized, no recorded audio): a bright scrape as
+  the blade clears the scabbard, then a shimmering steel ring (four inharmonic partials from
+  1.48 kHz, about 0.8 s), panned to the drawing hand.
+- **The arc** (`src/game/IaiFx.h`, drawn by Ikazuchi's bolt painter in its own steel colour): the
+  blade tip's own path from 60 ms before the flash to 200 ms after it, a bright thin trail that
+  fades from its tail (each piece 0.3 s), with a fainter inner line nearer the hilt.
+- **The edge pulse:** a pale steel ring at the view's edges (30 to 60 degrees out), up in 30 ms
+  and gone by 250 ms, at most 0.3 alpha (the comfort vignette's sting ring; nothing fills the view).
+- **A dash** beyond `reach`: a straight line from where the onryō stood to the one dashed to,
+  1 m up, drawn out in 60 ms, gone by 0.45 s.
+- **The cut** (where the blade met him, the dash-kill's or the own cut's): the deep **shing**
+  (a whoosh swept down, a low thump, a higher ring), a 1.6 m slash through him along the draw's
+  motion (thickest in the middle, cut in over 40 ms, gone by 0.45 s), a four-armed glint facing
+  the eye (0.25 s), and a strong pulse in the drawing hand (the flash's own pulse in both hands is
+  kept).
+
+Both eyes see one effect: its points are made once in the world for each stereo pair and each eye
+projects them with its own camera; frame generation holds them by their keys (FgOverlayHold.h
+HoldBolt). The pieces are added to the bolt's scene after Ikazuchi's: if a cast of Ikazuchi fills
+it at the same moment, the rest is not drawn (the log says so). The samples use their own
+millisecond clock (the performance counter), not GetTickCount64's 16 ms steps.
+
+Words in iai.txt (all on by default): `fx off` (no look), `sound off`, `fx_strength <0..2>` (1),
+`sound_volume <0..1>` (0.8, its own, not hand_signs.txt's jutsu_volume; the Iai's sounds play
+whatever the hand signs' switch says). `fx off` and `sound off` never turn the flash itself off.
+
+Log: at the start `Iai: iai.txt: the flash's own look ON (...); its sound ON (...)`. Per flash:
+`Iai fx: draw #N (a FLASH): the draw's ring at 0.80 (pan +0.3); drawn: the arc along the blade
+(K point(s) ...), the edge pulse (0.30) ...`, then `jutsu sounds: the Iai Flash: the draw's ring at
+0.80 (pan +0.3)` as it plays; a dash `Iai fx: drawn: the dash line, 12.3 m to him`; the cut `Iai
+fx: the cut (the Iai Flash's dash-kill, a kill): the cut's shing at 0.80 (pan +0.3), a pulse in the
+right hand; drawn: the slash (160 cm, along the draw's motion) and the glint at (...)`; and when
+the look is over `Iai fx: draw #N's look ended: drawn in P stereo pair(s), at most Q piece(s) at
+once (the arc A, its inner line I, the dash D, the cut C, the glint G)`.
+
+Self-test: `build\bin\iai_fx_selftest.exe` (`--write-wavs <dir>` writes iai_draw.wav and
+iai_cut.wav).
 
 ## Detection and usability (2026-12-15, fix/iai-flash, UNTESTED IN GAME)
 
@@ -193,6 +291,10 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 | `far_cone` | 15 | 5 to 90 deg | either side of the gaze at `dash_reach` (from `dash_cone` at `reach`) |
 | `ready_tick` | on | on, off | a soft tick with the hand on the hilt when a draw would strike |
 | `miss_pulse` | off | on, off | a weak tick when a draw is not a flash |
+| `fx` | on | on, off | the flash's own look: the arc, the dash's line, the slash and glint, the edge pulse (2026-12-18) |
+| `sound` | on | on, off | the flash's own sounds: the draw's ring, the cut's shing (2026-12-18) |
+| `fx_strength` | 1 | 0 to 2 | the look's brightness (and the edge pulse's) |
+| `sound_volume` | 0.8 | 0 to 1 | the flash's sounds' volume (its own) |
 | `across` | 10 (30 until 2026-12-10) | 0 to 90 deg | off the draw line |
 | `reach` | 3 (2.5 until 2026-12-10) | 1 to 10 m | how far the enemy may be for the cut where he stands |
 | `dash` | on | on, off (or `dash <m>`: on, and its reach) | beyond `reach`: the dash and cut |

@@ -30,6 +30,8 @@
 #include "game/StereoFinishGame.h"  // B12-D
 #include "game/StereoArtifactsGame.h"  // B13
 #include "game/StereoGeometryGame.h"  // B12-B, workstream B
+#include "game/LodFlicker.h"  // LOD flicker: the places
+#include "game/LodFlickerGame.h"  // LOD flicker: lod_hold=, lod_probe=
 #include "game/StereoHistoryGame.h"  // B12-C
 #include "game/StereoHistory.h"  // fix/ns-hang-jobs: kHangBailOutMs
 #include "game/StereoPerfGame.h"  // B13: the frame rate
@@ -431,6 +433,7 @@ void Poll(uint64_t now) {
     const Settings s = ParseSwitch(there, text);
     stereobuf::OnWords(there, text);  // B12-A: own_streams=, own_light=, view_bank=
     geometry::Apply(there, text);  // B12-B's words (logged when they change)
+    lodflicker::Apply(there, text);  // LOD flicker: lod_hold=, lod_probe=
     finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
     artifacts::Apply(there, text);  // B13: noise_hold=
     passcut::Apply(there, text);  // B13-cut: cut_pass=
@@ -1225,6 +1228,7 @@ void SecondSummary(uint64_t now) {
         g_skinFound ? "" : " (its list NOT found)", HistoryCutName(g_historyCut.load()),
         u(st.cutsLeft), u(st.cutsRight));
     geometry::Log10s();  // B12-B's words, on a line of their own
+    lodflicker::Log10s();  // LOD flicker: the verdicts' flips and the origin's sway
     finish::Log10s();  // B12-D, while one of its words is on
     stereoperf::Log10s(g_callNames, g_callCount, g_tailNames, g_tailCount);  // B13
     artifacts::Log10s();  // B13, while one of its words is on
@@ -1969,6 +1973,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const bool fadesFound = geometry::CheckFades(fetch);
     const bool lodFound = geometry::CheckLod(fetch);  // B12-F
     const bool farLodFound = geometry::CheckFarLod(fetch);  // far flicker (lod_at=)
+    const bool lodFlickerFound = lodflicker::CheckPlaces(fetch);  // LOD flicker (lod_hold=, lod_probe=)
     const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
     const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
     const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
@@ -2029,6 +2034,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::HookFades(base, fadesFound);
         geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
         geometry::HookFarLod(base, farLodFound);  // far flicker: after HookLod (lod_at=, the probe)
+        lodflicker::Hook(base, lodFlickerFound && fadesFound);  // LOD flicker: the walk's origin via the fade hook
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
         passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
@@ -2110,6 +2116,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_cascadeFitHook = {};
         g_cascadeDrawHook = {};  // fix/ns-hang-jobs
         g_cascadesHooked.store(false);
+        lodflicker::Unhook();  // LOD flicker (before the fade hook that calls it)
         geometry::Unhook();  // B12-B
         finish::Unhook();  // B12-D
         artifacts::Unhook();  // B13

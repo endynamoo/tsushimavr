@@ -25,6 +25,11 @@ namespace {
 uintptr_t g_base = 0;
 Found g_found;
 SafetyHookMid g_amountHook, g_radiusHook, g_levelHook, g_particlesHook, g_gpuHook, g_shaderHook;
+SafetyHookMid g_loadHook, g_showFlagHook;  // bloodless (Blood.h kGetterLoad, kShowFlag)
+// Bloodless (Mode::None): the getter's load reads this 0 instead of the scale.
+alignas(16) const float kZeroScale[4] = {};
+std::atomic<bool> g_none{false};
+std::atomic<bool> g_installed{false};
 
 // The factors, for the hooks (any thread).
 std::atomic<float> g_body{1.0f}, g_level{1.0f}, g_size{1.0f}, g_particles{1.0f}, g_shader{1.0f},
@@ -281,6 +286,15 @@ void CapSelf(SafetyHookContext& ctx, bool hisModel) {
 // rbx is the request there (+0x9D6B50: mov rbx, r8), as at the spot's store.
 void OnAmount(SafetyHookContext& ctx) {
     if (Option() == 0) return;
+    if (g_none.load(std::memory_order_relaxed)) {
+        // Bloodless: the getter's hook gave the scale 0 already; if it is not in, as the game does
+        // with its option off: nothing added (a request that takes blood off is left alone).
+        if (ctx.xmm7.f32[0] > 0.0f) {
+            ctx.xmm7.f32[0] = 0.0f;
+            ctx.xmm0.f32[0] = 0.0f;
+        }
+        return;
+    }
     float above = -1.0f, nearBlade = -1.0f;
     uintptr_t actor = 0;
     const Kind kind = KindOf(ctx.rbx, ctx.rdi, &above, &nearBlade, &actor);
@@ -385,8 +399,13 @@ void OnRadius(SafetyHookContext& ctx) {
 
 // In +0x9DABF0 (SET_BLOOD_LEVEL), the level about to be stored: xmm6, rdi the mode.
 void OnLevel(SafetyHookContext& ctx) {
-    if (Option() == 0 || t_own != 0) return;  // the mod's own (`self_test`): as it is
+    if (Option() == 0) return;
     const float level = ctx.xmm6.f32[0];
+    if (g_none.load(std::memory_order_relaxed)) {
+        if (ctx.rdi == 1 && level > 0.0f) ctx.xmm6.f32[0] = 0.0f;  // bloodless: no blood level
+        return;
+    }
+    if (t_own != 0) return;  // the mod's own (`self_test`): as it is
     // Bout 231: a level is the whole body's, so only Jin's is raised (`level`); anyone else's
     // `level_others` (the game's own by default), so that his face is not bloodier.
     const uintptr_t jinModel = g_jinModel.load(std::memory_order_relaxed);
@@ -416,11 +435,71 @@ void OnLevel(SafetyHookContext& ctx) {
 }
 
 void OnParticles(SafetyHookContext& ctx) {
+    if (g_none.load(std::memory_order_relaxed)) {
+        ctx.xmm0.f32[0] = 0.0f;  // bloodless
+        return;
+    }
     ctx.xmm0.f32[0] = ScaleRead(ctx.xmm0.f32[0], g_particles.load(std::memory_order_relaxed));
 }
 
 void OnShader(SafetyHookContext& ctx) {
+    if (g_none.load(std::memory_order_relaxed)) {
+        ctx.xmm0.f32[0] = 0.0f;  // bloodless
+        return;
+    }
     ctx.xmm0.f32[0] = ScaleRead(ctx.xmm0.f32[0], g_shader.load(std::memory_order_relaxed));
+}
+
+// The getter's load (movss xmm0, [rcx]): bloodless reads a 0, for every reader of the scale.
+void OnLoad(SafetyHookContext& ctx) {
+    if (g_none.load(std::memory_order_relaxed)) ctx.rcx = reinterpret_cast<uintptr_t>(kZeroScale);
+}
+
+// The materials' show-blood flag's store (mov [rbx], al): bloodless stores 0.
+void OnShowFlag(SafetyHookContext& ctx) {
+    if (g_none.load(std::memory_order_relaxed)) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
+}
+
+// Bloodless's two hooks, put in the first time `none` is chosen (never for a player who does not
+// choose it: the getter is read by every blood particle's expression, so no hook there unless needed).
+// g_lock held.
+bool g_bloodlessTried = false;
+void HookBloodless() {
+    if (g_bloodlessTried || !g_installed.load(std::memory_order_relaxed)) return;
+    g_bloodlessTried = true;
+    const auto hook = [](uint32_t at, const char* name, uint32_t was, SafetyHookMid& h, safetyhook::MidHookFn fn) {
+        if (at) h = safetyhook::create_mid(reinterpret_cast<void*>(g_base + at), fn);
+        Log("%s: bloodless: %s %s (+0x%X)", kName, name,
+            at ? (h ? "found, hooked" : "found, NOT hooked") : "NOT found", at ? at : was);
+    };
+    hook(g_found.load, "the blood scale getter's load", kGetter.rva + kGetterLoad, g_loadHook, &OnLoad);
+    hook(g_found.showFlag, kShowFlag.name, kShowFlag.rva + kShowFlag.hook, g_showFlagHook, &OnShowFlag);
+}
+
+// Bloodless, once each time it is chosen (and at the install, if chosen before it): its hooks, what
+// it turned off and what it could not reach.
+void SayNone() {
+    if (!g_installed.load(std::memory_order_relaxed)) return;  // Install says it
+    HookBloodless();
+    const bool load = static_cast<bool>(g_loadHook), flag = static_cast<bool>(g_showFlagHook);
+    Log("%s: NONE (bloodless) turned off: %s; the materials' show-blood flag %s; the blood "
+        "requests %s, SET_BLOOD_LEVEL %s, the particles' expressions %s, the GPU particles %s, the "
+        "materials' constant %s (0 there too); through those the game's hits, kills, finishers and "
+        "weapons, the gash's spots, dismember's blood and the onryō's own; the neck sprays not "
+        "started (decap); the game's Blood option left as set (+0x%X, now %d), so dismemberment "
+        "goes on",
+        kName,
+        load ? "every reader of the game's blood scale reads 0 (the getter's load hooked)"
+             : "the game's blood scale's getter NOT hooked: only the hooked readers below are 0",
+        flag ? "0" : "NOT hooked (left as the game's)", g_amountHook ? "0" : "NOT hooked",
+        g_levelHook ? "0" : "NOT hooked", g_particlesHook ? "0" : "NOT hooked",
+        g_gpuHook ? "0" : "NOT hooked", g_shaderHook ? "0" : "NOT hooked", g_found.option,
+        Option());
+    Log("%s: NONE (bloodless) could not reach: blood effects whose data does not read the scale "
+        "(their counts are in the effect files: any still seen are those), the cut faces of "
+        "dismembered pieces and stumps (their own mesh and material, not the blood mask), and the "
+        "peripheral cues' red hit flash (a hit cue, kept)",
+        kName);
 }
 
 void Apply(const Config& c) {
@@ -443,7 +522,8 @@ void Apply(const Config& c) {
     g_seam.store(f.seam, std::memory_order_relaxed);
     g_seamReach.store(f.seamReach, std::memory_order_relaxed);
     g_seamAt.store(f.seamAt, std::memory_order_relaxed);
-    g_probe.store(c.on && c.probe, std::memory_order_relaxed);
+    g_probe.store(c.on && c.probe && !f.none, std::memory_order_relaxed);
+    g_none.store(f.none, std::memory_order_relaxed);
 }
 
 }  // namespace
@@ -498,9 +578,17 @@ void Install(uintptr_t base) {
     hook(f.particles, kParticles, g_particlesHook, &OnParticles);
     hook(f.gpu, kGpu, g_gpuHook, &OnParticles);
     hook(f.shader, kShader, g_shaderHook, &OnShader);
+    // Bloodless's two (Blood.h kGetterLoad, kShowFlag): found now, hooked when `none` is first chosen
+    // (HookBloodless).
+    Log("%s: bloodless: the blood scale getter's load %s (+0x%X), %s %s (+0x%X); hooked when blood.txt "
+        "first says none",
+        kName, f.load ? "found" : "NOT found", f.load ? f.load : kGetter.rva + kGetterLoad, kShowFlag.name,
+        f.showFlag ? "found" : "NOT found", f.showFlag ? f.showFlag : kShowFlag.rva + kShowFlag.hook);
     g_radiusHooked.store(static_cast<bool>(g_radiusHook), std::memory_order_relaxed);
     std::lock_guard guard(g_lock);
     Apply(g_config);
+    g_installed.store(true, std::memory_order_relaxed);
+    if (g_said && g_config.mode == Mode::None) SayNone();
 }
 
 void SetFile(bool exists, const std::string& text) {
@@ -518,7 +606,12 @@ void SetFile(bool exists, const std::string& text) {
     Log("%s: %s%s", kName, words, exists ? " (blood.txt)" : " (no blood.txt: the defaults)");
     DescribeOwn(next, words, sizeof(words));
     Log("%s: %s", kName, words);
-    if (next.on) g_selfTest.store(next.selfTest, std::memory_order_relaxed);
+    if (next.on && next.mode != Mode::None) g_selfTest.store(next.selfTest, std::memory_order_relaxed);
+    if (next.mode == Mode::None) SayNone();
+}
+
+bool Bloodless() {
+    return g_none.load(std::memory_order_relaxed);
 }
 
 float BodyAmount() {
@@ -670,8 +763,8 @@ public:
     // The control thread's reads of this feature's files (P7), at its points (Features.cpp
     // `.reads`), moved from the hub as they were.
     void ReadSwitch(const feature::SwitchView& v) override {
-        // blood.txt: on without it (x2.5, only with the game's Blood option on), `off` or
-        // `blood <x>` in it (Blood.h).
+        // blood.txt: Normal without it (x1.25, only with the game's Blood option on); `max`,
+        // `none` (bloodless), `off` or `blood <x>` in it (Blood.h). Read every 500 ms: live.
         {
             switches::Stream file(v.Dir(), L"blood.txt");
             const bool exists = static_cast<bool>(file);

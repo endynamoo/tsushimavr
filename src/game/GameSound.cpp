@@ -20,6 +20,7 @@
 
 #include "common/Log.h"
 #include "game/GameSoundLogic.h"
+#include "game/HeroVoiceGame.h"
 #include "game/MushinGame.h"
 #include "game/ShieldSoundGame.h"
 #include "game/VoicePitchLogic.h"
@@ -438,12 +439,13 @@ void RefreshBlock(uint64_t now, bool force) {
 std::atomic<uint64_t> g_quietUntil{0};  // QuietFor: every event dropped until then (the menu skip)
 std::atomic<uint32_t> g_quietDropped{0};
 
-bool DropEvent(uint32_t event, const char* how, uint32_t caller) {
+bool DropEvent(uint32_t event, const char* how, uint32_t caller, uint64_t object = 0) {
     if (GetTickCount64() < g_quietUntil.load(std::memory_order_relaxed)) {
         g_quietDropped.fetch_add(1, std::memory_order_relaxed);
         return true;  // the mod's own menu presses make no sound (the owner, bout 197)
     }
     if (shieldsound::DropPosted(event)) return true;  // the katana's clash on the held shield's contact
+    if (herogrunts::DropPosted(event, object)) return true;  // the game hero's efforts and breaths (creator.txt)
     const BlockList* list = g_block.load(std::memory_order_acquire);
     if (!list || !Blocked(*list, event)) return false;
     bool first = false;
@@ -687,7 +689,7 @@ void OnPostEvent(SafetyHookContext& ctx) {
     } else if (c.extra) {
         NotePlay(c.extra, c.id, c.object);  // the voice slowdown learns the voices' objects
     }
-    if (g_blockHooks && DropEvent(c.id, "by ID", c.up ? c.up : c.ret)) ReturnAtEntry(ctx, 0);
+    if (g_blockHooks && DropEvent(c.id, "by ID", c.up ? c.up : c.ret, c.object)) ReturnAtEntry(ctx, 0);
 }
 
 // The name overloads (nothing in the game is known to call them; covered all the same): the
@@ -705,7 +707,7 @@ void OnPostEventName(SafetyHookContext& ctx) {
         Log("soundprobe: event by name \"%s\" = 0x%08X object %llu ret +0x%X", name, c.id,
             static_cast<unsigned long long>(c.object), c.ret);
     }
-    if (g_blockHooks && DropEvent(c.id, "by name", c.ret)) ReturnAtEntry(ctx, 0);
+    if (g_blockHooks && DropEvent(c.id, "by name", c.ret, c.object)) ReturnAtEntry(ctx, 0);
 }
 
 void OnPostEventNameW(SafetyHookContext& ctx) {
@@ -721,7 +723,7 @@ void OnPostEventNameW(SafetyHookContext& ctx) {
         Log("soundprobe: event by wide name \"%ls\" = 0x%08X object %llu ret +0x%X", name, c.id,
             static_cast<unsigned long long>(c.object), c.ret);
     }
-    if (g_blockHooks && DropEvent(c.id, "by wide name", c.ret)) ReturnAtEntry(ctx, 0);
+    if (g_blockHooks && DropEvent(c.id, "by wide name", c.ret, c.object)) ReturnAtEntry(ctx, 0);
 }
 
 void OnSetRtpc(SafetyHookContext& ctx) {
@@ -1645,6 +1647,19 @@ bool SetRtpcNow(uint32_t id, float value, uint64_t object) {
     return result == 1;
 }
 
+bool AudioUp() { return AudioReady(); }
+
+uint32_t PostEventNow(uint32_t event, uint64_t object) {
+    if (!event || !object || object == kInvalidObject) return 0;
+    // Its bytes as checked before the block list's hook went in, or as they are now (no hook).
+    if (!g_hookEvent && !Same(kPostEventIdCode)) return 0;
+    t_ours = true;  // the probe tags it as the mod's
+    const uint32_t playing = reinterpret_cast<PostEventFn>(Base() + kPostEventId)(
+        event, object, 0, nullptr, nullptr, 0, nullptr, 0);
+    t_ours = false;
+    return playing;
+}
+
 bool ResetRtpcNow(uint32_t id, uint64_t object) {
     if (!RtpcCodeOk()) return false;
     t_ours = true;
@@ -1676,6 +1691,7 @@ void Tick() {
     TickProbe(now);
     TickVoiceSlow(now);
     TickBlock(now);
+    herogrunts::PostPending(now);  // the class effort in place of the hero's (creator.txt `classsounds`)
 }
 
 void PlayFocusStart() {

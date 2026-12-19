@@ -23,6 +23,7 @@
 #include "game/HudStyle.h"
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
+#include "launcher/LauncherArt.h"
 #include "launcher/HeadsetPresets.h"
 #include "launcher/ResolutionPicker.h"
 #include "xr/FlatUi.h"
@@ -97,9 +98,15 @@ void TestTable() {
     // guard_stagger.txt (2026-12-17, guards that wear and break: the same). hit_react.txt and
     // shield_stop.txt (2026-12-17, the struck bone gives; solid shields: the same). blade_body.txt
     // (2026-12-17, solid enemies: the same).
+    // skill_tree.txt (2026-12-17, the skill tree: the same).
     // voice_slow.txt (2026-12-14, the enemy voices in the slow motion: the same).
     // shield_sounds.txt (2026-12-17, a held shield's own sounds: the same).
-    Check("table: the tested settings", tested == 54);
+    // urami.txt and sumigakure.txt (2026-12-17, the onryō's blade and ink smoke: the same).
+    // gofu.txt and hitodama.txt (2026-12-17, the Spirit school's shield and heal: the same).
+    // onibi.txt and tsukumo.txt (2026-12-17, the onryō's thrown arts: the same). ikazuchi.txt (2026-12-16,
+    // the lightning jutsu: the same). enemy_react.txt (2026-12-18, one answer and one outcome a swing,
+    // the enemies' soft parry: the same).
+    Check("table: the tested settings", tested == 63);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -225,7 +232,7 @@ void TestFiles() {
     Value tested = Default(attackers);
     tested.on = true;
     Check("files: one with tested numbers is made with them",
-          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "11 8 0 1 11 3 8 4\n");
+          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "11 8 0 1 11 3 8 4\narchers join\n");
     Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
     // What Default shows, and what a fresh install has: exactly the tested settings.
     const Setting& realistic = *Find(L"realistic_grab.txt");
@@ -243,7 +250,7 @@ void TestFiles() {
     // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 54);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 63);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -900,6 +907,66 @@ void TestDiagnostics() {
 }
 
 // The version under the name.
+// The ink look's pictures and strokes (LauncherArt.h, the owner 2026-12-18: the launcher in the VR
+// menu's art style).
+void TestLauncherArt() {
+    namespace la = tsv::launcherart;
+    Check("art: pictures baked", la::data::kPictureCount >= 20);
+    std::set<std::string> names;
+    for (const la::data::Picture& p : la::data::kPictures) {
+        std::vector<uint8_t> bytes;
+        Check("art: each picture decodes exactly", la::Bytes(p, &bytes) && bytes.size() == static_cast<size_t>(p.w) * p.h);
+        Check("art: a name once", names.insert(p.name).second);
+        size_t inked = 0;
+        for (uint8_t b : bytes) inked += b != 0;
+        Check("art: something painted", inked > bytes.size() / 200);
+    }
+    // Every name the launcher asks for is a picture.
+    for (int page : {1, 2, 3, 4, 7}) {
+        const la::Header h = la::HeaderOf(page);
+        Check("art: a header's painting", la::Has(h.painting) && la::Find(h.painting)->kind == la::data::Kind::Header);
+        Check("art: a header's seal and title", h.seal && *h.seal && h.title && *h.title);
+        Check("art: a page's icon", la::Has(la::PageIcon(page)));
+    }
+    Check("art: no header for home", !*la::HeaderOf(0).title);
+    for (int c = 0; c < 5; ++c) Check("art: a tab's icon", la::Has(la::TabIcon(c)));
+    Check("art: the home paintings", la::Has(la::kHomeLeft) && la::Has(la::kHomeRight));
+    for (const char* icon : {"resume", "controls", "settings", "previous", "learn", "reset", "equip", "map", "tales",
+                             "satchel", "guide", "dummy", "drop", "more", "reigan", "quit", "charm", "game", "done"}) {
+        Check("art: a button's icon", la::Has(icon) && la::Find(icon)->kind == la::data::Kind::Icon);
+    }
+    Check("art: unknown names", !la::Has("") && !la::Has("no such picture") && la::Render("nope", 10, 10, {}, {}).Empty());
+    // A picture at a size: its shape kept, premultiplied (no channel over its alpha).
+    const la::Image icon = la::Render("katana", 40, 30, la::kPaper, la::kVermilion);
+    Check("art: fitted", icon.w == 30 && icon.h == 30 && icon.px.size() == 900u);
+    const la::Image wide = la::Render("head_controls", 400, 400, la::kPaper, la::kVermilion);
+    Check("art: a wide one keeps its shape", wide.w == 400 && wide.h == 64);
+    bool premultiplied = true, any = false;
+    for (const la::Image* im : {&icon, &wide}) {
+        for (uint32_t v : im->px) {
+            const uint32_t a = v >> 24;
+            premultiplied = premultiplied && ((v >> 16) & 255) <= a && ((v >> 8) & 255) <= a && (v & 255) <= a;
+            any = any || a > 200;
+        }
+    }
+    Check("art: premultiplied", premultiplied);
+    Check("art: solid ink somewhere", any);
+    const la::Image big = la::Render("controls", 192, 192, la::kPaper, la::kVermilion);
+    Check("art: grown past its bake", big.w == 192 && big.h == 192);
+    // A button's stroke: solid in its middle, nothing at its very ends, the lit one redder.
+    const la::Image plain = la::Stroke(200, 40, la::State::Plain, 1.0f), lit = la::Stroke(200, 40, la::State::Lit, 1.0f);
+    const uint32_t middle = plain.px[20 * 200 + 100], litMiddle = lit.px[20 * 200 + 100];
+    Check("art: a stroke's middle is solid", (middle >> 24) > 200 && (litMiddle >> 24) > 200);
+    Check("art: a stroke's start is soft", (plain.px[20 * 200 + 0] >> 24) < (middle >> 24));
+    Check("art: a stroke's end is frayed", (plain.px[20 * 200 + 199] >> 24) < 40);
+    Check("art: lit is redder", ((litMiddle >> 16) & 255) > ((middle >> 16) & 255));
+    Check("art: a stroke at 175%", la::Stroke(350, 70, la::State::Grey, 1.75f).px.size() == 350u * 70u);
+    Check("art: no stroke of nothing", la::Stroke(0, 10, la::State::Plain, 1.0f).Empty());
+    // The gold rule: pressed at its start, faded at its end.
+    const la::Image rule = la::Rule(300, 5);
+    Check("art: the rule", rule.w == 300 && rule.h == 5 && (rule.px[2 * 300 + 30] >> 24) > (rule.px[2 * 300 + 299] >> 24));
+}
+
 void TestVersionLine() {
     const std::string sha = "4f29bcb11edaa0ba4273bb43781b7e4b6a3fba2e";
     Check("version: a release candidate", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0") == L"Alpha 0.1.0 RC1  ·  build 4f29bcb");
@@ -907,6 +974,11 @@ void TestVersionLine() {
     Check("version: a beta", VersionLine("v1.0.0-beta.2", sha, "0.1.0") == L"Beta 1.0.0  ·  build 4f29bcb");
     Check("version: no tag: the build's own", VersionLine("", "8d99c4e", "0.1.0") == L"Alpha 0.1.0  ·  build 8d99c4e");
     Check("version: nothing known", VersionLine("", "", "0.1.0") == L"Alpha 0.1.0  ·  build dev");
+    // From 0.3 on it is the beta (2026-12-18: the v0.3.x tags say no "beta").
+    Check("version: 0.3 is the beta", VersionLine("v0.3.6", sha, "0.1.0") == L"Beta 0.3.6  ·  build 4f29bcb");
+    Check("version: a named 0.3", VersionLine("v0.3.3-ryogan", sha, "0.1.0") == L"Beta 0.3.3  ·  build 4f29bcb");
+    Check("version: a 0.3 build's own", VersionLine("", "8d99c4e", "0.3.6") == L"Beta 0.3.6  ·  build 8d99c4e");
+    Check("version: 0.2 stays the alpha", VersionLine("v0.2.36", sha, "0.1.0") == L"Alpha 0.2.36  ·  build 4f29bcb");
     Check("version: a tag that is not a version", VersionLine("dev-20261203-faf12e0", "faf12e0", "0.1.0") ==
                                                       L"Alpha 0.1.0  ·  build faf12e0");
     Check("version: no parentheses", VersionLine("v0.1.0-alpha-rc1", sha, "0.1.0").find(L'(') == std::wstring::npos);
@@ -1095,8 +1167,11 @@ void TestNoModWrites(const char* root) {
     // 2026-12-14 (the owner): the VR Frame generation box (fsr_framegen.txt) and the VR upscaling
     // pick (vr_aa.txt) on the Graphics page too.
     // game-fg: the VR Frame gen box is the game's own FrameGen now, so fsr_framegen.txt left the list.
-    Check("no writes: four player's picks, resolution, thumb_rest, native_stereo, vr_aa",
-          PlayerPickFiles().size() == 4 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+    // 2026-12-18: the Blood pick under Play (blood.txt) too.
+    Check("no writes: five player's picks, resolution, thumb_rest, native_stereo, vr_aa, blood",
+          PlayerPickFiles().size() == 5 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+              LowerName(PlayerPickFiles()[4].file) == L"blood.txt" && LauncherMayWrite(L"C:\\Game\\blood.txt") &&
+              !LauncherMayWrite(L"C:\\Game\\blood.txt.off") &&
               LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
               LowerName(PlayerPickFiles()[2].file) == L"native_stereo.txt" &&
               LowerName(PlayerPickFiles()[3].file) == L"vr_aa.txt" &&
@@ -1194,6 +1269,25 @@ void TestNoModWrites(const char* root) {
         Check("thumb rest: each choice reads back", ThumbRestIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
     }
     Check("thumb rest: another word is Yes", ThumbRestIndex(true, "maybe\n") == 0);
+    // The Blood pick (2026-12-18): Normal (no file), Max, None, one word each; each reads back, and
+    // writing one keeps the file's other words.
+    Check("blood: three one-word choices", BloodChoices().size() == 3 &&
+                                               std::wstring(BloodChoices()[0].label) == L"Normal" &&
+                                               BloodChoices()[0].text == nullptr &&
+                                               std::wstring(BloodChoices()[1].label) == L"Max" &&
+                                               std::wstring(BloodChoices()[2].label) == L"None" &&
+                                               std::wstring(kBloodLabel) == L"Blood");
+    Check("blood: no file is Normal", BloodIndex(false, "none\n") == 0 && BloodIndex(true, "") == 0);
+    for (size_t i = 0; i < BloodChoices().size(); ++i) {
+        const char* text = BloodChoices()[i].text;
+        Check("blood: each choice reads back", BloodIndex(text != nullptr, text ? text : "") == static_cast<int>(i));
+        Check("blood: each choice's file text", BloodFileText(false, "", static_cast<int>(i)) == (text ? text : ""));
+        const std::string kept = BloodFileText(true, "max\nkatana 3\n", static_cast<int>(i));
+        Check("blood: the other words kept", BloodIndex(true, kept) == static_cast<int>(i) &&
+                                                 kept.find("katana 3\n") != std::string::npos);
+    }
+    Check("blood: bloodless reads as None", BloodIndex(true, "bloodless\n") == 2);
+    Check("blood: the tip says what None keeps", std::wstring(kBloodTip).find(L"dismemberment still work") != std::wstring::npos);
     Check("no writes: not resolution.txt set aside", !LauncherMayWrite(L"C:\\Game\\resolution.txt.off"));
     for (const Setting& s : Settings()) {
         Check("no writes: a setting is a mod switch", IsModSwitch(s.file));
@@ -1525,8 +1619,8 @@ void TestShipped() {
                                                 names.count("more_enemies.txt") && names.count("ghost_host.txt"));
     for (const sh::Default& d : sh::All()) {
         if (sh::Narrow(d.file) == "more_enemies.txt") {
-            Check("shipped: more_enemies.txt is the tested triple, the spawner off (person 0)",
-                  std::string(d.text) == "48 24 12 size 3 garrison 3 person 0\n");
+            Check("shipped: more_enemies.txt is the tested triple, the spawner on (person on again 2026-12-18)",
+                  std::string(d.text) == "48 24 12 size 3 garrison 3\n");
         }
         if (sh::Narrow(d.file) == "fortress.txt") {
             Check("shipped: the fortress is retaken (being built: on)",
@@ -2248,6 +2342,7 @@ int main(int argc, char** argv) {
     TestResolutionPicker();
     TestHeadsetPick();
     TestVersionLine();
+    TestLauncherArt();
     TestNoProbesShipped();
     TestSplashSkip();
     TestTitleBackground();

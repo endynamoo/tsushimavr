@@ -686,10 +686,15 @@ struct FakeView {
     uint64_t pair = 0;
     glow::Glow scabbard, gadget, mount;
     glow::Glow dropped[3], markers[3];
+    glow::Glow kiMarks[2], kiDigits[3];  // Ki sense's marks and the Ki over them (game/KiSense.h)
     gadgetmesh::Shown meshes;
     sparks::Shown sparks;
     flame::Shown flame;
+    flame::Shown spirit[2];
+    paper::Shown paper;
+    flame::Shown jutsuFire, jutsuSpirit;  // the onryō's arts (Onibi, Tsukumo)
     realm::Shown realm;
+    bolt::Shown bolt;
 };
 
 void Facing(float yaw, float x, float camera[16]) {
@@ -779,6 +784,24 @@ void TestOverlayHold() {
     Counts fn;
     HoldFlame(f0, f1, 0.5f, s, tanH, tanV, &fo, &fn);
     Check("fire: halfway", std::fabs(fo.tongue[0][0] - 0.1f) < 1e-6f && fn.held == 1);
+    // Ikazuchi's bolt: a piece both images have halfway, a new jag's moved by the turn (however
+    // near the old one it is: both eyes must choose the same).
+    bolt::Shown b0, b1, bo;
+    b0.strength = b1.strength = 1.0f;
+    b0.look[0][1] = b1.look[0][1] = 1.0f;
+    b0.seg[0][0] = 0.0f, b1.seg[0][0] = 0.2f;
+    b1.look[1][1] = 1.0f;
+    b1.seg[1][2] = 0.4f;
+    b0.key[0] = b1.key[0] = 7;
+    b0.look[2][1] = b1.look[2][1] = 1.0f;
+    b0.seg[2][0] = 0.10f, b1.seg[2][0] = 0.11f;
+    b0.key[2] = 8, b1.key[2] = 9;
+    Counts bn;
+    HoldBolt(b0, b1, 0.5f, s, tanH, tanV, &bo, &bn);
+    Check("bolt: halfway and moved", std::fabs(bo.seg[0][0] - 0.1f) < 1e-6f &&
+                                         std::fabs(bo.seg[1][2] - (0.4f + s.x * tanH / tanV)) < 1e-6f &&
+                                         std::fabs(bo.seg[2][0] - (0.11f + s.x * tanH / tanV)) < 1e-6f &&
+                                         bn.held + bn.shifted == 1);
 
     // A whole view: two images with other frusta are not mixed (moved by the turn only).
     FakeView v0, v1, vo;
@@ -786,9 +809,72 @@ void TestOverlayHold() {
     std::memcpy(v1.camera, b, sizeof(b));
     v0.dropped[1] = g0;
     v1.dropped[1] = g1;
+    // The Spirit school's lights (the jutsu's talismans, soul flames): held as the fire is.
+    v0.spirit[1] = f0;
+    v1.spirit[1] = f1;
     ViewCounts vc;
     const Shift vs = HoldView(v0, v1, 0.5f, &vo, &vc);
     Check("view: a dropped weapon's highlight held", vs.ok && vc.glows.held == 1 && std::fabs(vo.dropped[1].point[0][0] - 0.15f) < 1e-6f);
+    Check("view: the jutsu's lights held halfway", vc.flame.held == 1 && std::fabs(vo.spirit[1].tongue[0][0] - 0.1f) < 1e-6f &&
+                                                       vo.spirit[0].strength == 0.0f);
+    // Gofu's papers: four clip vectors a sheet, found by its seed whatever its place in the order.
+    {
+        using tsv::paper::Scene;
+        Scene p0, p1;
+        p0.count = p1.count = 2;
+        for (int i = 0; i < 2; ++i) {
+            Scene* p = i == 0 ? &p0 : &p1;
+            p->sheet[0].center[0] = i == 0 ? 60.0f : 70.0f;  // the order turns: nearer, then farther
+            p->sheet[0].center[1] = i == 0 ? 10.0f : 12.0f;
+            p->sheet[0].seed = 0.3f;
+            p->sheet[1].center[0] = 65.0f;
+            p->sheet[1].center[1] = -10.0f;
+            p->sheet[1].seed = 0.9f;
+        }
+        const float eye[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        tsv::paper::Shown s0, s1, held;
+        tsv::paper::Project(p0, 1.0f, eye, 1.0f, 1.0f, &s0);
+        tsv::paper::Project(p1, 1.0f, eye, 1.0f, 1.0f, &s1);
+        Counts n;
+        HoldPaper(s0, s1, 0.5f, Shift(), 1.0f, 1.0f, &held, &n);
+        Check("papers: held halfway, the same sheet by its seed",
+              n.held == 1 && held.item[0].look[2] == 0.3f && std::fabs(held.item[0].at[0][2] - 65.0f) < 1e-4f &&
+                  std::fabs(held.item[0].at[0][0] + 11.0f) < 1e-4f && std::fabs(held.item[1].at[0][2] - 65.0f) < 1e-4f);
+        Shift turn;
+        turn.ok = true;
+        turn.x = 0.1f;
+        Counts m;
+        HoldPaper(tsv::paper::Shown(), s1, 0.5f, turn, 1.0f, 1.0f, &held, &m);
+        Check("papers: a new one moved by the camera's turn",
+              m.shifted == 1 && std::fabs(held.item[0].at[0][0] - (s1.item[0].at[0][0] + 7.0f)) < 1e-4f);
+    }
+    // The arts' fire (Onibi's ball, Tsukumo's wisps) is held as Chi-Homura's.
+    {
+        FakeView a0 = v0, a1 = v1, ao;
+        a0.jutsuFire = f0, a1.jutsuFire = f1;
+        a0.jutsuSpirit = f0, a1.jutsuSpirit = f1;
+        ViewCounts ac;
+        HoldView(a0, a1, 0.5f, &ao, &ac);
+        Check("view: the arts' fire and spirit light held halfway",
+              std::fabs(ao.jutsuFire.tongue[0][0] - 0.1f) < 1e-6f && std::fabs(ao.jutsuSpirit.tongue[0][0] - 0.1f) < 1e-6f &&
+                  ac.flame.held == 3);  // and the Spirit school's light that v0 and v1 carry
+    }
+    // fix/ki-marks: Ki sense's marks and their digits are held as the finder's markers are.
+    {
+        FakeView k0 = v0, k1 = v1, ko;
+        k0.kiMarks[1] = g0, k1.kiMarks[1] = g1;
+        k0.kiDigits[2] = g0, k1.kiDigits[2] = g1;
+        ViewCounts kc;
+        HoldView(k0, k1, 0.5f, &ko, &kc);
+        Check("view: Ki sense's marks and their digits held halfway",
+              std::fabs(ko.kiMarks[1].point[0][0] - 0.15f) < 1e-6f && std::fabs(ko.kiDigits[2].point[0][0] - 0.15f) < 1e-6f &&
+                  kc.glows.held == 3);  // and the dropped weapon's that v0 and v1 carry
+        FakeView z0 = k0;
+        z0.tanH = 1.0f;  // another frustum: not mixed
+        ViewCounts zc;
+        HoldView(z0, k1, 0.5f, &ko, &zc);
+        Check("view: Ki marks of another frustum are moved by the turn only", zc.glows.held == 0 && zc.glows.shifted == 3);
+    }
     v0.tanH = 1.0f;
     ViewCounts vc2;
     HoldView(v0, v1, 0.5f, &vo, &vc2);
