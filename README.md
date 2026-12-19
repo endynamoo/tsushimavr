@@ -37,37 +37,45 @@ shoot the bow, throw gadgets, and cast jutsu with hand signs.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
 
-## Stairway to Beta (December 14–18)
+## The beta is out: v0.4.0, Kuji 九字
 
-We're **on track for the beta**. Everything planned for it is built, and we're adding small things as we go while we test and polish.
-Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks what stays experimental.
+**Thanks for playing.** The beta landed on Friday, December 18, 2026, after five days of the Stairway to Beta, and
+with it **the Big Crunch update is complete.** [Release notes](docs/release-notes/v0.4.0.md). ✅ is verified in the
+headset; 🧪 is new and not verified yet.
 
-- **Day 1 (Monday), shipped as v0.3.3 Ryōgan:** native stereo finished and verified in the headset, FSR 4 per eye,
-  fortress reactions, Legends Oni with masks, the training yard, Shuradō: Kanashibari, the jutsu loadout, the samurai
-  creator and the VR inventory ([release notes](docs/release-notes/v0.3.3.md)).
-- **Day 2 (Tuesday), shipped as v0.3.4:** controls straight from OpenXR with no gamepad driver, the game's own frame
-  generation per eye at 90 Hz, natural enemy guards, kunai that arc into the nearest enemy, our own tales with the
-  Guiding Wind, and more enemy weapons ([release notes](docs/release-notes/v0.3.4.md)).
-- **Day 3 (Wednesday), shipped as v0.3.5 Togi:** a QA and polish day ([release notes](docs/release-notes/v0.3.5.md)).
-- **Day 4 (Thursday), shipped as v0.3.6:** a combat day ([what's in it](#the-latest-release-v036)).
-- **Still to come for the beta:** the jutsu skill tree (Tama points and a Skills page: built, waiting for its headset test), the inventory
-  redesign, and moving soft shadows with frame generation.
-- **Friday, December 18: the beta.**
+- ✅ **Jutsu cast with your hands:** a clap or a seal, signs picked in the menu. 🧪 The jutsu tree, Urami, Bunshin
+  and the Iai Flash.
+- ✅ **The woman samurai:** pick Man or Woman on the Samurai page and switch in play. 🧪 Classes on the four jutsu
+  schools, each with its own starting jutsu.
+- ✅ **Create your samurai** at the spirit start, then rise.
+- ✅ **A 3D lobby,** and 🧪 new menu art with every item drawn from its own model.
+- ✅ **Enemies defend like the game's:** a fresh enemy takes the first blow, then guards, parries or steps by its
+  class. 🧪 Hits react to where they land.
+- ✅ **Freeing camps holds:** places fall when their garrison is dead, and the camps around them weaken. 🧪 Raids,
+  rewards for how you fought, gear perks and a smith.
 
-## The latest release: v0.3.6
+### The Big Crunch: done
 
-[v0.3.6](docs/release-notes/v0.3.6.md) (2026-12-17): a combat day. ✅ is verified in the headset; 🧪 is new and not
-verified yet.
+The Big Crunch turned the island into an overrun world and the story into ours. All of it is in:
 
-- ✅ **A crash with archers is fixed.**
-- ✅ **Perfect parries and dodges end in finishers:** the world slows, you're pulled in, and your next strike is the kill,
-  with the katana or the tanto.
-- ✅ **The air dash:** hold the right trigger in the air and leap at an enemy. 🧪 It's quicker now.
-- ✅ **Blades stop in bodies, and shields are solid.** 🧪 The wood stops the hit too, and sounds like a shield.
-- ✅ **Bamboo falls with one clean cut, the grass reacts to you, and brutes press the attack.**
-- 🧪 **The two-handed beheading:** both hands on the katana, hold the right trigger, strike at the neck.
-- 🧪 **Varied finishers,** and control comes back as soon as a kill is over.
-- 🧪 **Gadgets cost Ki instead of ammunition,** and the kunai fan holds five.
+- ✅ **No story mode:** the game's story is stamped out after the beach, with no mission or exile states left.
+- ✅ **An overrun Tsushima:** Mongols on the roads, camps everywhere, bigger groups, Legends Oni.
+- ✅ **Clear and free:** camps, villages and fortresses that fall, get restored, and get retaken.
+- ✅ **Village defence:** raids on freed places, with warnings.
+- ✅ **The spirit start,** your own samurai, and our own tales.
+
+### What's next: the Big Bang update (1 to 2 months)
+
+- **The Big Bang update** builds the strategy layer on top of the overrun world, from the south (the wake beach) to
+  the Khan in the north ([the plan](docs/MACRO-LOOP.md)):
+  - phases for every place;
+  - freed villages that get their people back and produce resources;
+  - traders, smiths and recruiters to spend them with;
+  - followers who fight beside you (Legends ninjas and straw men);
+  - waves that come because of how loud you fight;
+  - stealth, solo and squad play, each worth it.
+- **After a stable release:** research and planning for **the standalone port** (starting with the Quest 3) begins.
+- **Multiplayer is a goal,** and it will be added.
 
 ### Earlier updates
 
@@ -151,152 +159,7 @@ may change.
 
 ## Controls
 
-### Moving, menus and riding
-
-| Controller | Action |
-|---|---|
-| Left stick | Move where you look |
-| Right stick | Turn |
-| Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front who hasn't noticed you: Kage-Kubi |
-| Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
-| Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it, the thumb also pushes the hilt up (in combat Ki fills faster while it is up) |
-| Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
-| Left menu button | The mod's VR menu, one word a button: Resume, Game, Map, Quit, and the pages Inventory, War, Equipment, Samurai, Settings, Jutsu and Training. Press again or B to close |
-| Left menu button, Training | Start: the yard where you stand, three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, Sparring (a sparring partner) and Reset (the dummies) on the same page. You can't die there |
-| A quick clap (both grips and triggers, palms together at your chest, let go at once) | Also opens the VR menu |
-| A (right) | Jump, and climb; again in the air: Onryō's second leap |
-| B (right) | Dodge and roll |
-| Right trigger | Interact: the game's prompts, talk, pick up |
-| X / Y (left) | X / Y in the game's menus; Y also gets you off the horse |
-| Triggers | LT, RT in the game's menus |
-| Hold A for 2 s in a cutscene | Fast-forward it (B stops); off by default, turn it on with `cutscene_skip.txt` or the launcher |
-| Swing your arms | Walk, run and sprint by how fast you swing; past a sprint, faster arms go up to twice the sprint |
-| Crouch for real, or tap the right stick click | Crouch and sneak: enemies notice you more slowly. Not with the katana drawn |
-| Walk or jump into the saddle, grab the lit reins, or RT near your horse | Mount |
-| Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
-| D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
-| Either grip cupped at your right ear, held | Focused hearing |
-| Right grip on the small scroll on your right side, above the smoke bomb (off by default: `map_scroll.txt`) | 🧪 Open the map; let go to close it |
-| Ctrl+F7 on the keyboard, or the War page's "Mark" | 🧪 Mark a spawn zone where you stand |
-
-### Weapons, fists and gadgets
-
-| Controller | Action |
-|---|---|
-| Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
-| Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
-| Right grip at your waist, crouched (or with the palm up) | Draw the tanto. 🧪 It works in the saddle too |
-| Left grip on the hilt too | Hold the katana with both hands |
-| Point at a dead enemy's sword, spear, halberd, pike, glaive or bladed staff and grip | 🧪 Pull it into your hand; a pole is steered with both hands along its haft |
-| Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield lies flat across your back (let it go behind either shoulder), where it does not guard. A weapon and a shield each have their own place; slinging another into a full one drops the old one |
-| Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the shield) back, whatever the other hand holds. With both there, the right hand takes the weapon and the left the shield |
-| Swing into an attack | Parry |
-| Hold the blade in the strike's path | Block: the blades meet, your hand is pushed back, and a little damage comes through |
-| Swing a shield into a strike, or into an enemy | 🧪 The shield bash: counters the strike, or bumps the enemy (a hard swing sends them flying) |
-| After a perfect parry or a perfect dodge, swing while the world is slow | ✅ The counter: you're pulled in and the kill plays, with the katana or the tanto (brutes, elites and bosses take a heavy hit instead) |
-| Both hands on the katana, hold the right trigger, and strike | 🧪 The two-handed finisher: at the neck or head it's the beheading, elsewhere one of many finishers. The enemy's guard has to be down; brutes and elites only when the strike itself kills |
-| In the air, hold the right trigger with a blade in hand | ✅ The air dash: you leap at the enemy you look at (up to 12 m) in slow motion, and it strikes by itself. With the katana or the tanto it's an assassination |
-| During a kill's animation, swing again or push the stick | 🧪 Take control back once the blow has landed and played out |
-| Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
-| Punch at an enemy a few metres away | 🧪 The punch dash: you dash in and the punch lands; the next punch soon after chains to another enemy |
-| Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
-| Draw the katana fast from the scabbard, at an enemy in front | Iai Flash; a kill by it costs 1 Ki and slows the world for 2 s, where every fast stroke flashes again (the chain) |
-| The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies ahead come at you, and you get one more Ki, filled, for the Iai Flash |
-| 🔜 The war horn | Shelved for a rework (see [Known issues](#known-issues)) |
-| Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
-| Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
-| Left grip over the left shoulder, right grip at the lower back on the right | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot. Each right trigger press adds an arrow, up to four |
-| A fast, clean cut through a bamboo strike's stalks | ✅ Completes the strike, with no button prompts: the stalks fall where you cut them |
-| Left trigger pinched on the blade, slid from guard to tip | 🧪 Wipe the blood off |
-| Right grip at the left forearm | Take a kunai; it's thrown the moment you let go. Each right trigger press adds one, up to five (🧪 it was three), thrown as a fan |
-| Right grip on the belt: low on the right hip, just left of it, or further left near the middle | 🧪 The gadget belt: the healing gourd, a smoke bomb, a sticky bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
-
-**The thumb rest:** pick **Yes** or **No** in the launcher (Controls → 🧪 Thumb rest). Quest and other controllers
-with a thumb rest: Yes. **Sense (PSVR2), Index, Vive, WMR and Pico: No**, and rest your thumb on the stick instead
-(touched, not pressed). The mod never switches by itself; if your controllers disagree with your pick,
-**⚠ Check Thumb Rest Settings** shows under Play.
-
-### Ki instead of cooldowns
-
-🧪 **Ki (気)** is the mod's own pool for its skills, jutsu and gadgets. You hold up to **5 Ki** and start a session with 3.
-**Nothing has a cooldown:** Ki is the only limit, and you "cool down" when you die (after a respawn or a load you
-have at least 2 Ki). You earn Ki by fighting well: a perfect parry 0.5, a perfect dodge 0.4, a parry 0.1, a kill
-0.25, a decapitation 0.5, a hand-to-hand kill 0.35. Out of combat it slowly fills back up to 1. **Ibuki** fills it
-at once. **Gadgets cost Ki instead of ammunition,** so they never run out (`gadgets ammo` in `ki.txt` brings the
-ammunition back). The game's own Resolve (reviving) is separate and untouched. Tune it in `ki.txt`
-([how gadgets are paid](docs/TORSO-GADGETS.md#11a-paid-with-ki-2026-12-17), [mod settings](docs/MOD-SETTINGS.md)).
-
-| Skill | How | Ki |
-|---|---|---|
-| 🧪 **Mushin** (無心) | A weapon in hand, the other hand a fist (or on the handle), both chambered at your ribs, thumbs on the thumb rests (or on the sticks), held a moment: a toggle; hold it again or sheathe to end | 1 |
-| 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests (or on the sticks): a toggle | 1 |
-| 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
-| 🧪 **Kage-Kubi** (影首) | The tanto in hand, an enemy who hasn't noticed you (or who stands in its smoke), tap the right stick click | 1 |
-| **Iai Flash** (居合) | Draw the katana fast from the scabbard at an enemy | 1 a kill (its slow-motion chain) |
-| 🧪 **Chi-Homura** (血焔) | Its hand sign: a toggle | 1 |
-| 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
-| 🧪 **An arrow** | Loosed (each arrow of a multi-nock) | 1 |
-| 🧪 **Kunai** | Thrown; the full fan of five is 1 | 0.2 each |
-| 🧪 **A smoke bomb, a sticky bomb** or any other bomb | Thrown | 1 |
-| 🧪 **The healing gourd** | A drink | 1 (no Resolve) |
-
-### Jutsu (hand signs)
-
-🧪 Jutsu are experimental. Pick which ones you carry on the VR menu's **Jutsu** page (the loadout: 6 slots).
-There are three ways to cast them:
-
-- **Two hands (the clap): EMPOWERED.** With nothing in your hands, hold both grips and both triggers with the palms
-  together in front of your chest for a moment; a hum in the controllers says the seal is ready. Then tip a hand
-  about 90° (the fingertips **forward**, away from your chest, or **back** toward you) and hold it a moment. Let a
-  grip go to cancel. A two-hand cast is **empowered**: a much stronger spell for about a quarter more Ki.
-- **One-hand seal: plain.** For when the other hand holds a sword or a spear, or between punches. Make a fist with
-  one free hand, with **all three**: grip, trigger and your thumb on the thumb rest (or resting on the stick), so
-  grabbing never seals. Hold it still at the **centre of your chest**, then tip it **forward**, **back**, **in**
-  (toward your body's middle) or **out**. The two-hand spells are a tip **out** first, then a second tip.
-- **Fist seal: EMPOWERED.** In hand-to-hand, both fists (grip and trigger) knuckle to knuckle at the middle of your
-  chest, then tip them the same way as the one-hand seal. It counts as a two-hand cast.
-
-| Jutsu | Two-hand sign (the clap) | One-hand seal and fist seal | What it does | Ki | Empowered (two hands) |
-|---|---|---|---|---|---|
-| **Bunshin** (分身) | Right hand forward | Forward | A shadow double steps out beside you for 8 s. Your next 3 strikes that land echo on the nearest other enemy within 6 m: the double flies to them and strikes. Skill tree: II 4 echoes and 10 s, III each echo staggers (never a boss) | 2 | One echo more |
-| **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | 1 | Three bombs: a wall of smoke |
-| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. | 1 | Twice the heal |
-| **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab them in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
-| **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
-| **Spirit Dog** | Left hand back, right hand forward | Out, then in | A dog fights on your side for 20 s | 2 | 30 s |
-| **Guide** (the VR menu) | Left hand back | Out, then out | Opens the mod's VR menu | free | — |
-| ⛩ **Shuradō: Kanashibari** (修羅道・金縛り) | A secret sign. Find it | — | A secret jutsu (preview): the onryō takes its enemies to the realm they sent it to. They freeze, and one strike kills | ? | — |
-
-A spell that is still running (Chi-Homura burning) is turned off by casting it again; Bunshin's sign while the
-double is out does nothing (nothing spent). The signs are
-in `hand_signs.txt` and the costs in `ki.txt` ([how jutsu work](docs/JUTSU.md)).
-
-The settings files, and what each one does, are in [mod settings](docs/MOD-SETTINGS.md) and the
-[current status](docs/STATUS.md#live-settings).
-
-### The launcher
-
-Install, update, settings and the controls guide, before the game starts.
-
-| | |
-|---|---|
-| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: Headset and Scale at the top, native stereo, the FSR 4 recommendation, the presets and the VR upscaling](assets/launcher-graphics.png) |
-| *Home: Play, with the headset and auto update* | *Graphics: Headset and Scale, native stereo, FSR 4* |
-
-The mod's own settings are `.txt` files in the game folder: the launcher never changes them, except the picks marked
-🧪 on its Graphics and Controls pages ([mod settings](docs/MOD-SETTINGS.md)).
-
-### The controls guide
-
-Every control on a card, with the controller's buttons lit: on foot, with the sword, riding, with the bow and
-gadgets, and in menus. Above the cards, the 🧪 **Thumb rest** pick (Yes or No, [above](#weapons-fists-and-gadgets)).
-
-| | |
-|---|---|
-| ![The controls guide, on foot: move, walk in your room, turn, with the experimental Thumb rest pick above the cards](assets/launcher-controls-on-foot.png) | ![The controls guide, the sword: draw it, hold the scabbard, the thumb push, with the Thumb rest pick above](assets/launcher-controls-sword.png) |
-| *On foot, with the 🧪 Thumb rest pick* | *The sword* |
-| ![The controls guide, menus: the motion guide, the cutscene skip, pause and map](assets/launcher-controls-menus.png) | ![The title menu: Start, Load Game and Quit Game on the left, and a small Options in the corner, over the katana in the silver grass](assets/title-menu.gif) |
-| *Menus* | *The title menu* |
+The full controls (moving, the sword, fists and gadgets, Ki, jutsu hand signs, riding, menus and the launcher) are in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same table with clips.
 
 ## Features
 
@@ -445,7 +308,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 ### Jutsu (hand-sign spells)
 
-🧪 Experimental unless marked; how to cast each is in the [jutsu table](#jutsu-hand-signs), the design in
+🧪 Experimental unless marked; how to cast each is in the [jutsu table](CONTROLS.md#jutsu-hand-signs), the design in
 [docs/JUTSU.md](docs/JUTSU.md).
 
 - 🧪 Three ways to cast: the clap (two hands, empowered), the one-hand seal and the fist seal (empowered)
@@ -488,7 +351,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 - 🧪 Our own tales on the War table: a war phase, raid and fortress quests, with the Guiding Wind to the one you track
 - 🧪 Walk up to a "Collect" reward to take it
 - ✅ **The bamboo strike by hand:** one fast, clean cut, and the stalks come apart where the blade went through
-- 🧪 **Gadgets cost Ki instead of ammunition** ([Ki](#ki-instead-of-cooldowns)), so there's always one to use
+- 🧪 **Gadgets cost Ki instead of ammunition** ([Ki](CONTROLS.md#ki-instead-of-cooldowns)), so there's always one to use
 - ✅ **The Inventory page**, with drop; 🧪 **Equipment:** wear, stash and drop the mod's gear (the game's Gear tab sends
   you here)
 - ✅ **The samurai creator** (Samurai): hair, beard, class look, mask and helmet, shown live with an out-of-body camera.
@@ -539,73 +402,50 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **New in v0.3.6 and not played much yet:** the two-handed beheading can be hard to trigger (hold the right trigger
-  before you swing), and the faster start of the air assassination may show a small jump.
+- **Combat states can get confused,** and an enemy sometimes blocks by itself. We're looking into it.
+- **The woman samurai** works, but choosing her will be more streamlined next week.
+- **The game can hang while it starts,** before the headset view comes up. Close it and start it again; we're tracing it.
+- **Freed villages** don't get their villagers back yet. That comes with the Big Bang update.
 - **Some kill animations** turn the samurai a long way, so the view can feel off as it comes back.
-- **The war horn** buzzes in your hands but doesn't call anyone yet, and strongholds don't raise their alarm on sight.
-  Both are being fixed next.
-- **Severed heads** need more testing on more kinds of enemies.
-- **Jutsu:** Ghost Host may refuse to be equipped, and the Spirit Dog may not appear. The jutsu skill tree
-  (built, waiting for its headset test) reworks both.
-- **Ki** fills back up only to 1 out of a fight.
+- **The war horn** buzzes in your hands but doesn't call anyone yet.
 - **Frame generation:** the moving soft shadows of enemies and trees can still lag a little. Leave NVIDIA's DLSS frame
   generation off, and turn AMD's Fluid Motion Frames (AFMF) off for the game in Adrenalin.
-- **Taken shields:** the tower shield's hold is still being tuned.
-- **The samurai creator's "Sounds"** are greyed out for now.
 - **Anything marked 🧪 is new.** If a feature misbehaves, switch it off ([mod settings](docs/MOD-SETTINGS.md)) and tell us.
-- **A black screen at boot** can last a while (possibly the game compiling its shaders); the seamless boot can hold it
-  after calibration. Some pop-in is still being looked at.
+- **A black screen at boot** can last a while (possibly the game compiling its shaders).
 - **Without native stereo,** the two eyes are one game frame apart, so fast things can look slightly different in
   each eye. Turn native stereo on (Graphics page).
-- **Flower-field pop-in on AMD (Radeon RX 9000 series)** looks like a driver issue on the 9000 series. If it's really
-  bad for you, [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with your graphics card.
-- **Story missions are being stamped out.** The game's own story and its people may still show up in places.
-- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game** on a floating screen,
-  driven with the controller's buttons. Sometimes you have to hold A or press B to leave them.
-- **Stuck on the shore** (no walking, no sword): restart the game.
-- **Finishers** can cause a slight stutter, and **closing the game** could crash it (the AMD crash popup).
-- **The cutscene skip** is off by default (it broke the new start). The view can jump between a cutscene's shots.
+- **Flower-field pop-in on AMD (Radeon RX 9000 series)** looks like a driver issue on the 9000 series.
+- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game** on a floating screen. Sometimes
+  you have to hold A or press B to leave them.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
-- **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
-  into flat things. Doors, loot and prayers still use the game's buttons.
+- **Hands and surfaces:** big rocks can stop your hands in empty air, and hands sink a little into flat things.
 
 If you can see your own head or helmet in the headset, something is wrong: please report it.
 
 ## Roadmap
 
-- **Pre-beta: Friday, December 11, 2026** (released: v0.3.0, the Shura update).
-- **Stairway to Beta, Days 1 to 4: December 14 to 17** (released: v0.3.3 Ryōgan, v0.3.4, v0.3.5 Togi and v0.3.6).
-- **Beta: Friday, December 18, 2026.**
+- **Pre-beta:** Friday, December 11, 2026 (v0.3.0, the Shura update).
+- **Stairway to Beta:** December 14 to 17 (v0.3.3 Ryōgan, v0.3.4, v0.3.5 Togi, v0.3.6).
+- **Beta:** Friday, December 18, 2026 (v0.4.0, Kuji 九字). **The Big Crunch update is complete.**
+- **The Big Bang update:** the next 1 to 2 months (see [What's next](#whats-next-the-big-bang-update-1-to-2-months)).
+- **After a stable release:** research and planning for the standalone port.
 
-The beta is where Genkō turns into its own game. It's gated on these features:
+**We're working on now:**
 
-- ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where
-  you swing.
-- ✅ 🥷 **Jutsu:** hand signs made with your controllers, seven spells plus the secret Kanashibari, cast with two
-  hands, one hand or two fists, and a loadout you equip yourself.
-- 🧪 👹 **New enemies:** Legends Oni with their masks and class rules.
-- ✅ ⚔️ **New weapons:** enemies' swords ✅, and 🧪 their poles, brutes' shields, maces and axes, all on one collision
-  layer, with a back slot to carry them.
-- ✅ 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
-- ✅ 🧍 **A more physical body.**
-- 🧪 🏯 **Fortress systems:** fortresses that are restored when you free them and fortified when you lose them.
-- 📜 **No story mode.** The game's own story is out from the beta on. We're making a new one.
+- **Polish of what's in the beta:** combat states and auto-blocks, the woman samurai's setup, the menu pages brought
+  to one look, and the jutsu effects with real depth and light.
+- **The Big Bang update's first pieces:** village resources, traders and smiths, followers, and organic waves.
+- **Recording what the headset sees,** for clips and the press.
 
-**Coming next:**
+**We want to add:**
 
-- **XeSS and DLSS per eye:** they're in; they still need testing on Intel and NVIDIA cards.
-- **Equipment and loot v2** in the VR menu, then armour as loot and enemies in their tribes' costumes.
-- **The jutsu skill tree** (built, waiting for its headset test): original arts, Tama points and a Skills page. Then skill trees for Mushin, Raiken and the rest.
-- **More kill animations of our own,** after the beta.
+- **Multiplayer** (a goal).
+- **Standalone headsets,** starting with the Quest 3.
+- **More kill animations of our own.**
 - **Full dismemberment and real mesh slicing:** every limb, then clean cuts anywhere (bamboo is done).
 - **Hand-to-hand:** claws and gauntlets with retractable blades, the charged punch and the launching kick.
-- **The game's menus in VR**, a **3D lobby** inside the game's world, and a War table zone list.
-- **Our own story:** the first village after the beach is the first camp to free, with the first samurai to join you.
-- **An overrun world** ([the Big Crunch](docs/BIG-CRUNCH-0.2.md)): camps and villages to clear and hold, freed towns
-  that get their people back, small ways to gather resources at freed villages and stables.
-- **Goal: 4-player co-op for the new story mode** (long term, after the single-player story).
-- **Goal: standalone headsets, starting with the Quest 3 (aimed for on or before Q4 2027):** a long-term goal, not a
-  promise for any one release.
+- **Skill trees for Mushin, Raiken and the rest.**
+- **XeSS and DLSS per eye** on Intel and NVIDIA cards (in, still to be tested).
 
 ## Clips
 
