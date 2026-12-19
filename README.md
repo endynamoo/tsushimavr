@@ -64,6 +64,69 @@ The Big Crunch turned the island into an overrun world and the story into ours. 
 - ✅ **Village defence:** raids on freed places, with warnings.
 - ✅ **The spirit start,** your own samurai, and our own tales.
 
+#### The VR lobby
+
+<p align="center">
+  <img src="assets/vr-lobby.jpg" width="66%" alt="The VR lobby: a red spirit realm at night, an ivory onryō mask with horns and a glowing crack before a red eclipse, the menu framed in a lacquered torii with a shimenawa rope, a row of torii going off into the haze on the left, stone lanterns, stepping stones to a pillar of light on the right, and written paper sheets drifting in the air">
+</p>
+
+*The lobby, from the mod's own preview tool (the menu in the frame is a stand-in here; in the headset it's the real
+menu). The headset's menu and lobby layers don't show in desktop recordings, so in-headset footage comes next.*
+
+Start the game and you don't get a flat title screen. ✅ You stand in **the mod's own spirit realm**: a stone dais at
+your real floor height, an onryō mask before a red eclipse, the menu framed in a lacquered torii, a row of torii going
+off into the haze, lit stone lanterns, a pillar of light, and written paper sheets and embers drifting round you.
+Everything is a real 3D piece at its own depth in both eyes, and it's built to cost little: the light is worked out
+once and baked, so the lobby doesn't tax your graphics card.
+
+Point with a laser from either hand and pull the trigger: **Continue** (your newest save, with its time), **Load**,
+**New**, **Training**, **Settings**, **Recalibrate** and **Quit**. Tick **Auto load** and the next start goes
+straight into your newest save (B cancels it).
+
+#### The in-game VR menu
+
+<p align="center">
+  <img src="assets/vr-menu-paused.jpg" width="66%" alt="The in-game VR menu: a brushed-ink panel titled Paused with a red seal, Resume, Game and Map on the left over an ink painting of a samurai on a rock under the moon, and one-word buttons with drawn icons on the right: Inventory, War, Equipment, Samurai, Settings, Jutsu, Training and Quit">
+</p>
+
+✅ Press the **left menu button** (or clap your hands together at your chest) and the game pauses behind **the mod's
+own VR menu**: brushed ink on a dark panel, a red seal for each page, one word a button, each with its own drawn icon.
+Point at a button with your finger's laser and pull the trigger. Press the menu button again, or B, to get back to
+the game.
+
+- **Resume, Game and Map:** back to the fight, the game's own menu (skills, map, options), or straight to the map.
+- **Samurai:** the samurai creator: Man or Woman, hair, beard, class look, mask and helmet, shown live on your own body.
+- **Jutsu:** your loadout of hand-sign jutsu (6 slots) and the jutsu tree.
+- **War:** the war table: our own tales, the war phase, raids and fortress quests.
+- **Training:** the training yard, with dummies, 12 lessons and a sparring partner.
+- **Inventory** and **Equipment:** the gear system, below.
+
+#### Equipment and inventory (🧪 work in progress)
+
+| ![The Equipment page: the worn gear in a grid of 3D models (a katana, a headband, an oni mask, a spear, kunai), each with its rarity colour under it, and Your Ki 34](assets/vr-menu-equipment.jpg) | ![The Inventory page: five pieces drawn from their models (a mask, two katanas, a round shield, a half mask), each with its rarity colour, listed by newest with their Ki](assets/vr-menu-inventory.jpg) | ![One item: a Legendary katana, Ki 60, with its perk (12% chance of double damage), and Unequip and Drop](assets/vr-menu-item.jpg) |
+|:---:|:---:|:---:|
+| *Equipment: what you wear* | *Inventory: what you carry* | *One item: its Ki, perk, wear or drop* |
+
+This is the start of the loot loop that the Big Bang update builds on:
+
+- 🧪 **Loot:** enemies drop gear with a rarity, from Common (grey) to Legendary (gold), and a **Ki** level by the
+  enemy's class. Pick it up in your hand and let go of it at its place on your body to wear it; a "New" banner tells
+  you what you got.
+- 🧪 **Inventory:** everything you carry, newest first, each piece drawn from its own 3D model with its rarity colour
+  under it. Open one to see its Ki and its perk, then wear it or drop it.
+- 🧪 **Equipment:** what you wear, slot by slot: katana, back, head, armour, belt, charms and tanto. Your **Ki**
+  comes from your gear, and the page sums up what your perks give you (less damage taken, more Resolve, a chance of
+  double damage, more kunai).
+- ✅ Your gear is saved with each save slot, in the mod's own files, never in the game's save.
+
+**What's still in progress:**
+
+- The **Gadgets, Materials and Gear** tabs are greyed out: they come with village resources and the smith in the Big
+  Bang update.
+- **A menu quality pass is ready to merge:** cleaner grids for Equipment and Inventory, and the Training and War pages
+  brought up to the same look. Some text is still cut off (the Inventory button above).
+- **Loot v2 is in testing:** armour as loot, and the game's own gear worn from our menu.
+
 ### What's next: the Big Bang update (1 to 2 months)
 
 - **The Big Bang update** builds the strategy layer on top of the overrun world, from the south (the wake beach) to
