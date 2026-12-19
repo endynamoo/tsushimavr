@@ -3,6 +3,11 @@
 //
 // Straight code, as flame.hlsl: no loops, no dynamic indexing, no discard (a tester's NVIDIA driver
 // overflowed its compiler's stack on those).
+//
+// A sheet of paper in the world (docs/JUTSU-FX.md): its curl and flutter shade it (its normal worked
+// out from the same bend the vertices take: a face turned from the eye is darker, its edge-on parts
+// darkest), and seen from behind it is the back of a sheet: the ink shows through faintly, mirrored,
+// the paper a little warmer with the light through it.
 #if defined(__HLSL_VERSION) && __HLSL_VERSION >= 2021
 #define PICK(c, a, b) select(c, a, b)
 #else
@@ -18,6 +23,7 @@ cbuffer Constants : register(b0) {
     float4 info;    // the time (s), the target's power (2.2 sRGB, else 1), how bright, the letter there (1)
     float4 depth;   // render/GameDepth.h Params: cm = x / (d * y + z); w the bias (cm), 1e30 not known
     float4 target;  // 1 / width, 1 / height, the depth read this many pixels back (a made frame)
+    float4 view;    // the image's tan of its half-width and half-height (clip x, y to cm: times w and these)
 };
 ByteAddressBuffer letter : register(t0);  // 128 x 128 bytes: 0 paper .. 255 ink
 Texture2D<float> gameDepth : register(t1);
@@ -30,6 +36,9 @@ struct VSOut {
     float4 position : SV_POSITION;
     float2 uv : TEXCOORD0;  // on the sheet: -1 .. 1 across and up, past that its light
     float cm : TEXCOORD1;   // ahead of the eye
+    float3 du : TEXCOORD2;  // the sheet's way across here (cm: right, up, ahead)
+    float3 dv : TEXCOORD3;  // its way up here
+    float3 at : TEXCOORD4;  // the place (cm: right, up, ahead)
 };
 
 VSOut VSMain(uint id : SV_VertexID) {
@@ -38,9 +47,16 @@ VSOut VSMain(uint id : SV_VertexID) {
     float v = (float(id >> 1) / 12.0 * 2.0 - 1.0) * (1.0 + kHalo * look.w);
     float s = look.z * 6.2831853;
     // It curls: its ends toward its face; a slow flutter runs up it, its foot loosest.
-    float flutter = 0.45 * (0.65 - 0.35 * v) * sin(info.x * 2.6 + s - v * 2.2);
+    float wave = info.x * 2.6 + s - v * 2.2;
+    float flutter = 0.45 * (0.65 - 0.35 * v) * sin(wave);
     float3 p = center.xyz + u * right.xyz + v * up.xyz + (v * v - 0.33 + flutter + 0.12 * u * flutter) * bow.xyz;
+    // Its two ways along the surface (the derivatives of p in u and v), for its normal.
+    float dflutter = 0.45 * (-0.35 * sin(wave) - 2.2 * (0.65 - 0.35 * v) * cos(wave));
+    float3 toCm = float3(view.x, view.y, 1.0);
     VSOut o;
+    o.du = (right.xyz + 0.12 * flutter * bow.xyz) * toCm;
+    o.dv = (up.xyz + (2.0 * v + dflutter * (1.0 + 0.12 * u)) * bow.xyz) * toCm;
+    o.at = p * toCm;
     // Clipped 5 cm ahead of the eye (PaperMath.h kNearCm).
     o.position = float4(p.x, p.y, p.z - 5.0, p.z);
     o.uv = float2(u, v);
@@ -118,6 +134,15 @@ float4 PSMain(VSOut i) : SV_TARGET {
                 (1.0 - saturate(Inside(m.x, 0.045, px.x) + Inside(m.y - 0.13, 0.04, px.y) + Inside(m.y + 0.13, 0.04, px.y)));
     float seal = box * (1.0 - cut) * (0.75 + 0.25 * fibre);
     colour = lerp(colour, float3(0.74, 0.11, 0.06), saturate(seal) * 0.92);
+    // Its face against the eye: across x up points away from the eye on the side that reads. From
+    // behind, the ink and the seal show through faintly (the paper's colour over them again).
+    float3 normal = normalize(cross(i.du, i.dv));
+    float toward = dot(normal, normalize(i.at));
+    float reads = step(0.0, toward);
+    float3 back = float3(0.93, 0.87, 0.72) * (0.90 + 0.13 * fibre) * float3(1.0, 0.95, 0.85);
+    colour = lerp(lerp(back, colour, 0.28), colour, reads);
+    // Shaded by its turn from the eye: full facing it, darker toward edge-on (the curl reads).
+    colour *= lerp(0.55, 1.0, pow(saturate(abs(toward)), 0.6)) * lerp(0.88, 1.0, reads);
     colour *= max(info.z, 0.0);
 
     // The burn: a front climbs from its foot, ragged; behind it nothing, at it embers, ahead of it
