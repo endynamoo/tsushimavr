@@ -247,6 +247,7 @@ add_library(tsushimavr SHARED
     src/render/Sparks.cpp
     src/render/Flame.cpp
     src/render/Bolt.cpp
+    src/render/FxDepth.cpp
     src/render/Realm.cpp
     src/render/Paper.cpp
     src/game/JutsuSound.cpp
@@ -2194,7 +2195,7 @@ set_target_properties(enemy_reaction_selftest PROPERTIES
 
 # Offline checks for the sparks of a block, drawn on the software device. Run:
 #   build\bin\sparks_selftest.exe
-add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/ShaderSet.cpp)
+add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
 target_include_directories(sparks_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(sparks_selftest tsv_shaders)
 target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
@@ -2208,7 +2209,7 @@ set_target_properties(sparks_selftest PROPERTIES
 
 # Offline checks for Chi-Homura's own fire (FlameMath.h), drawn on the software device. Run:
 #   build\bin\flame_selftest.exe
-add_executable(flame_selftest tests/flame_selftest.cpp src/render/Flame.cpp src/render/ShaderSet.cpp)
+add_executable(flame_selftest tests/flame_selftest.cpp src/render/Flame.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
 target_include_directories(flame_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(flame_selftest tsv_shaders)
 target_compile_definitions(flame_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
