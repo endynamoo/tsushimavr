@@ -92,6 +92,11 @@ struct Shown {
     float coreLook[4] = {};          // radius, brightness
     float color[3][3] = {};          // the ramp: the heart, the middle, the edge (Ramp)
     float dark = 0.0f, rim = 0.0f;   // Ramp's
+    // In the world (render/FxDepth.h, docs/JUTSU-FX.md): cm ahead of the eye (the game's depth's
+    // axis) at each tongue's foot and top, and at the core's ends; the image's tan of its half-height.
+    float ends[kTongues][2] = {};
+    float coreCm[2] = {};
+    float tanV = 1.0f;
 };
 
 inline float Clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -283,6 +288,8 @@ inline bool Project(const Scene& scene, float time, const float camera[16], floa
         float scale = 0.0f, topScale = 0.0f;
         if (sparks::ToImage(g.at, camera, tanV, &out->tongue[i][0], &out->tongue[i][1], &scale) &&
             sparks::ToImage(top, camera, tanV, &out->tongue[i][2], &out->tongue[i][3], &topScale)) {
+            out->ends[i][0] = 1.0f / (scale * tanV);  // ToImage's scale is 1 / (cm ahead * tanV)
+            out->ends[i][1] = 1.0f / (topScale * tanV);
             out->look[i][0] = g.radius * scale;
             out->look[i][1] = g.bright * scene.strength;
             out->look[i][2] = g.seed;
@@ -298,12 +305,15 @@ inline bool Project(const Scene& scene, float time, const float camera[16], floa
         sparks::ToImage(scene.coreTo, camera, tanV, &out->core[2], &out->core[3], &b)) {
         out->coreLook[0] = scene.coreRadius * 0.5f * (a + b);
         out->coreLook[1] = scene.strength;
+        out->coreCm[0] = 1.0f / (a * tanV);
+        out->coreCm[1] = 1.0f / (b * tanV);
         any = true;
     }
     std::memcpy(out->color, scene.color, sizeof(out->color));
     out->dark = Clamp(scene.dark, 0.0f, 1.0f);
     out->rim = scene.rim;
     out->aspect = tanH / tanV;
+    out->tanV = tanV;
     out->time = time;
     out->intensity = scene.intensity;
     out->strength = any ? 1.0f : 0.0f;
@@ -312,6 +322,9 @@ inline bool Project(const Scene& scene, float time, const float camera[16], floa
 
 // How far a tongue's light reaches, in its radiuses, and its embers, in its heights.
 inline constexpr float kTongueReach = 4.5f;  // the halo (flame.hlsl) is under 1% there
+// Its light on the game's surfaces round it (flame.hlsl kLightReach): 0 this many radiuses from the
+// tongue's heart, a third of the way up it (docs/JUTSU-FX.md).
+inline constexpr float kLightReach = 6.0f;
 inline constexpr float kEmberReach = 2.3f;
 inline constexpr float kCoreReach = 7.0f;
 inline constexpr float kThinnest = 0.0015f;
@@ -338,6 +351,11 @@ inline bool Box(const Shown& shown, int first, int count, bool core, float out[4
         const float reach = kTongueReach * std::fmax(shown.look[i][0], kThinnest);
         add(t[0], t[1], reach);
         add(t[2], t[3], reach);
+        // Its light's pool round its heart (a third of the way up), when its body shows.
+        if (shown.look[i][1] > 0.0f) {
+            add(t[0] + 0.35f * (t[2] - t[0]), t[1] + 0.35f * (t[3] - t[1]),
+                kLightReach * std::fmax(shown.look[i][0], kThinnest));
+        }
         add(t[0] + kEmberReach * (t[2] - t[0]), t[1] + kEmberReach * (t[3] - t[1]), reach);
     }
     if (core && shown.coreLook[1] > 0.0f) {
