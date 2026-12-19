@@ -582,6 +582,7 @@ is better for every report.
 - [YouGotColdYogurt: first live gameplay impressions on PSVR2](https://www.youtube.com/watch?v=NrWDmGzHUaM), video by [YouGotColdYogurt](https://www.youtube.com/channel/UCc8ChcHA6Asg8PvVDG6wtlg)
 - [Stylistme.com: "10 AAA games in VR, 2026"](https://www.youtube.com/watch?v=NH8blrd7yZo&t=633s), video by [Stylistme.com](https://www.youtube.com/@Stylistmecom), recommends Genkō from 10:33
 - [Stylistme.com: VR guide](https://stylistme.com/vr-ar-jeu-tuto/ghost-of-tsushima-vr) (NSFW site)
+- [Stylistme.com: "Mods VR : les 10 meilleurs mods PC VR à installer en 2026"](https://stylistme.com/vr-ar-jeu-tuto/mods-vr) (in French, 2026-12-13), ranks Genkō **#3 of the 10 best PC VR mods** (NSFW site)
 
 We proudly support those who support us. If you've reviewed, listed, covered or made a video about
 TsushimaVR, [let us know](https://github.com/endynamoo/tsushimavr/issues/new) and we'll add you here. Other
@@ -592,10 +593,11 @@ sites that want to list the mod are welcome too.
 Feel free to use any GIF or clip from this page or the [assets](assets) folder in your videos and articles. A link
 back to the repo is appreciated. Feedback on your clips is welcome too.
 
-**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/lax977dgt0i2qx08sm2ch/AAohovW8rDmciLlz7dDF3AM?rlkey=b1u7g9phl7t4e9vhw0pxox9e6&dl=0)**: horizontal 1080p action clips, with
-eight new ones from v0.3.5 Togi (three kunai at once, a perfect parry into Kanashibari, the burning blade, Mushin under
-the moon), plus the Shura, Onryō and 0.2 sets. Every set comes silent and with only the game's own audio. There's an
-optional SEO sheet with titles, a description, tags and clip captions.
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/lax977dgt0i2qx08sm2ch/AAohovW8rDmciLlz7dDF3AM?rlkey=b1u7g9phl7t4e9vhw0pxox9e6&dl=0)**: **new for the beta, v0.4.0 Kuji:** 15 horizontal 1080p combat
+sessions (45 minutes, five of them with the woman samurai), stills, a 10-minute supercut, a 5:30 long cut, and ten
+vertical shorts for phones with covers, all ending on the Genkō card. Plus the Togi, Shura, Onryō and 0.2 sets. Every
+clip set comes silent and with only the game's own audio, and there's an SEO sheet with titles, descriptions, tags and
+chapters, ready to paste.
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
