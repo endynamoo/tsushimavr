@@ -393,35 +393,48 @@ void Pages() {
     in.loadoutPage = "War";
     eq::State st;
     gm::PageContent worn = eq::Build(st, in);
-    Check("v2 worn: ten tiles", worn.models.size() == 10);
-    Check("v2 worn: the legendary katana's model, gold", worn.models[0].mesh == "katana_kaede_geom" && worn.models[0].rarity == 4);
+    // docs/VR-MENU-QUALITY.md: the paper doll is the page's grid of pictures (InGameMenu.h GridCell), each
+    // slot's cell standing for its line; the worn pieces' models in their pictures' places.
+    const gm::GridPlan wornPlan = gm::PlanOf(worn, true);
+    Check("v2 worn: ten cells, drawn as a grid", worn.grid.size() == 10 && wornPlan.grid && worn.gridModels);
+    Check("v2 worn: the legendary katana's model, gold", worn.models.size() == 2 && worn.models[0].mesh == "katana_kaede_geom" &&
+                                                            worn.models[0].rarity == 4);
     Check("v2 worn: the helmet's model", worn.models[1].mesh == "hero_samurai_elite_helmet" && !worn.models[1].dim);
-    Check("v2 worn: an empty mask slot quiet with its icon", worn.models[2].dim && worn.models[2].icon == "half_mask");
+    Check("v2 worn: an empty mask slot quiet with its icon", worn.grid[2].dim && worn.grid[2].icon == "half_mask" &&
+                                                                worn.grid[2].mesh.empty());
     Check("v2 worn: no more than the panel's lines", worn.lines.size() <= static_cast<size_t>(gm::kMaxLines));
-    Check("v2 worn: the stats under the tiles", worn.lines.size() >= 9 && worn.lines[8].rfind("Stats", 0) == 0);
-    bool blank = true;
-    for (size_t i = 0; i < 8 && i < worn.lines.size(); ++i) blank = blank && worn.lines[i].empty();
-    Check("v2 worn: no words behind the tiles", blank);
+    bool stats = false;
+    for (const size_t i : wornPlan.shown) stats = stats || worn.lines[i].find("Stats") != std::string::npos;
+    Check("v2 worn: the stats under the cells", stats);
+    bool hidden = true;
+    for (const size_t i : wornPlan.shown) hidden = hidden && worn.lines[i].rfind("Katana:", 0) != 0 && worn.lines[i].rfind("Charms:", 0) != 0;
+    Check("v2 worn: no doll words beside their pictures", hidden);
     Check("v2 worn: Look opens the samurai", !worn.rows.empty() && worn.rows.back().label == "Look" &&
                                                  worn.rows.back().id == "link:Samurai");
     Check("v2 worn: the side column holds every row", worn.rows.size() <= static_cast<size_t>(gm::kSideRows));
     st.view = eq::View::Inventory;
     gm::PageContent list = eq::Build(st, in);
-    Check("v2 inventory: five on the shelf", list.models.size() == 5);
-    Check("v2 inventory: the new one marked", list.models[0].fresh || list.models[1].fresh || list.models[2].fresh ||
-                                                  list.models[3].fresh || list.models[4].fresh);
-    Check("v2 inventory: names under the shelf", list.lines.size() == static_cast<size_t>(shelf::LinesUnder(list.models[0].y1)) + 5);
-    bool charmIcon = false;
-    for (const shelf::Cell& c : list.models) charmIcon = charmIcon || (c.mesh.empty() && c.icon == "charm");
+    Check("v2 inventory: five in the grid", list.grid.size() == 5 && gm::PlanOf(list, true).grid);
+    bool fresh = false, charmIcon = false;
+    for (const gm::GridCell& c : list.grid) {
+        fresh = fresh || c.badge == "NEW";
+        charmIcon = charmIcon || (c.mesh.empty() && c.icon == "charm");
+    }
+    Check("v2 inventory: the new one marked", fresh);
+    Check("v2 inventory: each cell lit by its row", list.grid[0].row.rfind("open:", 0) == 0 && !list.grid[0].detail.empty());
+    size_t meshes = 0;
+    for (const gm::GridCell& c : list.grid) meshes += c.mesh.empty() ? 0 : 1;
+    Check("v2 inventory: the katanas' models in their cells", meshes > 0 && list.models.size() == meshes && list.gridModels);
     Check("v2 inventory: a charm shows its icon", charmIcon);
     st.view = eq::View::Item;
     st.id = 1;
     gm::PageContent item = eq::Build(st, in);
-    Check("v2 item: one large turning model", item.models.size() == 1 && item.models[0].turning &&
-                                                  item.models[0].x1 - item.models[0].x0 > 400);
-    Check("v2 item: three lines at most under it",
-          item.lines.size() <= static_cast<size_t>(shelf::LinesUnder(item.models[0].y1)) + 3 && item.lines.size() <= 10);
-    Check("v2 item: its name first", item.lines.size() > 7 && item.lines[7].find("katana") != std::string::npos);
+    Check("v2 item: the large hero, its model turning there", item.hero && item.heroSize == gm::kHeroLarge && item.models.size() == 1 &&
+                                                                 item.models[0].turning && item.models[0].x1 - item.models[0].x0 >= 120 &&
+                                                                 gm::HeroModelled(item));
+    Check("v2 item: the lines under the hero fit", gm::PlanOf(item, true).linesTop + 
+                                                       static_cast<int>(gm::PlanOf(item, true).shown.size()) * gm::kLineH <= gm::kGridBottom);
+    Check("v2 item: its name first (under the hero)", !item.lines.empty() && item.lines[0].find("katana") != std::string::npos);
     // Without the models: the page as before.
     in.models = false;
     st = eq::State{};

@@ -429,8 +429,8 @@ void TestEquipmentLoot() {
           Has(p, "Back: Epic enemy's spear (Ki 33); carrying an enemy's spear slung"));
     Check("loot doll: the charms", Has(p, "Charms: Rare Iron charm; Common Blade charm"));
     Check("loot doll: the stats", Has(p, "Stats: +5.0% hit, 10.0% less damage taken"));
-    Check("loot doll: the new count", RowNamed(p, "view:inventory") &&
-                                          RowNamed(p, "view:inventory")->label == "Inventory 12/24 (2 new)");
+    Check("loot doll: the new count", RowNamed(p, "view:inventory") && RowNamed(p, "view:inventory")->label == "Inventory" &&
+                                          RowNamed(p, "view:inventory")->badge == "New" && Has(p, "Satchel: 12 of 24 carried (2 new)"));
     Fits(p, "loot doll: fits");
     NoJin(p, "loot doll: gender-neutral");
     eq::Navigate(&st, eq::ParseRow("view:inventory"));
@@ -539,14 +539,16 @@ void TestSmith() {
     OneWordRows("Equipment, an item with perks", p);
     in.models = true;
     p = eq::Build(st, in);
-    Check("smith item v2: the perks on one line under the model", Has(p, "Perk: +9.4% hit; +0.6 s opening"));
+    Check("smith item v2: a perk a line under the hero, its model there", Has(p, "Perk: 1. +9.4% hit") &&
+                                                                              Has(p, "Perk: 2. +0.6 s opening") && p.hero &&
+                                                                              ig::HeroModelled(p));
     Fits(p, "smith item v2: fits");
     in.models = false;
     eq::Navigate(&st, eq::ParseRow("smith:" + std::to_string(k.id)));
     Check("smith: the view", st.view == eq::View::Smith && st.id == k.id);
     p = eq::Build(st, in);
     Check("smith: the upgrade's cost", Has(p, "Upgrade: Ki 52 -> 57 for 36 Supplies, 2 Steel."));
-    Check("smith: the reroll's cost", Has(p, "Reroll: 120 Supplies a perk, 60 Supplies its value only."));
+    Check("smith: the reroll's cost", Has(p, "Reroll a perk: 120 Supplies.") && Has(p, "Reroll its value only: 60 Supplies."));
     Check("smith: salvage's yield", Has(p, "Salvage: gives 15 Supplies and 1 to 3 Steel."));
     Check("smith: an empty stock says how to fill it", Has(p, "Your stock (the ledger): none yet"));
     Check("smith: short: Upgrade greyed", RowNamed(p, "upgrade:" + std::to_string(k.id)) &&
@@ -589,7 +591,7 @@ void TestSmith() {
                                                     RowNamed(p, "revalue:" + std::to_string(k.id) + ":1")->label == "Value 2");
     Check("reroll: Opening's value is fixed: greyed", !RowNamed(p, "revalue:" + std::to_string(k.id) + ":1")->enabled &&
                                                          RowNamed(p, "revalue:" + std::to_string(k.id) + ":0")->enabled);
-    Check("reroll: the cost said", Has(p, "Cost: 120 Supplies a new perk, 60 Supplies its value"));
+    Check("reroll: the cost said", Has(p, "Cost: 120 Supplies a new perk.") && Has(p, "Its value only: 60 Supplies."));
     Check("reroll: Back to the smith", RowNamed(p, "smith:" + std::to_string(k.id)));
     Fits(p, "reroll: fits");
     OneWordRows("Equipment, the reroll", p);
@@ -921,8 +923,8 @@ void TestEquipment() {
                                               Has(p, "Belt: your own gadgets") && Has(p, "Charms: none"));
     Check("worn: the stats line", Has(p, "Stats: your own"));
     Check("worn: the money", Has(p, "Supplies 140, flowers 12"));
-    Check("worn: the inventory row", RowNamed(p, "view:inventory") &&
-                                         RowNamed(p, "view:inventory")->label == "Inventory 1/24");
+    Check("worn: the inventory row", RowNamed(p, "view:inventory") && RowNamed(p, "view:inventory")->label == "Inventory" &&
+                                         RowNamed(p, "view:inventory")->badge.empty() && Has(p, "Satchel: 1 of 24 carried"));
     Check("worn: the worn list", RowNamed(p, "view:take off") && RowNamed(p, "view:take off")->enabled);
     Check("worn: gadgets, materials, the game's gear", RowNamed(p, "view:gadgets & ammo") && RowNamed(p, "view:materials") &&
                                                          RowNamed(p, "view:the game's gear"));

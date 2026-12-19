@@ -287,6 +287,9 @@ struct PageRow {
     // Its picture at its left (game/MenuArt.h; the owner, 2026-12-18: "We need artwork in our VR menu
     // in game for everything"): a picture's name, or "" for the one its id gives (menuart::RowIcon).
     std::string icon;
+    // A short note in a gold pill at its right, chosen or not (docs/VR-MENU-QUALITY.md: the Equipment
+    // page's Inventory row says "New" there, its label one word that fits); "" none.
+    std::string badge;
 };
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
@@ -359,6 +362,9 @@ struct PageContent {
     std::string artSub;
     std::vector<GridCell> grid;
     bool gridModels = false;  // `models` are the grid's own (AddGridModels), not the page's cells
+    // The hero's picture size (0: kHeroSize). A piece of gear's own view shows it larger (kHeroLarge:
+    // docs/VR-MENU-QUALITY.md), its game model turning there with item_models.txt (AddHeroModel).
+    int heroSize = 0;
 };
 
 // Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
@@ -394,6 +400,10 @@ inline constexpr int kRowsBottom = 500;  // the status line under them (506)
 
 inline constexpr int kHeroSize = 96;           // the hero's picture, at (40, 96)
 inline constexpr int kHeroLinesTop = 96 + kHeroSize + 14;
+inline constexpr int kHeroLarge = 160;         // a piece of gear's own view (PageContent::heroSize)
+inline int HeroSizeOf(const PageContent& c) { return c.heroSize > 0 ? c.heroSize : kHeroSize; }
+// The lines under the hero start here, so many of them fit above kGridBottom.
+inline int HeroLinesTop(const PageContent& c) { return 96 + HeroSizeOf(c) + 14; }
 inline constexpr int kGridLeft = 40, kGridRight = 624;
 inline constexpr int kGridW = 108, kGridH = 112, kGridGapX = 8, kGridGapY = 6;
 inline constexpr int kGridCols = (kGridRight - kGridLeft + kGridGapX) / (kGridW + kGridGapX);  // 5
@@ -422,7 +432,7 @@ inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
         return g;
     }
     g.hero = c.hero && heroArt && !c.lines.empty();
-    g.linesTop = g.hero ? kHeroLinesTop : 96;
+    g.linesTop = g.hero ? HeroLinesTop(c) : 96;
     const auto lines = [&](bool grid) {
         std::vector<size_t> out;
         for (size_t i = 0; i < c.lines.size(); ++i) {
@@ -431,7 +441,10 @@ inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
             for (const GridCell& cell : c.grid) under = under || (grid && cell.line == static_cast<int>(i));
             if (!under) out.push_back(i);
         }
-        if (out.size() > static_cast<size_t>(kMaxLines)) out.resize(kMaxLines);
+        // At most kMaxLines, and (under a hero) only those above kGridBottom: never under Back.
+        const int fit = (kGridBottom - g.linesTop) / kLineH;
+        const size_t most = static_cast<size_t>(fit < kMaxLines ? fit : kMaxLines);
+        if (out.size() > most) out.resize(most);
         return out;
     };
     if (!c.grid.empty()) {
@@ -490,6 +503,46 @@ inline void AddGridModels(PageContent* p, bool heroArt = true) {
         p->models.push_back(m);
         p->gridModels = true;
     }
+}
+
+// The hero's picture box (inside its rarity's frame when it has one): InGameMenuPanel.h Compose.
+inline void HeroPicture(const PageContent& c, int* x, int* y, int* size) {
+    const int hs = HeroSizeOf(c);
+    const int pad = c.artFrame >= 0 ? hs / 10 : 0;
+    *x = 40 + pad;
+    *y = 96 + pad;
+    *size = hs - 2 * pad;
+}
+
+// The hero's game model (item_models.txt; docs/INVENTORY-3D.md) in its picture's place, turning or
+// still: call when the page is built, after its `art` and `artFrame` (the model is drawn over the
+// composed page, its icon in its place while it is not read). The hero's icon is then left to it.
+inline void AddHeroModel(PageContent* p, const std::string& mesh, bool turning) {
+    if (mesh.empty() || !p->hero) return;
+    int x = 0, y = 0, size = 0;
+    HeroPicture(*p, &x, &y, &size);
+    itemshelf::Cell m;
+    m.mesh = mesh;
+    m.icon = p->art;
+    m.x0 = x;
+    m.y0 = y;
+    m.x1 = x + size;
+    m.y1 = y + size;
+    m.rarity = p->artFrame;
+    m.turning = turning;
+    p->models.push_back(m);
+    p->gridModels = true;
+}
+
+// Whether the hero's picture is a model's (AddHeroModel): the page leaves its icon to it.
+inline bool HeroModelled(const PageContent& c) {
+    if (!c.gridModels || !c.hero) return false;
+    int x = 0, y = 0, size = 0;
+    HeroPicture(c, &x, &y, &size);
+    for (const itemshelf::Cell& m : c.models) {
+        if (!m.mesh.empty() && m.x0 == x && m.y0 == y && m.x1 == x + size) return true;
+    }
+    return false;
 }
 
 enum class Page { Main, Added, ConfirmQuit };

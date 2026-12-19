@@ -104,6 +104,55 @@ inline void ItemPlate(PageContent* p, const gear::Item& item) {
     p->artNote = "Ki " + std::to_string(item.level);
 }
 
+// "Armour, Ronin's Hat": a piece's name without its rarity (the hero's caption says that).
+inline std::string ItemSub(const gear::Item& item) {
+    const std::string full = gear::DisplayName(item);
+    const std::string rarity = gear::RarityName(item.rarity);
+    std::string out = full.rfind(rarity + " ", 0) == 0 ? full.substr(rarity.size() + 1) : full;
+    if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') out[0] = static_cast<char>(out[0] - 'a' + 'A');
+    return out;
+}
+
+// The hero of a piece's own view (InGameMenu.h PageContent::hero; docs/VR-MENU-QUALITY.md): its
+// picture in its rarity's frame at the top left, `size` across (0: kHeroSize), the rarity, its Ki and
+// its name beside it; line 0 (its whole name) stands under it.
+inline void ItemHero(PageContent* p, const gear::Item& item, int size) {
+    ItemPlate(p, item);
+    p->hero = true;
+    p->heroSize = size;
+    p->artSub = ItemSub(item);
+}
+
+// A slot's short name, at the top of its cell in the Equipment page's grid.
+inline const char* SlotBadge(gear::Slot s) {
+    switch (s) {
+        case gear::Slot::Gadget1: return "Gadget 1";
+        case gear::Slot::Gadget2: return "Gadget 2";
+        case gear::Slot::MaskHalf:
+        case gear::Slot::MaskFull: return "Mask";
+        default: return SlotTitle(s);
+    }
+}
+
+// The game's own ammo, gadgets and materials (GameInventory.h CraftName's kinds) as pictures.
+inline const char* CraftIcon(int kind) {
+    if (kind >= 0 && kind <= 5) return "arrows";
+    if (kind >= 6 && kind <= 9) return "dart";
+    if (kind == 15) return "kunai_pouch";
+    if (kind == 16) return "smoke_pouch";
+    if (kind >= 10 && kind <= 18) return "bomb";
+    switch (kind) {
+        case 19: return "wood";  // bamboo
+        case 22: return "ore";
+        case 30: case 31: case 34: return "steel";  // gold, steel, silver
+        case 27: case 37: case 39: return "cloth";  // cloth, linen, silk
+        case 40: case 41: return "wood";           // yew, wax tree
+        case 42: return "supplies";
+        case 44: case 47: return "flowers";
+        default: return "materials";
+    }
+}
+
 // "Legendary katana, Masamune's Edge (Ki 60)".
 inline std::string ItemText(const gear::Item& item) {
     char level[24];
@@ -478,42 +527,71 @@ inline std::string Pieces(const gear::Inventory& inv, std::initializer_list<gear
     return out.empty() ? none : out;
 }
 
-// Inventory v2: the cell of `item` (its model, else its icon) at `at`'s box.
-inline itemshelf::Cell ItemCell(const gear::Item& item, itemshelf::Cell at) {
-    at.mesh = itemmodel::MeshOf(item);
-    at.icon = itemmodel::IconOf(item);
-    at.rarity = static_cast<int>(item.rarity);
-    at.fresh = item.fresh;
-    return at;
+// A piece's cell in a page's grid of pictures (InGameMenu.h GridCell; docs/VR-MENU-QUALITY.md): its
+// picture in its rarity's frame, `badge` at its top ("NEW" for a new piece), its Ki under it. `line`:
+// the line it stands for; `row`: the row that lights it; `detail`: the line shown while it is lit.
+// item_models.txt: its game model in its picture's place (AddGridModels).
+inline GridCell PieceCell(const gear::Item& item, const std::string& badge, int line, const std::string& row,
+                          const std::string& detail, bool models) {
+    GridCell c;
+    c.icon = ItemIcon(item);
+    c.frame = static_cast<int>(item.rarity);
+    c.caption = "Ki " + std::to_string(item.level);
+    c.badge = item.fresh ? std::string("NEW") : badge;
+    c.line = line;
+    c.row = row;
+    c.detail = detail;
+    if (models) c.mesh = itemmodel::MeshOf(item);
+    return c;
 }
 
-// Inventory v2: the worn tiles (ItemShelf.h Tile): katana, helmet, mask, armour, back; the two ghost
-// weapons and the three charms. An empty slot: its icon, quiet; the katana's: your own katana's model.
-inline constexpr gear::Slot kTileSlots[10] = {gear::Slot::Katana,  gear::Slot::Head,    gear::Slot::MaskFull,
+// The paper doll's lines (their places in the page's lines), each stood for by its slots' cells.
+struct DollLines {
+    int katana = -1, back = -1, head = -1, armour = -1, belt = -1, charms = -1;
+};
+
+// The paper doll as pictures: the mod's ten slots (the two masks one cell), two rows of five, each
+// standing for its line. A worn piece lights with the Worn row (the first carries the names of all);
+// an empty slot is its icon, greyed, with what is there instead ("your own", "none").
+inline constexpr gear::Slot kDollSlots[10] = {gear::Slot::Katana,  gear::Slot::Head,    gear::Slot::MaskFull,
                                               gear::Slot::Chest,   gear::Slot::Back,    gear::Slot::Gadget1,
                                               gear::Slot::Gadget2, gear::Slot::Charm1,  gear::Slot::Charm2,
                                               gear::Slot::Charm3};
-inline void WornTiles(PageContent* p, const gear::Inventory& inv) {
-    for (int i = 0; i < 10; ++i) {
-        gear::Slot s = kTileSlots[i];
-        if (s == gear::Slot::MaskFull && !inv.In(s).Valid()) s = gear::Slot::MaskHalf;  // one tile for the masks
-        const itemshelf::Cell at = itemshelf::Tile(i, itemshelf::kTop);
+inline void DollGrid(PageContent* p, const gear::Inventory& inv, const DollLines& at, const In& in) {
+    std::string names;
+    for (const gear::Item& i : inv.equipped) {
+        if (i.Valid()) names += (names.empty() ? "" : "; ") + ItemSub(i);
+    }
+    bool first = true;
+    for (gear::Slot s : kDollSlots) {
+        if (s == gear::Slot::MaskFull && !inv.In(s).Valid()) s = gear::Slot::MaskHalf;  // one cell for the masks
+        const bool gadget = s == gear::Slot::Gadget1 || s == gear::Slot::Gadget2;
+        const bool head = s == gear::Slot::Head || s == gear::Slot::MaskHalf || s == gear::Slot::MaskFull;
+        const int line = s == gear::Slot::Katana ? at.katana
+                         : s == gear::Slot::Back ? at.back
+                         : head                  ? at.head
+                         : s == gear::Slot::Chest ? at.armour
+                         : gadget                ? at.belt
+                                                 : at.charms;
         const gear::Item& item = inv.In(s);
         if (item.Valid()) {
-            p->models.push_back(ItemCell(item, at));
+            GridCell c = PieceCell(item, SlotBadge(s), line, ViewId(View::TakeOff), first ? "Worn: " + names : "", in.models);
+            c.badge = SlotBadge(s);  // its slot, here (a new mark is the Inventory's)
+            first = false;
+            p->grid.push_back(c);
             continue;
         }
-        itemshelf::Cell c = at;
+        GridCell c;
+        c.icon = SlotIcon(s);
         c.dim = true;
-        c.icon = itemmodel::IconOf(s);
-        if (s == gear::Slot::Katana) c.mesh = itemmodel::kOwnKatana;  // your own katana (a stand-in mesh)
-        p->models.push_back(c);
+        c.badge = SlotBadge(s);
+        c.caption = s == gear::Slot::Katana || s == gear::Slot::Chest || s == gear::Slot::Head || gadget ? "your own"
+                    : s == gear::Slot::Back && !in.onBack.empty()                                        ? "carrying"
+                                                                                                         : "none";
+        c.line = line;
+        if (in.models && s == gear::Slot::Katana) c.mesh = itemmodel::kOwnKatana;  // your own katana (a stand-in mesh)
+        p->grid.push_back(c);
     }
-}
-
-// Blank lines down to `bottom` (the cells' foot), so the words start under them.
-inline void Under(PageContent* p, int bottom) {
-    while (static_cast<int>(p->lines.size()) < itemshelf::LinesUnder(bottom)) p->lines.push_back("");
 }
 
 // Equipment v2: a row with its own icon.
@@ -522,13 +600,19 @@ inline void IconRow(PageContent* p, const std::string& id, const std::string& la
     p->rows.back().icon = icon;
 }
 
+// A line with its own picture (the page's last line).
+inline void IconLine(PageContent* p, const std::string& text, const char* icon) {
+    p->lines.push_back(text);
+    SetLineIcon(p, p->lines.size() - 1, icon);
+}
+
 // "Perk: +9.4% hit" (one perk) or "Perk: 2. +0.6 s opening ..." (numbered when there are more).
 inline void PerkLines(PageContent* p, const gear::Item& item) {
     const int n = gear::PerkCount(item);
     for (int i = 0; i < n; ++i) {
         const std::string w = PerkWords(gear::PerkAt(item, i), item.kind);
         if (w.empty()) continue;
-        p->lines.push_back("Perk: " + (n > 1 ? std::to_string(i + 1) + ". " : std::string()) + w);
+        IconLine(p, "Perk: " + (n > 1 ? std::to_string(i + 1) + ". " : std::string()) + w, "perk");
     }
 }
 
@@ -545,58 +629,62 @@ inline std::string PurseLine(const In& in) {
 inline bool ForgeActs(const In& in) { return in.forge && in.gearOn && gameinv::Acts(in.mode); }
 
 // Equipment v2: the smith's view of piece `item` (`worn`: it is worn). `confirm`: Salvage was
-// pressed once (its Confirm shown). `back`: the Back row's id.
+// pressed once (its Confirm shown). `back`: the Back row's id. The piece is the page's hero (its model
+// with item_models.txt), each of the smith's works a line with its picture and its cost.
 inline void SmithView(PageContent* p, const gear::Item& item, bool worn, const In& in, bool confirm,
                       const std::string& back) {
     p->title = "Smith";
-    ItemPlate(p, item);
-    p->lines.push_back(ItemText(item));
+    ItemHero(p, item, 0);
+    p->lines.push_back(ItemText(item));  // under the hero
     PerkLines(p, item);
     const bool acts = ForgeActs(in);
     const std::string id = std::to_string(item.id);
     const char* upRefusal = forge::UpgradeRefusal(item, in.gearCap);
     const forge::Cost up = forge::UpgradeCost(item);
     if (upRefusal) {
-        p->lines.push_back(std::string("Upgrade: not now, ") + upRefusal + ".");
+        IconLine(p, std::string("Upgrade: not now, ") + upRefusal + ".", "smith");
     } else {
-        p->lines.push_back("Upgrade: Ki " + std::to_string(item.level) + " -> " +
-                           std::to_string(forge::UpgradedLevel(item, in.gearCap)) + " for " + forge::CostText(up) + ".");
+        IconLine(p, "Upgrade: Ki " + std::to_string(item.level) + " -> " + std::to_string(forge::UpgradedLevel(item, in.gearCap)) +
+                        " for " + forge::CostText(up) + ".",
+                 "smith");
     }
-    p->lines.push_back("Reroll: " + forge::CostText(forge::RerollCost(item)) + " a perk, " +
-                       forge::CostText(forge::RerollCost(item, true)) + " its value only.");
+    IconLine(p, "Reroll a perk: " + forge::CostText(forge::RerollCost(item)) + ".", "respec");
+    IconLine(p, "Reroll its value only: " + forge::CostText(forge::RerollCost(item, true)) + ".", "respec");
     const char* scrapRefusal = forge::SalvageRefusal(item, worn);
-    p->lines.push_back(scrapRefusal ? std::string("Salvage: not now, ") + scrapRefusal + "."
-                                    : "Salvage: gives " + forge::SalvageText(item) + ".");
-    p->lines.push_back(PurseLine(in));
-    if (confirm && !scrapRefusal) p->lines.push_back("Break " + gear::DisplayName(item) + " down? Press Confirm.");
+    IconLine(p, scrapRefusal ? std::string("Salvage: not now, ") + scrapRefusal + "." : "Salvage: gives " + forge::SalvageText(item) + ".",
+             "salvage");
+    IconLine(p, PurseLine(in), "supplies");
+    if (confirm && !scrapRefusal) IconLine(p, "Break " + gear::DisplayName(item) + " down? Press Confirm.", "salvage");
     if (!in.forge) p->lines.push_back("The smith's work is off (perks.txt).");
     if (!in.last.empty()) p->lines.push_back(in.last);
     if (p->lines.size() > static_cast<size_t>(kMaxLines)) p->lines.resize(kMaxLines);
+    if (in.models) AddHeroModel(p, itemmodel::MeshOf(item), false);
     const bool covers = in.purseKnown && in.purse.Covers(up);
-    IconRow(p, "upgrade:" + id, "Upgrade", acts && !upRefusal && covers, "fortify");
+    IconRow(p, "upgrade:" + id, "Upgrade", acts && !upRefusal && covers, "smith");
     IconRow(p, "rerolls:" + id, "Reroll", acts && gear::PerkCount(item) > 0, "respec");
     if (confirm && !scrapRefusal) {
         IconRow(p, "scrap:" + id, "Confirm", acts, "done");
     } else {
-        IconRow(p, "salvage:" + id, "Salvage", acts && !scrapRefusal, "materials");
+        IconRow(p, "salvage:" + id, "Salvage", acts && !scrapRefusal, "salvage");
     }
-    Row(p, back, "Back");
+    IconRow(p, back, "Back", true, "previous");
 }
 
 // Equipment v2: the reroll view of piece `item`: each perk, a new stat (Reroll n) or its value only
 // (Value n), with the costs. Back to the smith's view.
 inline void RerollView(PageContent* p, const gear::Item& item, const In& in) {
     p->title = "Reroll";
-    ItemPlate(p, item);
-    p->lines.push_back(ItemText(item));
+    ItemHero(p, item, 0);
+    p->lines.push_back(ItemText(item));  // under the hero
     PerkLines(p, item);
     const forge::Cost full = forge::RerollCost(item), value = forge::RerollCost(item, true);
-    p->lines.push_back("Cost: " + forge::CostText(full) + " a new perk, " + forge::CostText(value) +
-                       " its value; it doubles with each reroll.");
+    IconLine(p, "Cost: " + forge::CostText(full) + " a new perk.", "respec");
+    IconLine(p, "Its value only: " + forge::CostText(value) + ". Each reroll doubles them.", "respec");
     if (gear::MajorLocked(item, 0)) p->lines.push_back("Perk 1 is fixed: a legendary's major perk.");
-    p->lines.push_back(PurseLine(in));
+    IconLine(p, PurseLine(in), "supplies");
     if (!in.last.empty()) p->lines.push_back(in.last);
     if (p->lines.size() > static_cast<size_t>(kMaxLines)) p->lines.resize(kMaxLines);
+    if (in.models) AddHeroModel(p, itemmodel::MeshOf(item), false);
     const bool acts = ForgeActs(in);
     const std::string id = std::to_string(item.id);
     const int n = gear::PerkCount(item);
@@ -608,7 +696,26 @@ inline void RerollView(PageContent* p, const gear::Item& item, const In& in) {
         IconRow(p, "revalue:" + id + ":" + std::to_string(i), "Value " + std::to_string(i + 1),
                 acts && !forge::RerollRefusal(item, i, true) && in.purseKnown && in.purse.Covers(value), "respec");
     }
-    Row(p, "smith:" + id, "Back");
+    IconRow(p, "smith:" + id, "Back", true, "previous");
+}
+
+// The game's own worn slots (GameInventory.h SlotName) as pictures.
+inline const char* GameSlotIcon(int slot) {
+    switch (slot) {
+        case 0: return "helmet";
+        case 1: return "half_mask";
+        case 2: return "mask";
+        case 3: return "armour";
+        case 10: case 18: return "tanto";
+        case 11: case 17: return "katana";
+        case 12: case 19: return "bow";
+        case 15: return "arrows";
+        case 16: return "gadgets";
+        case 20: return "war";
+        case 21: case 22: return "satchel";
+        case 13: case 14: case 23: case 24: return "seal";
+        default: return "charm";  // charms 1 to 6
+    }
 }
 
 }  // namespace detail
@@ -624,79 +731,58 @@ inline PageContent Build(const State& st, const In& in) {
     const std::string back = ViewId(View::Worn);
     switch (st.view) {
         case View::Worn: {
-            // The paper doll.
+            // The paper doll: its slots as pictures (docs/VR-MENU-QUALITY.md), the words under them
+            // only when the grid does not fit (then the page is words, as before).
             p.title = "Equipment";
-            if (in.models) {
-                // Inventory v2: the worn pieces as their models, two rows of tiles; the stats and one
-                // note under them.
-                detail::WornTiles(&p, inv);
-                detail::Under(&p, p.models.back().y1);
-                p.lines.push_back(StatsLine(inv, in.kiLine));
-                std::string note = !in.gearError.empty() ? "Your gear could not be read: " + in.gearError
-                                   : !in.last.empty()    ? in.last
-                                   : in.mode == gameinv::Mode::Off   ? std::string("Read only (inventory.txt off).")
-                                   : in.mode == gameinv::Mode::Probe ? std::string("Read only (inventory.txt probe).")
-                                   : !in.gearOn ? std::string("Read only: the mod's gear is off (gear.txt).")
-                                   : g && g->countsRead ? "Supplies " + std::to_string(g->count[gameinv::kSupplies]) +
-                                                              ", flowers " + std::to_string(g->count[gameinv::kFlowers])
-                                                        : std::string();
-                if (!note.empty()) p.lines.push_back(note);
-                if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
-            }
+            if (!in.gearError.empty()) p.lines.push_back("Your gear could not be read: " + in.gearError);
+            detail::DollLines at;
             const gear::Item& katana = inv.In(gear::Slot::Katana);
-            if (!in.models) {
-                if (!in.gearError.empty()) p.lines.push_back("Your gear could not be read: " + in.gearError);
-                p.lines.push_back("Katana: " + (katana.Valid() ? ItemText(katana)
-                                                : g && g->slot[gameinv::kSlotKatana] >= 0
-                                                    ? gameinv::WornText(*g, gameinv::kSlotKatana)
-                                                    : std::string("your own katana")));
-                std::string backLine = "Back: " + detail::Piece(inv, gear::Slot::Back, in.onBack.empty() ? "empty" : "");
-                if (!in.onBack.empty()) backLine += (inv.In(gear::Slot::Back).Valid() ? "; carrying " : "carrying ") + in.onBack;
-                p.lines.push_back(backLine);
-                p.lines.push_back("Head: " + detail::Pieces(inv, {gear::Slot::Head, gear::Slot::MaskHalf, gear::Slot::MaskFull},
-                                                            "your own"));
-                p.lines.push_back("Armour: " + detail::Piece(inv, gear::Slot::Chest, "your own"));
-                p.lines.push_back("Belt: " + detail::Pieces(inv, {gear::Slot::Gadget1, gear::Slot::Gadget2}, "your own gadgets"));
-                p.lines.push_back("Charms: " + detail::Pieces(inv, {gear::Slot::Charm1, gear::Slot::Charm2, gear::Slot::Charm3},
-                                                              "none"));
-                std::string also = "Tanto: " + (g && g->slot[gameinv::kSlotTanto] >= 0 ? gameinv::WornText(*g, gameinv::kSlotTanto)
-                                                                                      : std::string("your own tanto"));
-                if (g && g->slot[gameinv::kSlotBow] >= 0) also += "; Bow: " + gameinv::WornText(*g, gameinv::kSlotBow);
-                p.lines.push_back(also);
-                p.lines.push_back(StatsLine(inv, in.kiLine));
-                if (g && g->countsRead) {
-                    p.lines.push_back("Supplies " + std::to_string(g->count[gameinv::kSupplies]) + ", flowers " +
-                                      std::to_string(g->count[gameinv::kFlowers]));
-                } else if (!g && gameinv::Reads(in.mode)) {
-                    p.lines.push_back(detail::GameNotRead(in));
-                }
-                if (!in.last.empty()) p.lines.push_back(in.last);
-                if (in.mode == gameinv::Mode::Off) p.lines.push_back("Read only (inventory.txt off).");
-                else if (in.mode == gameinv::Mode::Probe) p.lines.push_back("Read only (inventory.txt probe).");
-                else if (!in.gearOn) p.lines.push_back("Read only: the mod's gear is off (gear.txt).");
-                if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
+            at.katana = static_cast<int>(p.lines.size());
+            p.lines.push_back("Katana: " + (katana.Valid() ? ItemText(katana)
+                                            : g && g->slot[gameinv::kSlotKatana] >= 0
+                                                ? gameinv::WornText(*g, gameinv::kSlotKatana)
+                                                : std::string("your own katana")));
+            std::string backLine = "Back: " + detail::Piece(inv, gear::Slot::Back, in.onBack.empty() ? "empty" : "");
+            if (!in.onBack.empty()) backLine += (inv.In(gear::Slot::Back).Valid() ? "; carrying " : "carrying ") + in.onBack;
+            at.back = static_cast<int>(p.lines.size());
+            p.lines.push_back(backLine);
+            at.head = static_cast<int>(p.lines.size());
+            p.lines.push_back("Head: " + detail::Pieces(inv, {gear::Slot::Head, gear::Slot::MaskHalf, gear::Slot::MaskFull}, "your own"));
+            at.armour = static_cast<int>(p.lines.size());
+            p.lines.push_back("Armour: " + detail::Piece(inv, gear::Slot::Chest, "your own"));
+            at.belt = static_cast<int>(p.lines.size());
+            p.lines.push_back("Belt: " + detail::Pieces(inv, {gear::Slot::Gadget1, gear::Slot::Gadget2}, "your own gadgets"));
+            at.charms = static_cast<int>(p.lines.size());
+            p.lines.push_back("Charms: " + detail::Pieces(inv, {gear::Slot::Charm1, gear::Slot::Charm2, gear::Slot::Charm3}, "none"));
+            // Under the pictures: the last action's result, your Ki and the stats, the satchel, the money.
+            if (!in.last.empty()) p.lines.push_back(in.last);
+            detail::IconLine(&p, StatsLine(inv, in.kiLine), "ki");
+            if (in.mode != gameinv::Mode::Off) {
+                const int fresh = gear::FreshCount(inv);
+                p.lines.push_back("Satchel: " + std::to_string(inv.satchel.size()) + " of " + std::to_string(gear::kSatchelSize) +
+                                  " carried" + (fresh ? " (" + std::to_string(fresh) + " new)" : ""));
             }
-            if (!in.models) {
-                // The paper doll as pictures: each slot of the mod's, its piece in its rarity's frame, or dim.
-                for (const gear::Slot s : {gear::Slot::Katana, gear::Slot::Head, gear::Slot::MaskFull, gear::Slot::Chest,
-                                           gear::Slot::Back, gear::Slot::Charm1, gear::Slot::Charm2, gear::Slot::Charm3}) {
-                    const gear::Item& i = inv.In(s);
-                    ArtTile t;
-                    t.icon = SlotIcon(s);
-                    if (i.Valid()) {
-                        t.icon = ItemIcon(i);
-                        t.frame = static_cast<int>(i.rarity);
-                    } else {
-                        t.dim = true;
-                    }
-                    p.tiles.push_back(t);
-                }
+            if (g && g->countsRead) {
+                p.lines.push_back("Supplies " + std::to_string(g->count[gameinv::kSupplies]) + ", flowers " +
+                                  std::to_string(g->count[gameinv::kFlowers]));
+            } else if (!g && gameinv::Reads(in.mode)) {
+                p.lines.push_back(detail::GameNotRead(in));
             }
+            if (in.mode == gameinv::Mode::Off) p.lines.push_back("Read only (inventory.txt off).");
+            else if (in.mode == gameinv::Mode::Probe) p.lines.push_back("Read only (inventory.txt probe).");
+            else if (!in.gearOn) p.lines.push_back("Read only: the mod's gear is off (gear.txt).");
+            std::string also = "Tanto: " + (g && g->slot[gameinv::kSlotTanto] >= 0 ? gameinv::WornText(*g, gameinv::kSlotTanto)
+                                                                                  : std::string("your own tanto"));
+            if (g && g->slot[gameinv::kSlotBow] >= 0) also += "; Bow: " + gameinv::WornText(*g, gameinv::kSlotBow);
+            p.lines.push_back(also);
+            if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
+            detail::DollGrid(&p, inv, at, in);
+            AddGridModels(&p);
             if (in.mode == gameinv::Mode::Off) break;
             const int fresh = gear::FreshCount(inv);
-            detail::Row(&p, ViewId(View::Inventory),
-                        "Inventory " + std::to_string(inv.satchel.size()) + "/" + std::to_string(gear::kSatchelSize) +
-                            (fresh ? " (" + std::to_string(fresh) + " new)" : ""));
+            // The satchel's count is its line; the row's pill says what is new (a longer label was cut).
+            detail::Row(&p, ViewId(View::Inventory), "Inventory");
+            if (fresh) p.rows.back().badge = "New";  // (how many: the Satchel line)
             detail::Row(&p, ViewId(View::TakeOff), "Worn (" + std::to_string(detail::Worn(inv)) + ")",
                         detail::Worn(inv) > 0);
             detail::Row(&p, ViewId(View::Ammo), "Gadgets", g != nullptr);
@@ -709,37 +795,29 @@ inline PageContent Build(const State& st, const In& in) {
             break;
         }
         case View::Inventory: {
+            // The satchel's pieces as pictures (the Inventory page's groups' grid), their lines under them
+            // only when it does not fit; the row lit lights its piece and shows its line.
             p.title = "Inventory";
             const std::vector<int> order = gear::SortedSatchel(inv, st.sort);
             int parts = 1;
             const int at = detail::PartOf(st.part, static_cast<int>(order.size()), kItemsPerPart, &parts);
             p.lines.push_back(std::to_string(inv.satchel.size()) + " of " + std::to_string(gear::kSatchelSize) +
                               ", by " + gear::SortName(st.sort) + ". Pick one to see it.");
-            std::vector<std::string> names;  // Inventory v2: under the shelf
             for (int k = at * kItemsPerPart; k < static_cast<int>(order.size()) && k < (at + 1) * kItemsPerPart; ++k) {
                 const gear::Item& item = inv.satchel[static_cast<size_t>(order[static_cast<size_t>(k)])];
                 const std::string n = std::to_string(k + 1);
-                const std::string line = n + ". " + (item.fresh ? "NEW " : "") + ItemText(item);
-                if (in.models) {
-                    // The shelf: the part's pieces left to right, as the rows Item 1..5 (NEW: the mark).
-                    p.models.push_back(detail::ItemCell(
-                        item, itemshelf::Tile(k - at * kItemsPerPart, itemshelf::kTop + itemshelf::kLineH)));
-                    names.push_back(line);
-                } else {
-                    p.lines.push_back(line);
-                    SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
-                }
-                detail::Row(&p, "open:" + std::to_string(item.id), "Item " + n + (item.fresh ? " (new)" : ""));
+                const std::string text = (item.fresh ? "NEW " : "") + ItemText(item);
+                p.lines.push_back(n + ". " + text);
+                SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
+                const std::string id = "open:" + std::to_string(item.id);
+                p.grid.push_back(detail::PieceCell(item, n, static_cast<int>(p.lines.size()) - 1, id, text, in.models));
+                detail::Row(&p, id, "Item " + n + (item.fresh ? " (new)" : ""));
                 p.rows.back().icon = ItemIcon(item);
             }
             if (inv.satchel.empty()) p.lines.push_back("Empty: enemies drop gear; let it go close to you to keep it.");
-            if (in.models && !p.models.empty()) {
-                detail::Under(&p, p.models.back().y1);
-                for (const std::string& n : names) p.lines.push_back(n);
-            } else {
-                p.lines.push_back("Kept with each save.");
-                if (!in.last.empty()) p.lines.push_back(in.last);
-            }
+            p.lines.push_back("Kept with each save.");
+            if (!in.last.empty()) p.lines.push_back(in.last);
+            AddGridModels(&p);
             detail::Row(&p, "sort", std::string("Sort: ") + gear::SortName(st.sort), inv.satchel.size() > 1);
             if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             detail::Row(&p, back, "Back");
@@ -759,24 +837,12 @@ inline PageContent Build(const State& st, const In& in) {
             }
             const bool worn = slot != gear::Slot::Count;
             p.title = worn ? SlotTitle(slot) : "Inventory item";
-            if (in.models) {
-                // Inventory v2: the piece itself, large and turning; its name, perk and place under it.
-                itemshelf::Cell big;
-                big.x0 = itemshelf::kLeft;
-                big.y0 = itemshelf::kTop;
-                big.x1 = itemshelf::kRight;
-                big.y1 = itemshelf::kTop + 196;
-                big = detail::ItemCell(item, big);
-                big.turning = true;
-                p.models.push_back(big);
-                detail::Under(&p, big.y1);
-            } else {
-                ItemPlate(&p, item);
-            }
-            p.lines.push_back(std::string(item.fresh ? "NEW " : "") + ItemText(item));
-            SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));  // (the line just added: under a model, line 0 is blank)
+            // The piece large at the top (its game model turning there with item_models.txt), its
+            // rarity, Ki and name beside it; its perks and where it goes under it, a picture each.
+            ItemHero(&p, item, kHeroLarge);
+            p.lines.push_back(std::string(item.fresh ? "NEW " : "") + ItemText(item));  // under the hero
             detail::PerkLines(&p, item);  // equipment v2: every perk (one line each)
-            if (item.kiSlots) p.lines.push_back("Ki slot: you hold one more Ki while it is worn (+2 at most from gear).");
+            if (item.kiSlots) detail::IconLine(&p, "Ki slot: you hold one more Ki while it is worn (+2 at most from gear).", "ki");
             const gear::Slot to = gear::SlotFor(inv, item);
             const char* refused = nullptr;
             if (item.kind == gear::Kind::Taken) {
@@ -787,43 +853,21 @@ inline PageContent Build(const State& st, const In& in) {
                 p.lines.push_back("A charm: its perk acts while worn.");
             }
             if (worn) {
-                p.lines.push_back("Worn as your " + std::string(SlotTitle(slot)) + ".");
+                detail::IconLine(&p, "Worn as your " + std::string(SlotTitle(slot)) + ".", "worn");
                 if (!room) p.lines.push_back("The satchel is full: drop a piece to unequip this.");
             } else if (to == gear::Slot::Count) {
                 p.lines.push_back("Not a piece you can wear.");
             } else {
                 const gear::Item& now = inv.In(to);
-                p.lines.push_back("Goes on as your " + std::string(SlotTitle(to)) + ";");
+                detail::IconLine(&p, "Goes on as your " + std::string(SlotTitle(to)) + ";", "equip");
                 p.lines.push_back(now.Valid() ? "now: " + gear::DisplayName(now) + " (into the inventory)."
                                   : item.kind == gear::Kind::Armour ? "your own piece there goes into the inventory."
                                                                      : "it takes the place of your own.");
             }
             p.lines.push_back(std::string("Source: ") + gear::SourceName(gear::SourceOfItem(item)) + ".");
             if (!in.last.empty()) p.lines.push_back(in.last);
-            if (in.models) {
-                // Fewer words: under the model its name, its perk, and where it goes (one line each).
-                const size_t blank = static_cast<size_t>(itemshelf::LinesUnder(p.models.back().y1));
-                std::vector<std::string> said(p.lines.begin() + static_cast<long>(blank), p.lines.end());
-                p.lines.resize(blank);
-                std::string perkLine, place;
-                // Equipment v2: the perks on the one line ("Perk: +9.4% hit; +0.6 s opening ...").
-                const std::string perks = PerksText(item);
-                if (!perks.empty()) perkLine = "Perk: " + perks;
-                for (size_t i = 1; i < said.size(); ++i) {
-                    const std::string& l = said[i];
-                    if (perkLine.empty() && (l.rfind("Perk: ", 0) == 0 || l.rfind("A charm", 0) == 0 || l.rfind("Acts when", 0) == 0))
-                        perkLine = l;
-                    if (place.empty() && (l.rfind("Worn as", 0) == 0 || l.rfind("Goes on as", 0) == 0 || l.rfind("Not a piece", 0) == 0 ||
-                                          l.rfind("None on you", 0) == 0 || l.rfind("The satchel is full", 0) == 0)) {
-                        place = l;
-                        if (l.rfind("Goes on as", 0) == 0 && i + 1 < said.size()) place += " " + said[i + 1];
-                    }
-                }
-                p.lines.push_back(said.empty() ? std::string() : said[0]);
-                if (!perkLine.empty()) p.lines.push_back(perkLine);
-                if (!place.empty()) p.lines.push_back(place);
-            }
             if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
+            if (in.models) AddHeroModel(&p, itemmodel::MeshOf(item), true);
             const std::string id = std::to_string(item.id);
             if (worn) {
                 detail::Row(&p, "stash:" + id, "Unequip", acts && room);  // into the inventory
@@ -831,8 +875,8 @@ inline PageContent Build(const State& st, const In& in) {
                 detail::Row(&p, "wear:" + id, "Equip", acts && to != gear::Slot::Count && !refused);
             }
             detail::Row(&p, "drop:" + id, "Drop", acts);
-            detail::IconRow(&p, "smith:" + id, "Smith", in.forge && in.gearOn, "fortify");  // equipment v2
-            detail::Row(&p, worn ? ViewId(View::TakeOff) : ViewId(View::Inventory), "Back");
+            detail::IconRow(&p, "smith:" + id, "Smith", in.forge && in.gearOn, "smith");  // equipment v2
+            detail::IconRow(&p, worn ? ViewId(View::TakeOff) : ViewId(View::Inventory), "Back", true, "previous");
             break;
         }
         case View::Smith:
@@ -857,6 +901,8 @@ inline PageContent Build(const State& st, const In& in) {
             break;
         }
         case View::TakeOff: {
+            // The worn pieces as pictures (a row each lights its own), their lines under them only
+            // when the grid does not fit.
             p.title = "Worn";
             p.lines.push_back("Your gear worn now. Pick one to put it away or drop it.");
             std::vector<int> worn;
@@ -867,39 +913,58 @@ inline PageContent Build(const State& st, const In& in) {
             const int at = detail::PartOf(st.part, static_cast<int>(worn.size()), kWornPerPart, &parts);
             for (int k = at * kWornPerPart; k < static_cast<int>(worn.size()) && k < (at + 1) * kWornPerPart; ++k) {
                 const int s = worn[static_cast<size_t>(k)];
+                const gear::Item& item = inv.equipped[s];
                 const char* title = SlotTitle(static_cast<gear::Slot>(s));
-                p.lines.push_back(std::string(title) + ": " + ItemText(inv.equipped[s]));
-                SetLineIcon(&p, p.lines.size() - 1, ItemIcon(inv.equipped[s]));
-                detail::Row(&p, "open:" + std::to_string(inv.equipped[s].id), title);
-                p.rows.back().icon = ItemIcon(inv.equipped[s]);
+                p.lines.push_back(std::string(title) + ": " + ItemText(item));
+                SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
+                const std::string id = "open:" + std::to_string(item.id);
+                p.grid.push_back(detail::PieceCell(item, SlotBadge(static_cast<gear::Slot>(s)), static_cast<int>(p.lines.size()) - 1,
+                                                   id, p.lines.back(), in.models));
+                p.grid.back().badge = SlotBadge(static_cast<gear::Slot>(s));
+                detail::Row(&p, id, title);
+                p.rows.back().icon = ItemIcon(item);
             }
             if (worn.empty()) p.lines.push_back("Nothing of yours is worn: the game's own gear.");
             if (!in.last.empty() && p.lines.size() < static_cast<size_t>(kMaxLines)) p.lines.push_back(in.last);
+            AddGridModels(&p);
             if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             detail::Row(&p, back, "Back");
             break;
         }
         case View::Ammo:
         case View::Materials: {
+            // The game's own counts as pictures: a cell a kind, its count at its top, its name under it.
             const bool ammo = st.view == View::Ammo;
             p.title = ammo ? "Gadgets & ammo" : "Materials";
-            if (!ammo && in.forge) p.lines.push_back(detail::PurseLine(in));  // equipment v2: the forge's own
+            if (!ammo && in.forge) detail::IconLine(&p, detail::PurseLine(in), "supplies");  // equipment v2: the forge's own
             if (!g || !g->countsRead) {
                 p.lines.push_back(detail::GameNotRead(in));
             } else {
-                std::vector<std::string> items;
+                std::vector<int> kinds;
                 for (int k = 0; k < gameinv::kCraftKinds; ++k) {
                     const gameinv::CraftGroup group = gameinv::GroupOf(k);
-                    if (ammo && group == gameinv::CraftGroup::Ammo && (g->most[k] > 0 || g->count[k] > 0)) {
-                        items.push_back(gameinv::CountText(*g, k));
-                    }
+                    if (ammo && group == gameinv::CraftGroup::Ammo && (g->most[k] > 0 || g->count[k] > 0)) kinds.push_back(k);
                     if (!ammo && (group == gameinv::CraftGroup::Material || group == gameinv::CraftGroup::Money) &&
                         g->count[k] > 0) {
-                        items.push_back(gameinv::CountText(*g, k));
+                        kinds.push_back(k);
                     }
                 }
-                detail::List(&p, ammo ? "What you carry (the game's own counts):" : "Your materials and money:", items,
-                             st.part, ammo ? "Nothing yet." : "None yet.");
+                p.lines.push_back(ammo ? "What you carry (the game's own counts):" : "Your materials and money:");
+                if (kinds.empty()) p.lines.push_back(ammo ? "Nothing yet." : "None yet.");
+                int parts = 1;
+                const int at = detail::PartOf(st.part, static_cast<int>(kinds.size()), kLinesPerPart, &parts);
+                for (int i = at * kLinesPerPart; i < static_cast<int>(kinds.size()) && i < (at + 1) * kLinesPerPart; ++i) {
+                    const int k = kinds[static_cast<size_t>(i)];
+                    detail::IconLine(&p, gameinv::CountText(*g, k), CraftIcon(k));
+                    GridCell c;
+                    c.icon = CraftIcon(k);
+                    c.caption = gameinv::CraftName(k);
+                    c.badge = std::to_string(g->count[k]) + (ammo && g->most[k] > 0 ? "/" + std::to_string(g->most[k]) : "");
+                    c.dim = g->count[k] <= 0;
+                    c.line = static_cast<int>(p.lines.size()) - 1;
+                    p.grid.push_back(c);
+                }
+                if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             }
             detail::Row(&p, back, "Back");
             break;
@@ -910,10 +975,26 @@ inline PageContent Build(const State& st, const In& in) {
                 p.lines.push_back(detail::GameNotRead(in));
             } else {
                 std::vector<std::string> items;
+                std::vector<int> slots;
                 for (int s = 0; s < gameinv::kGearSlots; ++s) {
-                    if (g->slot[s] >= 0) items.push_back(std::string(gameinv::SlotName(s)) + ": " + gameinv::WornText(*g, s));
+                    if (g->slot[s] < 0) continue;
+                    items.push_back(std::string(gameinv::SlotName(s)) + ": " + gameinv::WornText(*g, s));
+                    slots.push_back(s);
                 }
+                // The game's weapons as the page's picture, how many slots hold something beside it.
+                p.art = "weapons";
+                p.hero = true;
+                p.artCaption = std::to_string(items.size()) + " of " + std::to_string(gameinv::kGearSlots);
+                p.artNote = "slots";
+                p.artSub = "The game's own: its smiths and shops change them.";
+                const size_t first = p.lines.size() + 1;
                 detail::List(&p, "The game's slots (its smiths and shops change them):", items, st.part, "All empty.");
+                int parts = 1;
+                const int at = detail::PartOf(st.part, static_cast<int>(items.size()), kLinesPerPart, &parts);
+                for (size_t i = first; i < p.lines.size(); ++i) {
+                    const size_t k = static_cast<size_t>(at * kLinesPerPart) + (i - first);
+                    if (k < slots.size()) SetLineIcon(&p, i, detail::GameSlotIcon(slots[k]));
+                }
             }
             detail::Row(&p, back, "Back");
             break;

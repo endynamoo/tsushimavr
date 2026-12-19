@@ -684,6 +684,125 @@ def p_supplies(a):
     a.ring(76, 40, 12, 3.5, alpha=0.9, dry=0.2, profile='even')
     a.fill([(73, 37), (79, 37), (79, 43), (73, 43)], mode='erase')
 
+# docs/VR-MENU-QUALITY.md: the Equipment page's smith, its gadgets' and materials' own pictures.
+
+
+@pic('smith')
+def p_smith(a):
+    # the smith: an anvil on its block, a hammer over it, a spark
+    a.fill([(14, 42), (78, 42), (90, 34), (90, 46), (72, 54), (64, 54), (60, 66), (36, 66), (32, 54), (20, 54)],
+           alpha=0.95, rough=0.35)
+    a.erase_line((22, 47), (70, 47), 1.2)
+    a.fill([(30, 68), (66, 68), (72, 92), (24, 92)], alpha=0.8, rough=0.5)
+    a.stroke([(60, 30), (34, 6)], 4.0, profile='even', dry=0.3)
+    a.fill([(52, 20), (70, 4), (78, 12), (60, 28)], alpha=1.0, rough=0.2)
+    for k, (dx, dy) in enumerate(((-10, -8), (-4, -14), (6, -12), (12, -6))):
+        a.stroke([(46, 38), (46 + dx, 38 + dy)], 1.8, layer='acc', profile='taper', dry=0.0)
+    a.disc(46, 39, 3.0, layer='acc')
+
+
+@pic('salvage')
+def p_salvage(a):
+    # salvage: a blade broken in three, the pieces apart, a red cord of the hilt
+    katana(a, (12, 90), (40, 62), width=6.0, bend=0.0)
+    a.fill([(46, 56), (64, 38), (68, 42), (50, 60)], alpha=0.95, rough=0.2, soft=0.15)
+    a.fill([(70, 32), (88, 14), (92, 10), (90, 16), (74, 36)], alpha=0.95, rough=0.2, soft=0.15)
+    for (x, y) in ((44, 50), (66, 30), (58, 66)):
+        a.stroke([(x, y), (x + 4, y - 4)], 1.6, layer='acc', profile='taper', dry=0.0)
+    a.wash(None, alpha=0.35, blur=1.2, ellipse=(50, 86, 36, 6))
+
+
+@pic('arrows')
+def p_arrows(a):
+    # three arrows, fanned: shafts, heads, red fletching
+    for k, (bx, by, tx, ty) in enumerate(((18, 90, 70, 10), (24, 92, 86, 20), (14, 82, 58, 6))):
+        a.stroke([(bx, by), (tx, ty)], 2.4, profile='even', dry=0.15)
+        ang = math.degrees(math.atan2(ty - by, tx - bx))
+        arrow_head(a, (tx, ty), ang, 8)
+        ux, uy = (tx - bx) / math.hypot(tx - bx, ty - by), (ty - by) / math.hypot(tx - bx, ty - by)
+        for f in (0.04, 0.12):
+            cx, cy = bx + (tx - bx) * f, by + (ty - by) * f
+            a.stroke([(cx, cy), (cx - uy * 6 - ux * 4, cy + ux * 6 - uy * 4)], 2.6, layer='acc', profile='taper')
+            a.stroke([(cx, cy), (cx + uy * 6 - ux * 4, cy - ux * 6 - uy * 4)], 2.6, layer='acc', profile='taper')
+
+
+@pic('bomb')
+def p_bomb(a):
+    # a round bomb: the ball, a band, the fuse lit
+    a.disc(44, 62, 28, alpha=0.95, soft=0.5)
+    a.stroke([(20, 56), (44, 62), (68, 56)], 3.0, mode='erase', profile='even', dry=0.0)
+    a.fill([(36, 30), (52, 30), (54, 38), (34, 38)], alpha=0.95)
+    a.stroke([(44, 30), (52, 18), (64, 14)], 2.6, profile='brush', dry=0.2)
+    flame(a, 70, 12, 9, layer='acc')
+    a.stroke([(30, 50), (36, 44)], 3.5, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('dart')
+def p_dart(a):
+    # blowgun darts: two needles with red tufts, a little bottle of poison
+    for k, (bx, by, tx, ty) in enumerate(((16, 80, 74, 22), (26, 90, 88, 40))):
+        a.stroke([(bx, by), (tx, ty)], 1.6, profile='taper', dry=0.0)
+        a.disc(bx, by, 5.0, layer='acc', soft=0.8)
+    a.fill([(14, 30), (30, 30), (32, 52), (12, 52)], alpha=0.85, rough=0.4)
+    a.fill([(18, 20), (26, 20), (26, 30), (18, 30)], alpha=0.9)
+    a.disc(22, 42, 3.5, layer='acc')
+
+
+@pic('ore')
+def p_ore(a):
+    # ore: a heap of rough stones, a glint of metal in them
+    for k, (cx, cy, r) in enumerate(((34, 70, 20), (62, 74, 18), (48, 48, 16), (76, 54, 11))):
+        pts = [(cx + r * math.cos(t) * (0.8 + 0.3 * ((k + i) % 3) / 2), cy + r * 0.8 * math.sin(t))
+               for i, t in enumerate(np.linspace(0, 2 * math.pi, 7)[:-1])]
+        a.fill(pts, alpha=0.9 - 0.08 * k, rough=1.2)
+        a.stroke([(cx - r * 0.4, cy - r * 0.2), (cx + r * 0.2, cy - r * 0.5)], 1.6, mode='erase', profile='taper', dry=0.0)
+    a.disc(52, 46, 3.0, layer='acc')
+    a.disc(38, 68, 2.4, layer='acc')
+
+
+@pic('steel')
+def p_steel(a):
+    # steel: two bars stacked, the smith's mark stamped in red
+    for k, y in enumerate((60, 40)):
+        x = 18 + k * 10
+        a.fill([(x, y), (x + 56, y), (x + 64, y + 16), (x + 8, y + 16)], alpha=0.92 - 0.1 * k, rough=0.3)
+        a.erase_line((x + 4, y + 4), (x + 58, y + 4), 1.0)
+    a.disc(58, 72, 5.0, layer='acc', soft=0.3)
+    a.stroke([(20, 86), (84, 84)], 2.0, profile='taper', alpha=0.5)
+
+
+@pic('cloth')
+def p_cloth(a):
+    # cloth: a folded bolt with its loose end, a red band round it
+    a.fill([(16, 36), (72, 36), (78, 50), (78, 78), (22, 78), (16, 64)], alpha=0.9, rough=0.4)
+    for y in (46, 56, 66):
+        a.erase_line((20, y), (74, y), 1.0)
+    a.stroke([(78, 50), (88, 62), (84, 84), (90, 94)], 6.0, profile='brush', dry=0.3, alpha=0.8)
+    a.fill([(42, 34), (52, 34), (52, 80), (42, 80)], layer='acc', alpha=0.9)
+
+
+@pic('wood')
+def p_wood(a):
+    # wood: three logs stacked, their rings showing
+    for k, (cx, cy) in enumerate(((30, 74), (62, 74), (46, 48))):
+        a.disc(cx, cy, 14, alpha=0.9, soft=0.4)
+        a.stroke(arc_pts(cx, cy, 8, 8, 0, 300, 10), 1.4, mode='erase', profile='even', dry=0.0)
+        a.disc(cx, cy, 2.2, layer='acc', soft=0.2)
+    a.stroke([(16, 92), (84, 92)], 2.4, profile='taper', alpha=0.6)
+
+
+@pic('flowers')
+def p_flowers(a):
+    # flowers (the dyes' money): a sprig of three blossoms, red at their hearts
+    a.stroke([(50, 94), (48, 60), (34, 36)], 2.4, profile='taper', dry=0.2)
+    a.stroke([(48, 66), (66, 40)], 2.0, profile='taper', dry=0.2)
+    a.stroke([(49, 78), (30, 70)], 1.8, profile='taper', dry=0.2)
+    for cx, cy, r in ((34, 30, 12), (68, 34, 11), (26, 68, 8)):
+        for i in range(5):
+            t = math.radians(90 + i * 72)
+            a.disc(cx + r * 0.55 * math.cos(t), cy - r * 0.55 * math.sin(t), r * 0.45, alpha=0.85, soft=0.5)
+        a.disc(cx, cy, r * 0.25, layer='acc', soft=0.2)
+
 # ================================================================================================
 # The menu's own buttons and actions
 # ================================================================================================

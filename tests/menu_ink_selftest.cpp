@@ -29,6 +29,9 @@
 #include "game/SkillTree.h"
 #include "game/VrMainMenuPanel.h"
 #include "game/WarTable.h"
+#if __has_include("game/TrainingPage.h")
+#include "game/TrainingPage.h"
+#endif
 #ifndef MENU_INK_BEFORE
 #include "game/MenuInk.h"
 #endif
@@ -207,6 +210,16 @@ tsv::ingamemenu::equip::In GearIn(const tsv::gear::Inventory& inv) {
 }
 
 ig::PageContent TrainingContent() {
+#if __has_include("game/TrainingPage.h")
+    // docs/VR-MENU-QUALITY.md: the page the game makes (TrainingPage.h), lesson 11 under way.
+    tsv::training::PageIn in;
+    in.lesson = 10;
+    in.got = 1;
+    in.need = 4;
+    in.doneLine = "Done: 1 2 3 4 5 6 7 (7 of 12)";
+    in.sparring = true;
+    return tsv::training::Page(in);
+#else
     ig::PageContent c;
     c.title = "Training yard";
     c.lines.push_back("Start makes the yard where you stand. Dummies need enemies near.");
@@ -217,6 +230,7 @@ ig::PageContent TrainingContent() {
     c.rows.push_back({"spar", "Sparring", true, true, false});
     c.rows.push_back({"next", "Next: 3 Dodge", true, true, false});
     return c;
+#endif
 }
 
 std::vector<std::string> Pages() {
@@ -259,6 +273,144 @@ void Dump(const std::string& dir, const std::string& name, const dp::Canvas& c) 
     std::fwrite(c.pixels.data(), 4, c.pixels.size(), f);
     std::fclose(f);
 }
+
+#ifndef MENU_INK_BEFORE
+// The game's inventory as read (made up): ammo, materials, money, the game's worn slots.
+tsv::gameinv::Snapshot MakeSnapshot() {
+    namespace gi = tsv::gameinv;
+    gi::Snapshot s;
+    s.read = true;
+    s.countsRead = true;
+    for (int k = 0; k < gi::kCraftKinds; ++k) {
+        s.count[k] = 0;
+        s.most[k] = 0;
+    }
+    const struct {
+        int kind, count, most;
+    } kHave[] = {{0, 24, 30}, {1, 6, 10}, {6, 4, 8}, {15, 5, 6}, {16, 3, 4}, {10, 2, 3}, {13, 1, 3},
+                 {19, 18, 0}, {22, 7, 0}, {27, 12, 0}, {31, 3, 0}, {37, 9, 0}, {42, 340, 0}, {44, 75, 0}};
+    for (const auto& h : kHave) {
+        s.count[h.kind] = h.count;
+        s.most[h.kind] = h.most;
+    }
+    s.slot[gi::kSlotKatana] = 300;
+    s.slot[gi::kSlotTanto] = 306;
+    s.slot[gi::kSlotBow] = 309;
+    s.slot[15] = 328;  // the quiver
+    s.slot[16] = 329;  // the tool bag
+    s.slot[3] = 10;    // armour: the exe's own name
+    std::snprintf(s.name[3], sizeof(s.name[3]), "%s", "Traveler's Attire");
+    s.tier[3] = 2;
+    return s;
+}
+
+// docs/VR-MENU-QUALITY.md: every view of the Equipment page (words and models), the Inventory page's
+// piece with models on, and the War table's map, as the game shows them (models: their icons here).
+void QualityShots(const std::string& dir, const char* prefix) {
+    namespace eq = tsv::ingamemenu::equip;
+    namespace ip = tsv::ingamemenu::invpage;
+    const auto shoot = [&](const std::string& name, const char* page, const ig::PageContent& content, size_t hover) {
+        ig::Machine m = OnPage(page, content);
+        ig::Hand hands[2];
+        Hover(&m, hands, hover);
+        tsv::menuink::Painter painter;
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        ig::Draw(&c, m, hands, true, nullptr, &painter);
+        tsv::itemshelf::DrawCells(&c, m.content().models, nullptr,
+                                  [&](dp::Canvas* cv, const tsv::itemshelf::Cell& cell, int x, int y, int w, int h) {
+                                      return tsv::menuart::Draw(cv, painter.Art(), cell.icon, x, y, w, h);
+                                  });
+        Dump(dir, std::string(prefix) + name, c);
+    };
+    tsv::gear::Inventory inv = MakeGear();
+    // Equipment v2: perks on the Epic hat, a second perk on the katana.
+    inv.satchel[3].extra[0] = {tsv::gear::Stat::Quiet, 0.12f};
+    inv.satchel[3].extras = 1;
+    tsv::gear::Item& katana = inv.equipped[static_cast<int>(tsv::gear::Slot::Katana)];
+    katana.extra[0] = {tsv::gear::Stat::Opening, 0.6f};
+    katana.extras = 1;
+    const tsv::gameinv::Snapshot snap = MakeSnapshot();
+    for (int models = 0; models < 2; ++models) {
+        eq::In in = GearIn(inv);
+        in.game = &snap;
+        in.models = models == 1;
+        in.lookPage = in.models ? ig::kPageSamurai : "";
+        in.forge = true;
+        in.purseKnown = true;
+        in.purse.have[0] = 340;
+        in.purse.have[3] = 3;
+        in.purse.have[4] = 12;
+        const std::string sfx = models ? "-models" : "";
+        eq::State st;
+        shoot("equipment" + sfx, ig::kPageEquipment, eq::Build(st, in), 1);
+        st.view = eq::View::Inventory;
+        shoot("equipment-inventory" + sfx, ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Item;
+        st.id = 7;
+        shoot("equipment-item" + sfx, ig::kPageEquipment, eq::Build(st, in), 0);
+        st.id = 1;
+        shoot("equipment-worn-item" + sfx, ig::kPageEquipment, eq::Build(st, in), 2);
+        if (models) {
+            ip::State item;
+            item.view = ip::View::Item;
+            item.id = 7;
+            shoot("inventory-item-models", ig::kPageInventory, ip::Build(item, in), 0);
+            ip::State top;
+            shoot("inventory-models", ig::kPageInventory, ip::Build(top, in), 1);
+            continue;
+        }
+        st.view = eq::View::Smith;
+        st.id = 7;
+        shoot("equipment-smith", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.confirm = 7;
+        shoot("equipment-smith-confirm", ig::kPageEquipment, eq::Build(st, in), 2);
+        st.confirm = 0;
+        st.view = eq::View::Reroll;
+        shoot("equipment-reroll", ig::kPageEquipment, eq::Build(st, in), 0);
+        st = eq::State{};
+        st.view = eq::View::TakeOff;
+        shoot("equipment-worn", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Ammo;
+        shoot("equipment-gadgets", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Materials;
+        shoot("equipment-materials", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Game;
+        shoot("equipment-gear", ig::kPageEquipment, eq::Build(st, in), 0);
+    }
+    // The war table's map: the phases, a few places, you.
+    tsv::war::TableIn war;
+    war.journal.on = true;
+    const struct {
+        const char* name;
+        tsv::territory::Kind kind;
+        tsv::territory::State state;
+        float x, y;
+        int fort;
+    } kPlaces[] = {
+        {"Komatsu Forge", tsv::territory::Kind::Village, tsv::territory::State::Freed, 1000, 2000, 0},
+        {"Azamo Bay camp", tsv::territory::Kind::Camp, tsv::territory::State::Occupied, -3000, 4000, 2},
+        {"Yarikawa", tsv::territory::Kind::Village, tsv::territory::State::Raided, 4000, -2000, 0},
+        {"Castle Kaneda", tsv::territory::Kind::Fortress, tsv::territory::State::Occupied, -1000, -5000, 3},
+        {"Hiyoshi Springs", tsv::territory::Kind::Camp, tsv::territory::State::Clearing, 2500, 5200, 1},
+    };
+    uint64_t id = 1;
+    for (const auto& k : kPlaces) {
+        tsv::territory::Place p;
+        p.id = id++;
+        p.name = k.name;
+        p.kind = k.kind;
+        p.state = k.state;
+        p.x = k.x;
+        p.y = k.y;
+        p.fort = k.fort;
+        war.places.push_back(p);
+    }
+    war.you.known = true;
+    war.journal.quests = {MakeQuest(1, tsv::quests::Kind::Raid, "Komatsu Forge", 0, tsv::quests::State::Active, 30000, 40000)};
+    shoot("war", ig::kPageWar, tsv::war::MapPage(war), 0);
+    shoot("war-loadouts", ig::kPageWar, tsv::war::LoadoutPage(war), 0);
+}
+#endif
 
 // The pages for tools/menu_ink_image.py: the VR main menu's home, the in-game menu's first page,
 // War > Tales (a tale just picked: its confirmation), Samurai and Settings.
@@ -407,6 +559,7 @@ int Preview(const std::string& dir, const char* prefix) {
         in.models = true;
         shoot("inventory-weapons-models", ig::kPageInventory, ip::Build(weapons, in), 0);
     }
+    QualityShots(dir, prefix);
 #endif
     std::printf("preview written to %s\n", dir.c_str());
     return 0;

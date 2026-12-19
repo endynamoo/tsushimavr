@@ -311,12 +311,13 @@ inline uint64_t StateKey(const Machine& m, bool paused, const dp::Canvas* toast)
     for (const std::string& l : c.lineIcons) k.Add(l);
     for (const ArtTile& t : c.tiles) k.Add(t.icon).Add(static_cast<int64_t>(t.frame) * 2 + (t.dim ? 1 : 0));
     k.Add(static_cast<int64_t>(c.hero) | static_cast<int64_t>(c.gridModels) << 1).Add(c.artSub);
+    k.Add(static_cast<int64_t>(c.heroSize));
     for (const GridCell& g : c.grid) {
         k.Add(g.icon).Add(g.caption).Add(g.badge).Add(g.row).Add(g.detail).Add(g.mesh);
         k.Add(static_cast<int64_t>(g.frame) * 4 + (g.dim ? 1 : 0) + static_cast<int64_t>(g.line) * 16);
     }
     for (const PageRow& r : c.rows) {
-        k.Add(r.id).Add(r.label).Add(r.tag).Add(r.icon);
+        k.Add(r.id).Add(r.label).Add(r.tag).Add(r.icon).Add(r.badge);
         k.Add(static_cast<int64_t>(r.enabled) | static_cast<int64_t>(r.toggle) << 1 | static_cast<int64_t>(r.ticked) << 2 |
               static_cast<int64_t>(r.chosen) << 3);
     }
@@ -469,6 +470,7 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                 x = bx + box + 16;
             }
             if (chosen && !row->tag.empty()) right = mi::Tag(c, mm, b.x1, b.y0, b.y1, row->tag) - 12;
+            else if (!row->badge.empty()) right = mi::Tag(c, mm, b.x1, b.y0, b.y1, row->badge) - 12;
         }
         // Its picture: at the right end of Resume (a tall button with a line under its word), else at
         // its left, the word after it.
@@ -530,13 +532,17 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
         // Pictures before words (InGameMenu.h PlanOf): the hero over line 0, the grid over its lines.
         const GridPlan plan = PlanOf(content, ma::Has(content.art));
         if (plan.hero) {
-            const int hx = 40, hy = 96, hs = kHeroSize;
+            const int hx = 40, hy = 96, hs = HeroSizeOf(content);
             if (content.artFrame >= 0) ma::Frame(c, hx, hy, hs, content.artFrame);
-            const int pad = content.artFrame >= 0 ? hs / 10 : 0;
-            ma::Draw(c, art, content.art, hx + pad, hy + pad, hs - 2 * pad, hs - 2 * pad);
+            // Its game model is drawn over the page later (AddHeroModel; its icon while not read).
+            if (!HeroModelled(content)) {
+                int px = 0, py = 0, ps = 0;
+                HeroPicture(content, &px, &py, &ps);
+                ma::Draw(c, art, content.art, px, py, ps, ps);
+            }
             const int tx = hx + hs + 20;
             int x = tx;
-            const int base = hy + 50;
+            const int base = hy + std::max(50, hs / 2 - 8);  // a little over the picture's middle
             if (!content.artCaption.empty()) {
                 const bool kanji = static_cast<unsigned char>(content.artCaption[0]) >= 0x80;
                 const dp::Rgba col = content.artFrame >= 0 ? ma::RarityColour(content.artFrame) : mi::kPaper;
@@ -593,6 +599,12 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                     ma::Draw(c, art, cell.icon, px, py, ps, ps, cell.dim ? ma::kGrey : ma::kPlain);
                 }
                 if (!cell.badge.empty()) {
+                    // On a dark slip of ink, so it reads over the rarity's frame under it.
+                    const int bw = std::min(mi::Width(mi::Face::Body, cell.badge, mm.tagCap), b.x1 - b.x0 - 8);
+                    const uint32_t slip = c->Pack(mi::kInkBottom, 0.85f);
+                    for (int y = b.y0 + 1; y < b.y0 + 9 + mm.tagCap && y < b.y1; ++y) {
+                        for (int x = b.x0 + 1; x < b.x0 + 8 + bw; ++x) bannerart::Over(c, x, y, slip, 1.0f);
+                    }
                     mi::Words(c, b.x0 + 4, b.y0 + 4 + mm.tagCap, cell.badge, mi::Face::Body, mm.tagCap, mm.tagCap,
                               b.x1 - b.x0 - 8, cell.dim ? mi::kDim : mi::kGold);
                 }
