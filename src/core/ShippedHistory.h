@@ -28,6 +28,7 @@ inline constexpr Past kPast[] = {
     {L"camera_eye.txt", "70\n"},
     {L"camera_up.txt", "60\n"},
     {L"challenge.txt", ""},
+    {L"classes.txt", "on\n"},
     {L"combat_pace.txt", ""},
     {L"controller_profiles.txt", ""},
     {L"corpse_hits.txt", ""},

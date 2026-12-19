@@ -1,4 +1,4 @@
-> **⛩ Out now: v0.3.6, Stairway to Beta Day 4.** ✅ Perfect parries and dodges end in finishers, ✅ an air dash that assassinates, ✅ blades that stop in bodies, ✅ solid shields, ✅ bamboo that falls where you cut it, ✅ an archer crash fixed. Plus 🧪 a two-handed beheading, 🧪 varied finishers and 🧪 gadgets that run on Ki. [Release notes](docs/release-notes/v0.3.6.md)
+> **⛩ Out now: v0.4.0, Kuji 九字, the beta.** ✅ Jutsu cast with your hands, ✅ the woman samurai (switch in play), ✅ create your samurai at the start, ✅ a 3D lobby, ✅ enemies that defend like the game's, ✅ freeing camps that holds. Plus 🧪 classes on the jutsu schools, 🧪 Iai Flash, 🧪 hits that react to where they land, 🧪 gear perks and a smith, 🧪 raids. [Release notes](docs/release-notes/v0.4.0.md)
 
 <p align="center">
   <img src="assets/woman-finisher.gif" width="66%" alt="The woman samurai: two finishers seen from behind her, long hair and blue robes over the fallen Mongols, then a fight with a shieldman, all with your own hands">
@@ -16,7 +16,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.6, Stairway to Beta Day 4** · Total working hours: **179** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling beta: v0.4.0, Kuji 九字 (the beta)** · Total working hours: **190** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 

@@ -319,6 +319,7 @@ removes all of these files.
 | `inventory.txt` | `on` |
 | `item_models.txt` | `on` |
 | `perks.txt` | `on` |
+| `classes.txt` | `on` |
 | `spirit_creator.txt` | `on` |
 | `creator.txt` | `on; classsounds on` |
 | `appearance.txt` | `probe` |
