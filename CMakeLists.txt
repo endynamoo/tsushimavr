@@ -4318,6 +4318,23 @@ set_target_properties(paper_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+# The jutsu effects' preview (tools/jutsu_fx_preview, docs/JUTSU-FX.md): Ikazuchi's lightning, the Iai
+# Flash's steel, the fire of Chi-Homura, Onibi and Hitodama, Gofu's talismans and a block's sparks drawn
+# by the headset's own painters over a made-up scene with a game-like depth buffer, into PNGs. Not a
+# test, run by hand:
+#   build\bin\jutsu_fx_preview.exe <folder> [--prefix p] [--only name] [--both] [--hw --bench 30]
+add_executable(jutsu_fx_preview tools/jutsu_fx_preview/jutsu_fx_preview.cpp src/render/Bolt.cpp
+    src/render/Flame.cpp src/render/Paper.cpp src/render/Sparks.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
+target_include_directories(jutsu_fx_preview PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(jutsu_fx_preview tsv_shaders)
+target_compile_definitions(jutsu_fx_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX= _CRT_SECURE_NO_WARNINGS)
+target_compile_options(jutsu_fx_preview PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(jutsu_fx_preview PRIVATE d3d12 d3dcompiler dxgi gdi32)
+set_target_properties(jutsu_fx_preview PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
 # Hitodama, the soul flame (src/game/jutsu/Hitodama.h, docs/JUTSU-TREE.md 2.3): hitodama.txt, full
 # health refused, the heal over its time (never past the most, a hit taken not undone), II's slain
 # near, III's slow mend, the soul flames' paths and their look, and its sound.
