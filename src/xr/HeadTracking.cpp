@@ -11545,17 +11545,30 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     paper::Draw(g_list, shown.paper, g_swapchainWidth, g_swapchainHeight,
                                 meshDepthTexture ? &paperDepth : nullptr);
                 }
-                sparks::Draw(g_list, shown.sparks);
-                flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                // The light effects in the world (render/FxDepth.h, docs/JUTSU-FX.md): behind the game's
+                // nearer surfaces, softly, and lighting them, with this eye's game depth as the gadget
+                // meshes read it (a made frame's moved as theirs).
+                fxdepth::Input fxDepthInput;
+                const gamedepth::Params fxParams = gamedepth::ParamsFor(meshDepth.depth);
+                fxDepthInput.texture = meshDepthTexture;
+                fxDepthInput.params[0] = fxParams.x;
+                fxDepthInput.params[1] = fxParams.y;
+                fxDepthInput.params[2] = fxParams.z;
+                fxDepthInput.params[3] = fxParams.w;
+                fxDepthInput.movedX = meshDepthInput.movedX;
+                fxDepthInput.movedY = meshDepthInput.movedY;
+                const fxdepth::Input* fxDepth = meshDepthTexture ? &fxDepthInput : nullptr;
+                sparks::Draw(g_list, shown.sparks, glowW, glowH, fxDepth);
+                flame::Draw(g_list, shown.flame, glowW, glowH, fxDepth);  // Chi-Homura's own fire (chi_homura.txt `fx`)
                 // The Spirit school's lights (game/jutsu: Hitodama's soul flames, and Gofu's talismans
                 // with `look lights`), the same painter in their own colours.
                 for (const flame::Shown& lights : shown.spirit) {
-                    flame::Draw(g_list, lights);
+                    flame::Draw(g_list, lights, glowW, glowH, fxDepth);
                 }
                 // The onryō's arts (OnibiGame.h, TsukumoGame.h): Onibi's ghost fire, Tsukumo's spirit light.
-                flame::Draw(g_list, shown.jutsuFire);
-                flame::Draw(g_list, shown.jutsuSpirit);
-                bolt::Draw(g_list, shown.bolt);  // Ikazuchi's lightning (render/BoltMath.h)
+                flame::Draw(g_list, shown.jutsuFire, glowW, glowH, fxDepth);
+                flame::Draw(g_list, shown.jutsuSpirit, glowW, glowH, fxDepth);
+                bolt::Draw(g_list, shown.bolt, glowW, glowH, fxDepth);  // Ikazuchi's lightning (render/BoltMath.h)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
