@@ -606,8 +606,3 @@ chapters, ready to paste.
 
 I'm available for independent, AI-assisted contracting: game modding, reverse engineering, VR, and tools. Reach me through my GitHub profile, [@endynamoo](https://github.com/endynamoo), or by opening an issue here.
 
-## A note to Flat2VR
-
-To the Flat2VR team: I have a lot of respect for what you've built for flat-to-VR modding. If you're
-ever open to revisiting my ban, I'd be glad to rejoin the community and contribute in a positive way.
-Whenever you feel it's right, thank you for considering it.
