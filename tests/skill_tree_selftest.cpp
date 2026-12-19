@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "debug/WideGlyphs.h"
+#include "game/Classes.h"
 #include "game/HandSigns.h"
 #include "game/InGameMenuPanel.h"
 #include "game/Ki.h"
@@ -394,6 +395,142 @@ std::string Get(const fs::path& p) {
     std::string t;
     equipment::ReadText(p, &t);
     return t;
+}
+
+// The classes' starting jutsu (Classes.h ClassInfo::gift, GiveClassGift; docs/CLASSES.md): a rank of
+// the class's own school's art, given free once a save.
+void TestClassGift() {
+    namespace cl = tsv::classes;
+    // The registry as this build has it: Urami, Ikazuchi and Hitodama their own code (II built),
+    // Reigan the Ki sense standing in (rank I).
+    js::Arts().Clear();
+    for (const char* id : {"urami", "ikazuchi", "hitodama", "onibi", "gofu", "ghost_host", "genjutsu", "guide"}) {
+        js::Register({.id = id, .cast = CastNothing});
+    }
+    js::Register({.id = "reigan", .cast = CastNothing, .interim = true, .what = "the Ki sense"});
+    const Settings s = On();
+    std::set<std::string> gifts;
+    for (int i = 1; i < cl::kClasses; ++i) {
+        const cl::Class c = static_cast<cl::Class>(i);
+        const cl::ClassInfo& info = cl::InfoOf(c);
+        const std::string who = std::string("class gift ") + info.id + ": ";
+        const Node* n = NodeOf(info.gift);
+        Check(who + "a node of the tree", n != nullptr && n->kind == Kind::Art);
+        if (!n) continue;
+        gifts.insert(info.gift);
+        Check(who + "its own school", std::string(SchoolName(n->school)) == js::SchoolOf(info.school).name);
+        Check(who + "a rank past the start", info.giftRank > BaseRank(*n) && info.giftRank <= n->ranks);
+        Check(who + "an entry rank (tier 1 or 2)", n->rank[info.giftRank - 1].tier >= 1 && n->rank[info.giftRank - 1].tier <= 2);
+        const RankInfo& r = n->rank[info.giftRank - 1];
+        const std::string name = std::string(n->name) + (info.giftRank > 1 ? std::string(" ") + Roman(info.giftRank) : "") +
+                                 (*r.name ? std::string(" (") + r.name + ")" : "");
+        Check(who + "the page's name is the tree's (" + name + ")", name == info.giftName);
+        // Given: learned, free, no tier gate, once.
+        State st = With(0.0);
+        Check(who + "not learned before", RankOf(st, s, *n) < info.giftRank);
+        Check(who + "can be given", ClassGiftCheck(st, s, info.gift, info.giftRank) == GiftHow::Given);
+        Check(who + "given", GiveClassGift(&st, s, info.id, info.gift, info.giftRank) == GiftHow::Given);
+        Check(who + "learned now", RankOf(st, s, *n) == info.giftRank);
+        Check(who + "no Tama spent", Near(st.tama, 0.0) && Near(Spent(st), 0.0) && Near(SpentIn(st, n->school), 0.0));
+        Check(who + "not in the bought ranks", st.learned.empty());
+        RankGift g;
+        Check(who + "kept in the gifts", ClassGiftOf(st, &g) && g.from == info.id && g.id == info.gift &&
+                                             g.rank == info.giftRank);
+        js::Spell spell = js::Spell::Count;
+        Check(who + "may be equipped", SpellFor(*n, &spell) && SpellLearned(st, s, spell));
+        // Every other class now gives nothing more (switching classes).
+        for (int j = 1; j < cl::kClasses; ++j) {
+            const cl::ClassInfo& o = cl::InfoOf(static_cast<cl::Class>(j));
+            RankGift before;
+            const State was = st;
+            Check(who + "then " + o.id + ": already given",
+                  GiveClassGift(&st, s, o.id, o.gift, o.giftRank, &before) == GiftHow::Already && before.from == info.id &&
+                      st.gifts == was.gifts);
+        }
+        // A respec gives nothing back for it and keeps it.
+        st.tama = 5.0;
+        Check(who + "respec: nothing back", Near(Respec(&st), 0.0) && Near(st.tama, 5.0));
+        Check(who + "respec: kept", RankOf(st, s, *n) == info.giftRank);
+        // The save keeps it.
+        State back;
+        std::string error;
+        Check(who + "the save round trip", FromJson(ToJson(st), &back, &error) && RankOf(back, s, *n) == info.giftRank &&
+                                                ClassGiftOf(back, nullptr));
+        // Already learned (bought): nothing changes, nothing kept, so it is not this save's gift.
+        State bought = With(20.0);
+        bought.learned[n->id] = info.giftRank;
+        const State had = bought;
+        Check(who + "already learned: nothing changes",
+              GiveClassGift(&bought, s, info.id, info.gift, info.giftRank) == GiftHow::Owned && bought.gifts == had.gifts &&
+                  bought.learned == had.learned && Near(bought.tama, had.tama));
+        // No tree, or every rank: nothing to give.
+        State off = With(0.0);
+        Check(who + "tree off: nothing", GiveClassGift(&off, ParseSettings(false, ""), info.id, info.gift, info.giftRank) ==
+                                             GiftHow::TreeOff && off.gifts.empty());
+        Check(who + "all: nothing", GiveClassGift(&off, On("all\n"), info.id, info.gift, info.giftRank) == GiftHow::All &&
+                                        off.gifts.empty());
+    }
+    Check("class gift: four, one a class", gifts.size() == static_cast<size_t>(cl::kClasses - 1));
+
+    // A given II, then the III bought: only the III is spent, and a respec gives back only that.
+    {
+        const cl::ClassInfo& yaiba = cl::InfoOf(cl::Class::Yaiba);
+        const Node* n = NodeOf(yaiba.gift);
+        State st = With(20.0);
+        GiveClassGift(&st, s, yaiba.id, yaiba.gift, yaiba.giftRank);
+        // Tier 3 asks 6 Tama spent in Combat (the given II counts for nothing): Hara and Zanshin, after
+        // two Stealth skills for tier 2's 3 spent in all.
+        bool paid = true;
+        for (const char* id : {"nukiashi", "mimi", "hara", "zanshin", "hara", "zanshin"}) paid = Learn(&st, s, id).why == Why::Ok && paid;
+        Check("class gift: the way to tier 3 paid", paid && Near(SpentIn(st, n->school), 6.0));
+        const double before = Spent(st);
+        const Offer o = Learn(&st, s, n->id);
+        Check("class gift: the next rank is bought", o.why == Why::Ok && o.rank == yaiba.giftRank + 1 &&
+                                                         RankOf(st, s, *n) == yaiba.giftRank + 1);
+        Check("class gift: only the bought rank spent", Near(SpentOn(st, *n), CostOf(*n, yaiba.giftRank + 1)) &&
+                                                            Near(Spent(st), before + CostOf(*n, yaiba.giftRank + 1)));
+        const double spent = Spent(st);
+        Check("class gift: respec gives back what was bought", Near(Respec(&st), spent) && RankOf(st, s, *n) == yaiba.giftRank);
+    }
+    // A rank this build cannot cast (Urami's own code missing: the stand-in) is not given, nor kept.
+    {
+        js::Arts().Clear();
+        js::Register({.id = "urami", .cast = CastNothing, .interim = true, .what = "Chi-Homura's fire blade"});
+        const cl::ClassInfo& yaiba = cl::InfoOf(cl::Class::Yaiba);
+        State st = With(0.0);
+        Check("class gift: not built, not given", GiveClassGift(&st, s, yaiba.id, yaiba.gift, yaiba.giftRank) ==
+                                                      GiftHow::NotBuilt && st.gifts.empty());
+        Check("class gift: an unknown node", GiveClassGift(&st, s, "x", "nothing", 1) == GiftHow::Unknown && st.gifts.empty());
+    }
+    // The gift's word: read strictly, never confused with the first run's.
+    RankGift g;
+    Check("class gift: word", RankGiftWord("kagero", "reigan", 1) == "class:kagero:reigan:1");
+    Check("class gift: parse", ParseRankGift("class:raika:ikazuchi:2", &g) && g.from == "raika" && g.id == "ikazuchi" &&
+                                   g.rank == 2);
+    for (const char* bad : {"first-run", "class:", "class:a:b", "class::b:1", "class:a::1", "class:a:b:0", "class:a:b:4",
+                            "class:a:b:12", "class:a:b:x"}) {
+        Check(std::string("class gift: not a gift: ") + bad, !ParseRankGift(bad, nullptr));
+    }
+    State first = With(0.0);
+    FirstRun(&first, s);
+    Check("class gift: the first run's gift is not a class's", !ClassGiftOf(first, nullptr));
+    // A new game's spirit start on the last save's state: the carried gift (and its rank) taken off, the
+    // first run's kept; the new save's own then given.
+    {
+        js::Arts().Clear();
+        for (const char* id : {"urami", "ikazuchi", "hitodama"}) js::Register({.id = id, .cast = CastNothing});
+        State carried = first;
+        GiveClassGift(&carried, s, "yaiba", "urami", 2);
+        const std::string gone = ClearClassGift(&carried);
+        Check("class gift: a new save takes the carried one off", gone == "class:yaiba:urami:2" &&
+                                                                     !ClassGiftOf(carried, nullptr) &&
+                                                                     RankOf(carried, s, "urami") == 1 &&
+                                                                     HasWord(carried.gifts, kGiftFirstRun));
+        Check("class gift: nothing carried, nothing taken", ClearClassGift(&carried).empty());
+        Check("class gift: the new save's own", GiveClassGift(&carried, s, "raika", "ikazuchi", 2) == GiftHow::Given &&
+                                                     RankOf(carried, s, "ikazuchi") == 2);
+    }
+    Registry(false);
 }
 
 void Put(const fs::path& p, const std::string& t) {
@@ -928,6 +1065,7 @@ int main(int argc, char** argv) {
     TestSwitch();
     TestWords();
     TestSave(dir);
+    TestClassGift();
     TestPage();
     TestChime();
     std::error_code ec;

@@ -11,6 +11,12 @@
 //   Kannagi 巫 "the medium"        Spirit 霊    Tamayobi: out of combat, Ki returns twice as fast
 //   Kagerō 陽炎 "the heat haze"    Stealth 影   Utsuroi: every pace noticed x0.85
 //
+// Each class also starts with one rank of its school's art (ClassInfo::gift, 2026-12-18; the owner:
+// "starting jutsu per class"): Yaiba Urami II (Tatari), Raika Ikazuchi II (Inazuma), Kannagi
+// Hitodama II (Shiryō), Kagerō Reigan. Given free through the skill tree the first time a class is
+// walked on a save (SkillTree.h GiveClassGift; SkillTreeGame.cpp: once the menu is closed), once a
+// save: another class later gives nothing more.
+//
 // The levers are the ones the skill tree already uses (SkillTree.h TreeWords): the class's ki.txt and
 // sneak.txt words come after the player's file and the tree's, each a number so far times the
 // class's factor (so a player's own cost is scaled, never replaced). The jutsu's power is
@@ -77,6 +83,13 @@ struct ClassInfo {
     Gain gains[kMostGains] = {};
     float regenTimes = 1.0f;   // out of combat Ki (ki.txt `regen`)
     float noticeTimes = 1.0f;  // sneak.txt notice, notice_creep, notice_stand, notice_run
+    // The passive in plain words, for the page ("you", "the onryō").
+    const char* passivePlain = "";
+    // The starting jutsu: a rank of its school's art in the skill tree (SkillTree.h kNodes), learned
+    // free the first time the class is walked on a save (SkillTree.h GiveClassGift), once a save.
+    const char* gift = "";       // the node's id ("urami")
+    int giftRank = 0;            // its rank (2: the art's II)
+    const char* giftName = "";   // for the page: "Urami II (Tatari)" (skill_tree_selftest: the tree's names)
 };
 
 using ki::Ability;
@@ -90,24 +103,31 @@ inline constexpr ClassInfo kTable[] = {
      .passiveSays = "Ki from standoffs won and decapitations x1.5", .lookHero = "samurai_blood",
      .lookHer = "samurai_blood", .voice = "samurai", .icon = "school_combat",
      .extras = {Ability::Mushin, Ability::Iai, Ability::Raiken},
-     .gains = {{Source::StandoffWin, 1.5f}, {Source::Decapitation, 1.5f}}},
+     .gains = {{Source::StandoffWin, 1.5f}, {Source::Decapitation, 1.5f}},
+     .passivePlain = "50% more Ki from standoffs won and decapitations.", .gift = "urami",
+     .giftRank = 2, .giftName = "Urami II (Tatari)"},
     {.cls = Class::Raika, .id = "raika", .name = "Raika", .kanji = "\xE9\x9B\xB7\xE7\x81\xAB",
      .meaning = "lightning fire", .school = School::Elements, .style = "the storm caster", .passive = "Hinoko",
      .passiveKanji = "\xE7\x81\xAB\xE3\x81\xAE\xE7\xB2\x89", .passiveSays = "Ki from every kill x1.5",
      .lookHero = "hunter", .lookHer = "hunter", .voice = "hunter", .icon = "school_elements",
      .extras = {Ability::Arrow, Ability::Bomb, Ability::Count},
-     .gains = {{Source::Kill, 1.5f}, {Source::CleanKill, 1.5f}}},
+     .gains = {{Source::Kill, 1.5f}, {Source::CleanKill, 1.5f}},
+     .passivePlain = "50% more Ki from every kill.", .gift = "ikazuchi", .giftRank = 2,
+     .giftName = "Ikazuchi II (Inazuma)"},
     {.cls = Class::Kannagi, .id = "kannagi", .name = "Kannagi", .kanji = "\xE5\xB7\xAB", .meaning = "the medium",
      .school = School::Spirit, .style = "the warden", .passive = "Tamayobi",
      .passiveKanji = "\xE9\xAD\x82\xE5\x91\xBC\xE3\x81\xB3",
      .passiveSays = "out of combat, Ki returns twice as fast", .lookHero = "ronin", .lookHer = "ronin",
      .voice = "ronin", .icon = "school_spirit", .extras = {Ability::Gourd, Ability::Count, Ability::Count},
-     .regenTimes = 2.0f},
+     .regenTimes = 2.0f, .passivePlain = "out of a fight, your Ki comes back twice as fast.", .gift = "hitodama",
+     .giftRank = 2, .giftName = "Hitodama II (Shiry\xC5\x8D)"},
     {.cls = Class::Kagero, .id = "kagero", .name = "Kager\xC5\x8D", .kanji = "\xE9\x99\xBD\xE7\x82\x8E",
      .meaning = "the heat haze", .school = School::Stealth, .style = "the shadow", .passive = "Utsuroi",
      .passiveKanji = "\xE7\xA7\xBB\xE3\x82\x8D\xE3\x81\x84", .passiveSays = "every pace is noticed x0.85",
      .lookHero = "assassin", .lookHer = "samurai_ink", .voice = "assassin", .icon = "school_stealth",
-     .extras = {Ability::KageKubi, Ability::Smoke, Ability::Kunai}, .noticeTimes = 0.85f},
+     .extras = {Ability::KageKubi, Ability::Smoke, Ability::Kunai}, .noticeTimes = 0.85f,
+     .passivePlain = "enemies notice you 15% less at every pace.", .gift = "reigan", .giftRank = 1,
+     .giftName = "Reigan"},
 };
 static_assert(sizeof(kTable) / sizeof(kTable[0]) == kClasses, "one row a class");
 
@@ -349,6 +369,110 @@ inline std::string StatusLine(Class c, const Settings& s) {
     std::snprintf(b, sizeof(b), "%s: %s arts Ki x%.2f; %s", info.name, jutsu::SchoolOf(info.school).name,
                   static_cast<double>(s.cost), info.passive);
     return b;
+}
+
+// --- The Class row's lines (the Samurai page, SamuraiCreator.h) -----------------------------------
+// After a click on the Class row the page's left side is the class: its name, school, what its school's
+// jutsu get, its passive, and its starting jutsu with what the skill tree says of it.
+
+// What the skill tree says of the class's starting jutsu now (SkillTreeGame.h ClassGiftNow).
+struct GiftNow {
+    bool tree = true;     // the tree gives: skill_tree.txt on and not `all`
+    std::string givenTo;  // the class id this save's gift went to ("" none yet)
+    bool owned = false;   // the class's starting jutsu is learned already (bought)
+};
+
+inline constexpr size_t kPageChars = 48;  // a line's most bytes (the page's left column)
+
+namespace detail {
+// The words of `text` into lines of at most `most` bytes.
+inline std::vector<std::string> Wrap(const std::string& text, size_t most) {
+    std::vector<std::string> out;
+    std::string line, word;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char c = i < text.size() ? text[i] : ' ';
+        if (c != ' ') {
+            word += c;
+            continue;
+        }
+        if (word.empty()) continue;
+        if (!line.empty() && line.size() + 1 + word.size() > most) {
+            out.push_back(line);
+            line.clear();
+        }
+        line += (line.empty() ? "" : " ") + word;
+        word.clear();
+    }
+    if (!line.empty()) out.push_back(line);
+    return out;
+}
+inline int Percent(float x) { return static_cast<int>(std::lround(std::fabs(static_cast<double>(x)) * 100.0)); }
+}  // namespace detail
+
+// "School jutsu: 25% less Ki, 25% stronger." (classes.txt's cost and power).
+inline std::string SchoolJutsuLine(const Settings& s) {
+    const int less = detail::Percent(1.0f - s.cost), stronger = detail::Percent(s.power - 1.0f);
+    if (!less && !stronger) return "School jutsu: as any other school's.";
+    std::string out = "School jutsu: ";
+    if (less) out += std::to_string(less) + "% less Ki";
+    if (less && stronger) out += ", ";
+    if (stronger) out += std::to_string(stronger) + "% stronger";
+    return out + ".";
+}
+
+// "Starting jutsu: Urami II (Tatari), given."
+inline std::string GiftLine(Class c, const GiftNow& g) {
+    const ClassInfo& info = InfoOf(c);
+    if (c == Class::None || !*info.gift) return "";
+    return std::string("Starting jutsu: ") + info.giftName + (g.givenTo == info.id ? ", given." : ".");
+}
+
+// The line under it: what happens to it on this save.
+inline std::string GiftStateLine(Class c, const GiftNow& g) {
+    const ClassInfo& info = InfoOf(c);
+    if (c == Class::None || !*info.gift) return "";
+    if (!g.tree) return "Every art is yours already: nothing to give.";
+    if (g.givenTo == info.id) return "Learned: it is on the Skills page.";
+    if (!g.givenTo.empty()) {
+        Class other = Class::None;
+        const char* name = OfId(g.givenTo, &other) && other != Class::None ? NameOf(other) : "another class";
+        return std::string("Not given: one a save; ") + name + "'s came first.";
+    }
+    if (g.owned) return "Already learned: nothing more to give.";
+    return "Free, once a save: yours when the menu closes.";
+}
+
+// The page's left lines for the class (each at most kPageChars bytes).
+inline std::vector<std::string> ClassLines(Class c, const Settings& s, const GiftNow& g) {
+    std::vector<std::string> out;
+    if (c == Class::None) {
+        out.push_back("Class: none.");
+        for (const std::string& l : detail::Wrap("Walk a path: each class is a jutsu school. Its jutsu cost less Ki "
+                                                 "and strike harder; it has a passive of its own and a starting "
+                                                 "jutsu, free, once a save.",
+                                                 kPageChars)) {
+            out.push_back(l);
+        }
+        out.push_back("Click Class for the next path.");
+        return out;
+    }
+    const ClassInfo& info = InfoOf(c);
+    const jutsu::SchoolInfo& school = jutsu::SchoolOf(info.school);
+    out.push_back(std::string(info.name) + " " + info.kanji + ", " + info.meaning + ": " + info.style + ".");
+    out.push_back(std::string("School: ") + school.name + " " + school.kanji + ".");
+    out.push_back(SchoolJutsuLine(s));
+    if (detail::Percent(s.other - 1.0f)) {
+        out.push_back("Other schools' jutsu: " + std::to_string(detail::Percent(s.other - 1.0f)) + "% more Ki.");
+    }
+    const std::string passive = std::string(info.passive) + " " + info.passiveKanji + ": " +
+                                (s.passive ? info.passivePlain : "off (classes.txt).");
+    for (const std::string& l : detail::Wrap(passive, kPageChars)) out.push_back(l);
+    if (*info.gift) {
+        out.push_back(GiftLine(c, g));
+        out.push_back(GiftStateLine(c, g));
+    }
+    out.push_back("Click Class for the next path.");
+    return out;
 }
 
 }  // namespace tsv::classes

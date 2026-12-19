@@ -36,6 +36,7 @@
 #include "game/RigMapGame.h"
 #include "game/SamuraiArt.h"
 #include "game/SamuraiCreator.h"
+#include "game/SkillTreeGame.h"
 #include "game/SpiritCreatorGame.h"
 #include "xr/HeadTracking.h"
 
@@ -92,6 +93,7 @@ std::atomic<int> g_shown{0}, g_hidden{0}, g_missing{0};
 std::atomic<bool> g_faulted{false};
 std::atomic<bool> g_previewOn{false};
 bool g_headView = false;                 // g_mu: the page's Head view is shown
+bool g_classFocus = false;               // g_mu: the Class row was the last clicked (its lines shown)
 std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
 std::atomic<bool> g_wornKnown{false};    // a model has been read in this run (g_heroineWorn says which)
 std::atomic<bool> g_heroineWanted{false};  // the Body row's Woman, or creator.txt `body heroine`
@@ -286,6 +288,13 @@ void FollowSlotsLocked() {
 }
 
 ingamemenu::PageContent Content() {
+    // The class's starting jutsu as the skill tree has it (its lock never with this one held).
+    classes::Class cls = classes::Class::None;
+    {
+        std::lock_guard lock(g_mu);
+        cls = ClassOf(g_saved.current);
+    }
+    const classes::GiftNow gift = classes::On() ? skills::ClassGiftNow(cls) : classes::GiftNow{};
     std::lock_guard lock(g_mu);
     PageState s;
     s.previewOn = g_previewOn.load(std::memory_order_relaxed);
@@ -298,6 +307,7 @@ ingamemenu::PageContent Content() {
     s.heroine = g_heroineWorn.load(std::memory_order_relaxed);
     s.classes = classes::On();  // classes.txt: the Class row (Classes.h)
     s.classSettings = classes::SettingsNow();
+    s.classGift = gift;
     if (g_config.on) SyncBodyLocked("the page");  // the rows read the worn body's lists (saved at the next tick)
     if (!g_config.on) {
         ingamemenu::PageContent off;
@@ -312,7 +322,9 @@ ingamemenu::PageContent Content() {
         if (g_config.preview) xr::WantViewSnapFade();
         g_flickReset.store(true, std::memory_order_relaxed);
         g_headView = false;  // every opening starts at the first view
+        g_classFocus = false;
     }
+    s.classFocus = g_classFocus;
     s.headView = g_headView;
     ingamemenu::PageContent page = Page(g_saved.current, g_config, s);
     samuraiart::AddGrid(&page, g_saved.current, g_config, s);  // what is worn as pictures (SamuraiArt.h)
@@ -328,6 +340,7 @@ bool Row(const std::string& id, std::string* status) {
         if (!g_config.on) return false;
         if (BodyClick(id, &g_saved.current, g_config.heroine, status)) {
             bodyClicked = true;
+            g_classFocus = false;
             Log("%s: row \"%s\": %s (worn now: %s)", kName, id.c_str(), BodyRowLabel(g_saved.current, g_config.heroine).c_str(),
                 g_heroineWorn.load(std::memory_order_relaxed) ? "Woman" : "Man");
             const bool herBefore = g_heroineWanted.load();
@@ -349,6 +362,7 @@ bool Row(const std::string& id, std::string* status) {
         if (ViewClick(id, &head)) {
             if (head == g_headView) return false;
             g_headView = head;
+            g_classFocus = false;
             Log("%s: the %s view (%s)", kName, head ? "Head" : "first", Describe(g_saved.current).c_str());
             if (status) *status = head ? "Head" : "Samurai";
             return true;
@@ -363,6 +377,7 @@ bool Row(const std::string& id, std::string* status) {
                 PickedOption(g_saved.current, creator::Row::Sounds).label,
                 cs.look ? "" : "; classes.txt `look off`: left as they were",
                 classes::NameOf(ClassOf(before)), Describe(g_saved.current).c_str());
+            g_classFocus = true;  // the page's left side is the class's now (Classes.h ClassLines)
             Replan();
             SaveLocked("the Class row");
         } else {
@@ -372,6 +387,7 @@ bool Row(const std::string& id, std::string* status) {
                 missing = g_missingOptions;
             }
             if (!Click(id, &g_saved.current, status, &missing)) return false;
+            g_classFocus = false;
             Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
                 Describe(before).c_str());
             Replan();
