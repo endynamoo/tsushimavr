@@ -34,6 +34,9 @@ inline constexpr uint64_t kJitterMs = 40;  // a new jag this often
 inline constexpr float kFlashS = 0.15f;    // the bright stroke
 inline constexpr float kGlowS = 0.30f;     // then the afterglow
 inline constexpr float kReach = 12.0f;     // the halo's reach, in radiuses (bolt.hlsl: under 1% there)
+// The box's reach, in radiuses: the halo's, and the bolt's light on the game's surfaces round it
+// (bolt.hlsl kReach: its 3D falloff is 0 at this many core radiuses; docs/JUTSU-FX.md).
+inline constexpr float kLightReach = 14.0f;
 inline constexpr float kAimFadeS = 0.15f;  // the aim's line fades in
 
 enum class Kind : uint8_t { Main, Fork, Jump, Aim };
@@ -212,8 +215,16 @@ struct Shown {
     float aspect = 1.0f;
     float seg[kSegments][4] = {};   // from X, Y, to X, Y
     float look[kSegments][4] = {};  // radius, brightness (0: not shown), colour, core flash
+    // In the world (render/FxDepth.h): cm ahead of the eye at from and at to (the same axis as the
+    // game's depth), the crackle's seed (0..1, from its key: the same in both eyes), the core's
+    // radius in cm.
+    float ends[kSegments][4] = {};
     uint32_t key[kSegments] = {};   // the scene's (KeyOf)
+    float tanV = 1.0f;              // the image's, for the shader's cm across
 };
+
+// A key's crackle seed (bolt.hlsl's `ends.z`): 0 up to 1.
+inline float CrackleSeed(uint32_t key) { return static_cast<float>((key * 2654435761u) >> 16) / 65536.0f; }
 
 // A world point in the camera's axes (forward, left, up; cm). `camera` as SparkMath.h's ToImage:
 // rows forward, left, up, then the position.
@@ -227,7 +238,7 @@ inline void ToCamera(const float world[3], const float camera[16], float out[3])
 // A segment in one image: each end cut to kNearest in front of the eye. False when it is behind
 // the eye or cannot be read.
 inline bool ProjectSegment(const float a[3], const float b[3], const float camera[16], float tanV, float out[4],
-                           float* scale) {
+                           float* scale, float* fromCm = nullptr, float* toCm = nullptr) {
     float p[3], q[3];
     ToCamera(a, camera, p);
     ToCamera(b, camera, q);
@@ -246,6 +257,8 @@ inline bool ProjectSegment(const float a[3], const float b[3], const float camer
     out[2] = -q[1] * sq;
     out[3] = q[2] * sq;
     *scale = 0.5f * (sp + sq);
+    if (fromCm) *fromCm = p[0];
+    if (toCm) *toCm = q[0];
     return std::isfinite(out[0] + out[1] + out[2] + out[3] + *scale);
 }
 
@@ -257,8 +270,8 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
     const int count = scene.count > kSegments ? kSegments : scene.count;
     for (int i = 0; i < count; ++i) {
         if (!(scene.look[i][1] > 0.0f) || !(scene.look[i][0] > 0.0f)) continue;
-        float scale = 0.0f;
-        if (!ProjectSegment(scene.seg[i][0], scene.seg[i][1], camera, tanV, out->seg[i], &scale)) {
+        float scale = 0.0f, fromCm = 0.0f, toCm = 0.0f;
+        if (!ProjectSegment(scene.seg[i][0], scene.seg[i][1], camera, tanV, out->seg[i], &scale, &fromCm, &toCm)) {
             out->seg[i][0] = out->seg[i][1] = out->seg[i][2] = out->seg[i][3] = 0.0f;
             continue;
         }
@@ -267,9 +280,14 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
         out->look[i][2] = scene.look[i][2];
         out->look[i][3] = scene.look[i][3];
         out->key[i] = scene.key[i];
+        out->ends[i][0] = fromCm;
+        out->ends[i][1] = toCm;
+        out->ends[i][2] = CrackleSeed(scene.key[i]);
+        out->ends[i][3] = scene.look[i][0];
         any = true;
     }
     out->aspect = tanH / tanV;
+    out->tanV = tanV;
     out->strength = any ? 1.0f : 0.0f;
     return any;
 }
@@ -285,7 +303,7 @@ inline bool Box(const Shown& shown, int first, int count, float out[4]) {
     for (int i = first; i < first + count && i < kSegments; ++i) {
         if (!(shown.look[i][1] > 0.0f)) continue;
         const float* s = shown.seg[i];
-        const float reach = kReach * std::fmax(shown.look[i][0], kThinnest);
+        const float reach = kLightReach * std::fmax(shown.look[i][0], kThinnest);
         if (!std::isfinite(s[0] + s[1] + s[2] + s[3] + reach)) continue;
         out[0] = std::fmin(out[0], std::fmin(s[0], s[2]) - reach);
         out[1] = std::fmin(out[1], std::fmin(s[1], s[3]) - reach);
