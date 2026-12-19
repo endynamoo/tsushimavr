@@ -160,7 +160,7 @@ further: section 7.2):
 | Hair | `jpf_01_hair`, `jpf_01_hair_02.._05`, `jpf_02_hair`, `jpf_hair_tomoe`, `jpf_ikeda_hair`, `jpf_hunter_hair`, `samurai_guardian_kaede_hair` (+ `samurai_guardian_kaede_hairband`), `heroine_archer_hat_hair` (under a hat) | 10 hairs |
 | Look: Hunter | `reiko_hunter_overgrowth` (+ `_headband`), `reiko_raid`, `reiko_hunter_aloy_costume_lower_body` + `reiko_hunter_aloy_extra`, `reiko_quiver` | the Aloy pieces are another franchise's crossover costume: leave them out of the creator and the clips [recommendation] |
 | Look: Samurai | `heroine_legends_ash`, `_blood`, `_ink` | on him the same pieces are add-ons over the Samurai rank 3 set; her base is `masako_costume` (85 parts, named in 7.2) [the name; guess that the themes go over it] |
-| Look: Ronin | `heroine_ronin_armor_rank_2` | |
+| ~~Look: Ronin~~ Helmet: Ronin hat 2 | `heroine_ronin_armor_rank_2` | a hat and hood, not an outfit (7.6) |
 | Look: guardian | `samurai_guardian_costume` | |
 | Body pieces | `reiko_body_upper_arms`, `jpf_body_arms_l/_r`, `masako_body_arms_elbow`, `masako_body_hands_gloved`, `ped_female_body_arms_r`, `ped_female_body_hands_l/_r`, `reiko_weapons_legends` | borrowed arms and hands; also `reiko_body_arms`, `reiko_body_hands` (7.2); her torso and legs are inside the costumes (no bare body group) [guess] |
 | Helmet, hat, headband | `heroine_sakai_rank1_helmet` (+ `_dynamics`), `heroine_shimura_rank3_helmet` (+ `_dynamics`), `heroine_samurai_helmet_rank_5_legends`, `heroine_archer_hat_rank2_3`, `_rank3` (+ straps), `heroine_ghost_headband` (+ `_dynamics`), `jpf_hunter_headband_01..04`, `jpf_hunter_blindfold`, `jpf_hunter_aloy_blindfold` (+ `_ear`) | label the Sakai helmet "Clan" as on him |
@@ -309,9 +309,9 @@ the game: every look below is a guess from the names until stage 2's group log.
 | File | What | Reads |
 |---|---|---|
 | `src/game/HeroineView.h` | `Body` (`BodyOf("heroine")`), the per-body head (`kHeroHead`, `kHeroineHead`: skull, head joint, eyes, the head's joint block, rest numbers), the eye-offset rule (`EyeOffsetFor`, `EyeUpCmFor`, `HeadJointOf`), her head-hide list `kHeadPieces` (67 groups: 7 face, 12 hair, 27 masks, 21 helmets), `GroupHash`, `HeadPieceOf` | nothing (std only) |
-| `src/game/HeroineLooks.h` | her 95 named groups `kGroups` (kind, hash, parts, rows), the 93 unnamed `kUnnamed`, the 24 shared `kShared`; her rows' options (`HerOptions(Row)`: Hair 10, Brows 6 in the Beard row's place, Look 9, Mask 25, Helmet 12; Sounds the creator's), `OptionsFor(body, row)`, `HerRowTitle`, `HerRowKey`, `HerOptionIndex`, `HerSets` (creator.txt `set` for her keys), `HerMeshesOf`, `HerPlan` (the creator's plan on her groups; `#<16 hex>` names a group by hash) | SamuraiCreator.h (`Option`, `Row`, `Look`, `Config`, `GroupWant`) |
+| `src/game/HeroineLooks.h` | her 95 named groups `kGroups` (kind, hash, parts, rows), the 93 unnamed `kUnnamed`, the 24 shared `kShared`; her rows' options (`HerOptions(Row)`: Hair 10, Brows 6 in the Beard row's place, Look 8, Mask 25, Helmet 13; Sounds the creator's), `OptionsFor(body, row)`, `HerRowTitle`, `HerRowKey`, `HerOptionIndex`, `HerSets` (creator.txt `set` for her keys), `HerMeshesOf`, `HerPlan` (the creator's plan on her groups; `#<16 hex>` names a group by hash) | SamuraiCreator.h (`Option`, `Row`, `Look`, `Config`, `GroupWant`) |
 | `src/game/HeroineVoice.h` | the Sounds pairing (`DefaultSounds`, `SoundsAfterBodyChange`, `Offered`, `FemaleVoice`), the Masako probe (`ProbeAsked`, `kEffortLines` 17, `EffortLineOf`, `MasakoProbe`) | HeroVoice.h (`kClassSpeakers`, `NameHash`) |
-| `tests/heroine_data_selftest.cpp` | 140 checks: the tables against the package's counts and hashes, the rows, the plan, the view, the voice | the three headers |
+| `tests/heroine_data_selftest.cpp` | 172 checks (179 with `--install`; 2026-12-18, 7.6): the tables against the package's counts and hashes, the rows, the plan, the view, the voice | the three headers |
 
 ### 7.2 What the package says (new since sections 1-2) [data]
 
@@ -339,12 +339,12 @@ the game: every look below is a guess from the names until stage 2's group log.
 
 - **Rows on her body**: Hair 1..10 (Hair 10 is the guardian's hair with its band), Brows 1..6 in the
   Beard row (the groups name face-scan actors: never in player text or save keys), Look (Hunter,
-  Hunter moss, Hunter raid, Samurai, Samurai Ash / Blood / Ink, Ronin, Guardian), Mask (25: the
+  Hunter moss, Hunter raid, Samurai, Samurai Ash / Blood / Ink, Guardian; no Ronin, 7.6), Mask (25: the
   creator's keys show the same mask on her, Clan 3 and Elite hers), Helmet (Clan, Shimura,
-  Legends, Hunter hat 2 / 3, Ghost band, Band 1..4, Moss band, Blindfold). No face row (one face).
+  Legends, Ronin hat 2, Hunter hat 2 / 3, Ghost band, Band 1..4, Moss band, Blindfold). No face row (one face).
   The crossover pieces (`aloy`) are never offered and are hidden under a chosen look or helmet.
 - **Guesses** (all from names, until the stage-2 log): the themes (moss, raid, Ash, Blood, Ink) go
-  over their costume, as his Legends themes do; Ronin and Guardian wear the plain arms
+  over their costume, as his Legends themes do; Guardian wears the plain arms
   (`jpf_body_arms_*`, `ped_female_body_hands_*`); the hats' rank 2 and 3 share `rank2_3`; the
   unnamed simulated piece belongs to the Hunter. creator.txt `set look hunter <groups>` (her keys,
   `HerSets`) tries others without a build; `#<16 hex digits>` names a group by hash.
@@ -411,6 +411,33 @@ SpiritStart/StoryStamp (`camera::HeroJoints` already says 655 for the mapped rig
 Still open: `RagdollDrive.h BlocksByName` on HER rig (657 `Outside`) matters only if the player's
 own body is ever handed to the ragdoll or the hit reactions (not seen); the self-blood seam
 (SelfBlood.h) on her meshes; the 8 leaking `~hero` efforts (stage 0, the class-sounds agent).
+
+### 7.6 One look that showed nothing: the Ronin (`fix/heroine-look`, 2026-12-18)
+
+The owner (bout 407): "one armor look for the women doesnt work." Read from the install
+(`heroine_data_selftest --install`, the meshes skinned at rest, cm up her body):
+
+| Look (her row) | Reaches | Verdict |
+|---|---|---|
+| Hunter, Hunter moss, Hunter raid | 1..158, 1..158, 1..162 | dressed |
+| Samurai, Samurai Ash / Blood / Ink | 1..160, 1..160, 1..170, 1..165 | dressed; the three themes sit 10-18 cm off the costume (add-ons on the chest, shoulders and back) |
+| Guardian | 1..162 | dressed |
+| **Ronin** (`heroine_ronin_armor_rank_2` + the plain arms) | **150..187** | **a hat (58 cm wide) and a hood only**: she has no torso or leg group, so the look showed her head, hat, arms and hands and nothing else |
+
+Fix: the piece is a head piece (`Kind::Head`), the Helmet row's **Ronin hat 2** (his key
+`ronin_hat_2`, kept across a body change) and in her view's head hide (`kHeadPieces`, 68); the
+Ronin look is gone from her row (a save's `look ronin` on her reads as the game's own), and the
+Kannagi class dresses her as the Guardian (`Classes.h lookHer`). The selftest now checks that every
+look shows a whole outfit (`kWholeOutfits`), and with `--install` measures every look (feet under
+15 cm, shoulders over 140) and every helmet (nothing under 120 cm; the Ronin hat 150..187, the
+others 130..206).
+
+The pieces line's "1 NOT" on every Samurai look (`masako_l_shoulder_armor shown, 0 part(s)`) was not
+a missing piece: the shoulder pieces are listed twice in her index, a full row and an empty one,
+and the binary search (ours and the game's FindGroup `+0x58D4E0`, the same search) lands on the
+left piece's empty row. The left piece is part 736 of the costume's 736..820 (the right 737, 1294
+triangles each), so AddGroup on the costume shows it. The line now reads the twin with the parts
+("(its twin row)").
 
 ## Addresses and offsets (build v1053.9.1110.1020)
 

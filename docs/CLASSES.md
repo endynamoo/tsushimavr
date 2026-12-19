@@ -103,7 +103,8 @@ player's own `ki.txt` cost is scaled, not replaced.
   -> 4 kunai and a quarter longer, Bunshin 3 -> 4 echoes. Genjutsu: none (a threshold).
 - **Passive, Tamayobi 魂呼び:** out of combat, `regen` x2 (0.05 -> 0.1 Ki/s, up to `regen_to`; the
   tree's Inori raises that ceiling, so the two add up).
-- **Look:** Ronin (both bodies). **Voice:** Ronin.
+- **Look:** Ronin (the hero's model); Guardian on the heroine's (her only Ronin piece is a hat:
+  FEMALE-SAMURAI.md 7.6). **Voice:** Ronin.
 - **Macro loop:** the squad leader (MACRO-LOOP.md 7, followers). v2: **Warband** rewards, and when
   followers exist, one follower more (the perk Command's lever) instead of a Ki passive.
 

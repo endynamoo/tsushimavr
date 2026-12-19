@@ -132,8 +132,8 @@ struct HeadPiece {
 };
 
 // Every head piece of her model (heroine.xpps group index, 190 rows), shown or not: the draw
-// keys do not change with the look, so PublishHeadKeys reads them all once a model. 67 groups:
-// 7 face, 12 hair, 27 masks, 21 helmets, hats, headbands and blindfolds (the two crossover
+// keys do not change with the look, so PublishHeadKeys reads them all once a model. 68 groups:
+// 7 face, 12 hair, 27 masks, 22 helmets, hats, headbands and blindfolds (the two crossover
 // blindfolds included: never offered, but hidden in her view if the game ever shows them).
 inline constexpr HeadPiece kHeadPieces[] = {
     // Face (1) and brows (6): the brows by their group names, which name face-scan actors: never
@@ -186,13 +186,14 @@ inline constexpr HeadPiece kHeadPieces[] = {
     {"hero_mask_half_white_mustache", HidePart::Mask},  // hers only (not on his model)
     {"heroine_sakai_armor_rank3_mask", HidePart::Mask},
     {"heroine_samurai_elite_mask", HidePart::Mask},
-    // Helmets (3, two with their simulated parts), the Hunter's hats and straps, headbands,
-    // blindfolds.
+    // Helmets (3, two with their simulated parts), the Ronin's hat, the Hunter's hats and straps,
+    // headbands, blindfolds.
     {"heroine_sakai_rank1_helmet", HidePart::Helmet},
     {"heroine_sakai_rank1_helmet_dynamics", HidePart::Helmet},
     {"heroine_shimura_rank3_helmet", HidePart::Helmet},
     {"heroine_shimura_rank3_helmet_dynamics", HidePart::Helmet},
     {"heroine_samurai_helmet_rank_5_legends", HidePart::Helmet},
+    {"heroine_ronin_armor_rank_2", HidePart::Helmet},  // the Ronin's hat and hood (HeroineLooks.h)
     {"heroine_archer_hat_rank2_3", HidePart::Helmet},
     {"heroine_archer_hat_rank2_straps", HidePart::Helmet},
     {"heroine_archer_hat_rank2_strap_end", HidePart::Helmet},
