@@ -195,8 +195,12 @@ inline im::PageContent MapPage(const TableIn& in) {
     char b[160];
     // The phases (MACRO-LOOP.md 2.1): the Mongols' places, then yours.
     const tt::PhaseCount phases = tt::CountPhases(in.places);
+    // A picture on each line (docs/VR-MENU-QUALITY.md; game/MenuArt.h): the line just added.
+    const auto icon = [&](const char* name) { im::SetLineIcon(&page, page.lines.size() - 1, name); };
     page.lines.push_back(MongolLine(phases));
+    icon("war");
     page.lines.push_back(YoursLine(phases));
+    icon("win");
     if (in.fortDev) page.lines.push_back(TestLine(in));
     const Upgrades u = UpgradesFor(t, in.raidsHeld);
     if (!in.sw.upgrades) {
@@ -206,13 +210,19 @@ inline im::PageContent MapPage(const TableIn& in) {
                       u.resolveGain);
         page.lines.push_back(b);
     }
+    icon("fortify");
     page.lines.push_back(std::string("Loadout: ") + ClassTitle(in.worn) + (in.sw.buffs ? "" : " (no_buffs)"));
+    icon("loadouts");
     if (t.known == 0) {
         page.lines.push_back("No places known yet: freeing camps");
+        icon("map");
         page.lines.push_back("and villages fills the map.");
     }
     const std::string risk = RiskLine(in.places, in.nowMs);
-    if (!risk.empty()) page.lines.push_back(risk);
+    if (!risk.empty()) {
+        page.lines.push_back(risk);
+        icon("mark");
+    }
     // The places that need the player first: under threat (a raid), then retaken, then the most
     // dug in, then villages held. Each with its phase.
     const auto add = [&](tt::State s, bool settlementsOnly, int minFort, int maxFort = 99) {
@@ -222,6 +232,8 @@ inline im::PageContent MapPage(const TableIn& in) {
                 continue;
             }
             page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + PhaseLabel(p, in.nowMs));
+            // Under threat a red flag, held by the Mongols their banners, freed the win's.
+            icon(s == tt::State::Raided ? "mark" : s == tt::State::Freed ? "win" : s == tt::State::Clearing ? "spar" : "war");
         }
     };
     add(tt::State::Raided, false, 0);
@@ -234,6 +246,7 @@ inline im::PageContent MapPage(const TableIn& in) {
     add(tt::State::Freed, true, 0);
     while (page.lines.size() < kMapLines - 1) page.lines.push_back("");
     page.lines.push_back(kLegend);
+    icon("map");
     // fortress_react.txt `dev`: its two test rows first. Two rows fit under the map's lines at full
     // size; with the test rows there are four, laid out tight in two columns (InGameMenu.h
     // RowsLayout), so Tales and Loadouts stay in reach.

@@ -17,6 +17,7 @@
 #include "game/PracticeYardGame.h"
 #include "game/SneakNotice.h"
 #include "game/StoryStampGame.h"
+#include "game/TrainingPage.h"
 #include "game/VrMainMenuGame.h"
 #include "game/VrMenu.h"
 #include "xr/DebugPanelLayer.h"
@@ -95,38 +96,21 @@ void SaveYardSeen(const char* why) {
 // --- The page (the in-game VR menu; the XR thread asks, the handlers run outside its lock) ----
 
 ingamemenu::PageContent Page() {
-    ingamemenu::PageContent c;
-    c.title = "Training yard";
-    const bool running = practiceyard::Running(), active = practiceyard::Active();
-    char line[160];
-    if (running) {
-        std::snprintf(line, sizeof(line), "Running: %d dumm%s up. You cannot die here, and ammo is not used up.",
-                      practiceyard::DummiesUp(), practiceyard::DummiesUp() == 1 ? "y" : "ies");
-    } else if (active) {
-        std::snprintf(line, sizeof(line), "Starting where you stand...");
-    } else {
-        std::snprintf(line, sizeof(line), "Start makes the yard where you stand. Dummies need enemies near.");
-    }
-    c.lines.push_back(line);
-    std::string next;
-    bool nextDone = false;
+    // The page itself is TrainingPage.h's (pure; docs/VR-MENU-QUALITY.md): the lesson as its hero.
+    PageIn in;
+    in.running = practiceyard::Running();
+    in.active = practiceyard::Active();
+    in.dummiesUp = practiceyard::DummiesUp();
+    in.sparring = practiceyard::Sparring();
     {
         std::lock_guard lock(g_mu);
-        std::snprintf(line, sizeof(line), "Lesson %d of %d: %s (%d of %d)", g_coach.current() + 1, kLessonCount,
-                      g_coach.lesson().name, g_coach.gotAll(), g_coach.needAll());
-        c.lines.push_back(line);
-        const std::vector<std::string> prompt = Wrap(Prompt(g_coach.current()), 70);
-        c.lines.push_back(prompt.empty() ? std::string() : prompt[0] + (prompt.size() > 1 ? " ..." : ""));
-        c.lines.push_back(g_coach.DoneLine());
-        const int n = (g_coach.current() + 1) % kLessonCount;
-        next = std::string(kRowNext) + ": " + std::to_string(n + 1) + " " + kLessons[n].name;  // the next lesson
-        nextDone = g_coach.done(n);
+        in.lesson = g_coach.current();
+        in.got = g_coach.gotAll();
+        in.need = g_coach.needAll();
+        in.doneLine = g_coach.DoneLine();
+        in.nextDone = g_coach.done((g_coach.current() + 1) % kLessonCount);
     }
-    c.rows.push_back({running || active ? "leave" : "start", running || active ? kRowLeave : kRowStart, true, false, false});
-    c.rows.push_back({"reset", kRowReset, running, false, false});  // the dummies
-    c.rows.push_back({"spar", kRowSparring, true, true, practiceyard::Sparring()});
-    c.rows.push_back({"next", next, true, true, nextDone});
-    return c;
+    return training::Page(in);
 }
 
 bool Row(const std::string& id, std::string* status) {

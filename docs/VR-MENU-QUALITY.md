@@ -57,9 +57,9 @@ rarity frames (every grid: Samurai, Jutsu, Inventory too).
 | Jutsu (first view, schools, an art, learn, loadout, replace, respec) | Hero and grids (phase 2). Fine. Minor: a long art's text is cut at the page's last line (Urami's "Mark three, ..."): unchanged |
 | Settings | Grid of its rows (phase 2). Fine |
 | War table: Tales | Rows with the tale icon, the chosen row and its TRACKED tag, the confirmation toast. Fine |
-| War table: map | See below (second commit) |
+| War table: map | Fell short: nine plain lines, only Loadout with an icon. Now: a picture on every line (Mongols' banners, yours the win flag, upgrades the palisade, raid risk and a place under threat the red flag, freed places the win flag, the legend the map) |
 | War table: loadouts | Class icons on the rows. Fine |
-| Training | See below (second commit) |
+| Training | Fell short: three plain lines, then four full-width rows ("Next: 3 Dodge"), the prompt cut at its first line. Now (TrainingPage.h, pure, checked by training_yard_selftest): a side page; the lesson is the hero (its own picture, e.g. crossed blades for Block and parry, its name, "11 of 12", "1 of 4 so far"); under it the whole prompt wrapped to three lines, the lessons done, the next lesson and the yard's state, a picture each; Start/Leave, Reset, Sparring and Next in the right column (Next one word, ticked when that lesson is done) |
 | Paused (the first page), Quit | Painting, icons. Fine |
 | The map card | The game's own map (the Map button opens it): not ours |
 
