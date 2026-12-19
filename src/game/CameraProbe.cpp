@@ -26489,9 +26489,10 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         }
         // The dead samurai at the spirit start (spirit_creator.txt `body`, DeadSamurai.h): one place in
         // the world, projected with this image's own camera (each eye of a pair its own).
+        // Left out of an image that cannot see it (out of its view, or beyond 60 m: DeadSamurai.h BodySight).
         {
             gadgetmesh::Placed body;
-            if (rendered.meshes.count < gadgetmesh::kMostShown && deadsamurai::Placed(t_pose + 12, &body) &&
+            if (rendered.meshes.count < gadgetmesh::kMostShown && deadsamurai::Placed(t_pose, tangents[0], tangents[1], &body) &&
                 gadgetmesh::Project(body, t_pose, tangents[0], tangents[1], 0.9f,
                                     &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;

@@ -74,7 +74,7 @@ bool Painter::Depth(uint32_t width, uint32_t height) {
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     D3D12_CLEAR_VALUE clear{};
     clear.Format = kDepthFormat;
-    clear.DepthStencil.Depth = 1.0f;
+    clear.DepthStencil.Depth = 0.0f;  // reverse-Z (Project): far is 0
     if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
                                                  D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear,
                                                  IID_PPV_ARGS(&depth_)))) {
@@ -318,10 +318,12 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Vertex, m),
          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 2, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Vertex, o),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = root_;
-    pso.InputLayout = {kLayout, 5};
+    pso.InputLayout = {kLayout, 6};
     // A face turned away from the eye has alpha 0 and leaves what is under it.
     D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
     blend.BlendEnable = TRUE;
@@ -336,11 +338,15 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
     pso.SampleMask = UINT_MAX;
     pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
     pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    // The meshes are wound counter-clockwise seen from outside (the game's: hero_body_selftest checks the
+    // dead samurai's): their outside is the front. Nothing is culled; only the shader's SV_IsFrontFace
+    // reads it (a baked shape's side, gadget_mesh.hlsl).
+    pso.RasterizerState.FrontCounterClockwise = TRUE;
     pso.RasterizerState.DepthClipEnable = TRUE;
-    // Their own depth: nearer is less (render/GadgetMeshData.h Project: z / w = 1 - near / d).
+    // Their own depth, reverse-Z: nearer is more (render/GadgetMeshData.h Project: z / w = near / d).
     pso.DepthStencilState.DepthEnable = TRUE;
     pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-    pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+    pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
     pso.DSVFormat = kDepthFormat;
     pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pso.NumRenderTargets = 1;
@@ -543,7 +549,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     const bool textured = TexturesReady(0);
     UpdateRuntime();
     const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
-    list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);  // reverse-Z
     list->OMSetRenderTargets(1, &target, FALSE, &dsv);
     list->SetGraphicsRootSignature(root_);
     ID3D12DescriptorHeap* heaps[] = {srvHeap_};
@@ -613,6 +619,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     list->SetGraphicsRoot32BitConstants(0, 4, depthValues, kDepthAt);
     const int count = shown.count < kMostShown ? shown.count : kMostShown;
     const bool ownKunai = g_ownKunai.load(std::memory_order_relaxed);
+    bool biasSet = false;  // the depth constants hold an instance's own bias, not the file's
     for (int i = 0; i < count; ++i) {
         const Instance& item = shown.item[i];
         if (item.shape < 0 || item.shape >= kShapes ||
@@ -636,6 +643,14 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         const float spot[4] = {item.spot[from], item.spot[from + 1], softEdge ? 1.0f : 0.0f,
                                fadeCm};
         list->SetGraphicsRoot32BitConstants(0, 4, spot, kSpotAt);
+        // Its own depth bias (Placed::depthBias: the dead samurai's few cm), else game_depth.txt's.
+        const bool ownBias = item.depthBias >= 0.0f && depthParams.w < gamedepth::kOff;
+        const float itemDepth[4] = {depthParams.x, depthParams.y, depthParams.z,
+                                    ownBias ? item.depthBias : depthParams.w};
+        if (ownBias || biasSet) {
+            list->SetGraphicsRoot32BitConstants(0, 4, itemDepth, kDepthAt);
+            biasSet = ownBias;
+        }
         // A runtime shape (the dead samurai): its own buffer, its vertices' colours, then the meshes' again.
         if (IsRuntimeShape(shape)) {
             Runtime& r = runtime_[shape];

@@ -38,12 +38,14 @@ struct Edges {
     bool asked = false;  // the first ask of a moment
     bool ended = false;  // Done or given up
     bool reset = false;  // back to idle (the title, or the switch off)
+    bool test = false;   // the moment is spirit_creator.txt `test`'s, not a new game's spirit start
     const char* how = "";
 };
 Edges EdgesLocked() {
     Edges e;
     const Stage now = g_moment.stage();
     if (now == Stage::Asked && g_moment.asks() == 1 && (g_lastStage != Stage::Asked || g_lastAsks != 1)) e.asked = true;
+    e.test = g_moment.test();
     if ((now == Stage::Done || now == Stage::GaveUp) && now != g_lastStage) {
         e.ended = true;
         e.how = now == Stage::GaveUp ? "given up" : g_moment.rose() ? "Rise" : "the menu closed";
@@ -55,7 +57,7 @@ Edges EdgesLocked() {
 }
 
 void TellEdges(const Edges& e) {
-    if (e.asked) deadsamurai::MomentAsked();
+    if (e.asked) deadsamurai::MomentAsked(e.test);
     if (e.ended) deadsamurai::MomentEnded(e.how);
     if (e.reset) deadsamurai::Reset("the moment reset: the title, or spirit_creator.txt off");
     deadsamurai::Tick();
@@ -89,7 +91,7 @@ void ReadSwitch(const std::wstring& dir) {
             c.bad ? " (some words not known or out of range: the defaults there)" : "");
     }
     // Stage B's words (DeadSamuraiGame.h): the body's mesh read once it is asked for.
-    deadsamurai::Configure(dir, c.on && c.body, c.pose, c.on && c.weapons, c.distanceCm, c.ragdoll);
+    deadsamurai::Configure(dir, c.on && c.body, c.pose, c.on && c.weapons, c.distanceCm, c.ragdoll, c.on && c.test);
     if (!c.on) {
         // Nothing of the menu read while off; the moment is dropped if it ran.
         Act a;

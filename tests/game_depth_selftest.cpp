@@ -661,6 +661,81 @@ void TestHidden(Bench& bench) {
     }
 }
 
+// A shape's own depth bias (Placed::depthBias: the dead samurai's 2 cm, bout 407 "does not cull in
+// relation to the correct geometry"): the gourd 33 cm ahead, its front 3 cm behind the near wall (30 cm,
+// left half): game_depth.txt's 12 cm let it show through the wall; its own 1 cm hides it there, and in
+// front of the far wall (60 cm, right half) it is whole either way.
+void TestOwnBias(Bench& bench) {
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    for (const shaders::Kind kind : kinds) {
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kind);
+        gadgetmesh::Error error;
+        char name[160];
+        std::snprintf(name, sizeof(name), "own bias (%s): painter", shaders::KindName(kind));
+        if (!painter.InitializeWith(bench.device, DXGI_FORMAT_R8G8B8A8_UNORM, nullptr, &error)) {
+            Check(name, false);
+            continue;
+        }
+        gamedepth::DepthCopy copy;
+        // 0: the file's bias (12 cm); 1: its own (1 cm).
+        int changed[2][2] = {};
+        for (int mode = 0; mode < 2; ++mode) {
+            gadgetmesh::Shown shown;
+            gadgetmesh::Placed gourd;
+            gourd.shape = gadgetmesh::kGourd;
+            gourd.origin[0] = 33.0f + 5.6f;  // the gourd's widest bulb about 5.6 cm across its front
+            if (mode == 1) {
+                gourd.depthBias[0] = 1.0f;
+                gourd.depthBias[1] = 0.0f;
+            }
+            gadgetmesh::Project(gourd, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+            bool ok = bench.Begin();
+            if (ok) {
+                const D3D12_CPU_DESCRIPTOR_HANDLE rtv = bench.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+                bench.ClearWalls();
+                ok = copy.Record(bench.device, bench.list, bench.gameDepth, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                const D3D12_VIEWPORT viewport{0, 0, float(kSize), float(kSize), 0, 1};
+                const D3D12_RECT scissor{0, 0, LONG(kSize), LONG(kSize)};
+                bench.list->RSSetViewports(1, &viewport);
+                bench.list->RSSetScissorRects(1, &scissor);
+                bench.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                bench.list->ClearRenderTargetView(rtv, kBlue, 0, nullptr);
+                gadgetmesh::GameDepthInput input;
+                input.texture = copy.Texture();
+                input.params = gamedepth::MakeParams(true, 12.0f);
+                painter.Draw(bench.list, shown, rtv, kSize, kSize, nullptr, &input);
+                ok = bench.Finish() && ok;
+            }
+            std::vector<uint32_t> image;
+            ok = ok && bench.Read(bench.target, D3D12_RESOURCE_STATE_RENDER_TARGET, &image);
+            std::snprintf(name, sizeof(name), "own bias (%s): drawn, mode %d", shaders::KindName(kind), mode);
+            Check(name, ok);
+            if (!ok) continue;
+            for (UINT y = 0; y < kSize; ++y) {
+                for (UINT x = 0; x < kSize; ++x) {
+                    const uint32_t p = image[y * kSize + x];
+                    const bool blue = (p & 0xFF) < 15 && ((p >> 16) & 0xFF) > 240;
+                    changed[mode][x < kSize / 2 ? 0 : 1] += blue ? 0 : 1;
+                }
+            }
+        }
+        std::printf("  %s: changed pixels left/right: the file's bias %d/%d, its own %d/%d\n", shaders::KindName(kind),
+                    changed[0][0], changed[0][1], changed[1][0], changed[1][1]);
+        std::snprintf(name, sizeof(name), "own bias (%s): the file's 12 cm shows it through the near wall",
+                      shaders::KindName(kind));
+        Check(name, changed[0][0] > 200);
+        std::snprintf(name, sizeof(name), "own bias (%s): its own 1 cm hides it there", shaders::KindName(kind));
+        Check(name, changed[1][0] == 0);
+        std::snprintf(name, sizeof(name), "own bias (%s): whole in front of the far wall either way",
+                      shaders::KindName(kind));
+        Check(name, changed[1][1] == changed[0][1] && changed[1][1] > 200);
+        copy.Stop();
+        painter.Stop();
+    }
+}
+
 // feat/gadget-shading: the soft test on the device, both kinds of shader. The gourd 40 cm ahead
 // over the near wall (30 cm, left half) and the far one (60 cm, right half): soft, it is still
 // hidden behind the near wall and whole in front of the far one, but for the column of texels
@@ -849,6 +924,7 @@ int main() {
     if (bench.Setup()) {
         TestCopy(bench);
         TestHidden(bench);
+        TestOwnBias(bench);
         TestScaledAndOccluders(bench);
         TestSoftEdge(bench);
     } else {
