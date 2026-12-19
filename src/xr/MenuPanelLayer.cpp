@@ -5,6 +5,7 @@
 
 #include "common/Log.h"
 #include "game/VrMainMenu.h"
+#include "xr/XrCapture.h"
 
 namespace tsv::xr::menupanellayer {
 namespace {
@@ -147,6 +148,7 @@ bool Send(Chain* c, const uint32_t* pixels) {
     g_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
     g_list->ResourceBarrier(1, &barrier);
+    xrcapture::Tap(g_list, c->swapchain, image, g_format);  // xr_capture.txt: the panel in the recording
     g_list->Close();
     ID3D12CommandList* lists[] = {g_list};
     g_queue->ExecuteCommandLists(1, lists);

@@ -264,7 +264,9 @@ Each returns at once while `miss_mark.txt` is off.
   rest too; [CONTROLLER-OVERLAY.md](CONTROLLER-OVERLAY.md)), and the setting
   `window_sparks.txt` (the sparks and gadget meshes in the window too). All three draw only
   in the window, after the image was copied for the headset. Read once a second; off
-  without the file.
+  without the file. For the headset's own view (the glows, jutsu, HUD, menus and lobby the
+  window never shows), the development switch `xr_capture.txt` streams one eye to a pipe for
+  `tools/rec_xr.ps1` ([XR-CAPTURE.md](XR-CAPTURE.md)).
 - **Triggers** for the tools: `scan.trigger` (one memory scan), `hw.trigger`, `hw.stop` and
   `guard.trigger` (hardware and page-guard watches, [HW-WATCH.md](HW-WATCH.md)). They hold
   addresses, so they are made by the tools, not the launcher.

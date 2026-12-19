@@ -186,6 +186,7 @@
 #include "xr/LayerStall.h"
 #include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
+#include "xr/XrCapture.h"
 
 // From game/RealHit.h (not included here: its headers clash with windows.h's macros).
 namespace tsv::realhit {
@@ -10942,6 +10943,8 @@ bool CreateSwapchain() {
     // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
     // The VR main menu's realm and panel (xr/MainMenuXr.h): made when first needed.
     mainmenuxr::Init(g_device, g_queue, g_session, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
+    // xr_capture.txt (xr/XrCapture.h, docs/XR-CAPTURE.md): the headset's view for recordings.
+    xrcapture::Init(g_device, g_queue, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
     // The in-game VR menu on the menu button (game/InGameMenu.h, menu_button.txt), and its
     // Settings page: the mod's in-VR switches.
     ingamemenu::Setup(g_exeDir);
@@ -11205,6 +11208,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         return false;
     }
     MakePipelines();  // before the images are taken: it may take a while
+    xrcapture::BeginFrame();  // xr_capture.txt: whether this frame is recorded
     StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
@@ -11620,6 +11624,18 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     hudsnap::Record(g_list, g_exeDir, haveGame ? capture::SlotUiAfter(g_frames[1].slot) : nullptr,
                     hudlayer::DrawnImage());
     RecordUiWindow();     // vr-ui-layer: the VR UI window
+    // xr_capture.txt (xr/XrCapture.h): the HUD's image as the runtime gets it, and on a recorded
+    // frame the eye images as drawn (the right one always: mono and the screen show it).
+    if (xrcapture::Active()) {
+        XrSwapchain hudChain = XR_NULL_HANDLE;
+        if (ID3D12Resource* hudImage = hudlayer::DrawnImage(&hudChain)) {
+            xrcapture::Tap(g_list, hudChain, hudImage, g_swapchainFormat);
+        }
+        if (xrcapture::Due()) {
+            xrcapture::Tap(g_list, g_eyeSwapchain[1], targets[1], g_swapchainFormat);
+            if (xrcapture::WantsLeft()) xrcapture::Tap(g_list, g_eyeSwapchain[0], targets[0], g_swapchainFormat);
+        }
+    }
     LogHighlight();
     LogFgOverlays();      // fix/fg-pingpong-all
 
@@ -11642,6 +11658,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             Log("xr: the GPU did not finish the headset's frame within 1 s (%u)", slow);
         }
         crash::CheckDevice(g_device, S_OK, "the headset's frame");
+    } else {
+        xrcapture::QueueIdle();  // every list on the queue before this frame's is done
     }
     clock.Lap(looptiming::Stage::Gpu);
 
@@ -12873,6 +12891,10 @@ void ThreadMain() {
         EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
         RefreshTick(waitUs, NowUs() - endStartUs);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
+        // xr_capture.txt: this frame's layers, as the runtime got them, into the recording (its own
+        // list, after xrEndFrame's own timing; the writer thread waits for it, never this one).
+        xrcapture::Compose(g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, frameState.predictedDisplayTime,
+                           endInfo.layers, endInfo.layerCount);
         // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
         // the debug panel's drawing and copy (debug_panel.txt).
         xrFrame.rendered = rendered && XR_SUCCEEDED(endResult);
@@ -12939,6 +12961,7 @@ void ThreadMain() {
     }
 
     g_active.store(false, std::memory_order_relaxed);
+    xrcapture::Shutdown();  // its copies, readbacks and writer, before the layers' swapchains go
     DestroyFloor();
     DestroyBlackCover();
     fadespinnerlayer::Destroy();

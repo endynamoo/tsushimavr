@@ -11,7 +11,7 @@
 // - logging only (probes and diagnostics, as the owner keeps them in his folder): block_records,
 //   combat_records, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
-//   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
+//   rein_rope_probe, pose_latency, controller_overlay, window_sparks and xr_capture (recordings), and the
 //   switches whose text is a probe and nothing else: parry_kick (probe),
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
