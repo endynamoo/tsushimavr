@@ -32,21 +32,8 @@ headset.
 
 ## Build
 
-Requirements: Windows 10/11 x64, Visual Studio 2022+ with the C++/D3D12
-workload, CMake 3.25+, and the game installed.
-
-```powershell
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Release --parallel
-```
-
-Outputs in `build/bin/`:
-
-- `tsushimavr.asi` — the mod
-- `TsushimaVR.exe` — the launcher, with `TsushimaVR-uninstall.ps1` and `.bat`
-- `proxy_pose_selftest.exe` — asset-free math/IK self-test
-
-The CMake configure fetches the OpenXR loader (Apache-2.0) with FetchContent.
+The full steps (requirements, the build, the self-tests, installing your build and packaging a release) are in
+**[BUILDING.md](BUILDING.md)**.
 
 ## Testing
 
