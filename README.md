@@ -165,6 +165,7 @@ Everything else is in [the changelog](CHANGELOG.md).
 
 **Get the newest release:** [Releases](https://github.com/endynamoo/tsushimavr/releases/latest). Each one has the
 launcher (`TsushimaVR.exe`) and the zip, with the install steps on the release page ([installing](docs/INSTALL.md)).
+To build the mod yourself from source, see **[BUILDING.md](BUILDING.md)**.
 
 You need Ghost of Tsushima: Director's Cut on PC, an OpenXR headset with motion controllers, and a GPU that can
 render the game twice. No gamepad driver is needed: the controllers go straight into the game. The launcher checks the game's version and the OpenXR runtime before you play.
