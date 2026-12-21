@@ -1,0 +1,87 @@
+# Builds a release on GitHub's Windows machines and attaches it to a DRAFT release: the
+# maintainer reads it and publishes it by hand (nothing is published from here). Start it from
+# the Actions tab (Run workflow, with the tag), or by pushing a version tag.
+#
+# The same script as a local release (tools/dev_release.ps1): a clean copy of the commit, a
+# Release build, every self-test, the pinned ASI loader, and the zip with its manifest. The
+# Controls page's clips are game footage that is never committed, so a release built here has
+# none: the launcher shows the Controls page without them.
+name: Release (draft)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag, like v0.4.1"
+        required: true
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    permissions:
+      contents: write # only to create the draft release and attach its files
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag
+        shell: powershell
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:EVENT -eq 'push') { $env:REF_NAME } else { $env:INPUT_TAG }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Not a version tag: $tag" }
+          "TAG=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Build, self-test and package
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Ref $env:GITHUB_SHA -Tag $env:TAG
+
+      - name: The release's files
+        shell: powershell
+        run: |
+          $assets = 'build\assets'
+          New-Item -ItemType Directory -Force $assets | Out-Null
+          Copy-Item "build\release\TsushimaVR-$env:TAG.zip" $assets
+          Copy-Item "build\release\TsushimaVR-$env:TAG.exe" (Join-Path $assets 'TsushimaVR.exe')
+          Get-ChildItem $assets -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content -Encoding ascii (Join-Path $assets 'SHA256SUMS.txt')
+          Get-Content (Join-Path $assets 'SHA256SUMS.txt')
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs
+          path: |
+            build/release/*/*.log
+            build/release/*/*.log.err
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Draft release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "Built by GitHub Actions from commit $env:GITHUB_SHA (run $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID). Draft: the maintainer writes the notes and publishes it."
+          $files = Get-ChildItem build\assets -File | ForEach-Object FullName
+          gh release create $env:TAG --draft --target $env:GITHUB_SHA --title $env:TAG --notes $notes @files
+          if ($LASTEXITCODE -ne 0) { throw 'The draft release could not be created.' }

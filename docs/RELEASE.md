@@ -4,6 +4,19 @@
 after every merge into `main`, to see what a new player gets and goes through. Nothing it
 makes is published: it is all in `build\release`, which git ignores.
 
+## On GitHub (Actions)
+
+The same script also runs on GitHub's Windows machines (`windows-2025-vs2026`), so anyone can see that a release
+is built from the source in this repo:
+
+- **`.github/workflows/build.yml`** builds every pull request and every push to `main` from a clean copy, runs every
+  self-test and packages the zip. The zip and the logs are kept as the run's artifacts for 14 days.
+- **`.github/workflows/release.yml`** builds a release and attaches the zip, `TsushimaVR.exe` and `SHA256SUMS.txt` to a
+  **draft** release. Start it from the Actions tab (**Release (draft)**, **Run workflow**, with the tag), or by pushing
+  a version tag. The maintainer writes the notes and publishes the draft by hand; nothing is published by the workflow.
+
+A release built there has no Controls page clips: they are game footage that is never committed.
+
 ## After a merge into main
 
 ```powershell
