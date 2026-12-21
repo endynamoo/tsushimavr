@@ -27,6 +27,7 @@ std::string g_pending;
 size_t g_droppedLines = 0;                    // under g_pendingMutex
 constexpr size_t kMostPending = 4u << 20;      // past this, lines are counted, not kept
 HANDLE g_wake = nullptr;                       // set when lines are waiting
+std::atomic<unsigned long long> g_lastLogTick{0};  // the newest line's GetTickCount64
 std::atomic<bool> g_writerRunning{false};      // set by the writer thread itself
 
 // Takes the waiting lines (with a note of any dropped).
@@ -156,6 +157,7 @@ void Log(const char* fmt, ...) {
 
     SYSTEMTIME st{};
     GetLocalTime(&st);
+    g_lastLogTick.store(GetTickCount64(), std::memory_order_relaxed);
 
     char stamped[2048 + 32];
     const int length = std::snprintf(stamped, sizeof(stamped), "[%02u:%02u:%02u.%03u] %s\n",
@@ -224,6 +226,10 @@ void LogRaw(const char* text, size_t length) {
     }
     WriteRaw(file, text, length);
     CloseHandle(file);
+}
+
+unsigned long long LogLastTick() {
+    return g_lastLogTick.load(std::memory_order_relaxed);
 }
 
 void LogFlush() {

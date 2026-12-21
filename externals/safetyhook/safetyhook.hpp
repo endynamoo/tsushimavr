@@ -968,6 +968,17 @@ using ThreadContext = void*;
 void execute_while_frozen(const std::function<void()>& run_fn,
     const std::function<void(ThreadId, ThreadHandle, ThreadContext)>& visit_fn = {});
 
+/// TsushimaVR patch (docs/STARTUP-HANG.md): what the freezes did so far, for the log and the
+/// start-up watch. `holder` is the thread in a freeze now (0: none).
+struct FreezeStats {
+    uint64_t freezes;      // freezes finished
+    uint64_t waited;       // freezes that had to wait for another thread's freeze
+    uint32_t holder;       // the thread freezing now, 0 if none
+    uint32_t last_waiter;  // the last thread that waited
+    uint32_t last_other;   // the thread it waited for
+};
+FreezeStats freeze_stats();
+
 /// @brief Will modify the context of a thread's IP to point to a new address if its IP is at the old address.
 /// @param ctx The thread context to modify.
 /// @param old_ip The old IP address.

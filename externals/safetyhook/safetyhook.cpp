@@ -929,6 +929,9 @@ std::expected<void, MidHook::Error> MidHook::setup(
 #endif
 #include <winternl.h>
 
+#include <atomic>
+#include <mutex>
+
 
 #pragma comment(lib, "ntdll")
 
@@ -940,14 +943,54 @@ NtGetNextThread(HANDLE ProcessHandle, HANDLE ThreadHandle, ACCESS_MASK DesiredAc
 }
 
 namespace safetyhook {
+// TsushimaVR patch (the start-up hang, docs/STARTUP-HANG.md, 2026-12-21): one freeze at a time in
+// the process, and each freeze resumes exactly the threads it suspended. Upstream's loop let two
+// threads freeze at once: each suspended the other mid-loop and the whole game stayed suspended
+// (bouts 402-404: the new threads never ran, the log stopped); and its resume pass resumed every
+// thread it could enumerate, not the ones it had suspended (another freeze's, or a CRT thread
+// still waiting for its creator's ResumeThread). The suspended threads' handles are kept in a
+// fixed table: nothing is allocated while threads are suspended (one of them may hold the heap's
+// lock). A thread past the table's size is left running (thousands of threads: not seen).
+namespace {
+std::mutex g_freeze_mutex;
+std::atomic<uint64_t> g_freezes{0};
+std::atomic<uint64_t> g_freeze_waits{0};
+std::atomic<uint32_t> g_freeze_holder{0};
+std::atomic<uint32_t> g_freeze_last_waiter{0};
+std::atomic<uint32_t> g_freeze_last_other{0};
+constexpr size_t kMaxFrozen = 4096;
+HANDLE g_frozen_handles[kMaxFrozen];
+DWORD g_frozen_ids[kMaxFrozen];
+
+bool is_frozen(DWORD id, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (g_frozen_ids[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 void execute_while_frozen(
     const std::function<void()>& run_fn, const std::function<void(ThreadId, ThreadHandle, ThreadContext)>& visit_fn) {
-    // Freeze all threads.
-    int num_threads_frozen;
-    auto first_run = true;
+    const auto self = GetCurrentThreadId();
+    std::unique_lock freeze_lock{g_freeze_mutex, std::try_to_lock};
+    if (!freeze_lock.owns_lock()) {
+        // Another thread freezes now: before this patch both went on, and could suspend each other.
+        g_freeze_last_other.store(g_freeze_holder.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        g_freeze_last_waiter.store(self, std::memory_order_relaxed);
+        g_freeze_waits.fetch_add(1, std::memory_order_relaxed);
+        freeze_lock.lock();
+    }
+    g_freeze_holder.store(self, std::memory_order_relaxed);
+    size_t count = 0;
 
-    do {
-        num_threads_frozen = 0;
+    // Freeze every other thread, again until a pass finds none new (threads started meanwhile).
+    bool found_new = true;
+
+    while (found_new) {
+        found_new = false;
         HANDLE thread{};
 
         while (true) {
@@ -968,74 +1011,62 @@ void execute_while_frozen(
 
             const auto thread_id = GetThreadId(thread);
 
-            if (thread_id == 0 || thread_id == GetCurrentThreadId()) {
+            if (thread_id == 0 || thread_id == self || is_frozen(thread_id, count) || count == kMaxFrozen) {
                 continue;
             }
 
-            const auto suspend_count = SuspendThread(thread);
+            HANDLE kept{};
 
-            if (suspend_count == static_cast<DWORD>(-1)) {
+            if (!DuplicateHandle(GetCurrentProcess(), thread, GetCurrentProcess(), &kept, 0, FALSE,
+                    DUPLICATE_SAME_ACCESS)) {
                 continue;
             }
 
-            // Check if the thread was already frozen. Only resume if the thread was already frozen, and it wasn't the
-            // first run of this freeze loop to account for threads that may have already been frozen for other reasons.
-            if (suspend_count != 0 && !first_run) {
-                ResumeThread(thread);
+            if (SuspendThread(kept) == static_cast<DWORD>(-1)) {
+                CloseHandle(kept);
                 continue;
             }
+
+            g_frozen_handles[count] = kept;
+            g_frozen_ids[count] = thread_id;
+            ++count;
+            found_new = true;
 
             CONTEXT thread_ctx{};
 
             thread_ctx.ContextFlags = CONTEXT_FULL;
 
-            if (GetThreadContext(thread, &thread_ctx) == FALSE) {
+            if (GetThreadContext(kept, &thread_ctx) == FALSE) {
                 continue;
             }
 
             if (visit_fn) {
-                visit_fn(static_cast<ThreadId>(thread_id), static_cast<ThreadHandle>(thread),
+                visit_fn(static_cast<ThreadId>(thread_id), static_cast<ThreadHandle>(kept),
                     static_cast<ThreadContext>(&thread_ctx));
             }
-
-            ++num_threads_frozen;
         }
-
-        first_run = false;
-    } while (num_threads_frozen != 0);
+    }
 
     // Run the function.
     if (run_fn) {
         run_fn();
     }
 
-    // Resume all threads.
-    HANDLE thread{};
-
-    while (true) {
-        HANDLE next_thread{};
-        const auto status = NtGetNextThread(GetCurrentProcess(), thread,
-            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, 0, 0,
-            &next_thread);
-
-        if (thread != nullptr) {
-            CloseHandle(thread);
-        }
-
-        if (!NT_SUCCESS(status)) {
-            break;
-        }
-
-        thread = next_thread;
-
-        const auto thread_id = GetThreadId(thread);
-
-        if (thread_id == 0 || thread_id == GetCurrentThreadId()) {
-            continue;
-        }
-
-        ResumeThread(thread);
+    // Resume the threads this freeze suspended, each once, and only those.
+    for (size_t i = 0; i < count; ++i) {
+        ResumeThread(g_frozen_handles[i]);
+        CloseHandle(g_frozen_handles[i]);
+        g_frozen_handles[i] = nullptr;
+        g_frozen_ids[i] = 0;
     }
+    g_freeze_holder.store(0, std::memory_order_relaxed);
+    g_freezes.fetch_add(1, std::memory_order_relaxed);
+}
+
+FreezeStats freeze_stats() {
+    return {g_freezes.load(std::memory_order_relaxed), g_freeze_waits.load(std::memory_order_relaxed),
+        g_freeze_holder.load(std::memory_order_relaxed), g_freeze_last_waiter.load(std::memory_order_relaxed),
+        g_freeze_last_other.load(std::memory_order_relaxed)};
 }
 
 void fix_ip(ThreadContext thread_ctx, uint8_t* old_ip, uint8_t* new_ip) {

@@ -29,6 +29,7 @@ std::wstring g_dir;
 progress::Progress g_previous;
 progress::Progress g_progress;
 std::mutex g_progressMutex;
+std::atomic<int> g_stageNow{0};  // g_progress.stage, for CurrentStage
 bool g_safeMode = false;
 bool g_overlaysOffOnce = false;  // after a crash in the driver's compiler (Install)
 bool g_wantDred = false;
@@ -523,8 +524,13 @@ void Mark(progress::Stage stage) {
         return;
     }
     g_progress.stage = stage;
+    g_stageNow.store(static_cast<int>(stage), std::memory_order_relaxed);
     WriteProgressUnlocked();
     Log("launch: reached \"%s\"", progress::StageName(stage));
+}
+
+progress::Stage CurrentStage() {
+    return static_cast<progress::Stage>(g_stageNow.load(std::memory_order_relaxed));
 }
 
 void MarkExited() {
