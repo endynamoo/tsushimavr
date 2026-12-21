@@ -572,7 +572,7 @@ is better for every report.
 
 ### Reviews and listings
 
-- [UnflatVR: TsushimaVR](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/), graded B (80/100) on 2026-12-17
+- [UnflatVR: Genkō: Fallen Tsushima](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/), graded B (86/100), updated for the beta on 2026-12-20
 - [Game Mashups: "TsushimaVR Open Alpha Puts Jin's Katana in Your Hands"](https://game-mashups.com/blog/tsushimavr-open-alpha/), article (2026-12-07)
 - [CompoundVR: Ghost of Tsushima VR](https://compoundvr.com/games/ghost-of-tsushima/), a GoTVR page that also points to this mod as a separate total conversion
 - [NotAGameAddict: "VR Performance / New VR Mod with 6DOF Motion Controls"](https://www.youtube.com/watch?v=r-rB4dXRovU), gameplay and performance on the first public build, video by [NotAGameAddict](https://www.youtube.com/@NotAGameAddict)
@@ -584,6 +584,11 @@ is better for every report.
 - [Stylistme.com: "10 AAA games in VR, 2026"](https://www.youtube.com/watch?v=NH8blrd7yZo&t=633s), video by [Stylistme.com](https://www.youtube.com/@Stylistmecom), recommends Genkō from 10:33
 - [Stylistme.com: VR guide](https://stylistme.com/vr-ar-jeu-tuto/ghost-of-tsushima-vr) (NSFW site)
 - [Stylistme.com: "Mods VR : les 10 meilleurs mods PC VR à installer en 2026"](https://stylistme.com/vr-ar-jeu-tuto/mods-vr) (in French, 2026-12-13), ranks Genkō **#3 of the 10 best PC VR mods** (NSFW site)
+- [VirtualGo: "MODS VR du 20 décembre 2026 : Genkō, Rayman et Metro 2033"](https://www.virtualgo.fr/blog/mods-vr-du-20-decembre-2026-genko-rayman-et-metro-2033) (in French, 2026-12-20), the weekly VR mod roundup leads with Genkō
+- [VR Xtrem: "The Witcher 3 VR Is Finally Out + Death Stranding VR | PCVR Mod News #12"](https://www.youtube.com/watch?v=x0-cAWCVbBQ&t=221s), the beta, v0.4.0 Kuji, from 3:41
+- [豆腐老媽: "PCVR 對馬戰鬼 VR MOD"](https://www.youtube.com/watch?v=4ck1nfkSgXQ) (in Chinese, 2026-12-21), gameplay on a Steam Frame, video by [豆腐老媽](https://www.youtube.com/@eccoes)
+- [Graham W. Hendrey: "VR mod spotlight" on v0.3.3 Ryōgan](https://x.com/HendreyW/status/2132788821901103544) (2026-12-15)
+- [Bozoid on X](https://x.com/bozoid/status/2128581464803643765) (2026-12-03): "especially nice sheathing the katana"
 
 We proudly support those who support us. If you've reviewed, listed, covered or made a video about
 TsushimaVR, [let us know](https://github.com/endynamoo/tsushimavr/issues/new) and we'll add you here. Other
