@@ -566,7 +566,6 @@ is better for every report.
 
 - [UnflatVR: Genkō: Fallen Tsushima](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/), graded B (86/100), updated for the beta on 2026-12-20
 - [Game Mashups: "TsushimaVR Open Alpha Puts Jin's Katana in Your Hands"](https://game-mashups.com/blog/tsushimavr-open-alpha/), article (2026-12-07)
-- [CompoundVR: Ghost of Tsushima VR](https://compoundvr.com/games/ghost-of-tsushima/), a GoTVR page that also points to this mod as a separate total conversion
 - [NotAGameAddict: "VR Performance / New VR Mod with 6DOF Motion Controls"](https://www.youtube.com/watch?v=r-rB4dXRovU), gameplay and performance on the first public build, video by [NotAGameAddict](https://www.youtube.com/@NotAGameAddict)
 - [Full Dive: "TsushimaVR: A Physical Katana, an Open Alpha, and One Modder"](https://www.youtube.com/watch?v=OHwaacyrmtE), video by [Full Dive](https://www.youtube.com/@FullDiveVRNews)
 - [VR Xtrem: "Gears of War Is Now Full VR + Ghost of Tsushima Gets Two VR Mods | PCVR Mod News #10"](https://www.youtube.com/watch?v=DWcOP8hmEb4&t=107s), video by [VR Xtrem](https://www.youtube.com/@VRXtrem)
