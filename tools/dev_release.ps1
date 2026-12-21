@@ -36,8 +36,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# MSBuild's helper processes outlive the build for minutes, and Start-Process -Wait waits
-# for them too: without this, each build sat idle for about 15 minutes after it finished.
+# MSBuild's helper processes outlive the build for minutes. Invoke-Logged no longer waits for them
+# (2026-12-21), but fewer leftovers is still tidier.
 $env:MSBUILDDISABLENODEREUSE = '1'
 $repo = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $repo 'build\release'
@@ -95,12 +95,18 @@ function Step([string]$text) {
 function Quote([string]$arg) { if ($arg -match '[\s"]') { '"' + $arg.Replace('"', '\"') + '"' } else { $arg } }
 
 # Runs a program with its output in a log. Returns its exit code.
+# Waits for the program itself, not with Start-Process -Wait: in Windows PowerShell that waits for
+# every process the program leaves behind too (the compiler checks' build helpers kept configure
+# waiting ~15 minutes on GitHub after CMake had finished in 19 s) and polls about once a second
+# (399 self-tests took 414 s instead of about 60). Reading Handle first keeps ExitCode readable.
 function Invoke-Logged([string]$exe, [string[]]$arguments, [string]$log) {
     $line = ($arguments | ForEach-Object { Quote $_ }) -join ' '
-    $options = @{ FilePath = $exe; NoNewWindow = $true; Wait = $true; PassThru = $true
+    $options = @{ FilePath = $exe; NoNewWindow = $true; PassThru = $true
                   RedirectStandardOutput = $log; RedirectStandardError = "$log.err" }
     if ($line) { $options.ArgumentList = $line }
     $p = Start-Process @options
+    $null = $p.Handle
+    $p.WaitForExit()
     return $p.ExitCode
 }
 
@@ -271,7 +277,9 @@ if ($existing -and -not $Force) {
     $check = Join-Path $work 'tested-check'
     if (Test-Path -LiteralPath $check) { Remove-Item -Recurse -Force $check }
     New-Item -ItemType Directory -Force $check | Out-Null
-    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$check`"" -Wait -PassThru
+    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$check`"" -PassThru
+    $null = $tested.Handle
+    $tested.WaitForExit()
     if ($tested.ExitCode -ne 0) { throw 'The tested settings could not be written.' }
     $docs = Join-Path $package 'TsushimaVR'
     New-Item -ItemType Directory -Force $docs | Out-Null
