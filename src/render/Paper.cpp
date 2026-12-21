@@ -21,9 +21,10 @@ struct Constants {
     float info[4];
     float depth[4];
     float target[4];
+    float view[4];  // the image's tan of its half-width and half-height (the sheet's shading)
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 32);
+static_assert(kValues == 36);
 
 Painter g_headset;
 std::atomic<bool> g_ready{false};
@@ -218,6 +219,8 @@ int Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown, uint32_t 
         c.depth[0] = c.depth[2] = 1.0f;
         c.depth[3] = 1.0e30f;
     }
+    c.view[0] = shown.tanH;
+    c.view[1] = shown.tanV;
     c.target[0] = 1.0f / static_cast<float>(width);
     c.target[1] = 1.0f / static_cast<float>(height);
     const int count = shown.count < 0 ? 0 : shown.count > kSheets ? kSheets : shown.count;

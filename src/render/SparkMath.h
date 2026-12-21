@@ -59,6 +59,11 @@ struct Shown {
     float look[kSparks][4] = {};
     // sparks.txt: glow, bright, the pop (0: none), and nothing.
     float style[4] = {kGlowDefault, kBrightDefault, 0.0f, 0.0f};
+    // In the world (render/FxDepth.h, docs/JUTSU-FX.md): cm ahead of the eye (the game's depth's
+    // axis) at each streak's tail and head and at the flash; the image's tan of its half-height.
+    float ends[kSparks][2] = {};
+    float flashCm = 0.0f;
+    float tanV = 1.0f;
 };
 
 // The same number for the same three, from 0 up to 1.
@@ -135,6 +140,7 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
     if (look.flash && size >= 1.0f && age < kFlashEnd &&
         ToImage(burst.at, camera, tanV, &out->flash[0], &out->flash[1], &scale)) {
         out->flash[2] = kFlash * bright * scale * look.size;
+        out->flashCm = 1.0f / (scale * tanV);  // ToImage's scale is 1 / (cm ahead * tanV)
         out->flash[3] = bright * std::exp(-age / kFlashFade);
         out->style[2] = age < kPopEnd ? bright * std::exp(-age / kPopFade) : 0.0f;
         any = true;
@@ -149,6 +155,8 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
             ToImage(tail, camera, tanV, &out->streak[i][0], &out->streak[i][1], &tailScale) &&
             ToImage(head, camera, tanV, &out->streak[i][2], &out->streak[i][3], &scale)) {
             out->look[i][0] = kRadius * scale * size * look.size * (ember ? kEmberRadius : 1.0f);
+            out->ends[i][0] = 1.0f / (tailScale * tanV);
+            out->ends[i][1] = 1.0f / (scale * tanV);
             // An ember fades as `left`, not its square: it lingers, dimmer at first.
             out->look[i][1] = ember ? 0.9f * bright * left : bright * left * left;
             out->look[i][2] = 1.0f - left;
@@ -163,6 +171,7 @@ inline bool Project(const Burst& burst, float age, const float camera[16], float
         }
     }
     out->aspect = tanH / tanV;
+    out->tanV = tanV;
     out->strength = any ? 1.0f : 0.0f;
     return any;
 }
@@ -190,18 +199,22 @@ inline bool Project(const Burst& burst, float age, const Burst& older, float old
         for (int k = 0; k < 4; ++k) {
             out->look[i][k] = other.look[i][k];
         }
+        out->ends[i][0] = other.ends[i][0];
+        out->ends[i][1] = other.ends[i][1];
     }
     if (!(out->flash[3] > 0.0f)) {
         for (int k = 0; k < 4; ++k) {
             out->flash[k] = other.flash[k];
         }
         out->style[2] = other.style[2];
+        out->flashCm = other.flashCm;
     }
     bool any = out->flash[3] > 0.0f;
     for (int i = 0; i < kSparks; ++i) {
         any = any || out->look[i][1] > 0.0f;
     }
     out->aspect = tanH / tanV;
+    out->tanV = tanV;
     out->strength = any ? 1.0f : 0.0f;
     return any;
 }

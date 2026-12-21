@@ -247,6 +247,7 @@ add_library(tsushimavr SHARED
     src/render/Sparks.cpp
     src/render/Flame.cpp
     src/render/Bolt.cpp
+    src/render/FxDepth.cpp
     src/render/Realm.cpp
     src/render/Paper.cpp
     src/game/JutsuSound.cpp
@@ -2194,7 +2195,7 @@ set_target_properties(enemy_reaction_selftest PROPERTIES
 
 # Offline checks for the sparks of a block, drawn on the software device. Run:
 #   build\bin\sparks_selftest.exe
-add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/ShaderSet.cpp)
+add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
 target_include_directories(sparks_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(sparks_selftest tsv_shaders)
 target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
@@ -2208,7 +2209,7 @@ set_target_properties(sparks_selftest PROPERTIES
 
 # Offline checks for Chi-Homura's own fire (FlameMath.h), drawn on the software device. Run:
 #   build\bin\flame_selftest.exe
-add_executable(flame_selftest tests/flame_selftest.cpp src/render/Flame.cpp src/render/ShaderSet.cpp)
+add_executable(flame_selftest tests/flame_selftest.cpp src/render/Flame.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
 target_include_directories(flame_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(flame_selftest tsv_shaders)
 target_compile_definitions(flame_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
@@ -4321,6 +4322,23 @@ target_compile_definitions(paper_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
 target_compile_options(paper_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(paper_selftest PRIVATE d3d12 d3dcompiler dxgi gdi32)
 set_target_properties(paper_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+# The jutsu effects' preview (tools/jutsu_fx_preview, docs/JUTSU-FX.md): Ikazuchi's lightning, the Iai
+# Flash's steel, the fire of Chi-Homura, Onibi and Hitodama, Gofu's talismans and a block's sparks drawn
+# by the headset's own painters over a made-up scene with a game-like depth buffer, into PNGs. Not a
+# test, run by hand:
+#   build\bin\jutsu_fx_preview.exe <folder> [--prefix p] [--only name] [--both] [--hw --bench 30]
+add_executable(jutsu_fx_preview tools/jutsu_fx_preview/jutsu_fx_preview.cpp src/render/Bolt.cpp
+    src/render/Flame.cpp src/render/Paper.cpp src/render/Sparks.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
+target_include_directories(jutsu_fx_preview PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(jutsu_fx_preview tsv_shaders)
+target_compile_definitions(jutsu_fx_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX= _CRT_SECURE_NO_WARNINGS)
+target_compile_options(jutsu_fx_preview PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(jutsu_fx_preview PRIVATE d3d12 d3dcompiler dxgi gdi32)
+set_target_properties(jutsu_fx_preview PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

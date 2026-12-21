@@ -50,6 +50,7 @@ struct Shown {
     float time = 0.0f;      // s, the same in both images of a pair
     int count = 0;
     Item item[kSheets];     // far to near
+    float tanH = 1.0f, tanV = 1.0f;  // the image's: paper.hlsl turns the sheet's clip vectors into cm with them
 };
 
 // `face` (any length) as the sheet's `out`, its `up` as near the world's up as it can be, its
@@ -113,6 +114,8 @@ inline bool Project(const Scene& scene, float time, const float camera[16], floa
     }
     out->bright = scene.bright;
     out->time = time;
+    out->tanH = tanH;
+    out->tanV = tanV;
     out->strength = out->count > 0 ? 1.0f : 0.0f;
     return out->count > 0;
 }
