@@ -57,6 +57,25 @@ PAGES = [
     ('skills-replace', 'Skills > Spirit > Gofu > Equip with every slot full: which one to replace'),
     ('skills-loadout', 'Skills > Loadout'),
     ('skills-respec', 'Skills > Respec'),
+    # docs/VR-MENU-QUALITY.md: every view of the Equipment page (item_models.txt off and on), the
+    # Inventory page with models, the War table's map.
+    ('equipment-models', 'Equipment: what is worn (item_models.txt on; models drawn as icons here)'),
+    ('equipment-inventory', 'Equipment > Inventory'),
+    ('equipment-inventory-models', 'Equipment > Inventory (item_models.txt on)'),
+    ('equipment-item-models', 'Equipment > an Epic helmet (item_models.txt on)'),
+    ('equipment-worn-item', 'Equipment > the worn Legendary katana'),
+    ('equipment-worn-item-models', 'Equipment > the worn Legendary katana (item_models.txt on)'),
+    ('equipment-smith', 'Equipment > Smith'),
+    ('equipment-smith-confirm', 'Equipment > Smith > Salvage pressed once'),
+    ('equipment-reroll', 'Equipment > Smith > Reroll'),
+    ('equipment-worn', 'Equipment > Worn'),
+    ('equipment-gadgets', 'Equipment > Gadgets'),
+    ('equipment-materials', 'Equipment > Materials'),
+    ('equipment-gear', "Equipment > Gear (the game's own)"),
+    ('inventory-models', 'Inventory (item_models.txt on)'),
+    ('inventory-item-models', 'Inventory > an Epic helmet (item_models.txt on)'),
+    ('war', 'War table: the map'),
+    ('war-loadouts', 'War table: loadouts'),
 ]
 
 

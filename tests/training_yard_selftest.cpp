@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "game/TrainingPage.h"
 #include "game/TrainingYard.h"
 
 namespace tr = tsv::training;
@@ -176,10 +177,44 @@ void TestCoach() {
 
 }  // namespace
 
+// The menu's Training page (TrainingPage.h; docs/VR-MENU-QUALITY.md): the lesson as its hero, a picture
+// for every lesson, one-word buttons, "you" wording, the lines under the hero fitting above Back.
+void TestPage() {
+    namespace ig = tsv::ingamemenu;
+    bool pictures = true, words = true, oneWord = true, fits = true, nextDone = true;
+    for (int l = 0; l < tr::kLessonCount; ++l) {
+        tr::PageIn in;
+        in.lesson = l;
+        in.need = 3;
+        in.got = 1;
+        in.doneLine = "Done: none yet (0 of 12)";
+        in.nextDone = l % 2 == 0;
+        const ig::PageContent p = tr::Page(in);
+        pictures = pictures && p.hero && p.side && !p.art.empty() && p.artCaption == tr::kLessons[l].name;
+        for (const std::string& line : p.lines) words = words && tr::GenderNeutral(line);
+        for (const ig::PageRow& r : p.rows) oneWord = oneWord && ig::OneWord(r.label);
+        const ig::GridPlan plan = ig::PlanOf(p, true);
+        fits = fits && plan.hero && plan.shown.size() + 1 == p.lines.size() &&
+               plan.linesTop + static_cast<int>(plan.shown.size()) * ig::kLineH <= ig::kGridBottom;
+        nextDone = nextDone && p.rows.back().id == "next" && p.rows.back().ticked == in.nextDone;
+    }
+    Check("page: every lesson its hero, its name beside it", pictures);
+    Check("page: you wording", words);
+    Check("page: one word a button", oneWord);
+    Check("page: every line shown, above Back", fits);
+    Check("page: Next ticked when that lesson is done", nextDone);
+    tr::PageIn running;
+    running.running = true;
+    running.dummiesUp = 3;
+    const ig::PageContent r = tr::Page(running);
+    Check("page: running: Leave, Reset lit", r.rows[0].id == "leave" && r.rows[0].label == "Leave" && r.rows[1].enabled);
+}
+
 int main() {
     TestTable();
     TestWording();
     TestCoach();
+    TestPage();
     std::printf("training_yard_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
