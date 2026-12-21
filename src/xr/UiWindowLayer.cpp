@@ -8,6 +8,7 @@
 #include "core/SwitchFiles.h"
 #include "render/ShaderSet.h"
 #include "xr/LayerStall.h"
+#include "xr/XrCapture.h"
 
 namespace tsv::xr::uiwindowlayer {
 namespace uw = tsv::uiwindow;
@@ -465,6 +466,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap, const S
         ID3D12DescriptorHeap* back[] = {heap};
         list->SetDescriptorHeaps(1, back);
     }
+    xrcapture::Tap(list, g_swapchain, g_images[index].texture, g_format);  // xr_capture.txt
     g_drawn = true;
     g_drawnMode = g_mode;
     return true;

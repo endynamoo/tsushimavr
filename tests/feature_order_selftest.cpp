@@ -297,6 +297,9 @@ void TestXrHub(const std::string& root) {
           "endInfo.layerCount, hudlayer::Chain())",
           "hudlayer::Chain()",
           "xrEndFrame(g_session, &endInfo)", "StarveTick(loopStart, acquired.why, projection)",
+          // xr_capture.txt (xr/XrCapture.h, 2026-12-18): the frame's layers into the recording.
+          "xrcapture::Compose(g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, "
+          "frameState.predictedDisplayTime, endInfo.layers, endInfo.layerCount)",
           "feature::Table().Xr:AfterEndFrame"});
     // The frame's snapshot gives the rows what the hub passed them: XrTick's three arguments
     // before the first point, the panel's frame after xrEndFrame and the loop's timing, before
@@ -1108,6 +1111,9 @@ const std::vector<std::string> kXrBefore = {
     "hudlayer::Chain()",
     "xrEndFrame(g_session, &endInfo)",
     "StarveTick(loopStart, acquired.why, projection)",
+    // xr_capture.txt (xr/XrCapture.h, 2026-12-18): the frame's layers into the recording.
+    "xrcapture::Compose(g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, frameState.predictedDisplayTime, "
+    "endInfo.layers, endInfo.layerCount)",
     "debugpanellayer::Update(panelFrame)",
 };
 

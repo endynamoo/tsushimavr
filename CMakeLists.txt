@@ -210,6 +210,8 @@ add_library(tsushimavr SHARED
     src/xr/UiWindowLayer.cpp
     src/xr/HudLayer.cpp
     src/xr/HudSnapshot.cpp
+    src/xr/XrCapture.cpp
+    src/render/XrCaptureDraw.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/VrUiFile.cpp
     src/xr/IntentLayer.cpp
@@ -278,7 +280,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm menu_lobby ui_window fg_shadow_hold fg_body_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm menu_lobby ui_window fg_shadow_hold fg_body_hold xr_capture)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -4458,3 +4460,25 @@ tsv_selftest(enemy_ai_selftest)
 # and one outcome at the blade's contact (EnemyAIReact.h; docs/ENEMY-REACTIONS.md). Run:
 #   build\bin\enemy_react_selftest.exe
 tsv_selftest(enemy_react_selftest)
+
+# xr_capture.txt: the headset's view for recordings (src/xr/XrCaptureMath.h, src/xr/XrCapture.cpp,
+# shaders/xr_capture.hlsl, docs/XR-CAPTURE.md): the words, pacing, ring, crop and the layers' maths. Run:
+#   build\bin\xr_capture_selftest.exe
+tsv_selftest(xr_capture_selftest SOURCE_DIR)
+
+# xr_capture.txt's composite drawn on the software device (src/render/XrCaptureDraw.cpp,
+# shaders/xr_capture.hlsl): a projection view 1:1, a quad and a cylinder the right way round, their
+# blend, against src/xr/XrCaptureMath.h. Run:
+#   build\bin\xr_capture_draw_selftest.exe
+add_executable(xr_capture_draw_selftest tests/xr_capture_draw_selftest.cpp src/render/XrCaptureDraw.cpp
+               src/render/ShaderSet.cpp)
+target_include_directories(xr_capture_draw_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(xr_capture_draw_selftest tsv_shaders)
+target_compile_definitions(xr_capture_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(xr_capture_draw_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(xr_capture_draw_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(xr_capture_draw_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)

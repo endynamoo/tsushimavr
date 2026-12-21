@@ -21,6 +21,7 @@
 #include "xr/HudLayer.h"
 #include "xr/LayerStall.h"
 #include "xr/VrUi.h"
+#include "xr/XrCapture.h"
 
 namespace tsv::xr::debugpanellayer {
 namespace dp = tsv::debugpanel;
@@ -595,6 +596,7 @@ bool Send(uint64_t start) {
     g_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
     g_list->ResourceBarrier(1, &barrier);
+    xrcapture::Tap(g_list, g_swapchain, image, g_format);  // xr_capture.txt: the panel in the recording
     g_list->Close();
     ID3D12CommandList* lists[] = {g_list};
     g_queue->ExecuteCommandLists(1, lists);
