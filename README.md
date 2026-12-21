@@ -29,14 +29,6 @@ shoot the bow, throw gadgets, and cast jutsu with hand signs.
 
 **🔬 How this is built:** an AI research effort to find the edge of what is possible: [AI Research Notes](docs/AI-RESEARCH.md)
 
-> ### 🔀 Looking for VR in the original Ghost of Tsushima? Use GoTVR.
->
-> **[GoTVR by YouBungy](https://github.com/YouBungy/GhostofTsushimaVR)** is a 6DoF, motion-controlled VR mod for Ghost of Tsushima: Director's Cut. It covers the game you know: the story, the open world and the combat, in VR. **If you want to play vanilla Ghost of Tsushima in VR, that's the mod for you.** Go give it a star and support it. Their README credits our collision code, and we're glad to share it.
->
-> **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Genkō: Fallen Tsushima play differently. They're two separate mods for two different experiences.
->
-> **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
-
 ## The beta is out: v0.4.0, Kuji 九字
 
 **Thanks for playing.** The beta landed on Friday, December 18, 2026, after five days of the Stairway to Beta, and
@@ -611,3 +603,6 @@ chapters, ready to paste.
 
 I'm available for independent, AI-assisted contracting: game modding, reverse engineering, VR, and tools. Reach me through my GitHub profile, [@endynamoo](https://github.com/endynamoo), or by opening an issue here.
 
+## Not to be confused with GoTVR
+
+**Genkō: Fallen Tsushima is a separate project from [GoTVR by YouBungy](https://github.com/YouBungy/GhostofTsushimaVR).** TsushimaVR is this project's repo name. GoTVR is a VR mod for the original game; Genkō is a total conversion with its own single-player experience. If you want the original game in VR, use GoTVR, and give it a star.
