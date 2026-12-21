@@ -1,0 +1,36 @@
+// Who made the mod and what it is, shown in tsushimavr.asi's Properties > Details, as the
+// launcher has (src/launcher/Launcher.rc). Antivirus heuristics distrust DLLs without it.
+// mod_version.h is written by CMakeLists.txt into the build's generated folder; it holds
+// TSUSHIMAVR_VERSION and TSUSHIMAVR_RC_VERSION, so only this file rebuilds when they change.
+#include <winver.h>
+#include "mod_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION TSUSHIMAVR_RC_VERSION
+PRODUCTVERSION TSUSHIMAVR_RC_VERSION
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "endynamoo"
+            VALUE "FileDescription", "Genko: Fallen Tsushima VR mod"
+            VALUE "FileVersion", TSUSHIMAVR_VERSION
+            VALUE "InternalName", "tsushimavr"
+            VALUE "LegalCopyright", "MIT License, endynamoo and contributors"
+            VALUE "OriginalFilename", "tsushimavr.asi"
+            VALUE "ProductName", "Genko: Fallen Tsushima (TsushimaVR)"
+            VALUE "ProductVersion", TSUSHIMAVR_VERSION
+            VALUE "Comments", "Open source: https://github.com/endynamoo/tsushimavr"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
