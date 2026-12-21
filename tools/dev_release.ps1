@@ -50,7 +50,21 @@ $loaderUrl = 'https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/downloa
 $loaderZipSha = 'aed4a9ed3fe76cbd5ae7e62a25eccafdd05e0b5b585ff1995e51455ff387a4fb'
 $loaderDllSha = 'aefcb1f8f74bf998c3f0ccf1576174da31bdb07ee37fb332aca184842bb97ffb'
 
-function Step([string]$text) { Write-Host "== $text" -ForegroundColor Cyan }
+# Each step reports how long the one before it took. On GitHub Actions the times are notes on
+# the run too (anyone can read those, signed in or not).
+$script:stepName = $null
+$script:stepClock = [Diagnostics.Stopwatch]::StartNew()
+function Note-Time([string]$what, [double]$seconds) {
+    $line = '{0}: {1:N0} s' -f $what, $seconds
+    Write-Host "   ($line)" -ForegroundColor DarkGray
+    if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Time::$line" }
+}
+function Step([string]$text) {
+    if ($script:stepName) { Note-Time $script:stepName $script:stepClock.Elapsed.TotalSeconds }
+    $script:stepName = $text
+    $script:stepClock.Restart()
+    if ($text) { Write-Host "== $text" -ForegroundColor Cyan }
+}
 
 function Quote([string]$arg) { if ($arg -match '[\s"]') { '"' + $arg.Replace('"', '\"') + '"' } else { $arg } }
 
@@ -177,6 +191,7 @@ if ($existing -and -not $Force) {
     if ($OpenXrSource) { $configure += "-DFETCHCONTENT_SOURCE_DIR_OPENXR=$OpenXrSource" }
     $code = Invoke-Logged 'cmake' $configure (Join-Path $work 'configure.log')
     if ($code -ne 0) { throw "CMake failed: see $work\configure.log" }
+    Note-Time 'Configure' $script:stepClock.Elapsed.TotalSeconds
     $code = Invoke-Logged 'cmake' @('--build', $build, '--config', 'Release', '--parallel') (Join-Path $work 'build.log')
     if ($code -ne 0) { throw "The build failed: see $work\build.log" }
     $bin = Join-Path $build 'bin'
@@ -186,7 +201,9 @@ if ($existing -and -not $Force) {
     $failed = 0
     foreach ($test in Get-ChildItem -LiteralPath $bin -Filter '*_selftest.exe') {
         $log = Join-Path $work ($test.BaseName + '.log')
+        $testClock = [Diagnostics.Stopwatch]::StartNew()
         $code = Invoke-Logged $test.FullName @() $log
+        if ($testClock.Elapsed.TotalSeconds -ge 15) { Note-Time $test.BaseName $testClock.Elapsed.TotalSeconds }
         $summary = (Get-Content -LiteralPath $log | Select-Object -Last 1)
         if ($code -ne 0) { $failed++; Write-Host "FAIL $($test.BaseName): $summary" -ForegroundColor Red }
         $results += "$($test.BaseName): $(if ($code -eq 0) { 'pass' } else { 'FAIL' })  $summary"
@@ -252,6 +269,7 @@ if ($existing -and -not $Force) {
     Copy-Item -LiteralPath (Join-Path $package 'TsushimaVR.exe') -Destination ([IO.Path]::ChangeExtension($zip, '.exe')) -Force
     Set-Content -LiteralPath $last -Value $sha
     Write-Host "Release: $zip" -ForegroundColor Green
+    Step $null
 }
 
 if (-not $Install) { exit 0 }

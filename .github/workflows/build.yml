@@ -25,6 +25,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Describe the machine
+        shell: powershell
+        run: |
+          $cores = [Environment]::ProcessorCount
+          $ram = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+          $av = try { (Get-MpComputerStatus).RealTimeProtectionEnabled } catch { 'unknown' }
+          Write-Host "::notice title=Machine::$cores logical cores, $ram GB, antivirus real-time scanning: $av"
+
       - name: Build, self-test and package
         shell: powershell
         env:
