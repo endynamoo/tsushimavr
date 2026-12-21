@@ -33,11 +33,23 @@ jobs:
           $av = try { (Get-MpComputerStatus).RealTimeProtectionEnabled } catch { 'unknown' }
           Write-Host "::notice title=Machine::$cores logical cores, $ram GB, antivirus real-time scanning: $av"
 
+      - name: Fetch the OpenXR SDK (its pinned version only, no history)
+        shell: powershell
+        run: |
+          # CMake would clone the whole OpenXR-SDK history during configure (FetchContent);
+          # the first GitHub build spent 15 minutes configuring. Same URL and tag, one commit.
+          $tag = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'OpenXR-SDK\.git\s+GIT_TAG\s+(\S+)').Groups[1].Value
+          if (-not $tag) { throw 'No OpenXR GIT_TAG in CMakeLists.txt' }
+          $dir = Join-Path $env:RUNNER_TEMP 'openxr'
+          git clone --quiet --depth 1 --branch $tag https://github.com/KhronosGroup/OpenXR-SDK.git $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the OpenXR SDK' }
+          "OPENXR_SOURCE=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
       - name: Build, self-test and package
         shell: powershell
         env:
           MSBUILDDISABLENODEREUSE: "1"
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Ref HEAD -Force
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Ref HEAD -Force -OpenXrSource $env:OPENXR_SOURCE
 
       - name: Keep the logs
         if: always()
