@@ -3463,7 +3463,13 @@ if(GIT_FOUND)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TSV_GIT_DIR}/logs/HEAD")
     endif()
 endif()
+# The numbers for the launcher's version block (Launcher.rc): 0.4.0 -> 0,4,0,0.
+string(REGEX MATCHALL "[0-9]+" TSV_VERSION_PARTS "${TSUSHIMAVR_VERSION}")
+list(APPEND TSV_VERSION_PARTS 0 0 0 0)
+list(SUBLIST TSV_VERSION_PARTS 0 4 TSV_VERSION_PARTS)
+list(JOIN TSV_VERSION_PARTS "," TSV_RC_VERSION)
 target_compile_definitions(tsushimavr_launcher PRIVATE
+    TSUSHIMAVR_RC_VERSION=${TSV_RC_VERSION}
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE

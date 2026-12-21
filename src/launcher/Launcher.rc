@@ -2,3 +2,46 @@
 // tools/make_icon.py; see assets/icon.
 #define IDI_APP 1
 IDI_APP ICON "../../assets/icon/tsushimavr.ico"
+
+// Who made the launcher and what it is, shown in its Properties > Details. Antivirus
+// heuristics distrust programs without it. TSUSHIMAVR_VERSION, _COMMIT and _RC_VERSION come
+// from CMakeLists.txt.
+#include <winver.h>
+#ifndef TSUSHIMAVR_RC_VERSION
+#define TSUSHIMAVR_RC_VERSION 0,0,0,0
+#endif
+#ifndef TSUSHIMAVR_VERSION
+#define TSUSHIMAVR_VERSION "0.0.0"
+#endif
+#ifndef TSUSHIMAVR_COMMIT
+#define TSUSHIMAVR_COMMIT ""
+#endif
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION TSUSHIMAVR_RC_VERSION
+PRODUCTVERSION TSUSHIMAVR_RC_VERSION
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "endynamoo"
+            VALUE "FileDescription", "Genko: Fallen Tsushima launcher and installer"
+            VALUE "FileVersion", TSUSHIMAVR_VERSION
+            VALUE "InternalName", "TsushimaVR"
+            VALUE "LegalCopyright", "MIT License, endynamoo and contributors"
+            VALUE "OriginalFilename", "TsushimaVR.exe"
+            VALUE "ProductName", "Genko: Fallen Tsushima (TsushimaVR)"
+            VALUE "ProductVersion", TSUSHIMAVR_VERSION
+            VALUE "Comments", "Open source: https://github.com/endynamoo/tsushimavr"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

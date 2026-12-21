@@ -228,6 +228,11 @@ the headset, 🧪 for what's experimental and 🔜 for what's coming:
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
+- **One antivirus engine on VirusTotal flags `TsushimaVR.exe` (v0.4.0)** as a trojan. This is a false positive: Microsoft
+  Defender finds nothing, and the file is built from this repo's source (SHA-256
+  `e893b94329c4825b371afddf6ab6d5f7a9ba104d549365d5512e5d478f79f6c8`). The next update gives the launcher its publisher
+  details and runs the uninstaller through its .bat. Download only from GitHub
+  releases or our Nexus page.
 - **Combat states can get confused,** and an enemy sometimes blocks by itself. We're looking into it.
 - **The woman samurai** works, but choosing her will be more streamlined next week.
 - **The game can hang while it starts,** before the headset view comes up. Close it and start it again; we're tracing it.
