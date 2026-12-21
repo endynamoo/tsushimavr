@@ -1194,6 +1194,8 @@ struct PageState {
     bool heroine = false;    // the heroine's model is worn now (her face is a group of the model)
     bool classes = false;    // classes.txt is on: the Class row (Classes.h)
     classes::Settings classSettings;  // classes.txt's, for the row's lines
+    bool classFocus = false;          // the Class row was the last clicked: the left side is the class's
+    classes::GiftNow classGift;       // the skill tree on the class's starting jutsu (SkillTreeGame.h)
 };
 
 // The page's two views: the first (Head, Look, Mask, Helmet, Sounds, Reset) and the Head view
@@ -1399,6 +1401,12 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
     }
     p.lines.push_back("Kept per save slot; never in the game's save.");
+    if (s.classes && s.classFocus) {
+        // The Class row just clicked: the class, its school, its passive and its starting jutsu in place
+        // of the look's lines (Classes.h ClassLines; the owner 2026-12-18: "I dont see what the difference
+        // is besides the looks, are the starting jutsus different?").
+        p.lines = classes::ClassLines(ClassOf(l), s.classSettings, s.classGift);
+    }
     ingamemenu::PageRow head;
     head.id = kHeadView;
     head.label = "Head";  // the Head view: hair, beard, band (one word: a page's link)

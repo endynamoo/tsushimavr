@@ -1,12 +1,15 @@
 // Offline checks for the onryō's paths (src/game/Classes.h, docs/CLASSES.md): the table (one class a
 // school, its look and voice keys real options), classes.txt, the costs each class scales, the power,
 // the passives' ki.txt and sneak.txt words (read back through ki::Parse and sneak::Parse), and the
-// Samurai page's Class row (SamuraiCreator.h: the click, the look and voice it sets, the save).
+// Samurai page's Class row (SamuraiCreator.h: the click, the look and voice it sets, the save) and its
+// lines (ClassLines: the school, the passive, the starting jutsu and whether it was given). The gift
+// itself (once a save, free, through the tree): skill_tree_selftest TestClassGift.
 //   build\bin\classes_selftest.exe
 
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "game/Classes.h"
 #include "game/HeroineLooks.h"
@@ -275,6 +278,103 @@ void Page() {
     for (const auto& r : p.rows) Check("page: one word a button", tsv::ingamemenu::OneWord(r.label));
 }
 
+// The Class row's lines (ClassLines): name and kanji, school, what the school's jutsu get, the passive in
+// plain words, the starting jutsu and what the tree says of it; each fits the page.
+bool Has(const std::vector<std::string>& lines, const std::string& line) {
+    for (const std::string& l : lines) {
+        if (l == line) return true;
+    }
+    return false;
+}
+bool HasStart(const std::vector<std::string>& lines, const std::string& head) {
+    for (const std::string& l : lines) {
+        if (l.rfind(head, 0) == 0) return true;
+    }
+    return false;
+}
+
+void ClassPage() {
+    const Settings s = OnSettings();
+    GiftNow fresh;
+    // Every class (and none), every state of its gift: the lines fit, with room for the spirit start's line.
+    for (int i = 0; i < kClasses; ++i) {
+        const Class c = static_cast<Class>(i);
+        const ClassInfo& info = InfoOf(c);
+        Check("gift: a starting jutsu for every class", c == Class::None || (*info.gift && info.giftRank >= 1 && *info.giftName));
+        Check("gift: a passive in plain words", c == Class::None || *info.passivePlain);
+        GiftNow states[5];
+        states[1].givenTo = info.id;
+        states[2].givenTo = c == Class::Yaiba ? "raika" : "yaiba";
+        states[3].owned = true;
+        states[4].tree = false;
+        for (const GiftNow& g : states) {
+            const std::vector<std::string> lines = ClassLines(c, s, g);
+            bool fit = !lines.empty() && lines.size() + 1 <= static_cast<size_t>(tsv::ingamemenu::kMaxLines);
+            for (const std::string& l : lines) {
+                fit = fit && !l.empty() && l.size() <= kPageChars && l.find("Jin") == std::string::npos &&
+                      l.find(" he ") == std::string::npos && l.find(" his ") == std::string::npos;
+            }
+            Check((std::string("lines fit: ") + info.id).c_str(), fit);
+            Check((std::string("lines: the next path: ") + info.id).c_str(), lines.back() == "Click Class for the next path.");
+        }
+    }
+    const std::vector<std::string> y = ClassLines(Class::Yaiba, s, fresh);
+    Check("lines: Yaiba's name", y[0] == "Yaiba \xE5\x88\x83, the blade: the duelist.");
+    Check("lines: Yaiba's school", Has(y, "School: Combat \xE6\xAD\xA6."));
+    Check("lines: the school's jutsu", Has(y, "School jutsu: 25% less Ki, 25% stronger."));
+    Check("lines: the passive in plain words", HasStart(y, "Ichigeki \xE4\xB8\x80\xE6\x92\x83: 50% more Ki from standoffs"));
+    Check("lines: the starting jutsu", Has(y, "Starting jutsu: Urami II (Tatari)."));
+    Check("lines: not given yet", Has(y, "Free, once a save: yours when the menu closes."));
+    const std::vector<std::string> r = ClassLines(Class::Raika, s, fresh);
+    Check("lines: Raika's", r[0] == "Raika \xE9\x9B\xB7\xE7\x81\xAB, lightning fire: the storm caster." &&
+                                Has(r, "Starting jutsu: Ikazuchi II (Inazuma)."));
+    Check("lines: Kannagi's", Has(ClassLines(Class::Kannagi, s, fresh), "Starting jutsu: Hitodama II (Shiry\xC5\x8D)."));
+    Check("lines: Kagero's", Has(ClassLines(Class::Kagero, s, fresh), "Starting jutsu: Reigan."));
+    GiftNow given;
+    given.givenTo = "kagero";
+    Check("lines: given", Has(ClassLines(Class::Kagero, s, given), "Starting jutsu: Reigan, given.") &&
+                              Has(ClassLines(Class::Kagero, s, given), "Learned: it is on the Skills page."));
+    Check("lines: one a save", Has(ClassLines(Class::Raika, s, given), "Starting jutsu: Ikazuchi II (Inazuma).") &&
+                                   Has(ClassLines(Class::Raika, s, given), "Not given: one a save; Kager\xC5\x8D's came first."));
+    GiftNow owned;
+    owned.owned = true;
+    Check("lines: already learned", Has(ClassLines(Class::Yaiba, s, owned), "Already learned: nothing more to give."));
+    GiftNow off;
+    off.tree = false;
+    Check("lines: no tree", Has(ClassLines(Class::Yaiba, s, off), "Every art is yours already: nothing to give."));
+    // classes.txt's numbers, as they are.
+    Check("lines: cost and power from classes.txt",
+          SchoolJutsuLine(Parse(true, "cost 0.5\npower 1.5\n")) == "School jutsu: 50% less Ki, 50% stronger." &&
+              SchoolJutsuLine(Parse(true, "cost 1\npower 1\n")) == "School jutsu: as any other school's." &&
+              SchoolJutsuLine(Parse(true, "cost 1\n")) == "School jutsu: 25% stronger.");
+    Check("lines: other schools' cost", Has(ClassLines(Class::Yaiba, Parse(true, "other 1.25\n"), fresh),
+                                            "Other schools' jutsu: 25% more Ki."));
+    Check("lines: passive off", HasStart(ClassLines(Class::Raika, Parse(true, "passive off\n"), fresh),
+                                         "Hinoko \xE7\x81\xAB\xE3\x81\xAE\xE7\xB2\x89: off"));
+    Check("lines: none", ClassLines(Class::None, s, fresh)[0] == "Class: none.");
+
+    // The Samurai page: after a Class click its left side is the class's; the rows stay one word each.
+    cr::Look l;
+    cr::Config c;
+    cr::PageState st;
+    st.classes = true;
+    st.classSettings = s;
+    l.cls = "kannagi";
+    tsv::ingamemenu::PageContent p = cr::Page(l, c, st);
+    Check("page: the look's lines before a Class click", HasStart(p.lines, "Class: Kannagi") && !HasStart(p.lines, "Starting jutsu"));
+    st.classFocus = true;
+    st.classGift.givenTo = "kannagi";
+    p = cr::Page(l, c, st);
+    Check("page: the class's lines after a Class click", p.lines == ClassLines(Class::Kannagi, s, st.classGift));
+    Check("page: says it was given", Has(p.lines, "Starting jutsu: Hitodama II (Shiry\xC5\x8D), given."));
+    bool words = true;
+    for (const auto& row : p.rows) words = words && tsv::ingamemenu::OneWord(row.label);
+    Check("page: one word a button with the class's lines", words);
+    st.classes = false;
+    p = cr::Page(l, c, st);
+    Check("page: no class lines while classes.txt is off", !HasStart(p.lines, "Starting jutsu"));
+}
+
 void Save() {
     cr::Saved saved;
     saved.current.cls = "kannagi";
@@ -305,7 +405,14 @@ void Save() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--lines") {  // the Class row's lines, for the docs
+        for (int i = 0; i < kClasses; ++i) {
+            for (const std::string& l : ClassLines(static_cast<Class>(i), OnSettings(), GiftNow{})) std::printf("%s\n", l.c_str());
+            std::printf("\n");
+        }
+        return 0;
+    }
     Table();
     Config();
     Costs();
@@ -315,6 +422,7 @@ int main() {
     Lines();
     Row();
     Page();
+    ClassPage();
     Save();
     std::printf("classes_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

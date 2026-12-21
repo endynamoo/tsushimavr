@@ -880,6 +880,30 @@ void Pages() {
     Check("page: no such line when the head is seen", noHelp);
     const im::PageContent t = Page(l, ParseConfig("sounds test\n", true), s);
     Check("page: within the lines with the outfit test too", t.lines.size() <= static_cast<size_t>(im::kMaxLines));
+    {
+        // The Class row clicked (Classes.h ClassLines): every class's lines in place of the look's, the
+        // spirit start's line still fits, the rows the same one word each.
+        PageState cs = s;
+        cs.classes = true;
+        cs.classSettings = tsv::classes::Parse(true, "");
+        cs.classFocus = true;
+        bool classFit = true, classWords = true, classSame = true;
+        for (int i = 0; i < tsv::classes::kClasses; ++i) {
+            Look cl = l;
+            cl.cls = tsv::classes::IdOf(static_cast<tsv::classes::Class>(i));
+            if (cl.cls == "none") cl.cls.clear();
+            const im::PageContent cp = Page(cl, Config{}, cs);
+            classFit = classFit && cp.lines.size() + 1 <= static_cast<size_t>(im::kMaxLines);
+            for (const std::string& line : cp.lines) classFit = classFit && line.size() <= 48;
+            for (const im::PageRow& r : cp.rows) classWords = classWords && im::OneWord(r.label);
+            PageState plain = cs;
+            plain.classFocus = false;
+            classSame = classSame && Page(cl, Config{}, plain).rows.size() == cp.rows.size() &&
+                        cp.lines.back() == "Click Class for the next path.";
+        }
+        Check("page: the class's lines fit (with the spirit start's line)", classFit);
+        Check("page: the class's lines keep one word a row", classWords && classSame);
+    }
     HeadViews();
     // The page fits the menu: seven pages at most, the creator one of them.
     Check("page: the menu has room (kMaxPages)", im::kMaxPages >= 7);

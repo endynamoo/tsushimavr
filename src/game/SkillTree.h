@@ -33,6 +33,9 @@
 // Respec: every Tama spent back, tier 0 kept, the loadout keeps only what is still learned; free,
 // out of combat only (`respec anywhere` lifts that). Slots: 6 (jutsu_loadout.txt's), 7 with Kuji.
 //
+// A class's starting jutsu (Classes.h ClassInfo::gift, docs/CLASSES.md): one rank given free, once a
+// save (GiveClassGift; kept in the gifts list), never counted as spent, kept through a respec.
+//
 // The save is the mod's own, never the game's: tsushimavr_skills.json in the game folder (the last
 // state, written after a change), and one per game save slot beside the player's saves
 // (SkillTreeSave.h the files: a backup first, a damaged one set aside). Read strictly: a broken file
@@ -557,15 +560,69 @@ inline int Stored(const State& st, const Node& n) {
     return r < 0 ? 0 : r > n.ranks ? n.ranks : r;
 }
 
+// --- A rank given free: a class's starting jutsu (Classes.h ClassInfo::gift, docs/CLASSES.md) ---
+// One a save, kept in the gifts list as "class:<class id>:<node id>:<rank>" (so the save's format is
+// the same, and an older build keeps the word without using it). A given rank is the node's from then
+// on: never paid for, so never counted as spent and never given back by a respec (it stays).
+
+inline constexpr const char* kGiftClassPrefix = "class:";
+
+struct RankGift {
+    std::string from;  // the class's id ("yaiba")
+    std::string id;    // the node's id ("urami")
+    int rank = 0;
+};
+
+inline std::string RankGiftWord(const std::string& from, const std::string& id, int rank) {
+    return std::string(kGiftClassPrefix) + from + ":" + id + ":" + std::to_string(rank);
+}
+
+// "class:yaiba:urami:2". False: not a class gift (or not one that makes sense).
+inline bool ParseRankGift(const std::string& w, RankGift* out) {
+    const size_t pre = std::char_traits<char>::length(kGiftClassPrefix);
+    if (w.compare(0, pre, kGiftClassPrefix) != 0) return false;
+    const size_t a = w.find(':', pre);
+    const size_t b = a == std::string::npos ? std::string::npos : w.find(':', a + 1);
+    if (b == std::string::npos || a == pre || b == a + 1 || b + 2 != w.size()) return false;
+    const char r = w[b + 1];
+    if (r < '1' || r > '0' + kMostRanks) return false;
+    if (out) {
+        out->from = w.substr(pre, a - pre);
+        out->id = w.substr(a + 1, b - a - 1);
+        out->rank = r - '0';
+    }
+    return true;
+}
+
+// The save's class gift, when one was given (any class). True and `*out`.
+inline bool ClassGiftOf(const State& st, RankGift* out) {
+    for (const std::string& w : st.gifts) {
+        if (ParseRankGift(w, out)) return true;
+    }
+    return false;
+}
+
+// The rank of `n` given free (0 none).
+inline int GivenRank(const State& st, const Node& n) {
+    int most = 0;
+    RankGift g;
+    for (const std::string& w : st.gifts) {
+        if (ParseRankGift(w, &g) && g.id == n.id && g.rank > most) most = g.rank;
+    }
+    return most > n.ranks ? n.ranks : most;
+}
+
 // The rank of `n` now: `all` every rank; no tree (off) every art's first rank and no skill; else
-// what was bought, and tier 0 always. The secret is the loadout's (found).
+// what was bought or given, and tier 0 always. The secret is the loadout's (found).
 inline int RankOf(const State& st, const Settings& s, const Node& n) {
     if (n.kind == Kind::Secret) return 0;
     if (!s.on) return n.kind == Kind::Art ? 1 : 0;
     if (s.all) return n.ranks;
     const int base = BaseRank(n);
     const int bought = Stored(st, n);
-    return bought > base ? bought : base;
+    const int given = GivenRank(st, n);
+    const int most = bought > given ? bought : given;
+    return most > base ? most : base;
 }
 
 inline int RankOf(const State& st, const Settings& s, const std::string& id) {
@@ -573,11 +630,11 @@ inline int RankOf(const State& st, const Settings& s, const std::string& id) {
     return n ? RankOf(st, s, *n) : 0;
 }
 
-// What was spent on `n` (its bought ranks over tier 0).
+// What was spent on `n` (its bought ranks over tier 0 and over a rank given free).
 inline double SpentOn(const State& st, const Node& n) {
     double sum = 0.0;
     const int r = Stored(st, n);
-    for (int i = 1; i <= r; ++i) sum += CostOf(n, i);
+    for (int i = GivenRank(st, n) + 1; i <= r; ++i) sum += CostOf(n, i);
     return sum;
 }
 
@@ -681,7 +738,7 @@ inline Offer Learn(State* st, const Settings& s, const std::string& id) {
     return o;
 }
 
-// Every Tama spent back; tier 0 stays (it was never bought). Ids this build does not know are
+// Every Tama spent back; tier 0 and a class's starting jutsu stay (they were never bought). Ids this build does not know are
 // left as they are. Returns the Tama given back.
 inline double Respec(State* st) {
     double back = 0.0;
@@ -799,6 +856,71 @@ inline bool FirstRun(State* st, const Settings& s) {
     st->tama += s.start;
     st->earned += s.start;
     return true;
+}
+
+// A class's starting jutsu (Classes.h ClassInfo::gift): what giving it did.
+enum class GiftHow : uint8_t {
+    Given,     // learned now, free: the gift word kept in the save
+    Already,   // this save's class gift was given before (to this class or another): nothing more
+    Owned,     // the rank is learned already (bought): nothing changes, nothing kept
+    TreeOff,   // skill_tree.txt off: every art is the player's, nothing to give
+    All,       // skill_tree.txt all: everything learned
+    NotBuilt,  // the rank cannot be had in this build
+    Unknown,   // not a node and rank of the tree
+};
+
+inline const char* GiftHowName(GiftHow h) {
+    switch (h) {
+        case GiftHow::Given: return "given";
+        case GiftHow::Already: return "this save's class gift was already given";
+        case GiftHow::Owned: return "already learned: nothing changes";
+        case GiftHow::TreeOff: return "skill_tree.txt is off (every art is yours)";
+        case GiftHow::All: return "skill_tree.txt all (everything learned)";
+        case GiftHow::NotBuilt: return "coming later in this build";
+        case GiftHow::Unknown: return "not a node and rank of the tree";
+    }
+    return "?";
+}
+
+// A new save begun (a new game's spirit start) on a state carried from the last one: its class gift is
+// taken off (the rank with it), so the new save's own comes with its class. Returns what was taken
+// ("" none).
+inline std::string ClearClassGift(State* st) {
+    std::string gone;
+    for (size_t i = 0; i < st->gifts.size();) {
+        if (ParseRankGift(st->gifts[i], nullptr)) {
+            gone += (gone.empty() ? "" : ", ") + st->gifts[i];
+            st->gifts.erase(st->gifts.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+    return gone;
+}
+
+// What giving class `from` its starting jutsu (`id` at `rank`) would do now; `*before` the save's
+// gift when it was given already.
+inline GiftHow ClassGiftCheck(const State& st, const Settings& s, const std::string& id, int rank,
+                              RankGift* before = nullptr) {
+    if (!s.on) return GiftHow::TreeOff;
+    if (s.all) return GiftHow::All;
+    if (ClassGiftOf(st, before)) return GiftHow::Already;
+    const Node* n = NodeOf(id);
+    if (!n || n->kind == Kind::Secret || rank < 1 || rank > n->ranks) return GiftHow::Unknown;
+    for (int r = BaseRank(*n) + 1; r <= rank; ++r) {
+        if (!Built(*n, r)) return GiftHow::NotBuilt;
+    }
+    if (RankOf(st, s, *n) >= rank) return GiftHow::Owned;
+    return GiftHow::Given;
+}
+
+// Gives the class's starting jutsu through the tree: the rank learned, no Tama spent and no tier's
+// gate asked (it is a gift), once a save. Anything but Given leaves `*st` as it was.
+inline GiftHow GiveClassGift(State* st, const Settings& s, const std::string& from, const std::string& id, int rank,
+                             RankGift* before = nullptr) {
+    const GiftHow h = ClassGiftCheck(*st, s, id, rank, before);
+    if (h == GiftHow::Given) st->gifts.push_back(RankGiftWord(from, id, rank));
+    return h;
 }
 
 // "3.42"
