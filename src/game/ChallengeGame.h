@@ -40,8 +40,8 @@ struct Gesture {
     bool click = false;
     int katanaSide = -1;  // the hand that holds the drawn katana (0 left, 1 right; -1 none)
 };
-// Also the war horn's (ChallengeOverhaul.h WarHorn): a raise of the scabbard's hand or the katana's
-// over the head, or this gesture, then a clap of the two controllers.
+// Also the war horn's step (ChallengeOverhaul.h WarHorn, HornHand): a free hand held to the lips,
+// the other away from it.
 bool ThumbRest(const Gesture& gesture);
 
 // Something came into a hand: a draw, a take or a pull (`side`: 0 left, 1 right). Any thread;

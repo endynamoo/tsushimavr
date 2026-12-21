@@ -62,6 +62,12 @@
 //                    the same ring again, quieter, 90 ms later: its echo (0.5 s)
 //   BunshinFade      the double fades: a sigh (noise falling 1.4 kHz -> 300 Hz) over a tone gliding
 //                    down (1.0 s)
+// The war horn's (ChallengeOverhaul.h, the challenge's call; 2026-12-21, fix/war-horn: "a horn needs
+// a horn"):
+//   WarHorn  a low horn (about 2.6 s): three detuned saws round 98 Hz and a sine an octave under,
+//            through two low passes whose cutoff rises with the breath (brass is brighter louder),
+//            scooping up into its pitch, swelling in over 0.6 s, a slow vibrato, a little breath
+//            noise, and a long tail that sags a little in pitch as the breath runs out
 // Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent
 // (a loop's end runs on into its start instead: IsLoop).
 //
@@ -92,6 +98,8 @@ enum class Sound : int {
     IkazuchiCrackle, IkazuchiCrack, IkazuchiThunder,
     // Bunshin, the shadow double.
     BunshinAppear, BunshinEcho, BunshinFade,
+    // The war horn (the challenge's call).
+    WarHorn,
     Count
 };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
@@ -135,6 +143,7 @@ inline const char* Name(Sound s) {
         case Sound::BunshinAppear: return "bunshin_appear";
         case Sound::BunshinEcho: return "bunshin_echo";
         case Sound::BunshinFade: return "bunshin_fade";
+        case Sound::WarHorn: return "war_horn";
         default: return "?";
     }
 }
@@ -184,6 +193,7 @@ inline constexpr float kIkazuchiThunderS = 3.5f;
 inline constexpr float kBunshinAppearS = 0.9f;
 inline constexpr float kBunshinEchoS = 0.5f;
 inline constexpr float kBunshinFadeS = 1.0f;
+inline constexpr float kWarHornS = 2.6f;  // the war horn (its blow, its tail)
 inline constexpr float kBambooS = 0.4f;  // a stalk cut through (Walkup.h: the stand cut in normal play)
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
@@ -1402,6 +1412,68 @@ inline std::vector<float> BunshinFade() {
     return b;
 }
 
+// The war horn: three saws (polyBLEP, so no aliasing) at kWarHornHz and a few cents either side, a
+// sine an octave under for weight, through two one-pole low passes whose cutoff follows the breath
+// (kWarHornDullHz at rest to kWarHornBrightHz full: brass brightens as it gets louder). The pitch
+// scoops up from 8% flat in 0.25 s (the lips finding the note), a 4.5 Hz vibrato comes in after
+// 0.8 s, and the last second sags 3% as the breath runs out. The breath swells in over 0.6 s, holds
+// to 1.6 s, then dies away (0.4 s), with a little band-passed breath noise over it all.
+inline constexpr double kWarHornHz = 98.0;  // G2
+inline constexpr double kWarHornDetune[3] = {1.0, 1.0035, 0.9968};
+inline constexpr float kWarHornDullHz = 220.0f;
+inline constexpr float kWarHornBrightHz = 1900.0f;
+inline double WarHornBreath(double t) {
+    if (t < 0.0) return 0.0;
+    if (t < 0.6) {
+        const double u = t / 0.6;
+        return u * u * (3.0 - 2.0 * u);  // a smooth swell
+    }
+    if (t < 1.6) return 1.0 - 0.08 * (t - 0.6);  // held, easing a little
+    return 0.92 * std::exp(-(t - 1.6) / 0.4);
+}
+inline std::vector<float> WarHorn() {
+    std::vector<float> b(static_cast<size_t>(Samples(kWarHornS)));
+    Noise noise;
+    noise.s = 0x4A0A1u;
+    LowPass tone1, tone2;
+    BandPass breath;
+    double phase[3] = {0.0, 0.31, 0.67};
+    double sub = 0.0;
+    const auto blep = [](double p, double dp) {  // polyBLEP: the saw's step smoothed
+        if (p < dp) {
+            const double x = p / dp;
+            return x + x - x * x - 1.0;
+        }
+        if (p > 1.0 - dp) {
+            const double x = (p - 1.0) / dp;
+            return x * x + x + x + 1.0;
+        }
+        return 0.0;
+    };
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double env = WarHornBreath(t);
+        const double scoop = t < 0.25 ? 0.92 + 0.08 * std::sin(0.5 * 3.141592653589793 * t / 0.25) : 1.0;
+        const double sag = t > 1.6 ? 1.0 - 0.03 * std::fmin(1.0, (t - 1.6) / 1.0) : 1.0;
+        const double vib = 1.0 + 0.004 * std::fmin(1.0, std::fmax(0.0, (t - 0.8) / 0.4)) * std::sin(kTwoPi * 4.5 * t);
+        const double hz = kWarHornHz * scoop * sag * vib;
+        double saw = 0.0;
+        for (int v = 0; v < 3; ++v) {
+            const double dp = hz * kWarHornDetune[v] / kRate;
+            phase[v] += dp;
+            if (phase[v] >= 1.0) phase[v] -= 1.0;
+            saw += (2.0 * phase[v] - 1.0) - blep(phase[v], dp);
+        }
+        sub += kTwoPi * 0.5 * hz / kRate;
+        const float cutoff = kWarHornDullHz + (kWarHornBrightHz - kWarHornDullHz) * static_cast<float>(env * env);
+        const float bright = tone2.Step(tone1.Step(static_cast<float>(saw / 3.0), cutoff), cutoff);
+        const float air = breath.Step(noise.Next(), 1100.0f, 1.2f);
+        b[i] = static_cast<float>(env * (1.6 * bright + 0.35 * std::sin(sub)) + 0.04 * env * air);
+    }
+    Finish(&b, 0.8f, 0.25f);
+    return b;
+}
+
 inline std::vector<float> Render(Sound s) {
     switch (s) {
         case Sound::Tick1: return Tick(1);
@@ -1441,6 +1513,7 @@ inline std::vector<float> Render(Sound s) {
         case Sound::BunshinAppear: return BunshinAppear();
         case Sound::BunshinEcho: return BunshinEcho();
         case Sound::BunshinFade: return BunshinFade();
+        case Sound::WarHorn: return WarHorn();
         default: return {};
     }
 }
@@ -1485,6 +1558,7 @@ inline float LengthS(Sound s) {
         case Sound::BunshinAppear: return kBunshinAppearS;
         case Sound::BunshinEcho: return kBunshinEchoS;
         case Sound::BunshinFade: return kBunshinFadeS;
+        case Sound::WarHorn: return kWarHornS;
         default: return 0.0f;
     }
 }

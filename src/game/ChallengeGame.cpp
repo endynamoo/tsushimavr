@@ -25,6 +25,7 @@
 #include "game/TerritoryGame.h"
 #include "game/GameSound.h"
 #include "game/IaiGame.h"
+#include "game/JutsuSound.h"
 #include "game/RealHit.h"
 #include "game/SkillTreeGame.h"
 #include "game/SneakNotice.h"
@@ -75,6 +76,11 @@ bool g_alertWaiting = false;
 // Oni wave's call (the game's thread), the terror's stumbles (the game's thread).
 WarHorn g_horn;                    // the pose job's
 std::atomic<bool> g_hornWaiting{false};
+// The game's thread's: the alarm held after a blow (HornHold), where it was blown, how often the
+// game had put the alarm back.
+HornHold g_hornHold;
+float g_hornAt[3] = {};
+int g_hornRewrites = 0;
 std::atomic<bool> g_oniWaiting{false};
 struct Scared {
     uintptr_t who = 0;
@@ -147,8 +153,8 @@ void LogSettings(const Settings& s, bool exists) {
         Log("%s: the chain-slash: OFF (`chain off`): only draws and pulls flash", kName);
     }
     Log("%s: the war horn: %s; the Oni wave: %s; the terror: %s", kName,
-        s.horn ? "ON: raise the scabbard or the sword over the head (or rest the thumb on the thumb "
-                 "rest), then clap: the game's alarm on every encounter within the horn's reach"
+        s.horn ? "ON: hold a free hand (not the katana's) to the lips for a second, the other hand away: "
+                 "the horn sounds, and the game's alarm goes on every encounter within its reach"
                : "OFF (`horn off`)",
         s.oni ? "ON: a challenge in a fortified place calls its Oni garrison and its leader; beat "
                 "them to free it"
@@ -351,58 +357,53 @@ bool ThumbRestBeat(const Gesture& g, const Settings& s, bool* fired) {
 }
 
 // The war horn (ChallengeOverhaul.h WarHorn), each image of the pose job.
-void HornStep(const Gesture& g, const Settings& s, bool thumbFired) {
+// The blow: a free hand (not the drawn katana's) held at the lips, the other hand away from it
+// (HornHand), for kBlowHoldMs. No raise over the head and no clap (both fired in fights: bout 377).
+void HornStep(const Gesture& g, const Settings& s) {
     HornInput in;
     in.now = GetTickCount64();
     in.on = s.on && s.horn;
     in.everyMs = s.hornEveryMs;
-    in.thumbRest = thumbFired;
-    float hand[2][3] = {}, q[4] = {}, head[3] = {};
-    const bool known[2] = {xr::HandPose(0, hand[0], q), xr::HandPose(1, hand[1], q)};
-    const bool headKnown = xr::HeadPose(head, q);
-    in.handsKnown = known[0] && known[1];
-    if (in.handsKnown) {
-        const float d[3] = {hand[0][0] - hand[1][0], hand[0][1] - hand[1][1], hand[0][2] - hand[1][2]};
-        in.apartCm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * 100.0f;
-    }
-    int raisedBy = -1;  // 0 the scabbard's hand, 1 the katana's
-    if (headKnown) {
-        if (g.scabbard && known[0] && RaisedOverHead(hand[0], head)) raisedBy = 0;
-        const int k = g.katanaSide;
-        if (raisedBy < 0 && g.drawn && (k == 0 || k == 1) && known[k] && RaisedOverHead(hand[k], head)) {
-            raisedBy = 1;
-        }
-    }
-    in.raised = raisedBy >= 0;
-    in.bothTriggers = xr::TriggerHeld(0) && xr::TriggerHeld(1);
+    HornPose pose;
+    float q[4] = {};
+    pose.known[0] = xr::HandPose(0, pose.hand[0], q);
+    pose.known[1] = xr::HandPose(1, pose.hand[1], q);
+    pose.headKnown = xr::HeadPose(pose.head, pose.headQ);
+    pose.katanaSide = g.drawn && (g.katanaSide == 0 || g.katanaSide == 1) ? g.katanaSide : -1;
+    in.hand = in.on ? HornHand(pose) : -1;
     const HornOutput out = g_horn.Update(in);
+    const char* side = out.hand == 0 ? "left" : "right";
     switch (out.event) {
         case HornEvent::Armed:
-            xr::CuePulse(0.25f, 40);  // a light tick: now clap
-            Log("%s: the war horn ARMED by %s%s: clap within %.0f s", kName, ArmedName(out.by),
-                out.by == Armed::Raise ? (raisedBy == 0 ? " (the scabbard)" : " (the sword)") : "",
-                kArmMs / 1000.0);
+            xr::CuePulse(0.25f, 40);  // a light tick: keep it there
+            Log("%s: the war horn ARMED: the %s hand at the lips%s, the other away; hold it %.1f s more "
+                "to blow",
+                kName, side, g.scabbard && out.hand == 0 ? " (the scabbard's)" : "",
+                (kBlowHoldMs - out.heldMs) / 1000.0);
             break;
         case HornEvent::Lapsed:
-            Log("%s: the war horn: no clap within %.0f s of %s: not blown", kName, kArmMs / 1000.0,
-                ArmedName(out.by));
+            Log("%s: the war horn: the %s hand lowered after %.2f s at the lips (%.1f s blows it): not blown",
+                kName, side, out.heldMs / 1000.0, kBlowHoldMs / 1000.0);
             break;
         case HornEvent::TooSoon:
             xr::CuePulse(0.3f, 50);
-            Log("%s: the war horn: a clap (%.0f cm/s) after %s, but the last horn was too recent: the "
-                "next in %.0f s",
-                kName, out.closing, ArmedName(out.by), out.waitMs / 1000.0);
+            Log("%s: the war horn: held to the lips (the %s hand, %.2f s), but the last horn was too recent: "
+                "the next in %.0f s",
+                kName, side, out.heldMs / 1000.0, out.waitMs / 1000.0);
             break;
         case HornEvent::Blown: {
             xr::CuePulse(1.0f, 400);  // long and strong, both hands: the horn
+            // The horn's own sound (JutsuSynth.h Sound::WarHorn: synthesized, no recorded audio),
+            // toward the hand that holds it; the jutsu sounds' voices and volume.
+            jutsusound::Post(jutsusynth::Sound::WarHorn, 1.0f, jutsusynth::PanFor(out.hand));
             static debugtools::NearFoe listed[kMostFoes];
             debugtools::FoeCount counted;
             const int n = debugtools::AllFoesNear(listed, kMostFoes, s.hornM * 100.0f, &counted);
             g_hornWaiting.store(true, std::memory_order_release);
-            Log("%s: the WAR HORN blown (%s, then a clap at %.0f cm/s): %d living foe(s) listed within %.0f "
-                "m (the census had %d, the world's list %d); the game's alarm goes to every encounter "
-                "there, and its spotting is forced for %.0f s",
-                kName, ArmedName(out.by), out.closing, n, s.hornM, counted.roster, counted.world,
+            Log("%s: the WAR HORN blown (the %s hand at the lips %.2f s; its sound posted): %d living foe(s) "
+                "listed within %.0f m (the census had %d, the world's list %d); the game's alarm goes to every "
+                "encounter there, and its spotting is forced for %.0f s",
+                kName, side, out.heldMs / 1000.0, n, s.hornM, counted.roster, counted.world,
                 kHornHearMs / 1000.0);
             break;
         }
@@ -464,7 +465,7 @@ bool ThumbRest(const Gesture& g) {
     const Settings s = Current();
     bool fired = false;
     const bool asked = ThumbRestBeat(g, s, &fired);
-    HornStep(g, s, fired);
+    HornStep(g, s);
     return asked;
 }
 
@@ -781,10 +782,33 @@ void OverhaulStep() {
                 Log("%s: the war horn: the alarm NOT raised (%s); the spotting is forced for %.0f s", kName,
                     r.why, kHornHearMs / 1000.0);
             } else {
+                for (int i = 0; i < 3; ++i) g_hornAt[i] = at[i];
+                g_hornHold.Start(GetTickCount64());
+                g_hornRewrites = 0;
                 Log("%s: the war horn HEARD: the game's alarm critical on %d encounter(s) within %.0f m (%d "
-                    "already alarmed); their camps come at the onryō; the spotting forced for %.0f s",
-                    kName, r.raised, s.hornM, r.already, kHornHearMs / 1000.0);
+                    "already alarmed); their camps come at the onryō; the spotting forced and the alarm held "
+                    "(written again each %.0f s) for %.0f s",
+                    kName, r.raised, s.hornM, r.already, kHornHoldEveryMs / 1000.0, kHornHearMs / 1000.0);
             }
+        }
+    }
+    // The alarm held (ChallengeOverhaul.h HornHold): the game puts back an alarm written while
+    // nobody there is aware of the onryō (bout 407), so it is written again while the horn holds.
+    {
+        const uint64_t now = GetTickCount64();
+        if (g_hornHold.Due(now)) {
+            const fortress::AlarmResult r = fortress::RaiseAlarmNear(g_hornAt, s.hornM * 100.0f, 3);
+            if (r.ready && r.raised > 0) {
+                ++g_hornRewrites;
+                Log("%s: the war horn: %d encounter(s) had fallen back from critical (%d still alarmed): "
+                    "raised again", kName, r.raised, r.already);
+            }
+        }
+        if (g_hornHold.End(now)) {
+            Log("%s: the war horn's hold over: the alarm fell back and was raised again %d time(s) in %.0f s; "
+                "the highest alarm within %.0f m now %d (3 critical, -1 none)",
+                kName, g_hornRewrites, kHornHearMs / 1000.0, s.hornM,
+                fortress::AlarmNear(g_hornAt, s.hornM * 100.0f));
         }
     }
     if (g_oniWaiting.exchange(false, std::memory_order_acq_rel)) {
