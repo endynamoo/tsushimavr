@@ -469,6 +469,28 @@ intptr_t GroupOf(uintptr_t pawn, uintptr_t def, uint64_t hash) {
     return 0;
 }
 
+// The record of another row with the same name that has parts, when `record` (the row GroupOf and
+// the game's FindGroup land on) has none; 0 when there is none. A name listed twice in the index
+// (her two shoulder pieces, HeroineLooks.h) has an empty twin row, and the binary search lands on
+// the empty one for the left piece: the pieces line reads the twin so it says what is drawn.
+uintptr_t TwinWithParts(uintptr_t def, uint64_t hash, uintptr_t record) {
+    uint16_t range[2] = {0, 0};
+    if (!record || !Read(record, range, sizeof(range)) || range[0] < range[1]) return 0;
+    const uintptr_t groups = Get<uintptr_t>(def + kGroups, 0);
+    const int32_t n = Get<int32_t>(def + kGroupCount, -1);
+    if (!groups || n <= 0 || n > kMostGroups) return 0;
+    const uintptr_t index = groups + static_cast<uintptr_t>(n) * kGroupSize;
+    for (int i = 0; i < n; ++i) {
+        uint64_t at = 0;
+        if (!Read(index + static_cast<uintptr_t>(i) * 16, &at, sizeof(at))) return 0;
+        if (at != hash) continue;
+        const uintptr_t other = Get<uintptr_t>(index + static_cast<uintptr_t>(i) * 16 + 8, 0);
+        uint16_t r[2] = {0, 0};
+        if (other && other != record && Read(other, r, sizeof(r)) && r[0] < r[1]) return other;
+    }
+    return 0;
+}
+
 // -1: not read.
 int Removed(uintptr_t pawn, uintptr_t record) {
     const uint16_t bit = Get<uint16_t>(record + kGroupBit, 0xFFFF);
@@ -609,7 +631,7 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
         }
     };
     // The heroine's model (her face a group of it): her own list of head pieces (HeroineView.h
-    // kHeadPieces, 67: her face, brows, hairs, masks, helmets, hats, bands, blindfolds); his name
+    // kHeadPieces, 68: her face, brows, hairs, masks, helmets, hats, bands, blindfolds); his name
     // rule would miss 11 of them. Else his meshes, then her face, brows and hairs (not on his).
     const bool her = GroupOf(pawn, def, GroupHash(kHeroineFace)) > 0;
     if (her) {
@@ -1036,10 +1058,13 @@ void CheckPieces(uintptr_t pawn) {
     for (const Entry& e : g_entries) {
         if (e.want.want != Want::Show || !e.record) continue;
         ++groups;
+        // A name listed twice: the row with the parts (TwinWithParts), as that one is drawn.
+        const uintptr_t twin = TwinWithParts(Get<uintptr_t>(pawn + kDefAt, 0), e.want.hash, e.record);
+        const uintptr_t record = twin ? twin : e.record;
         uint16_t range[2] = {0, 0};
-        Read(e.record, range, sizeof(range));
-        const int32_t children = Get<int32_t>(e.record + kGroupChildren, 0);
-        const int removed = Removed(pawn, e.record);
+        Read(record, range, sizeof(range));
+        const int32_t children = Get<int32_t>(record + kGroupChildren, 0);
+        const int removed = Removed(pawn, record);
         int count = 0, noMesh = 0, sim = 0, noBuffers = 0, noRows = 0;
         for (int p = range[0]; p < range[1] && p < partCount; ++p) {
             ++count;
@@ -1067,9 +1092,10 @@ void CheckPieces(uintptr_t pawn) {
         if (ok) ++drawn; else ++doubtful;
         if (each.size() < 1500) {
             char line[200];
-            std::snprintf(line, sizeof(line), "%s%s %s, %d part(s)%s, %d simulated%s%s%s", each.empty() ? "" : "; ",
-                          e.want.mesh.c_str(), removed == 1 ? "REMOVED again" : removed == 0 ? "shown" : "not read",
-                          count, noMesh ? " (some with no mesh)" : "", sim,
+            std::snprintf(line, sizeof(line), "%s%s%s %s, %d part(s)%s, %d simulated%s%s%s", each.empty() ? "" : "; ",
+                          e.want.mesh.c_str(), twin ? " (its twin row)" : "",
+                          removed == 1 ? "REMOVED again" : removed == 0 ? "shown" : "not read", count,
+                          noMesh ? " (some with no mesh)" : "", sim,
                           noRows ? " (NO palette rows for some)" : "",
                           noBuffers ? " (records with no particle buffers)" : "",
                           children > 0 ? ", with attached things" : "");

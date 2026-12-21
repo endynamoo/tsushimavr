@@ -117,7 +117,7 @@ inline constexpr ClassInfo kTable[] = {
     {.cls = Class::Kannagi, .id = "kannagi", .name = "Kannagi", .kanji = "\xE5\xB7\xAB", .meaning = "the medium",
      .school = School::Spirit, .style = "the warden", .passive = "Tamayobi",
      .passiveKanji = "\xE9\xAD\x82\xE5\x91\xBC\xE3\x81\xB3",
-     .passiveSays = "out of combat, Ki returns twice as fast", .lookHero = "ronin", .lookHer = "ronin",
+     .passiveSays = "out of combat, Ki returns twice as fast", .lookHero = "ronin", .lookHer = "guardian",
      .voice = "ronin", .icon = "school_spirit", .extras = {Ability::Gourd, Ability::Count, Ability::Count},
      .regenTimes = 2.0f, .passivePlain = "out of a fight, your Ki comes back twice as fast.", .gift = "hitodama",
      .giftRank = 2, .giftName = "Hitodama II (Shiry\xC5\x8D)"},

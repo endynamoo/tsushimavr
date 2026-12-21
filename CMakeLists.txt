@@ -4186,8 +4186,10 @@ target_compile_definitions(item_model_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMIN
 # The female samurai's data (src/game/HeroineLooks.h, HeroineView.h, HeroineVoice.h;
 # docs/FEMALE-SAMURAI.md section 7): her groups against the package's counts, her creator rows,
 # the plan of her groups, her head-hide list and eye offset, the voice pairing and the Masako probe.
-#   build\bin\heroine_data_selftest.exe
+# --install reads her package and her looks' meshes from an install (read only).
+#   build\bin\heroine_data_selftest.exe [--install <game dir>]
 tsv_selftest(heroine_data_selftest)
+target_compile_definitions(heroine_data_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe

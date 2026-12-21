@@ -735,10 +735,10 @@ void HeroineWiring() {
         his = his && a.list == b.list && a.count == b.count;
     }
     Check("wire: the hero's body reads his lists, every row", his);
-    Check("wire: her lists (Hair 10, Brows 6, Look 9, Mask 25, Helmet 12, Sounds; no Band)",
+    Check("wire: her lists (Hair 10, Brows 6, Look 8, Mask 25, Helmet 13, Sounds; no Band)",
           OptionsForBody("heroine", Row::Hair).count == 11 && OptionsForBody("heroine", Row::Beard).count == 7 &&
-              OptionsForBody("heroine", Row::Look).count == 10 && OptionsForBody("heroine", Row::Mask).count == 27 &&
-              OptionsForBody("heroine", Row::Helmet).count == 14 && OptionsForBody("heroine", Row::Sounds).count == 5 &&
+              OptionsForBody("heroine", Row::Look).count == 9 && OptionsForBody("heroine", Row::Mask).count == 27 &&
+              OptionsForBody("heroine", Row::Helmet).count == 15 && OptionsForBody("heroine", Row::Sounds).count == 5 &&
               OptionsForBody("heroine", Row::Band).count == 0 && OptionsForBody("heroine", Row::Brow).count == 0 &&
               OptionsForBody("heroine", Row::HerHair).count == 0);
     Look l;

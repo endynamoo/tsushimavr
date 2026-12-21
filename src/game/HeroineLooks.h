@@ -13,9 +13,9 @@
 //   Brows   (the Beard row's place: she has no beard) her 6 brow sets, numbered (Brows 1..6): the
 //           groups are named after face-scan actors, real people, so no player text uses them
 //   Look    her Legends outfits: Hunter (and its moss and raid themes), Samurai (and Ash, Blood,
-//           Ink), Ronin, Guardian; the crossover costume (another franchise's) never offered
+//           Ink), Guardian; the crossover costume (another franchise's) never offered
 //   Mask    the 24 shared masks, 3 of her own (25 options: her own Clan 3 and Elite replace his)
-//   Helmet  her 3 helmets, the Hunter's hats, headbands, a blindfold
+//   Helmet  her 3 helmets, the Ronin's hat, the Hunter's hats, headbands, a blindfold
 //   Sounds  as his (HeroineVoice.h: the Hunter's voice by default)
 // The face is one (jpf_01_head): no row.
 //
@@ -111,7 +111,11 @@ inline constexpr Group kGroups[] = {
     {"heroine_legends_ash", Kind::Outfit, 0x663A114BA3413046ULL, 12, 1},
     {"heroine_legends_blood", Kind::Outfit, 0x7FFF03D988D00D3AULL, 6, 1},
     {"heroine_legends_ink", Kind::Outfit, 0x663A18F8B5DC2BF8ULL, 24, 1},
-    {"heroine_ronin_armor_rank_2", Kind::Outfit, 0xF15FBAA6CBF70063ULL, 12, 1},
+    // Despite its name a HAT, not an outfit (read from the install, 2026-12-18: its two pieces sit
+    // 150..187 cm up, a 58 cm wide straw hat and a hood; nothing of it below her neck). As a Look
+    // it dressed her in the hat alone, her body unseen (the owner: "one armor look for the women
+    // doesnt work"): it is a Helmet option now.
+    {"heroine_ronin_armor_rank_2", Kind::Head, 0xF15FBAA6CBF70063ULL, 12, 1},
     {"heroine_sakai_armor_rank3_mask", Kind::Mask, 0xC70A60F8E7C14B5FULL, 6, 1},
     {"heroine_sakai_rank1_helmet_dynamics", Kind::Head, 0x385EEBB372CC7A4BULL, 6, 1},
     {"heroine_sakai_rank1_helmet", Kind::Head, 0x7C16FC7D67DE0294ULL, 12, 1},
@@ -149,6 +153,13 @@ inline constexpr Group kGroups[] = {
     // The Samurai costume: 85 parts, the two shoulder pieces among them (each also a group of one
     // part, listed twice in the index, the second row with none): very likely what hangs from
     // her chest's two shoulder helpers (566, 657), so the game can hide them on their own.
+    // The twin rows (read from the install, 2026-12-18): the costume's parts are 736..820; the
+    // left piece is part 736, the right 737 (1294 triangles each, mirrored). The game's FindGroup
+    // (+0x58D4E0, a binary search of the sorted index, as GroupOf) lands on the LEFT piece's
+    // empty row and on the right piece's full one, so AddGroup / RemoveGroup by the left name do
+    // nothing; the left piece shows with the costume (AddGroup shows the record's whole part
+    // range). Not a missing piece: "0 part(s)" in the pieces line was that empty row (the line
+    // now reads the twin with the parts).
     {"masako_costume", Kind::Outfit, 0xDAEC3700E80B0157ULL, 85, 1},
     {"masako_l_shoulder_armor", Kind::Outfit, 0x6DA61D3F890BEA18ULL, 1, 2},
     {"masako_r_shoulder_armor", Kind::Outfit, 0x74CEE94CD32CB646ULL, 1, 2},
@@ -302,8 +313,17 @@ inline constexpr Option kBrows[] = {
 //   - Samurai: masako_costume (85 parts, its shoulder pieces inside: named too, so the outfit
 //     sweep's hide never leaves them off) with masako_body_arms_elbow and _hands_gloved; Ash,
 //     Blood, Ink (12, 6, 24 parts) on top of it.
-//   - Ronin (12 parts) and Guardian (132): no arm pieces of their own name; the plain ones
-//     (jpf_body_arms_l/_r, ped_female_body_hands_l/_r).
+//   - Guardian (132): no arm pieces of its own name; the plain ones (jpf_body_arms_l/_r,
+//     ped_female_body_hands_l/_r).
+//   - No Ronin look: her only Ronin piece, heroine_ronin_armor_rank_2, is a hat (the Helmet row's
+//     Ronin hat 2). She has no body of her own under a look (no torso or leg group), so a look must
+//     show a whole outfit (kWholeOutfits); heroine_data_selftest checks every one does, and its
+//     --install check measures each look's pieces on the player's own install.
+// Read from the install (heroine_data_selftest --install, 2026-12-18), rest pose, cm up: the
+// Samurai costume 1..160, the Hunter costume 1..158, the Guardian costume 1..162; the Ash, Blood
+// and Ink pieces 116..170 and 10 to 18 cm off the costume (add-ons over it: pieces on the
+// chest, shoulders and back); the raid piece 10..162, mostly within 1 cm of the Hunter costume
+// (a layer over it [guess: a weathered skin, drawn over the costume]); the moss 4..157.
 #define TSV_HER_HUNTER                                                                               \
     "reiko_costume_upper_body reiko_costume_lower_body #EDE61A457479B209 reiko_body_arms reiko_body_hands " \
     "reiko_body_upper_arms"
@@ -319,12 +339,16 @@ inline constexpr Option kLooks[] = {
     {"samurai_ash", "Samurai Ash", TSV_HER_SAMURAI " heroine_legends_ash"},
     {"samurai_blood", "Samurai Blood", TSV_HER_SAMURAI " heroine_legends_blood"},
     {"samurai_ink", "Samurai Ink", TSV_HER_SAMURAI " heroine_legends_ink"},
-    {"ronin", "Ronin", "heroine_ronin_armor_rank_2 " TSV_HER_PLAIN_ARMS},
     {"guardian", "Guardian", "samurai_guardian_costume " TSV_HER_PLAIN_ARMS},
 };
 #undef TSV_HER_HUNTER
 #undef TSV_HER_SAMURAI
 #undef TSV_HER_PLAIN_ARMS
+
+// The groups that dress her whole body (feet to shoulders, read from the install as above): every
+// look shows at least one of them, as she has no body under them.
+inline constexpr const char* kWholeOutfits[] = {"masako_costume", "reiko_costume_upper_body",
+                                                "reiko_costume_lower_body", "samurai_guardian_costume"};
 
 // Mask: the creator's keys where his option is on her (a mask kept across a body change), her
 // own Clan 3 and Elite in place of his (her face's [guess from the names]), the beard-like half
@@ -361,13 +385,15 @@ inline constexpr Option kMasks[] = {
 
 // Helmet: option 1 hides every head piece. The Sakai clan's helmet is "Clan" as on him. The
 // Hunter's hats: rank 2 and 3 share `rank2_3` (a guess from the names, as his ranks) and show the
-// hair made for under the hat.
+// hair made for under the hat. The Ronin's hat (rank 2, as his `ronin_hat_2`): the hat and hood once
+// offered as a look.
 inline constexpr Option kHelmets[] = {
     {"game", "game's", ""},
     {"hidden", "hidden", ""},
     {"clan", "Clan", "heroine_sakai_rank1_helmet heroine_sakai_rank1_helmet_dynamics"},
     {"shimura", "Shimura", "heroine_shimura_rank3_helmet heroine_shimura_rank3_helmet_dynamics"},
     {"legends", "Legends", "heroine_samurai_helmet_rank_5_legends"},
+    {"ronin_hat_2", "Ronin hat 2", "heroine_ronin_armor_rank_2"},  // his key: kept across a body change
     {"hat_2", "Hunter hat 2",
      "heroine_archer_hat_rank2_3 heroine_archer_hat_rank2_straps heroine_archer_hat_rank2_strap_end "
      "heroine_archer_hat_hair"},
