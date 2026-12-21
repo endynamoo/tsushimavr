@@ -4228,6 +4228,10 @@ tsv_selftest(fallen_ragdoll_selftest)
 # the cooling and the clamp.
 #   build\bin\heat_selftest.exe
 tsv_selftest(heat_selftest)
+# The economy (src/game/Economy.h, docs/MACRO-LOOP.md 5): trades by region, production by phase,
+# the cap, Collect, the retake, a held raid and the fall cache, in the game's own craft items.
+#   build\bin\economy_selftest.exe
+tsv_selftest(economy_selftest)
 # The relief director (src/game/Reinforce.h, docs/MACRO-LOOP.md 3.2 and 8): reinforce.txt, no alarm
 # no relief, the clock, the wave sizes, the sources, the verdicts, the Relief caller's limits.
 #   build\bin\reinforce_selftest.exe
