@@ -321,6 +321,44 @@ void TestNormalUse() {
 
 }  // namespace
 
+// The war horn (ChallengeOverhaul.h, 2026-12-21): a free hand at the lips. The horse call's whistle,
+// the clap and the seals reach the mouth too.
+void TestHorn() {
+    gg::Guard w;
+    w.Note(gg::Owner::Whistle, gg::HandBit(0), 1000);
+    Check("horn: the whistle (either hand) holds the horn off", w.HeldOff(gg::Gesture::Horn, -1, 1010) == gg::Owner::Whistle);
+    w.Note(gg::Owner::Whistle, 0, 1100);
+    Check("horn: ... and 0.5 s after", w.HeldOff(gg::Gesture::Horn, -1, 1500) == gg::Owner::Whistle &&
+                                       w.HeldOff(gg::Gesture::Horn, -1, 1700) == kNone);
+    gg::Guard c;
+    c.Note(gg::Owner::Clap, gg::kBoth, 1000);
+    Check("horn: the clap holds the horn off", c.HeldOff(gg::Gesture::Horn, -1, 1010) == gg::Owner::Clap);
+    gg::Guard s;
+    s.Note(gg::Owner::Seal, gg::HandBit(1), 1000);
+    Check("horn: a seal holds the horn off", s.HeldOff(gg::Gesture::Horn, -1, 1010) == gg::Owner::Seal);
+    gg::Guard h;
+    h.Note(gg::Owner::Horn, gg::HandBit(0), 1000);
+    Check("horn: held, it holds off the horse call", h.HeldOff(gg::Gesture::HorseCall, -1, 1010) == gg::Owner::Horn);
+    Check("horn: ... and the clap and seals", h.HeldOff(gg::Gesture::Signs, -1, 1010) == gg::Owner::Horn);
+    Check("horn: ... not the map, a gadget or the focus grip",
+          h.HeldOff(gg::Gesture::MapScroll, 0, 1010) == kNone && h.HeldOff(gg::Gesture::Gadget, 0, 1010) == kNone &&
+              h.HeldOff(gg::Gesture::FocusGrip, 0, 1010) == kNone);
+    h.Note(gg::Owner::Horn, 0, 1100);
+    Check("horn: lowered, the horse call is free at once", h.HeldOff(gg::Gesture::HorseCall, -1, 1100) == kNone);
+    Check("horn: free fists and Mushin's stance never hold it", [] {
+        gg::Guard f;
+        f.Note(gg::Owner::Fists, gg::kBoth, 1000);
+        f.Note(gg::Owner::Blade, gg::kBoth, 1000);
+        return f.HeldOff(gg::Gesture::Horn, -1, 1010) == kNone;
+    }());
+    Check("horn: names", std::string(gg::OwnerName(gg::Owner::Horn)).find("horn") != std::string::npos &&
+                             std::string(gg::GestureName(gg::Gesture::Horn)) == "the war horn");
+    gg::Guard off;
+    off.Set(gg::Parse("gesture_guard off"));
+    off.Note(gg::Owner::Whistle, gg::kBoth, 1000);
+    Check("horn: the guard off holds nothing", off.HeldOff(gg::Gesture::Horn, -1, 1010) == kNone);
+}
+
 int main() {
     TestRules();
     TestBlade();
@@ -328,6 +366,7 @@ int main() {
     TestClapAndHorse();
     TestIbukiAndMap();
     TestNormalUse();
+    TestHorn();
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
 }

@@ -90,10 +90,18 @@ struct HornPose {
     bool known[2] = {false, false};
     float hand[2][3] = {};
     int katanaSide = -1;  // the hand holding the drawn katana (0 left, 1 right), -1 none
+    // 2026-12-21 (the coordinator's review: the horse call's whistle and the gourd's drink are at the
+    // mouth too): the hand must hold nothing (CameraProbe.h HandFree: no weapon, scabbard, gadget,
+    // pull or rein; a gourd held to drink is not a horn) and its thumb must be OFF its rest or stick
+    // (the whistle is the thumb on it at the mouth). `heldOff`: the gesture guard (GestureGuard.h
+    // Gesture::Horn) says the clap, a seal or the whistle has the hands.
+    bool free[2] = {true, true};
+    bool thumbDown[2] = {false, false};
+    bool heldOff = false;
 };
 
 // Why no hand blows the horn on this image (for the log and the tests).
-enum class NoHorn : uint8_t { None, NotTracked, NotAtLips, KatanaHand, HandsTogether };
+enum class NoHorn : uint8_t { None, NotTracked, NotAtLips, KatanaHand, HandsTogether, Holding, ThumbDown, HeldOff };
 
 inline const char* NoHornName(NoHorn n) {
     switch (n) {
@@ -102,14 +110,19 @@ inline const char* NoHornName(NoHorn n) {
         case NoHorn::NotAtLips: return "no hand at the mouth";
         case NoHorn::KatanaHand: return "only the katana's hand at the mouth";
         case NoHorn::HandsTogether: return "the hands together (a two-handed grip)";
+        case NoHorn::Holding: return "the hand at the mouth holds something (a gadget, the gourd, a weapon)";
+        case NoHorn::ThumbDown: return "the thumb on its rest (the horse call's whistle)";
+        case NoHorn::HeldOff: return "the gesture guard: the clap, a seal or the whistle has the hands";
     }
     return "?";
 }
 
 // The hand that holds the horn to the lips on this image (0 left, 1 right), or -1 and why not:
-// both hands and the head tracked, a hand at the mouth that is not the katana's, the other hand
-// kApartCm away or more.
-inline int HornHand(const HornPose& p, NoHorn* why = nullptr) {
+// both hands and the head tracked, a hand at the mouth that is not the katana's, holds nothing and
+// has its thumb off the rest, the other hand kApartCm away or more, and the gesture guard not
+// holding it off. `holding`: the hand already holding the horn (WarHorn::holding()): the guard
+// never takes it away (whichever began first keeps the hands).
+inline int HornHand(const HornPose& p, NoHorn* why = nullptr, int holding = -1) {
     NoHorn no = NoHorn::NotAtLips;
     int hand = -1;
     if (!p.headKnown || !p.known[0] || !p.known[1]) {
@@ -123,6 +136,12 @@ inline int HornHand(const HornPose& p, NoHorn* why = nullptr) {
                 if (no == NoHorn::NotAtLips) no = NoHorn::KatanaHand;  // a grip's reason comes first
             } else if (!(apart >= kApartCm)) {
                 no = NoHorn::HandsTogether;
+            } else if (!p.free[k]) {
+                no = NoHorn::Holding;
+            } else if (p.thumbDown[k]) {
+                no = NoHorn::ThumbDown;
+            } else if (p.heldOff && k != holding) {
+                no = NoHorn::HeldOff;
             } else {
                 hand = k;
                 no = NoHorn::None;
@@ -210,6 +229,8 @@ public:
         return out;
     }
     bool armed() const { return armed_ && !spent_; }
+    // The hand at the lips now (from the first image there, armed or not), -1 none.
+    int holding() const { return lipsAt_ ? hand_ : -1; }
 
 private:
     uint64_t lipsAt_ = 0;

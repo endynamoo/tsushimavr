@@ -16,7 +16,9 @@
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/CameraProbe.h"
 #include "game/FortressGame.h"
+#include "game/GestureGuard.h"
 #include "game/FortressReactGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/KnockDown.h"
@@ -370,7 +372,28 @@ void HornStep(const Gesture& g, const Settings& s) {
     pose.known[1] = xr::HandPose(1, pose.hand[1], q);
     pose.headKnown = xr::HeadPose(pose.head, pose.headQ);
     pose.katanaSide = g.drawn && (g.katanaSide == 0 || g.katanaSide == 1) ? g.katanaSide : -1;
-    in.hand = in.on ? HornHand(pose) : -1;
+    // Not the gourd at the mouth or the horse call's whistle (the thumb on its rest), and not while the
+    // clap, a seal or the whistle has the hands (GestureGuard.h); held, it holds them off in turn.
+    for (int k = 0; k < 2; ++k) {
+        pose.free[k] = camera::HandFree(k);
+        pose.thumbDown[k] = xr::HornThumbDown(k) == 1;
+    }
+    const int heldBy = xr::HornHeldOffBy();
+    pose.heldOff = heldBy >= 0 && heldBy < gestureguard::kOwners;
+    NoHorn why = NoHorn::None;
+    in.hand = in.on ? HornHand(pose, &why, g_horn.holding()) : -1;
+    xr::NoteHornHands(in.hand >= 0 ? gestureguard::HandBit(in.hand) : 0);
+    // A hand at the lips kept from the horn by the gesture guard: told once a hold.
+    static bool toldHeldOff = false;
+    if (why == NoHorn::HeldOff) {
+        if (!toldHeldOff) {
+            Log("%s: the war horn held off by %s (a hand at the lips): no horn until it lets go", kName,
+                gestureguard::OwnerName(static_cast<gestureguard::Owner>(heldBy)));
+        }
+        toldHeldOff = true;
+    } else {
+        toldHeldOff = false;
+    }
     const HornOutput out = g_horn.Update(in);
     const char* side = out.hand == 0 ? "left" : "right";
     switch (out.event) {

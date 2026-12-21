@@ -177,7 +177,9 @@ out, either hand) in front of your mouth, under the headset, with the other hand
 away, for a second. After 0.2 s a light tick says it is armed; at 1 s the horn sounds (a low,
 synthesized horn, played with the jutsu sounds and their volume) and both hands buzz. Lower it
 sooner and nothing happens. The katana's hand, both hands on a hilt, a swing passing the face and a
-hand over the head never count (the old gesture, a raise over the head and a clap, fired by
+hand over the head never count; nor a hand holding anything (the gourd at the mouth, a gadget),
+a thumb on its rest or stick (that is the horse call's whistle), or while the jutsu clap, a seal or
+the whistle has the hands (the gesture guard, GestureGuard.h; a horn held holds them off in turn) (the old gesture, a raise over the head and a clap, fired by
 accident in fights: bout 377). No microphone is used. Every enemy within 200 m
 hears it: the game's own alarm setter raises every encounter with a member there to critical (3),
 and the game's spotting is forced for 20 s (sneak.txt's forced notice), so the camps near come at

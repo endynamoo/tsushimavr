@@ -930,7 +930,7 @@ void Feed(WarHorn& h, const HornPose& p, uint64_t* t, uint64_t ms, Seen* seen, b
         HornInput in;
         in.now = *t;
         in.on = on;
-        in.hand = HornHand(p);
+        in.hand = HornHand(p, nullptr, h.holding());
         const HornOutput out = h.Update(in);
         if (out.event == HornEvent::Armed) ++seen->armed;
         if (out.event == HornEvent::Blown) ++seen->blown;
@@ -989,6 +989,34 @@ void TestWarHorn() {
         Feed(h, Pose(chest, overHead, 1), &t, 400, &seen);   // the swing again
         Check("horn: bout 377's swings and two-handed grips arm nothing",
               seen.armed == 0 && seen.blown == 0 && seen.tooSoon == 0 && seen.lapsed == 0);
+    }
+    // The other gestures at the mouth (the coordinator's review, 2026-12-21).
+    {
+        HornPose whistle = Pose(mouth, side, 1);
+        whistle.thumbDown[0] = true;  // the horse call: the thumb on its rest at the mouth
+        Check("horn: the horse call's whistle is not the horn", HornHand(whistle, &why) == -1 && why == NoHorn::ThumbDown);
+        HornPose gourd = Pose(mouth, side, 1);
+        gourd.free[0] = false;  // the gourd (or any gadget) held to the mouth
+        Check("horn: the gourd at the mouth is not the horn", HornHand(gourd, &why) == -1 && why == NoHorn::Holding);
+        HornPose clap = Pose(mouth, side, 1);
+        clap.heldOff = true;  // the gesture guard: the clap, a seal or the whistle has the hands
+        Check("horn: held off by the guard", HornHand(clap, &why) == -1 && why == NoHorn::HeldOff);
+        Check("horn: the guard never takes a horn already held", HornHand(clap, &why, 0) == 0 && why == NoHorn::None);
+        Check("horn: a clap's palms together at the mouth are no horn",
+              HornHand(Pose(mouth, mouthR, -1), &why) == -1 && why == NoHorn::HandsTogether);
+        WarHorn h;
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, whistle, &t, 2500, &seen);
+        Feed(h, gourd, &t, 2500, &seen);
+        Feed(h, clap, &t, 2500, &seen);
+        Check("horn: the whistle, the gourd and a clap held 2.5 s each arm nothing",
+              seen.armed == 0 && seen.blown == 0 && seen.lapsed == 0);
+        Feed(h, Pose(chest, side, 1), &t, 300, &seen);
+        Feed(h, Pose(mouth, side, 1), &t, 400, &seen);  // the deliberate horn: free, thumb off
+        Feed(h, clap, &t, kBlowHoldMs, &seen);           // a seal noted after it began: the horn keeps the hand
+        Check("horn: a free hand, thumb off, still blows (the guard after it does not take it)",
+              seen.armed == 1 && seen.blown == 1);
     }
     // A free hand swinging past the mouth (100 ms there): nothing, not even a lapse.
     {
