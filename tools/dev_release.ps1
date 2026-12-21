@@ -36,8 +36,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# MSBuild's helper processes outlive the build for minutes, and Start-Process -Wait waits
-# for them too: without this, each build sat idle for about 15 minutes after it finished.
+# MSBuild's helper processes outlive the build for minutes. Invoke-Logged no longer waits for them
+# (2026-12-21), but fewer leftovers is still tidier.
 $env:MSBUILDDISABLENODEREUSE = '1'
 $repo = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $repo 'build\release'
@@ -50,17 +50,63 @@ $loaderUrl = 'https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/downloa
 $loaderZipSha = 'aed4a9ed3fe76cbd5ae7e62a25eccafdd05e0b5b585ff1995e51455ff387a4fb'
 $loaderDllSha = 'aefcb1f8f74bf998c3f0ccf1576174da31bdb07ee37fb332aca184842bb97ffb'
 
-function Step([string]$text) { Write-Host "== $text" -ForegroundColor Cyan }
+# Each step reports how long the one before it took. On GitHub Actions the times are notes on
+# the run too (anyone can read those, signed in or not).
+$script:stepName = $null
+$script:stepClock = [Diagnostics.Stopwatch]::StartNew()
+function Note-Time([string]$what, [double]$seconds) {
+    $line = '{0}: {1:N0} s' -f $what, $seconds
+    Write-Host "   ($line)" -ForegroundColor DarkGray
+    if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Time::$line" }
+}
+# CMake's own profile of a configure (--profiling-format=google-trace): the slowest commands, as
+# notes. It showed GitHub's configure taking 19 s while the step took ~920 s (the wait, above).
+function Note-SlowConfigure([string]$path, [int]$count = 12) {
+    $events = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $spans = New-Object System.Collections.Generic.List[object]
+    $open = @{}
+    foreach ($e in $events) {
+        $what = ("$($e.name) $($e.args.functionArgs)" -replace '\s+', ' ').Trim()
+        if ($what.Length -gt 90) { $what = $what.Substring(0, 90) + '...' }
+        $where = "$($e.args.location)" -replace '^.*[\\/]src[\\/]', ''
+        if ($e.ph -eq 'X') { $spans.Add([pscustomobject]@{ Ms = $e.dur / 1000.0; What = $what; Where = $where }) }
+        elseif ($e.ph -eq 'B') {
+            if (-not $open.ContainsKey($e.tid)) { $open[$e.tid] = New-Object System.Collections.Stack }
+            $open[$e.tid].Push([pscustomobject]@{ Ts = $e.ts; What = $what; Where = $where })
+        } elseif ($e.ph -eq 'E' -and $open.ContainsKey($e.tid) -and $open[$e.tid].Count -gt 0) {
+            $b = $open[$e.tid].Pop()
+            $spans.Add([pscustomobject]@{ Ms = ($e.ts - $b.Ts) / 1000.0; What = $b.What; Where = $b.Where })
+        }
+    }
+    foreach ($s in ($spans | Sort-Object Ms -Descending | Select-Object -First $count)) {
+        $line = '{0:N1} s  {1}  ({2})' -f ($s.Ms / 1000.0), $s.What, $s.Where
+        Write-Host "   configure: $line" -ForegroundColor DarkGray
+        if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Configure::$line" }
+    }
+}
+
+function Step([string]$text) {
+    if ($script:stepName) { Note-Time $script:stepName $script:stepClock.Elapsed.TotalSeconds }
+    $script:stepName = $text
+    $script:stepClock.Restart()
+    if ($text) { Write-Host "== $text" -ForegroundColor Cyan }
+}
 
 function Quote([string]$arg) { if ($arg -match '[\s"]') { '"' + $arg.Replace('"', '\"') + '"' } else { $arg } }
 
 # Runs a program with its output in a log. Returns its exit code.
+# Waits for the program itself, not with Start-Process -Wait: in Windows PowerShell that waits for
+# every process the program leaves behind too (the compiler checks' build helpers kept configure
+# waiting ~15 minutes on GitHub after CMake had finished in 19 s) and polls about once a second
+# (399 self-tests took 414 s instead of about 60). Reading Handle first keeps ExitCode readable.
 function Invoke-Logged([string]$exe, [string[]]$arguments, [string]$log) {
     $line = ($arguments | ForEach-Object { Quote $_ }) -join ' '
-    $options = @{ FilePath = $exe; NoNewWindow = $true; Wait = $true; PassThru = $true
+    $options = @{ FilePath = $exe; NoNewWindow = $true; PassThru = $true
                   RedirectStandardOutput = $log; RedirectStandardError = "$log.err" }
     if ($line) { $options.ArgumentList = $line }
     $p = Start-Process @options
+    $null = $p.Handle
+    $p.WaitForExit()
     return $p.ExitCode
 }
 
@@ -175,8 +221,19 @@ if ($existing -and -not $Force) {
     if ($Tag -match '^v(\d+\.\d+\.\d+)') { $configure += "-DTSUSHIMAVR_VERSION=$($Matches[1])" }
     $configure += "-DTSUSHIMAVR_COMMIT=$short"
     if ($OpenXrSource) { $configure += "-DFETCHCONTENT_SOURCE_DIR_OPENXR=$OpenXrSource" }
+    $profile = Join-Path $work 'configure-profile.json'
+    # Opt-in (TSV_PROFILE_CONFIGURE=1): it found the 15-minute wait (Invoke-Logged), and GitHub shows
+    # only 10 notes a step, so on every run it would push the step times out.
+    if ($env:TSV_PROFILE_CONFIGURE) {
+        $configure += "--profiling-output=$profile"
+        $configure += '--profiling-format=google-trace'
+    }
     $code = Invoke-Logged 'cmake' $configure (Join-Path $work 'configure.log')
     if ($code -ne 0) { throw "CMake failed: see $work\configure.log" }
+    if (Test-Path -LiteralPath $profile) {
+        try { Note-SlowConfigure $profile } catch { Write-Host "   (the configure profile could not be read: $_)" }
+    }
+    Note-Time 'Configure' $script:stepClock.Elapsed.TotalSeconds
     $code = Invoke-Logged 'cmake' @('--build', $build, '--config', 'Release', '--parallel') (Join-Path $work 'build.log')
     if ($code -ne 0) { throw "The build failed: see $work\build.log" }
     $bin = Join-Path $build 'bin'
@@ -186,7 +243,9 @@ if ($existing -and -not $Force) {
     $failed = 0
     foreach ($test in Get-ChildItem -LiteralPath $bin -Filter '*_selftest.exe') {
         $log = Join-Path $work ($test.BaseName + '.log')
+        $testClock = [Diagnostics.Stopwatch]::StartNew()
         $code = Invoke-Logged $test.FullName @() $log
+        if ($testClock.Elapsed.TotalSeconds -ge 15) { Note-Time $test.BaseName $testClock.Elapsed.TotalSeconds }
         $summary = (Get-Content -LiteralPath $log | Select-Object -Last 1)
         if ($code -ne 0) { $failed++; Write-Host "FAIL $($test.BaseName): $summary" -ForegroundColor Red }
         $results += "$($test.BaseName): $(if ($code -eq 0) { 'pass' } else { 'FAIL' })  $summary"
@@ -220,7 +279,9 @@ if ($existing -and -not $Force) {
     $check = Join-Path $work 'tested-check'
     if (Test-Path -LiteralPath $check) { Remove-Item -Recurse -Force $check }
     New-Item -ItemType Directory -Force $check | Out-Null
-    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$check`"" -Wait -PassThru
+    $tested = Start-Process -FilePath (Join-Path $bin 'TsushimaVR.exe') -ArgumentList "--write-tested-settings `"$check`"" -PassThru
+    $null = $tested.Handle
+    $tested.WaitForExit()
     if ($tested.ExitCode -ne 0) { throw 'The tested settings could not be written.' }
     $docs = Join-Path $package 'TsushimaVR'
     New-Item -ItemType Directory -Force $docs | Out-Null
@@ -252,6 +313,7 @@ if ($existing -and -not $Force) {
     Copy-Item -LiteralPath (Join-Path $package 'TsushimaVR.exe') -Destination ([IO.Path]::ChangeExtension($zip, '.exe')) -Force
     Set-Content -LiteralPath $last -Value $sha
     Write-Host "Release: $zip" -ForegroundColor Green
+    Step $null
 }
 
 if (-not $Install) { exit 0 }
