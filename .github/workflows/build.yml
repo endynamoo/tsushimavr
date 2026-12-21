@@ -1,0 +1,52 @@
+# Builds every pull request and every push to main on GitHub's Windows machines, from a clean
+# copy of the commit, runs every self-test and packages the zip a player gets, with the same
+# script as a release (tools/dev_release.ps1). The zip is kept as a build artifact for 14 days.
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build, self-test and package
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev_release.ps1 -Ref HEAD -Force
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs
+          path: |
+            build/release/*/*.log
+            build/release/*/*.log.err
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: |
+            build/release/TsushimaVR-*.zip
+            build/release/TsushimaVR-*.exe
+          retention-days: 14
