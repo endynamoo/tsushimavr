@@ -187,6 +187,8 @@ inline constexpr Past kPast[] = {
     {L"tutorials.txt", "off\n"},
     {L"upscale.txt", "sharpen 0.6\n"},
     {L"urami.txt", ""},
+    {L"villages.txt", "# villages.txt: what each village makes and who stands there (docs/VILLAGES.md)\n# A village with no line keeps the mod's defaults. One village a line:\n#   id  name  region  trade  roles  cap  on\n# 0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on\n# regions: izuhara toyotama kamiagata\n# trades: rice bamboo weavers mine forge tannery silk mint timber\n# roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off\n# A vendor at a spot (the game's world in cm, facing in degrees), one a line, any number per\n# village, several of a role too; tag= names one for the editor:\n# vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith tag=smith_1  on\n"},
+    {L"villages.txt", "# villages.txt: what each village makes and who stands there (docs/VILLAGES.md)\n# A village with no line keeps the mod's defaults. One village a line:\n#   id  name  region  trade  roles  cap  on\n# 0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on\n# regions: izuhara toyotama kamiagata\n# trades: rice bamboo weavers mine forge tannery silk mint timber\n# roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off\n# A vendor at a spot (the game's world in cm, facing in degrees):\n# vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith  on\n"},
     {L"voice_slow.txt", ""},
     {L"vr_bow.txt", ""},
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\n"},

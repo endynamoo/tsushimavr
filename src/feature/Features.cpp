@@ -69,6 +69,7 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritCreatorGame.h"
 #include "game/ReinforceGame.h"
+#include "game/VillagesGame.h"
 #include "game/SpiritGame.h"
 #include "game/SneakNotice.h"
 #include "game/StandoffProbe.h"
@@ -291,6 +292,9 @@ void Build(Registry& r) {
     // territory book's loop and the fortress reactions, whose places, levels and moves it reads.
     // Not shipped until its headset pass.
     r.Add(&reinforce::TableRow(), {{"liberation", "fortress_react"}});
+    // The village table (villages.txt, Villages.h, docs/VILLAGES.md): read at the start and again when
+    // the file changes (every 2 s on this thread), logged; the economy's game side will read it.
+    r.Add(&villages::TableRow());
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.
