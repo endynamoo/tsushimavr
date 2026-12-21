@@ -4106,6 +4106,10 @@ tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(perf_meter_selftest)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(territory_selftest)
+# WP7: the campaign's rules (game/Campaign.h): region liberated, chapters, the gear cap proposal,
+# the War page's chapter line.
+#   build\bin\campaign_selftest.exe
+tsv_selftest(campaign_selftest)
 # FSR frame generation per eye (render/FsrFrameGen.h): AMD's layouts, the words, the pacing.
 #   build\bin\fsr_framegen_selftest.exe
 tsv_selftest(fsr_framegen_selftest)
