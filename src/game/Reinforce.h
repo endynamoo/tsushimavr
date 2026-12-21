@@ -17,7 +17,8 @@
 //      rosters, out of view; c) members added to a roster `far_near`..`far` m out on the side away
 //      from the samurai's approach, then alarmed. The kinds are always the donor roster's own.
 //   5. When the place falls: the verdicts (Judge) Unseen (nobody SPOTTED the samurai), Swift (it
-//      fell before the first relief arrived) and Unbroken (no death in the attempt).
+//      fell before the first relief arrived) and Unbroken (no death in the attempt). Relief arrives
+//      when its first member appears in the world (NoteAppeared), not on a timer.
 //
 // For the territory package (WP1, FortressReact.h): ArrivalAlarm is the alarm a dug-in place
 // raises when the samurai comes near (level 2: Normal, so stealth stays possible; level 3:
@@ -48,7 +49,10 @@ struct Settings {
     float gapS = 40.0f;           // then one wave this often ...
     float gapHeat = 30.0f;        // ... while heat is at least this
     float startHeat = 50.0f;      // heat this high starts the clock without the alarm
-    float arriveS = 15.0f;        // a wave counts as arrived this long after it was sent (Swift)
+    // No longer used (2026-12-21): relief arrives when its first member appears (NoteAppeared). A
+    // timer counted it as arrived in bout 407 although no relief body ever appeared, and the player
+    // lost Swift for nothing. Still read so old reinforce.txt files parse.
+    float arriveS = 15.0f;
     float fallM = 80.0f;          // relief farther than this from the place when it falls turns back
     int perWave = 8;
     int most = 20;                // relief in one attempt
@@ -191,6 +195,7 @@ struct Attempt {
     uint64_t clockMs = 0;
     uint64_t nextWaveMs = 0;
     uint64_t firstWaveMs = 0;    // the first wave was sent (0: none yet)
+    uint64_t arrivedMs = 0;      // the first relief member appeared in the world (0: none yet)
     int waves = 0;               // waves sent
     int sent = 0;                // relief asked in all (pulled + to make)
     int spotted = 0;             // SPOTTED this attempt
@@ -341,6 +346,19 @@ inline bool AwaySide(float dx, float dy, float ax, float ay) {
     return dx * ax + dy * ay <= 0.0f;
 }
 
+// --- The relief's arrival -------------------------------------------------------------------------
+
+// `appeared` relief members of this attempt appeared in the world since the last call (the spawn
+// system's Appeared notes). The first one is the relief's arrival: true once, when it is noted, so
+// the game side tells the territory (Swift lost) and logs it. Nothing appears before a wave is sent;
+// an Appeared before that is not this attempt's and is ignored. If none ever appears (the place fell
+// first, or every request was refused), relief never arrived and Swift stands.
+inline bool NoteAppeared(Attempt& a, int appeared, uint64_t nowMs) {
+    if (!a.active || a.arrivedMs || appeared <= 0 || !a.firstWaveMs) return false;
+    a.arrivedMs = nowMs ? nowMs : 1;
+    return true;
+}
+
 // --- The verdicts when the place falls --------------------------------------------------------------
 
 struct Verdict {
@@ -349,11 +367,11 @@ struct Verdict {
     bool unbroken = false;  // no death in the attempt
 };
 
-inline Verdict Judge(const Attempt& a, uint64_t fellMs, const Settings& s) {
+inline Verdict Judge(const Attempt& a, uint64_t fellMs, const Settings& /*s*/) {
     Verdict v;
     v.unseen = a.spotted == 0;
-    const uint64_t arrive = static_cast<uint64_t>(ClampF(s.arriveS, 0.0f, 120.0f) * 1000.0f);
-    v.swift = a.clock && (a.firstWaveMs == 0 || fellMs < a.firstWaveMs + arrive);
+    // Swift: the alarm was raised and the place fell before any relief member appeared.
+    v.swift = a.clock && (a.arrivedMs == 0 || fellMs < a.arrivedMs);
     v.unbroken = !a.died;
     return v;
 }
