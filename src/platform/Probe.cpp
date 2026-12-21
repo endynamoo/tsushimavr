@@ -2248,6 +2248,15 @@ bool Start() {
     melee::SelfTest();
     bow::SelfTest();
     xr::Start();
+    {
+        // The hooks' thread freezes (externals/safetyhook, patched: docs/STARTUP-HANG.md): how
+        // many, and how many found another thread's freeze in progress (that race hung starts).
+        const safetyhook::FreezeStats fs = safetyhook::freeze_stats();
+        Log("hooks: %llu thread freezes so far, %llu waited for another thread's (the last: thread %u for "
+            "thread %u); one at a time, each resumes only its own",
+            static_cast<unsigned long long>(fs.freezes), static_cast<unsigned long long>(fs.waited),
+            fs.last_waiter, fs.last_other);
+    }
     Log("probe: armed (frame stats every %d presents)", g_cfg.statsEveryPresents);
     return true;
 }

@@ -225,6 +225,7 @@ add_library(tsushimavr SHARED
     src/debug/DebugTools.cpp
     src/debug/WideGlyphs.cpp
     src/platform/CrashGuard.cpp
+    src/platform/StartupWatch.cpp
     src/platform/ExitGuard.cpp
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
@@ -547,6 +548,25 @@ target_compile_options(mid_hook_race_selftest PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
 )
 set_target_properties(mid_hook_race_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# safetyhook's thread freeze from several threads at once and while threads come and go (the
+# vendored externals/safetyhook, patched: the start-up hang, docs/STARTUP-HANG.md). Run:
+#   build\bin\freeze_race_selftest.exe
+add_executable(freeze_race_selftest
+    tests/freeze_race_selftest.cpp
+    externals/safetyhook/safetyhook.cpp
+    externals/safetyhook/Zydis.c
+)
+target_include_directories(freeze_race_selftest PRIVATE externals/safetyhook)
+target_compile_definitions(freeze_race_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(freeze_race_selftest PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
+)
+set_target_properties(freeze_race_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -4490,3 +4510,7 @@ set_target_properties(xr_capture_draw_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# The start-up watch's decisions (src/platform/StartupWatch.h, docs/STARTUP-HANG.md). Run:
+#   build\bin\startup_watch_selftest.exe
+tsv_selftest(startup_watch_selftest)

@@ -40,6 +40,9 @@ std::string Started();
 
 // Moves this start's progress on (never back).
 void Mark(progress::Stage stage);
+// How far this start got now, without the progress lock (the start-up watch reads it while
+// another thread may hold that lock).
+progress::Stage CurrentStage();
 // The game closed normally (DLL_PROCESS_DETACH without a crash).
 void MarkExited();
 
