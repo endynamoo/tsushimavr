@@ -904,88 +904,201 @@ void TestOverhaulWords() {
     Check("overhaul: settings compare", !(a == d) && Parse(true, "horn off") == Parse(true, "horn off"));
 }
 
-HornInput Hands(uint64_t now, float apart) {
-    HornInput in;
-    in.now = now;
-    in.handsKnown = true;
-    in.apartCm = apart;
-    return in;
+// The war horn's poses: the head at 1.6 m looking down -z (OpenXR), the hands in stage metres.
+HornPose Pose(const float left[3], const float right[3], int katanaSide) {
+    HornPose p;
+    p.headKnown = true;
+    p.head[0] = 0.0f;
+    p.head[1] = 1.6f;
+    p.head[2] = 0.0f;
+    p.known[0] = p.known[1] = true;
+    for (int i = 0; i < 3; ++i) {
+        p.hand[0][i] = left[i];
+        p.hand[1][i] = right[i];
+    }
+    p.katanaSide = katanaSide;
+    return p;
+}
+
+// `ms` of the same pose, one image every 11 ms: every event seen.
+struct Seen {
+    int armed = 0, blown = 0, tooSoon = 0, lapsed = 0;
+    HornOutput last;
+};
+void Feed(WarHorn& h, const HornPose& p, uint64_t* t, uint64_t ms, Seen* seen, bool on = true) {
+    for (uint64_t end = *t + ms; *t < end; *t += 11) {
+        HornInput in;
+        in.now = *t;
+        in.on = on;
+        in.hand = HornHand(p, nullptr, h.holding());
+        const HornOutput out = h.Update(in);
+        if (out.event == HornEvent::Armed) ++seen->armed;
+        if (out.event == HornEvent::Blown) ++seen->blown;
+        if (out.event == HornEvent::TooSoon) ++seen->tooSoon;
+        if (out.event == HornEvent::Lapsed) ++seen->lapsed;
+        if (out.event != HornEvent::None) seen->last = out;
+    }
 }
 
 void TestWarHorn() {
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    const float ahead[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float mouth[3] = {0.0f, 1.5f, -0.12f};      // 10 cm under the eyes, 12 in front
+    const float mouthR[3] = {0.03f, 1.5f, -0.12f};
+    const float eyes[3] = {0.0f, 1.6f, -0.10f};       // a hand on the headset's front
+    const float overHead[3] = {0.1f, 1.8f, 0.0f};
+    const float chest[3] = {0.1f, 1.25f, -0.2f};
+    const float side[3] = {0.35f, 1.1f, -0.1f};       // the katana's hand down at the side
+    const float sideL[3] = {-0.35f, 1.1f, -0.1f};
+    Check("horn: a hand before the mouth is at the lips", AtLips(mouth, head, ahead));
+    Check("horn: a hand on the headset is not", !AtLips(eyes, head, ahead));
+    Check("horn: over the head is not", !AtLips(overHead, head, ahead));
+    Check("horn: at the chest is not", !AtLips(chest, head, ahead));
+    // The head turned 90 degrees left (about y): its forward is -x. The mouth turns with it.
+    const float turned[4] = {0.0f, 0.70710678f, 0.0f, 0.70710678f};
+    const float mouthTurned[3] = {-0.12f, 1.5f, 0.0f};
+    Check("horn: the mouth turns with the head", AtLips(mouthTurned, head, turned) && !AtLips(mouth, head, turned));
+    float local[3];
+    InHeadFrame(mouthTurned, head, turned, local);
+    Check("horn: the head's frame (right, up, forward)", std::fabs(local[0]) < 0.5f &&
+                                                             std::fabs(local[1] + 10.0f) < 0.5f &&
+                                                             std::fabs(local[2] - 12.0f) < 0.5f);
+    // Who may blow it.
+    NoHorn why = NoHorn::None;
+    Check("horn: the free hand at the lips, the katana's away", HornHand(Pose(mouth, side, 1), &why) == 0 && why == NoHorn::None);
+    Check("horn: no katana: either hand", HornHand(Pose(sideL, mouthR, -1)) == 1);
+    Check("horn: the katana's hand at the lips is not the horn",
+          HornHand(Pose(sideL, mouthR, 1), &why) == -1 && why == NoHorn::KatanaHand);
+    const float gripL[3] = {-0.02f, 1.47f, -0.14f};  // the left hand on the hilt, 6 cm from the right
+    Check("horn: a two-handed grip before the face is not the horn",
+          HornHand(Pose(gripL, mouthR, 1), &why) == -1 && why == NoHorn::HandsTogether);
+    Check("horn: nothing at the lips", HornHand(Pose(chest, side, 1), &why) == -1 && why == NoHorn::NotAtLips);
+    HornPose lost = Pose(mouth, side, 1);
+    lost.known[1] = false;
+    Check("horn: a hand lost blows nothing", HornHand(lost, &why) == -1 && why == NoHorn::NotTracked);
+
+    // Bout 377, 13:08:12 and 13:13:42: a high swing (the sword over the head), then a two-handed cut
+    // down past the face (the hands 6 cm apart), a counter held before the face: none of it arms.
     {
         WarHorn h;
-        HornInput in = Hands(1000, 60.0f);
-        in.thumbRest = true;
-        Check("horn: the thumb rest arms it", h.Update(in).event == HornEvent::Armed);
-        h.Update(Hands(1050, 50.0f));
-        h.Update(Hands(1100, 35.0f));
-        const HornOutput out = h.Update(Hands(1150, 12.0f));
-        Check("horn: a fast clap blows it", out.event == HornEvent::Blown && out.by == Armed::ThumbRest);
-        Check("horn: the clap's speed told", out.closing >= kClapSpeed);
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, Pose(sideL, overHead, 1), &t, 600, &seen);   // the sword held over the head
+        Feed(h, Pose(gripL, mouthR, 1), &t, 1500, &seen);    // both hands on the hilt, before the mouth
+        Feed(h, Pose(sideL, mouthR, 1), &t, 1500, &seen);    // the sword's hand alone before the face
+        Feed(h, Pose(chest, overHead, 1), &t, 400, &seen);   // the swing again
+        Check("horn: bout 377's swings and two-handed grips arm nothing",
+              seen.armed == 0 && seen.blown == 0 && seen.tooSoon == 0 && seen.lapsed == 0);
+    }
+    // The other gestures at the mouth (the coordinator's review, 2026-12-21).
+    {
+        HornPose whistle = Pose(mouth, side, 1);
+        whistle.thumbDown[0] = true;  // the horse call: the thumb on its rest at the mouth
+        Check("horn: the horse call's whistle is not the horn", HornHand(whistle, &why) == -1 && why == NoHorn::ThumbDown);
+        HornPose gourd = Pose(mouth, side, 1);
+        gourd.free[0] = false;  // the gourd (or any gadget) held to the mouth
+        Check("horn: the gourd at the mouth is not the horn", HornHand(gourd, &why) == -1 && why == NoHorn::Holding);
+        HornPose clap = Pose(mouth, side, 1);
+        clap.heldOff = true;  // the gesture guard: the clap, a seal or the whistle has the hands
+        Check("horn: held off by the guard", HornHand(clap, &why) == -1 && why == NoHorn::HeldOff);
+        Check("horn: the guard never takes a horn already held", HornHand(clap, &why, 0) == 0 && why == NoHorn::None);
+        Check("horn: a clap's palms together at the mouth are no horn",
+              HornHand(Pose(mouth, mouthR, -1), &why) == -1 && why == NoHorn::HandsTogether);
+        WarHorn h;
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, whistle, &t, 2500, &seen);
+        Feed(h, gourd, &t, 2500, &seen);
+        Feed(h, clap, &t, 2500, &seen);
+        Check("horn: the whistle, the gourd and a clap held 2.5 s each arm nothing",
+              seen.armed == 0 && seen.blown == 0 && seen.lapsed == 0);
+        Feed(h, Pose(chest, side, 1), &t, 300, &seen);
+        Feed(h, Pose(mouth, side, 1), &t, 400, &seen);  // the deliberate horn: free, thumb off
+        Feed(h, clap, &t, kBlowHoldMs, &seen);           // a seal noted after it began: the horn keeps the hand
+        Check("horn: a free hand, thumb off, still blows (the guard after it does not take it)",
+              seen.armed == 1 && seen.blown == 1);
+    }
+    // A free hand swinging past the mouth (100 ms there): nothing, not even a lapse.
+    {
+        WarHorn h;
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, Pose(chest, side, 1), &t, 200, &seen);
+        Feed(h, Pose(mouth, side, 1), &t, 100, &seen);
+        Feed(h, Pose(chest, side, 1), &t, 200, &seen);
+        Check("horn: a hand passing the mouth does nothing", seen.armed == 0 && seen.lapsed == 0 && seen.blown == 0);
+    }
+    // The deliberate blow: armed after kLipsSettleMs, blown at kBlowHoldMs, once a hold.
+    {
+        WarHorn h;
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, Pose(mouth, side, 1), &t, kLipsSettleMs + 50, &seen);
+        Check("horn: held to the lips, it arms", seen.armed == 1 && seen.blown == 0 && h.armed() &&
+                                                    seen.last.hand == 0);
+        Feed(h, Pose(mouth, side, 1), &t, kBlowHoldMs, &seen);
+        Check("horn: held a second, it blows", seen.blown == 1 && seen.last.event == HornEvent::Blown &&
+                                                  seen.last.heldMs >= kBlowHoldMs && seen.last.hand == 0);
+        Feed(h, Pose(mouth, side, 1), &t, 3000, &seen);
+        Check("horn: one blow a hold", seen.blown == 1 && seen.tooSoon == 0 && seen.lapsed == 0);
+        Feed(h, Pose(chest, side, 1), &t, 300, &seen);
+        Check("horn: lowered after a blow is no lapse", seen.lapsed == 0);
+        Feed(h, Pose(mouth, side, 1), &t, kBlowHoldMs + 100, &seen);
+        Check("horn: again within `horn_every` is too soon", seen.tooSoon == 1 && seen.last.waitMs > 0 && seen.blown == 1);
+        Feed(h, Pose(chest, side, 1), &t, 300, &seen);
+        t += kHornEveryDefaultMs;
+        Feed(h, Pose(mouth, side, 1), &t, kBlowHoldMs + 100, &seen);
+        Check("horn: after `horn_every` it blows", seen.blown == 2);
+    }
+    // Lowered before the second: it lapses, and says how long it was held.
+    {
+        WarHorn h;
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, Pose(mouth, side, 1), &t, 600, &seen);
+        Feed(h, Pose(chest, side, 1), &t, 100, &seen);
+        Check("horn: lowered too soon lapses", seen.armed == 1 && seen.lapsed == 1 && seen.blown == 0 &&
+                                                  seen.last.heldMs >= 500 && seen.last.heldMs < kBlowHoldMs);
+    }
+    // The other hand joins it at the mouth (a grip): the hold ends.
+    {
+        WarHorn h;
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, Pose(mouth, side, -1), &t, 500, &seen);
+        Feed(h, Pose(mouth, mouthR, -1), &t, 1500, &seen);
+        Check("horn: both hands at the mouth end the hold", seen.armed == 1 && seen.lapsed == 1 && seen.blown == 0);
     }
     {
         WarHorn h;
-        h.Update(Hands(1000, 60.0f));
-        h.Update(Hands(1100, 40.0f));
-        Check("horn: a clap with nothing armed does nothing", h.Update(Hands(1150, 10.0f)).event == HornEvent::None);
+        uint64_t t = 1000;
+        Seen seen;
+        Feed(h, Pose(mouth, side, 1), &t, 2000, &seen, false);
+        Check("horn: `horn off` arms nothing", seen.armed == 0 && seen.blown == 0 && !h.armed());
     }
-    {
-        WarHorn h;
-        HornInput in = Hands(1000, 60.0f);
-        in.raised = true;
-        Check("horn: a raise must be held a beat", h.Update(in).event == HornEvent::None);
-        in.now = 1000 + kRaiseHoldMs;
-        Check("horn: a held raise arms it", h.Update(in).event == HornEvent::Armed && h.armed() == Armed::Raise);
-        // Slow hands coming together: no clap.
-        uint64_t t = in.now;
-        float d = 60.0f;
-        HornOutput out;
-        while (d > 10.0f) {
-            t += 100;
-            d -= 5.0f;  // 50 cm/s
-            out = h.Update(Hands(t, d));
-            if (out.event != HornEvent::None) break;
+}
+
+// The alarm held after a blow (bout 407: the game put a written alarm back within half a second).
+void TestHornHold() {
+    HornHold h;
+    Check("horn hold: nothing before a blow", !h.Due(5000) && !h.End(60000) && !h.Holding(5000));
+    h.Start(1000);
+    Check("horn hold: not again at once", !h.Due(1000) && !h.Due(1500));
+    int writes = 0;
+    bool ended = false;
+    for (uint64_t t = 1000; t <= 1000 + kHornHearMs + 2000; t += 11) {
+        if (h.Due(t)) ++writes;
+        if (h.End(t)) {
+            Check("horn hold: ends once, after the hearing", !ended && t > 1000 + kHornHearMs);
+            ended = true;
         }
-        Check("horn: hands put together slowly are no clap", out.event == HornEvent::None);
-        out = h.Update(Hands(t + kArmMs + 1, 50.0f));
-        Check("horn: no clap in time lapses", out.event == HornEvent::Lapsed);
     }
-    {
-        WarHorn h;
-        HornInput in = Hands(1000, 60.0f);
-        in.thumbRest = true;
-        h.Update(in);
-        h.Update(Hands(1050, 40.0f));
-        HornInput clap = Hands(1100, 10.0f);
-        clap.bothTriggers = true;
-        Check("horn: the VR menu's clap (both triggers) is not the horn", h.Update(clap).event == HornEvent::None);
-    }
-    {
-        WarHorn h;
-        const auto blow = [&](uint64_t t) {
-            HornInput in = Hands(t, 60.0f);
-            in.thumbRest = true;
-            h.Update(in);
-            h.Update(Hands(t + 50, 40.0f));
-            return h.Update(Hands(t + 100, 10.0f));
-        };
-        Check("horn: the first blows", blow(1000).event == HornEvent::Blown);
-        const HornOutput again = blow(5000);
-        Check("horn: again within `horn_every` is too soon", again.event == HornEvent::TooSoon && again.waitMs > 0);
-        Check("horn: after `horn_every` it blows", blow(40000).event == HornEvent::Blown);
-    }
-    {
-        WarHorn h;
-        HornInput in = Hands(1000, 60.0f);
-        in.thumbRest = true;
-        in.on = false;
-        Check("horn: `horn off` arms nothing", h.Update(in).event == HornEvent::None && h.armed() == Armed::None);
-    }
-    const float head[3] = {0.0f, 1.7f, 0.0f};
-    const float up[3] = {0.1f, 1.8f, 0.0f};
-    const float chest[3] = {0.1f, 1.3f, 0.0f};
-    Check("horn: over the head", RaisedOverHead(up, head) && !RaisedOverHead(chest, head));
+    Check("horn hold: written again each second while it holds",
+          writes >= static_cast<int>(kHornHearMs / kHornHoldEveryMs) - 1 &&
+              writes <= static_cast<int>(kHornHearMs / kHornHoldEveryMs));
+    Check("horn hold: it ended", ended && !h.Holding(1000 + kHornHearMs + 5000));
+    h.Start(100000);
+    Check("horn hold: a new blow holds again", h.Holding(100500) && h.Due(101000) && !h.End(110000));
 }
 
 void TestOniWave() {
@@ -1080,6 +1193,7 @@ int main() {
     TestChainSlashEnds();
     TestOverhaulWords();
     TestWarHorn();
+    TestHornHold();
     TestOniWave();
     TestTerror();
     TestWin();

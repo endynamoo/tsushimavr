@@ -203,6 +203,14 @@ void SetBowSteer(float x, float y);
 // buttons go back to normal if these stop.
 void SetSword(const SwordState& sword);
 bool HeadPose(float position[3], float orientation[4]);
+// The war horn (game/ChallengeOverhaul.h) and the gesture guard (game/GestureGuard.h), any thread:
+// the hands holding the horn to the lips now (kLeft | kRight; noted each pose image, forgotten
+// 300 ms after the last), the guard's owner holding the horn off (a gestureguard::Owner as int;
+// Owner::Count none), and a hand's thumb on its rest or stick (1, 0 off, -1 not known), both as
+// of the last input frame.
+void NoteHornHands(uint8_t hands);
+int HornHeldOffBy();
+int HornThumbDown(int side);
 bool HeadPositionOffset(float offset[3]);
 
 // One coherent head sample (the point between the eyes). Unlike HeadPose, its

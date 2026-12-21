@@ -2182,6 +2182,13 @@ bool ThumbOnRest(int side) { return ThumbDown(side) == 1; }
 // PlayHorseCall), and the horse call, the map scroll, the focus grip, the belt gadgets and the
 // jutsu clap and seals ask it before they fire. The input thread only.
 gestureguard::Guard g_gestureGuard;
+// The war horn's side of it (ChallengeOverhaul.h; the pose job's, NoteHornHands): the hands that
+// hold the horn to the lips (with when, so a stopped pose job frees them), and back from the input
+// frame: the owner holding the horn off and each thumb on its rest or stick (-1 not known).
+std::atomic<uint8_t> g_hornHands{0};
+std::atomic<uint64_t> g_hornHandsAt{0};
+std::atomic<int> g_hornHeldBy{static_cast<int>(gestureguard::Owner::Count)};
+std::atomic<int> g_hornThumb[2] = {-1, -1};
 
 // The owner that holds `g` off for `side` (-1 either hand) now, or Owner::Count.
 gestureguard::Owner GuardOwner(gestureguard::Gesture g, int side, uint64_t now) {
@@ -7190,14 +7197,22 @@ void NoteGestureOwners(const float grip[2], const float trigger[2]) {
     g_gestureGuard.Note(gg::Owner::Seal, seal, now);
     const bool free[2] = {camera::HandFree(0), camera::HandFree(1)};
     g_gestureGuard.Note(gg::Owner::Fists, gg::BothFreeFists(grip, trigger, free) ? gg::kBoth : 0, now);
+    // The war horn (ChallengeOverhaul.h): held to the lips it holds off the horse call and the
+    // signs; the clap, a seal or the whistle hold it off (the pose job reads it, HornHeldOffBy).
+    const uint64_t hornAt = g_hornHandsAt.load(std::memory_order_acquire);
+    const uint8_t horn = hornAt && now >= hornAt && now - hornAt <= 300 ? g_hornHands.load(std::memory_order_relaxed) : 0;
+    g_gestureGuard.Note(gg::Owner::Horn, horn, now);
+    g_hornHeldBy.store(static_cast<int>(GuardOwner(gg::Gesture::Horn, -1, now)), std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) g_hornThumb[side].store(ThumbDown(side), std::memory_order_relaxed);
     int counts[gg::kGestures] = {};
     if (g_gestureGuard.Summary(now, counts)) {
         int total = 0;
         for (int k = 0; k < gg::kGestures; ++k) total += counts[k];
         if (total > 0) {
             Log("gesture guard 10 s: held off the horse call %d, the map scroll %d, the focus grip %d, a "
-                "belt gadget %d, the clap and seals %d, Mushin's stance %d (vr_input.txt gesture_guard %s)",
-                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
+                "belt gadget %d, the clap and seals %d, Mushin's stance %d, the war horn %d (vr_input.txt "
+                "gesture_guard %s)",
+                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6],
                 g_gestureGuard.settings().on ? "on" : "off");
         }
     }
@@ -13821,6 +13836,18 @@ void NoteCutsceneEyes() {
     if (!g_cutsceneFadeWanted.exchange(true, std::memory_order_relaxed)) {
         Log("vignette: wanted for the fade into Jin's eyes in cutscenes");
     }
+}
+
+// The war horn and the gesture guard (see g_hornHands).
+void NoteHornHands(uint8_t hands) {
+    g_hornHands.store(hands & gestureguard::kBoth, std::memory_order_relaxed);
+    g_hornHandsAt.store(GetTickCount64(), std::memory_order_release);
+}
+
+int HornHeldOffBy() { return g_hornHeldBy.load(std::memory_order_relaxed); }
+
+int HornThumbDown(int side) {
+    return side == 0 || side == 1 ? g_hornThumb[side].load(std::memory_order_relaxed) : -1;
 }
 
 }  // namespace tsv::xr

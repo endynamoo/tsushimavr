@@ -372,6 +372,18 @@ void TestPanEaseWav() {
                                       w.compare(8, 8, "WAVEfmt ") == 0 && w.compare(36, 4, "data") == 0);
 }
 
+// The war horn (the challenge's call): long, low, swelling in, a held body and a long tail.
+void TestWarHorn() {
+    const std::vector<float> b = js::Render(js::Sound::WarHorn);
+    Check("war horn: about 2.5 s or more", js::LengthS(js::Sound::WarHorn) >= 2.4f);
+    const double start = Rms(b, 0.0, 0.1), body = Rms(b, 0.7, 1.5), tail = Rms(b, 2.2, 2.4);
+    Check("war horn: swells in", start < 0.3 * body);
+    Check("war horn: a long tail, dying", tail > 0.0 && tail < 0.5 * body);
+    // Low: its fundamental (98 Hz) far over a high tone the same distance off.
+    Check("war horn: low (its 98 Hz strong, 3 kHz weak)", Energy(b, 0.7, 1.5, 98.0) > 4.0 * Energy(b, 0.7, 1.5, 3000.0));
+    Check("war horn: a cast-like one-shot", js::CastLike(js::Sound::WarHorn) && !js::IsLoop(js::Sound::WarHorn));
+}
+
 void TestWords() {
     namespace hs = tsv::handsigns;
     const hs::Config d = hs::Parse(true, "spell kanashibari L+90R-90 out in\n");
@@ -395,6 +407,7 @@ int main(int argc, char** argv) {
     TestIkazuchi();
     TestPanEaseWav();
     TestWords();
+    TestWarHorn();
     if (argc == 3 && std::strcmp(argv[1], "--write-wavs") == 0) {
         for (int s = 0; s < js::kSounds; ++s) {
             const js::Sound sound = static_cast<js::Sound>(s);
