@@ -77,8 +77,9 @@ run time, like the signatures it ships; the `name` column is the village's commo
 
 **A player setting** (the owner, 2026-12-21): documented in docs/MOD-SETTINGS.md like the other mod files,
 registered in LauncherCore.h and tools/uninstall.ps1, and never written by the launcher (LauncherMayWrite).
-An update must not overwrite a player's changed file: the shipped file installs only where there is none
-(as tsushimavr.ini does), and the mod logs when the player's file is older than the shipped defaults.
+Like every other mod file (ShippedDefaults.h), the mod writes the shipped `villages.txt` itself, once, when
+the game folder has none, and never touches one that is there: an update never overwrites a player's
+changes, and the mod logs when the player's file predates the shipped one.
 
 **Reload:** the mod re-reads `villages.txt` when its modification time changes (checked every few seconds
 on the mod's worker, never on the game or XR threads), so the editor's changes show in a running game.
