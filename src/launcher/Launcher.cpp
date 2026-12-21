@@ -90,6 +90,7 @@ std::wstring GraphicsKey() {
 }
 constexpr const wchar_t* kStateFile = L"tsushimavr_launcher.ini";
 constexpr const wchar_t* kUninstallScript = L"TsushimaVR-uninstall.ps1";
+constexpr const wchar_t* kUninstallBat = L"TsushimaVR-uninstall.bat";
 constexpr UINT kHashed = WM_APP + 1;
 constexpr UINT kUpdateChecked = WM_APP + 2;   // lParam: a new installer::CheckResult
 constexpr UINT kInstallProgress = WM_APP + 3; // wParam: bytes so far, lParam: the total (0 unknown)
@@ -3449,16 +3450,20 @@ void Uninstall() {
     }
     std::wstring game = g_state.game;
     if (!game.empty() && game.back() == L'\\') game.pop_back();  // or it escapes the quote
-    const std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\" -GameDir \"" + game +
-                              L"\" -Yes -WaitFor " + std::to_wstring(GetCurrentProcessId());
-    // PowerShell by its full path in System32 (audit 2026-12-07), never a powershell.exe that
-    // a search of the current folder or PATH might find first.
-    wchar_t system[MAX_PATH] = {};
-    const UINT length = GetSystemDirectoryW(system, MAX_PATH);
-    const std::wstring powershell = (length > 0 && length < MAX_PATH ? std::wstring(system, length)
-                                                                     : std::wstring(L"C:\\Windows\\System32")) +
-                                    L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-    ShellExecuteW(nullptr, L"open", powershell.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
+    // The same TsushimaVR-uninstall.bat that players can double-click, next to the script: it starts
+    // PowerShell by its full path in System32 (audit 2026-12-07) and passes these arguments on. The
+    // launcher itself holds no PowerShell command line, which antivirus heuristics flag (2026-12-21).
+    const std::wstring bat = script.substr(0, script.size() - wcslen(kUninstallScript)) + kUninstallBat;
+    if (!Exists(bat)) {
+        Message(std::wstring(kUninstallBat) + L" was not found next to " + kUninstallScript + L".", MB_ICONERROR);
+        return;
+    }
+    const std::wstring args = L"-GameDir \"" + game + L"\" -Yes -WaitFor " + std::to_wstring(GetCurrentProcessId());
+    if (reinterpret_cast<INT_PTR>(
+            ShellExecuteW(nullptr, L"open", bat.c_str(), args.c_str(), game.c_str(), SW_SHOWNORMAL)) <= 32) {
+        Message(L"The uninstaller could not be started.", MB_ICONERROR);
+        return;
+    }
     DestroyWindow(g_window);
 }
 
