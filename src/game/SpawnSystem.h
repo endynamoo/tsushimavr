@@ -100,8 +100,8 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 // --- Callers ----------------------------------------------------------------------------------
 
 // Relief (2026-12-18, Reinforce.h, docs/MACRO-LOOP.md 3.2): the relief director's members, added out
-// of view to a contested place's rosters or far out. Unlike the fortress's one-off wave it answers
-// to every limit (the cap, the frame-rate guard, the budget): its waves are made a few at a time.
+// of view to a contested place's rosters or far out. It answers to the cap and the budget (its waves
+// are made a few at a time), but not to the frame-rate guard (PolicyOf, 2026-12-21).
 enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Relief, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
@@ -144,6 +144,11 @@ inline Policy PolicyOf(Caller c) {
     if (c == Caller::Fortress || c == Caller::Clones || c == Caller::Spirit || c == Caller::Yard) {
         return Policy{false, false, false};
     }
+    // Relief skips the frame-rate guard like the fortress's waves (the owner, 2026-12-21): the guard
+    // reads ~30 in play against its 50, so bout 407 refused all 1212 relief requests and no wave ever
+    // came. Unlike the fortress it keeps the cap and the budget: a wave is made a few at a time and
+    // never past the mod's 48. Only the spawns are let through; the headset's frame rate is untouched.
+    if (c == Caller::Relief) return Policy{true, false, true};
     return Policy{};
 }
 

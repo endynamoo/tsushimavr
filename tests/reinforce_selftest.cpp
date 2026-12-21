@@ -2,8 +2,9 @@
 // reinforce.txt's words; no alarm, no relief; the clock (delay - heat/2, at least 25 s, the Swift
 // perk); the wave sizes by fort, party and heat; at most per_wave and most; waves that wait while
 // the alarm is down or the heat is cold; the sources a) b) c) in order; the far side; the verdicts
-// Unseen, Swift and Unbroken; the level-2 arrival alarm (Normal); the spawn system's Relief caller,
-// which answers to every limit; and two whole attempts, a stealth clear and a loud assault.
+// Unseen, Swift and Unbroken; relief arriving with its first member in the world, never on a timer;
+// the level-2 arrival alarm (Normal); the spawn system's Relief caller, which answers to the cap and
+// the budget but not the frame-rate guard; and two whole attempts, a stealth clear and a loud assault.
 //   build\bin\reinforce_selftest.exe
 
 #include <cmath>
@@ -200,8 +201,12 @@ void TestVerdicts() {
     v = Judge(a, 60000, s);
     Check("verdict: alarmed, no wave sent: Swift", v.swift);
     a.firstWaveMs = 50000;
-    Check("verdict: within arrive of the first wave: Swift", Judge(a, 64999, s).swift);
-    Check("verdict: after the first wave arrived: not Swift", !Judge(a, 65000, s).swift);
+    Check("verdict: a wave sent, nobody appeared yet: Swift", Judge(a, 64999, s).swift);
+    Check("verdict: long after the wave, still nobody appeared: Swift (no timer)", Judge(a, 600000, s).swift);
+    a.arrivedMs = 70000;
+    Check("verdict: fell before the first member appeared: Swift", Judge(a, 69999, s).swift);
+    Check("verdict: fell once the first member appeared: not Swift", !Judge(a, 70000, s).swift);
+    a.arrivedMs = 65000;
     a.spotted = 1;
     a.died = true;
     v = Judge(a, 70000, s);
@@ -212,16 +217,47 @@ void TestVerdicts() {
     Check("verdict: none", VerdictText(Verdict{}, b, sizeof(b))[0] == 0);
 }
 
+void TestArrival() {
+    const Settings s = Parse("", true);
+    Attempt a = Fresh();
+    a.active = true;
+    a.clock = true;
+    Check("arrival: nothing before a wave is sent", !NoteAppeared(a, 1, 30000) && a.arrivedMs == 0);
+    a.firstWaveMs = 40000;
+    Check("arrival: none appeared, none noted", !NoteAppeared(a, 0, 55000) && a.arrivedMs == 0);
+    Check("arrival: no arrival on the timer alone (old arrive 15 s long past)",
+          a.arrivedMs == 0 && Judge(a, 40000 + 300000, s).swift);
+    Check("arrival: the first member noted once", NoteAppeared(a, 2, 61000) && a.arrivedMs == 61000);
+    Check("arrival: later members are not a second arrival", !NoteAppeared(a, 3, 70000) && a.arrivedMs == 61000);
+    Check("arrival: Swift lost after it", !Judge(a, 61000, s).swift && Judge(a, 60999, s).swift);
+    Attempt idle = Fresh();
+    idle.active = false;
+    idle.firstWaveMs = 40000;
+    Check("arrival: an ended attempt notes nothing", !NoteAppeared(idle, 1, 50000) && idle.arrivedMs == 0);
+    // The place cleared before any relief appeared: no arrival, Swift stands.
+    Attempt cleared = Fresh();
+    cleared.active = true;
+    cleared.clock = true;
+    cleared.firstWaveMs = 40000;
+    Check("arrival: cleared first: Swift", Judge(cleared, 90000, s).swift && cleared.arrivedMs == 0);
+}
+
 void TestCaller() {
     Check("caller: relief is named", std::strcmp(ss::CallerName(ss::Caller::Relief), "relief") == 0);
     const ss::Policy p = ss::PolicyOf(ss::Caller::Relief);
-    Check("caller: relief answers to the cap, the frame rate and the budget", p.cap && p.fps && p.budget);
+    Check("caller: relief answers to the cap and the budget, not the frame-rate guard", p.cap && !p.fps && p.budget);
     ss::Budget empty;
     while (empty.Take()) {
     }
     Check("caller: refused at the cap", ss::Admit(ss::Caller::Relief, 10, 10, true, ss::Budget{}, false) == ss::Refusal::Cap);
-    Check("caller: refused under the frame-rate guard",
-          ss::Admit(ss::Caller::Relief, 0, 10, false, ss::Budget{}, false) == ss::Refusal::Fps);
+    Check("caller: admitted under the frame-rate guard (like the fortress)",
+          ss::Admit(ss::Caller::Relief, 0, 10, false, ss::Budget{}, false) == ss::Refusal::None);
+    Check("caller: under the guard and at the cap: still refused at the cap",
+          ss::Admit(ss::Caller::Relief, 48, 48, false, ss::Budget{}, false) == ss::Refusal::Cap);
+    Check("caller: under the guard with the budget spent: still refused by the budget",
+          ss::Admit(ss::Caller::Relief, 0, 48, false, empty, false) == ss::Refusal::Budget);
+    Check("caller: the other background callers keep the guard",
+          ss::Admit(ss::Caller::Groups, 0, 48, false, ss::Budget{}, false) == ss::Refusal::Fps);
     Check("caller: refused with the budget spent", ss::Admit(ss::Caller::Relief, 0, 10, true, empty, false) == ss::Refusal::Budget);
     Check("caller: admitted otherwise", ss::Admit(ss::Caller::Relief, 0, 10, true, ss::Budget{}, false) == ss::Refusal::None);
     Check("caller: its people appear out of view", ss::MustHide(ss::Caller::Relief, ss::Faction::Mongol));
@@ -236,6 +272,7 @@ struct Sim {
     int alarm = 0;
     int waves = 0, relief = 0;
     uint64_t t = 0;
+    uint64_t appearAt = 0;  // the first wave's first member appears 10 s after it was sent
     void Step(const heat::Inputs& extra, int alarmNow) {
         heat::Inputs in = extra;
         in.dtS = 0.25f;
@@ -249,7 +286,9 @@ struct Sim {
         if (d.act == Act::Wave) {
             ++waves;
             relief += d.size;
+            if (!appearAt) appearAt = t + 10000;
         }
+        if (appearAt && t >= appearAt) NoteAppeared(a, 1, t);
         t += 250;
     }
 };
@@ -309,6 +348,7 @@ int main() {
     TestClock();
     TestSplit();
     TestVerdicts();
+    TestArrival();
     TestCaller();
     TestStealthClear();
     TestLoudAssault();

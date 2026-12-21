@@ -80,6 +80,9 @@ void TestPolicy() {
                                                          !PolicyOf(Caller::Spirit).fps &&
                                                          !PolicyOf(Caller::Spirit).budget &&
                                                          std::strcmp(CallerName(Caller::Spirit), "spirit") == 0);
+    // Relief skips the frame-rate guard like the fortress, but keeps the cap and the budget (2026-12-21).
+    Check("policy: relief skips only the fps guard", PolicyOf(Caller::Relief).cap && !PolicyOf(Caller::Relief).fps &&
+                                                         PolicyOf(Caller::Relief).budget);
 }
 
 void TestBudget() {
@@ -114,6 +117,9 @@ void TestAdmit() {
     Check("admit: the fortress over the cap, under fps, no budget",
           Admit(Caller::Fortress, 100, 48, false, empty, false) == Refusal::None);
     Check("admit: clones over the cap", Admit(Caller::Clones, 100, 48, false, empty, false) == Refusal::None);
+    Check("admit: relief under the fps guard", Admit(Caller::Relief, 0, 48, false, full, false) == Refusal::None);
+    Check("admit: relief at the cap", Admit(Caller::Relief, 48, 48, false, full, false) == Refusal::Cap);
+    Check("admit: relief with no budget", Admit(Caller::Relief, 0, 48, false, empty, false) == Refusal::Budget);
     Check("limit: the system's", Limit(Refusal::Cap) && Limit(Refusal::Fps) && Limit(Refusal::Budget) &&
                                      Limit(Refusal::Full));
     Check("limit: not the game's", !Limit(Refusal::MayNot) && !Limit(Refusal::MakeFailed) &&
