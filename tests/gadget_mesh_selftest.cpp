@@ -8,6 +8,8 @@
 // upper left (six views: a held kunai, a loose one, the gourd, a held arrow, a quiver's arrow,
 // the smoke bomb); `-` for the mod's own shapes:
 //   build\bin\gadget_mesh_selftest.exe --render-lit <gadget_models.bin or -> <out.png>
+// And the dead samurai's baked light (hero_body_selftest --install <dir> --dump <prefix> writes the vertices):
+//   build\bin\gadget_mesh_selftest.exe --render-body <prefix>_baked.vtx <out.png>
 
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -28,6 +30,7 @@
 
 #include "render/GadgetMesh.h"
 #include "render/GadgetMeshData.h"
+#include "render/MeshOcclusion.h"
 #include "render/ShaderSet.h"
 #ifdef TSV_GADGET_SHADE
 #include "game/HandDepth.h"
@@ -1606,6 +1609,371 @@ void TestLitDraw() {
     std::printf("  lit: where the fist shades it, %ld loose against %ld held\n", sumLoose, sumHeld);
     Check("lit: the fist shades what it holds", sumHeld < sumLoose);
 }
+
+// --- The dead samurai's baked light (render/MeshOcclusion.h; the owner, bout 407: "It looks unshaded") ---
+
+// A cube of `half` cm each way sitting on the ground (z 0) at (cx, cy), its faces' normals out.
+void Cube(float cx, float cy, float half, std::vector<gadgetmesh::Vertex>* out) {
+    const float c[3] = {0.5f, 0.5f, 0.5f};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int sign = -1; sign <= 1; sign += 2) {
+            float n[3] = {0.0f, 0.0f, 0.0f};
+            n[axis] = static_cast<float>(sign);
+            const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+            float corner[4][3];
+            const float su[4] = {-1, 1, 1, -1}, sv[4] = {-1, -1, 1, 1};
+            for (int k = 0; k < 4; ++k) {
+                float p[3];
+                p[axis] = sign * half;
+                p[u] = su[k] * half;
+                p[v] = sv[k] * half;
+                corner[k][0] = cx + p[0];
+                corner[k][1] = cy + p[1];
+                corner[k][2] = half + p[2];
+            }
+            // Wound so that the normal is (b - a) x (c - a)'s way.
+            const int order[6] = {0, 1, 2, 0, 2, 3};
+            const float e1[3] = {corner[1][0] - corner[0][0], corner[1][1] - corner[0][1], corner[1][2] - corner[0][2]};
+            const float e2[3] = {corner[2][0] - corner[0][0], corner[2][1] - corner[0][1], corner[2][2] - corner[0][2]};
+            const float f[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+            const bool flip = f[0] * n[0] + f[1] * n[1] + f[2] * n[2] < 0.0f;
+            for (int k = 0; k < 6; ++k) {
+                const int at = flip ? order[5 - k] : order[k];
+                gadgetmesh::detail::Push(out, corner[at], n, c);
+            }
+        }
+    }
+}
+
+// The bake on the CPU: a cube on flat ground.
+void TestOcclusionBake() {
+    namespace mo = meshocclusion;
+    Check("bake: an unbaked vertex is open and has no bent normal",
+          gadgetmesh::Vertex{}.o[3] == 1.0f && gadgetmesh::Vertex{}.o[0] == 0.0f && gadgetmesh::Vertex{}.o[2] == 0.0f);
+    std::vector<gadgetmesh::Vertex> v;
+    Cube(0.0f, 0.0f, 20.0f, &v);
+    std::vector<gadgetmesh::Vertex> shade;
+    mo::Stats st;
+    const bool ok = mo::Bake(&v, [](float, float) { return 0.0f; }, &shade, &st);
+    std::printf("  bake: %s (%s): %d unique vertices, grid %d x %d x %d, mean open %.2f, deep %.0f%%, shade %d "
+                "vertices (darkest %.2f)\n",
+                ok ? "baked" : "NOT baked", st.why, st.unique, st.cells[0], st.cells[1], st.cells[2], st.meanOpen,
+                st.deepShare * 100.0f, st.shadeVertices, st.shadeMost);
+    Check("bake: baked", ok && st.ok);
+    Check("bake: each corner and face once (24 of 36)", st.unique == 24);
+    float topOpen = 0.0f, sideLow = 1.0f, sideHigh = 0.0f, sideBentUp = 0.0f, bottom = 1.0f;
+    bool unit = true;
+    for (const gadgetmesh::Vertex& x : v) {
+        const float l = std::sqrt(x.o[0] * x.o[0] + x.o[1] * x.o[1] + x.o[2] * x.o[2]);
+        unit = unit && std::fabs(l - 1.0f) < 1e-3f;
+        if (x.n[2] > 0.5f) topOpen = std::max(topOpen, x.o[3]);
+        if (x.n[2] < -0.5f) bottom = std::min(bottom, x.o[3]);
+        if (std::fabs(x.n[2]) < 0.5f && x.p[2] < 1.0f) {
+            sideLow = std::min(sideLow, x.o[3]);
+            sideBentUp = std::max(sideBentUp, x.o[2]);
+        }
+        if (std::fabs(x.n[2]) < 0.5f && x.p[2] > 39.0f) sideHigh = std::max(sideHigh, x.o[3]);
+    }
+    std::printf("  bake: top %.2f, a side at the ground %.2f (bent up %.2f) and at the top %.2f, the bottom %.2f\n",
+                topOpen, sideLow, sideBentUp, sideHigh, bottom);
+    Check("bake: bent normals unit", unit);
+    Check("bake: the top sees the sky", topOpen > 0.9f);
+    Check("bake: a side's foot sees less of it than its top", sideLow < sideHigh - 0.1f);
+    Check("bake: a side's foot is open upward (bent normal up)", sideBentUp > 0.2f);
+    Check("bake: the face on the ground sees none", bottom < 0.05f);
+    // Its shade: darkest beside it, nothing at its rim, every vertex the ground's shade.
+    float nearDark = 0.0f, rimDark = 0.0f;
+    bool marked = !shade.empty();
+    for (const gadgetmesh::Vertex& x : shade) {
+        marked = marked && x.m == gadgetmesh::kGroundShade && x.p[2] > 0.0f && x.p[2] < 3.0f;
+        const float d = std::max(std::fabs(x.p[0]), std::fabs(x.p[1]));
+        if (d > 20.0f && d < 30.0f) nearDark = std::max(nearDark, 1.0f - x.o[3]);
+        if (d > 20.0f + mo::kShadeRimCm - 1.0f) rimDark = std::max(rimDark, 1.0f - x.o[3]);
+    }
+    std::printf("  bake: its shade %.2f beside it, %.2f at the rim\n", nearDark, rimDark);
+    Check("bake: the shade on the ground, just over it", marked && st.shadeVertices == static_cast<int>(shade.size()));
+    Check("bake: the shade darkest beside it", nearDark > 0.2f);
+    Check("bake: no shade at the rim", rimDark < 1e-3f);
+    // No ground: no shade, and the bottom face open below.
+    std::vector<gadgetmesh::Vertex> w;
+    Cube(0.0f, 0.0f, 20.0f, &w);
+    std::vector<gadgetmesh::Vertex> none;
+    Check("bake: without a ground, no shade", mo::Bake(&w, mo::Ground(), &none, &st) && none.empty());
+    float open = 0.0f;
+    for (const gadgetmesh::Vertex& x : w) open = std::max(open, x.n[2] < -0.5f ? x.o[3] : 0.0f);
+    Check("bake: without a ground, the bottom is open", open > 0.9f);
+    std::vector<gadgetmesh::Vertex> empty;
+    Check("bake: nothing to bake", !mo::Bake(&empty, mo::Ground(), nullptr, &st) && std::string(st.why) == "no triangles");
+}
+
+void TestSphereInView() {
+    const float ahead[3] = {100.0f, 0.0f, 0.0f}, behind[3] = {-100.0f, 0.0f, 0.0f}, side[3] = {10.0f, 100.0f, 0.0f};
+    Check("in view: ahead", gadgetmesh::SphereInView(ahead, 10.0f, kCamera, 1.0f, 1.0f));
+    Check("in view: behind, not", !gadgetmesh::SphereInView(behind, 10.0f, kCamera, 1.0f, 1.0f));
+    Check("in view: far to the side, not", !gadgetmesh::SphereInView(side, 10.0f, kCamera, 1.0f, 1.0f));
+    Check("in view: a big ball reaching in from the side", gadgetmesh::SphereInView(side, 80.0f, kCamera, 1.0f, 1.0f));
+    Check("in view: behind but reaching past the eye", gadgetmesh::SphereInView(behind, 150.0f, kCamera, 1.0f, 1.0f));
+    const float nan[3] = {std::nanf(""), 0.0f, 0.0f};
+    Check("in view: not a number, not", !gadgetmesh::SphereInView(nan, 10.0f, kCamera, 1.0f, 1.0f));
+}
+
+// The baked light on the device: a ball (the runtime shape) 60 cm ahead, lit by the sun from its left,
+// then its right: its lit side follows the sun (the shader takes Vertex::o and the sun's way); its sky
+// taken away it is darker; its shade darkens the image under it; baked, a face turned away is drawn.
+bool BakedView(Bench& bench, gadgetmesh::Painter& painter, Scene& scene, const gadgetmesh::RuntimeModel& model,
+               const float toward[3], float distance, std::vector<uint8_t>* image) {
+    gadgetmesh::RuntimeModel copy = model;
+    if (!gadgetmesh::SetRuntimeModel(gadgetmesh::kDeadBody, std::move(copy))) return false;
+    gadgetmesh::Placed placed;
+    placed.shape = gadgetmesh::kDeadBody;
+    placed.origin[0] = distance;
+    gadgetmesh::SunLight sun;
+    float l = std::sqrt(toward[0] * toward[0] + toward[1] * toward[1] + toward[2] * toward[2]);
+    for (int k = 0; k < 3; ++k) sun.toward[k] = toward[k] / l;
+    sun.share = 0.6f;
+    gadgetmesh::Shown shown;
+    shown.count = gadgetmesh::Project(placed, kCamera, 0.42f, 0.42f, 1.0f, &shown.item[0], sun.toward, nullptr, &sun) ? 1 : 0;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    return bench.Run(black, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+        scene.Paint(bench, list);
+        painter.Draw(list, shown, rtv, bench.width, bench.height, scene.image);
+        scene.Done(list);
+    }, image);
+}
+
+gadgetmesh::RuntimeModel Ball(float open, const float bent[3]) {
+    gadgetmesh::RuntimeModel m;
+    const float grey[3] = {0.6f, 0.6f, 0.6f};
+    gadgetmesh::detail::Sphere(10.0f, 0.0f, 32, 16, grey, &m.vertices);
+    for (gadgetmesh::Vertex& v : m.vertices) {
+        for (int k = 0; k < 3; ++k) v.o[k] = bent ? bent[k] : v.n[k];
+        v.o[3] = open;
+    }
+    gadgetmesh::Part part;
+    part.count = static_cast<uint32_t>(m.vertices.size());
+    m.parts.push_back(part);
+    return m;
+}
+
+// The image's luma summed over the left and right halves where it differs from `background`.
+void Halves(const std::vector<uint8_t>& image, const std::vector<uint8_t>& background, long* left, long* right,
+            int* drawn) {
+    *left = *right = 0;
+    *drawn = 0;
+    for (UINT y = 0; y < kHeight; ++y) {
+        for (UINT x = 0; x < kWidth; ++x) {
+            const size_t i = (static_cast<size_t>(y) * kWidth + x) * 4;
+            if (image[i] == background[i] && image[i + 1] == background[i + 1] && image[i + 2] == background[i + 2]) {
+                continue;
+            }
+            ++*drawn;
+            (x < kWidth / 2 ? *left : *right) += image[i] + image[i + 1] + image[i + 2];
+        }
+    }
+}
+
+void TestBakedLight() {
+    Bench bench;
+    Scene scene;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    if (!bench.Setup(kWidth, kHeight, black) || !scene.Make(bench)) {
+        Check("baked: a software device", false);
+        return;
+    }
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    for (const shaders::Kind kind : kinds) {
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kind);
+        gadgetmesh::Error error;
+        char name[160];
+        if (!painter.InitializeWith(bench.device, Bench::kFormat, nullptr, &error)) {
+            std::snprintf(name, sizeof(name), "baked (%s): painter", shaders::KindName(kind));
+            Check(name, false);
+            continue;
+        }
+        // The scene alone: an empty model.
+        std::vector<uint8_t> background, fromLeft, fromRight, shut, flatOpen;
+        gadgetmesh::RuntimeModel nothing;
+        const float sunLeft[3] = {-0.3f, 0.9f, 0.4f}, sunRight[3] = {-0.3f, -0.9f, 0.4f};
+        const float away[3] = {0.0f, -0.6f, -0.8f};  // the open way down and to the right: the sun from the left unseen
+        bool ok = true;
+        {
+            gadgetmesh::Shown none;
+            ok = bench.Run(black, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+                scene.Paint(bench, list);
+                painter.Draw(list, none, rtv, bench.width, bench.height, scene.image);
+                scene.Done(list);
+            }, &background);
+        }
+        ok = ok && BakedView(bench, painter, scene, Ball(1.0f, nullptr), sunLeft, 60.0f, &fromLeft);
+        ok = ok && BakedView(bench, painter, scene, Ball(1.0f, nullptr), sunRight, 60.0f, &fromRight);
+        ok = ok && BakedView(bench, painter, scene, Ball(0.15f, away), sunLeft, 60.0f, &shut);
+        std::snprintf(name, sizeof(name), "baked (%s): drawn", shaders::KindName(kind));
+        Check(name, ok);
+        if (!ok) {
+            painter.Stop();
+            continue;
+        }
+        long lL = 0, lR = 0, rL = 0, rR = 0, sL = 0, sR = 0;
+        int dl = 0, dr = 0, ds = 0;
+        Halves(fromLeft, background, &lL, &lR, &dl);
+        Halves(fromRight, background, &rL, &rR, &dr);
+        Halves(shut, background, &sL, &sR, &ds);
+        std::printf("  baked (%s): sun from the left: left %ld right %ld; from the right: left %ld right %ld; its sky "
+                    "shut: %ld (%d, %d, %d pixels)\n",
+                    shaders::KindName(kind), lL, lR, rL, rR, sL + sR, dl, dr, ds);
+        std::snprintf(name, sizeof(name), "baked (%s): the ball drawn", shaders::KindName(kind));
+        Check(name, dl > 1500 && dr > 1500);
+        std::snprintf(name, sizeof(name), "baked (%s): the sun from the left lights its left", shaders::KindName(kind));
+        Check(name, lL > lR + lR / 4);
+        std::snprintf(name, sizeof(name), "baked (%s): the sun from the right lights its right", shaders::KindName(kind));
+        Check(name, rR > rL + rL / 4);
+        std::snprintf(name, sizeof(name), "baked (%s): its sky shut and the sun outside its open cone: darker",
+                      shaders::KindName(kind));
+        Check(name, (sL + sR) * 10 < (lL + lR) * 6);
+        // Its shade on the ground: a sheet 15 cm under the eye, seen from above, black by its alpha.
+        gadgetmesh::RuntimeModel sheet;
+        const float down[3] = {0.0f, 0.0f, 1.0f}, c[3] = {0.5f, 0.5f, 0.5f};
+        const float q[4][3] = {{40.0f, -15.0f, -15.0f}, {80.0f, -15.0f, -15.0f}, {80.0f, 15.0f, -15.0f}, {40.0f, 15.0f, -15.0f}};
+        for (int k : {0, 1, 2, 0, 2, 3}) gadgetmesh::detail::Push(&sheet.vertices, q[k], down, c);
+        for (gadgetmesh::Vertex& v : sheet.vertices) {
+            v.m = gadgetmesh::kGroundShade;
+            v.o[0] = 0.0f;
+            v.o[1] = -0.6f;  // open away from the sun (from the left)
+            v.o[2] = 0.8f;
+            v.o[3] = 0.3f;
+        }
+        gadgetmesh::Part part;
+        part.count = 6;
+        sheet.parts.push_back(part);
+        gadgetmesh::RuntimeModel open = sheet;
+        for (gadgetmesh::Vertex& v : open.vertices) {
+            v.o[0] = v.o[1] = 0.0f;
+            v.o[2] = 1.0f;
+            v.o[3] = 1.0f;
+        }
+        std::vector<uint8_t> shaded, unshaded;
+        const float sunHigh[3] = {-0.2f, 0.5f, 0.85f};
+        ok = BakedView(bench, painter, scene, sheet, sunHigh, 0.0f, &shaded) &&
+             BakedView(bench, painter, scene, open, sunHigh, 0.0f, &unshaded);
+        long shL = 0, shR = 0, unL = 0, unR = 0, bgL = 0, bgR = 0;
+        int shN = 0, unN = 0, bgN = 0;
+        Halves(shaded, background, &shL, &shR, &shN);
+        Halves(unshaded, background, &unL, &unR, &unN);
+        Halves(background, shaded, &bgL, &bgR, &bgN);  // the background where the shade drew
+        std::printf("  baked (%s): the shade darkened %d pixels (%ld to %ld); open, %d changed\n",
+                    shaders::KindName(kind), shN, bgL + bgR, shL + shR, unN);
+        std::snprintf(name, sizeof(name), "baked (%s): its shade darkens the ground", shaders::KindName(kind));
+        Check(name, ok && shN > 500 && (shL + shR) * 10 < (bgL + bgR) * 8);
+        std::snprintf(name, sizeof(name), "baked (%s): open to the sky and the sun, no shade", shaders::KindName(kind));
+        Check(name, ok && unN == 0);
+        // Two-sided: a square turned away from the eye is drawn baked, not unbaked (its facing cuts it).
+        gadgetmesh::RuntimeModel back;
+        const float awayN[3] = {1.0f, 0.0f, 0.0f};
+        const float b[4][3] = {{0.0f, -8.0f, -8.0f}, {0.0f, 8.0f, -8.0f}, {0.0f, 8.0f, 8.0f}, {0.0f, -8.0f, 8.0f}};
+        for (int k : {0, 1, 2, 0, 2, 3}) gadgetmesh::detail::Push(&back.vertices, b[k], awayN, c);
+        back.parts.push_back(part);
+        gadgetmesh::RuntimeModel unbaked = back;
+        for (gadgetmesh::Vertex& v : back.vertices) {
+            v.o[0] = 1.0f;
+            v.o[3] = 1.0f;
+        }
+        std::vector<uint8_t> twoSided, oneSided;
+        ok = BakedView(bench, painter, scene, back, sunLeft, 60.0f, &twoSided) &&
+             BakedView(bench, painter, scene, unbaked, sunLeft, 60.0f, &oneSided);
+        long t0 = 0, t1 = 0;
+        int tN = 0, oN = 0;
+        Halves(twoSided, background, &t0, &t1, &tN);
+        Halves(oneSided, background, &t0, &t1, &oN);
+        std::printf("  baked (%s): a face turned away: %d pixels baked, %d unbaked\n", shaders::KindName(kind), tN, oN);
+        std::snprintf(name, sizeof(name), "baked (%s): two-sided baked, one-sided not", shaders::KindName(kind));
+        Check(name, ok && tN > 1000 && oN == 0);
+        gadgetmesh::SetRuntimeModel(gadgetmesh::kDeadBody, gadgetmesh::RuntimeModel{});
+        painter.Stop();
+    }
+}
+
+// --render-body: a baked body as hero_body_selftest --install ... --dump <prefix> wrote it (<prefix>_baked.vtx:
+// the painter's vertices, its shade first; game-derived: keep it out of the repository), seen from 2 m
+// off and 1.3 m up, untextured: the sun from the left, from the right, and the same unbaked (as before).
+int RenderBody(const char* vtx, const char* png) {
+    std::ifstream file(vtx, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const size_t n = bytes.size() / sizeof(gadgetmesh::Vertex);
+    if (n == 0 || n % 3 != 0) {
+        std::printf("%s: not a vertex dump\n", vtx);
+        return 1;
+    }
+    gadgetmesh::RuntimeModel baked;
+    baked.vertices.resize(n);
+    std::memcpy(baked.vertices.data(), bytes.data(), n * sizeof(gadgetmesh::Vertex));
+    for (gadgetmesh::Vertex& v : baked.vertices) v.c[0] = v.c[1] = v.c[2] = 0.62f;
+    gadgetmesh::Part part;
+    part.count = static_cast<uint32_t>(n);
+    baked.parts.push_back(part);
+    gadgetmesh::RuntimeModel plain = baked;
+    plain.vertices.clear();
+    for (const gadgetmesh::Vertex& v : baked.vertices) {
+        if (v.m == gadgetmesh::kGroundShade) continue;
+        gadgetmesh::Vertex u = v;
+        u.o[0] = u.o[1] = u.o[2] = 0.0f;
+        u.o[3] = 1.0f;
+        plain.vertices.push_back(u);
+    }
+    plain.parts[0].count = static_cast<uint32_t>(plain.vertices.size());
+    constexpr UINT kCell = 512, kColumns = 3;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Bench bench;
+    Scene scene;
+    if (!bench.Setup(kCell, kCell, black) || !scene.Make(bench)) return 1;
+    gadgetmesh::Painter painter;
+    gadgetmesh::Error error;
+    if (!painter.InitializeWith(bench.device, Bench::kFormat, nullptr, &error)) return 1;
+    // The camera: 2 m off along -y, 1.3 m up, looking at (0, 0, 20).
+    const float eye[3] = {0.0f, -200.0f, 130.0f};
+    float f[3] = {0.0f - eye[0], 0.0f - eye[1], 20.0f - eye[2]};
+    float l = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    for (float& c : f) c /= l;
+    float left[3] = {-f[1], f[0], 0.0f};  // up x forward
+    l = std::sqrt(left[0] * left[0] + left[1] * left[1]);
+    for (float& c : left) c /= l;
+    const float up[3] = {f[1] * left[2] - f[2] * left[1], f[2] * left[0] - f[0] * left[2], f[0] * left[1] - f[1] * left[0]};
+    const float camera[16] = {f[0], f[1], f[2], 0, left[0], left[1], left[2], 0, up[0], up[1], up[2], 0, eye[0], eye[1], eye[2], 1};
+    const float suns[3][3] = {{-0.6f, -0.3f, 0.75f}, {0.6f, -0.3f, 0.75f}, {-0.6f, -0.3f, 0.75f}};
+    std::vector<uint8_t> sheet(static_cast<size_t>(kCell) * kColumns * kCell * 4);
+    for (UINT i = 0; i < kColumns; ++i) {
+        gadgetmesh::RuntimeModel m = i < 2 ? baked : plain;
+        gadgetmesh::SetRuntimeModel(gadgetmesh::kDeadBody, std::move(m));
+        gadgetmesh::Placed placed;
+        placed.shape = gadgetmesh::kDeadBody;
+        gadgetmesh::SunLight sun;
+        const float sl = std::sqrt(suns[i][0] * suns[i][0] + suns[i][1] * suns[i][1] + suns[i][2] * suns[i][2]);
+        for (int k = 0; k < 3; ++k) sun.toward[k] = suns[i][k] / sl;
+        sun.share = 0.6f;
+        sun.colour[0] = 1.16f;
+        sun.colour[1] = 0.97f;
+        sun.colour[2] = 0.82f;
+        gadgetmesh::Shown shown;
+        shown.count = gadgetmesh::Project(placed, camera, 0.36f, 0.36f, 0.9f, &shown.item[0], sun.toward, nullptr, &sun) ? 1 : 0;
+        std::vector<uint8_t> image;
+        if (!bench.Run(black, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+                scene.Paint(bench, list);
+                painter.Draw(list, shown, rtv, bench.width, bench.height, scene.image);
+                scene.Done(list);
+            }, &image)) {
+            return 1;
+        }
+        for (UINT y = 0; y < kCell; ++y) {
+            std::memcpy(&sheet[(static_cast<size_t>(y) * kCell * kColumns + i * kCell) * 4],
+                        &image[static_cast<size_t>(y) * kCell * 4], static_cast<size_t>(kCell) * 4);
+        }
+    }
+    gadgetmesh::SetRuntimeModel(gadgetmesh::kDeadBody, gadgetmesh::RuntimeModel{});
+    painter.Stop();
+    if (!WritePng(png, kCell * kColumns, kCell, sheet)) return 1;
+    std::printf("wrote %s (%zu vertices)\n", png, n);
+    return 0;
+}
 #endif
 
 }  // namespace
@@ -1618,6 +1986,11 @@ int main(int argc, char** argv) {
     if (argc == 4 && std::strcmp(argv[1], "--render-lit") == 0) {
         return RenderLit(argv[2], argv[3]);
     }
+#ifdef TSV_GADGET_SHADE
+    if (argc == 4 && std::strcmp(argv[1], "--render-body") == 0) {
+        return RenderBody(argv[2], argv[3]);
+    }
+#endif
     TestShapes();
     TestModels();
     TestModelsV2();
@@ -1629,6 +2002,9 @@ int main(int argc, char** argv) {
     TestShade();
     TestPolishShapes();
     TestLitDraw();
+    TestOcclusionBake();
+    TestSphereInView();
+    TestBakedLight();
 #ifdef TSV_GADGET_COPY
     TestCopy();
 #endif

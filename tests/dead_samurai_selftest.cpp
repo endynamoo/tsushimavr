@@ -166,6 +166,72 @@ void TestLayout() {
     }
     Check("layout: drawn near, not far", ds::InSight(l, nearEye) && !ds::InSight(l, farEye) &&
                                              !ds::InSight(ds::Layout{}, nearEye));
+    // Bout 407: drawn in every image from 56 m away. Now within 60 m and only when in the view.
+    {
+        const float at56[3] = {l.origin[0] + 5600.0f, l.origin[1], l.origin[2] + 160.0f};
+        const float at70[3] = {l.origin[0] + 7000.0f, l.origin[1], l.origin[2] + 160.0f};
+        Check("layout: drawn at 56 m, not at 70 m", ds::InSight(l, at56) && !ds::InSight(l, at70));
+        // A camera 5 m off along +x, looking back at it (forward -x), then away from it (forward +x).
+        const float o[3] = {l.origin[0] + 500.0f, l.origin[1], l.origin[2] + 160.0f};
+        const float toward[16] = {-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, o[0], o[1], o[2], 1};
+        const float away[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, o[0], o[1], o[2], 1};
+        const float distant[16] = {-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, l.origin[0] + 7000.0f, l.origin[1], o[2], 1};
+        // Looking up and to the side: its ball (130 cm) out of a 45-degree view.
+        const float aside[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, o[0], o[1], o[2], 1};
+        Check("sight: in view, drawn", ds::BodySight(l, 130.0f, toward, 1.0f, 1.0f) == ds::Sight::kDrawn);
+        Check("sight: behind the eye, left out", ds::BodySight(l, 130.0f, away, 1.0f, 1.0f) == ds::Sight::kOutOfView);
+        Check("sight: off to the side, left out", ds::BodySight(l, 130.0f, aside, 1.0f, 1.0f) == ds::Sight::kOutOfView);
+        Check("sight: beyond 60 m, left out as far", ds::BodySight(l, 130.0f, distant, 1.0f, 1.0f) == ds::Sight::kFar);
+        Check("sight: its ball reaching into the view's edge, drawn",
+              ds::BodySight(l, 600.0f, aside, 1.0f, 1.0f) == ds::Sight::kDrawn);
+        Check("sight: not laid, never", ds::BodySight(ds::Layout{}, 130.0f, toward, 1.0f, 1.0f) == ds::Sight::kFar);
+    }
+    // Its own depth bias: a few cm, not game_depth.txt's 12 (grass and stones in front of it hide it).
+    {
+        tsv::gadgetmesh::Instance in;
+        const float camera[16] = {-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, l.origin[0] + 1000.0f, l.origin[1],
+                                  l.origin[2] + 160.0f, 1};
+        Check("bias: projected", tsv::gadgetmesh::Project(p, camera, 1.0f, 1.0f, 1.0f, &in));
+        const float metres = std::sqrt(1000.0f * 1000.0f + 160.0f * 160.0f) / 100.0f;
+        Check("bias: 2 cm and 0.4 cm a metre off", Near(in.depthBias, ds::kBodyBiasCm + ds::kBodyBiasPerMetreCm * metres, 0.01f) &&
+                                                       in.depthBias < 7.0f);
+        tsv::gadgetmesh::Placed gadget;
+        gadget.shape = tsv::gadgetmesh::kGourd;
+        gadget.origin[0] = l.origin[0];
+        gadget.origin[1] = l.origin[1];
+        gadget.origin[2] = l.origin[2];
+        Check("bias: a gadget keeps game_depth.txt's",
+              tsv::gadgetmesh::Project(gadget, camera, 1.0f, 1.0f, 1.0f, &in) && in.depthBias < 0.0f);
+    }
+}
+
+// The body at a respawn (the owner, bout 407): the spirit start's alone; `test` lays it again each time.
+void TestRespawn() {
+    Check("respawn: shipped, a laid body is cleared",
+          ds::OnRespawn(false, true, true) == ds::AtRespawn::kClear);
+    Check("respawn: shipped, none laid, nothing", ds::OnRespawn(false, true, false) == ds::AtRespawn::kNothing);
+    Check("respawn: test, laid again (laid or not)", ds::OnRespawn(true, true, true) == ds::AtRespawn::kLayAgain &&
+                                                         ds::OnRespawn(true, true, false) == ds::AtRespawn::kLayAgain);
+    Check("respawn: body off, nothing", ds::OnRespawn(true, false, true) == ds::AtRespawn::kNothing &&
+                                            ds::OnRespawn(false, false, true) == ds::AtRespawn::kNothing);
+    Check("respawn: named", std::string(ds::AtRespawnName(ds::AtRespawn::kClear)).find("spirit start") != std::string::npos);
+    // The moment says whether it is `test`'s (the log says which path laid the body).
+    sc::Config c = sc::Parse("on\ntest\nbody on\n", true);
+    sc::Moment m;
+    sc::Seen s;
+    s.now = 1000;
+    s.play = true;
+    m.Update(c, s);
+    Check("respawn: the test moment knows it is the test's", m.Active() && m.test());
+    sc::Moment n;
+    sc::Config plain = sc::Parse("on\nbody on\n", true);
+    sc::Seen t;
+    t.now = 1000;
+    n.Update(plain, t);
+    t.now = 1500;
+    t.spiritDone = true;
+    n.Update(plain, t);
+    Check("respawn: the spirit start's moment is not the test's", n.Active() && !n.test());
 }
 
 // A box-like model: 2 parts, longer along Y (so it is turned), lowest at z 10.
@@ -306,6 +372,7 @@ int main(int argc, char** argv) {
     TestHeadings();
     TestGround();
     TestLayout();
+    TestRespawn();
     TestBody();
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::string(argv[i]) == "--install") Install(argv[i + 1]);

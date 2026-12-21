@@ -21,6 +21,7 @@
 #include "game/HeroBody.h"
 #include "game/HeroBodyIndex.h"
 #include "game/ItemModelLoad.h"
+#include "render/MeshOcclusion.h"
 
 namespace {
 
@@ -142,6 +143,33 @@ void Dump(const std::string& path, const std::vector<hb::Part>& parts) {
     std::printf("  dumped %s\n", path.c_str());
 }
 
+// The normals as read and skinned agree with the triangles' own faces (the painter lights by them, and a
+// pixel whose normal turns from the eye was not drawn): a wrong decode or skinning turns them at random.
+void NormalsAgree(const char* what, const std::vector<hb::Part>& parts) {
+    size_t agree = 0, against = 0, tris = 0;
+    for (const hb::Part& p : parts) {
+        for (size_t t = 0; t + 2 < p.vertices.size(); t += 3) {
+            const auto& a = p.vertices[t];
+            const auto& b = p.vertices[t + 1];
+            const auto& c = p.vertices[t + 2];
+            const float e1[3] = {b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]};
+            const float e2[3] = {c.p[0] - a.p[0], c.p[1] - a.p[1], c.p[2] - a.p[2]};
+            const float f[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+            const float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+            if (!(fl > 1e-6f)) continue;
+            float d = 0.0f;
+            for (int k = 0; k < 3; ++k) d += f[k] / fl * (a.n[k] + b.n[k] + c.n[k]) / 3.0f;
+            ++tris;
+            agree += d > 0.25f;
+            against += d < -0.25f;
+        }
+    }
+    const double share = tris ? static_cast<double>(agree) / tris : 0.0;
+    std::printf("install: normals (%s): %.1f%% of %zu triangles agree with their face (counter-clockwise), %.1f%% against\n",
+                what, share * 100.0, tris, tris ? 100.0 * against / tris : 0.0);
+    Check("install: the normals agree with the triangles' faces", share > 0.9);
+}
+
 // --install: the default look from a real install, as the game side reads it.
 void Install(const std::string& dir, const std::string& dump, uint32_t seed) {
     namespace im = tsv::itemmodel;
@@ -228,6 +256,7 @@ void Install(const std::string& dir, const std::string& dump, uint32_t seed) {
     std::printf("install: lying, box %.0f x %.0f x %.0f cm%s\n", extent[0], extent[1], extent[2], turned ? " (turned)" : "");
     Check("install: lying, about his height long and less than half a metre high",
           extent[0] > 150.0f && extent[0] < 220.0f && extent[2] < 60.0f);
+    NormalsAgree("the laid-out pose", parts);
     if (!dump.empty()) Dump(dump + "_laid.bin", parts);
     // The ragdoll: settled on the game's grid of flat ground and of a 15-degree slope, skinned, set on it.
     namespace fr = tsv::fallen;
@@ -302,6 +331,55 @@ void Install(const std::string& dir, const std::string& dump, uint32_t seed) {
         Check("install: the ragdoll's body on the ground (few vertices under it, a small move)",
               under < 0.05f && std::fabs(shift) < 15.0f);
         Check("install: the ragdoll's body lies low", ground != 0 || box[2] < 60.0f);
+        NormalsAgree(names[ground], rparts);
+        // Its light baked as the game side does (DeadSamuraiGame.cpp BakeLight; render/MeshOcclusion.h).
+        if (ground == 0 || ground == 1) {
+            std::vector<tsv::gadgetmesh::Vertex> all, shade;
+            for (const hb::Part& p : rparts) all.insert(all.end(), p.vertices.begin(), p.vertices.end());
+            tsv::meshocclusion::Stats st;
+            const auto b0 = std::chrono::steady_clock::now();
+            const bool baked = tsv::meshocclusion::Bake(&all, [&f](float x, float y) { return f.At(x, y); }, &shade, &st);
+            const double bms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - b0).count();
+            // The side he lies on: the vertices within 3 cm of the ground facing down. His top: the highest
+            // vertices of each 3 cm column (nothing of his over them) facing up, 15 cm or more over the ground.
+            double under = 0.0, top = 0.0;
+            int nUnder = 0, nTop = 0;
+            std::unordered_map<int64_t, float> highest;
+            const auto column = [](const tsv::gadgetmesh::Vertex& v) {
+                return (static_cast<int64_t>(std::floor(v.p[0] / 3.0f)) << 32) ^
+                       static_cast<int64_t>(static_cast<int32_t>(std::floor(v.p[1] / 3.0f)));
+            };
+            for (const auto& v : all) {
+                auto it = highest.find(column(v));
+                if (it == highest.end()) highest.emplace(column(v), v.p[2]);
+                else it->second = std::max(it->second, v.p[2]);
+            }
+            for (const auto& v : all) {
+                const float g = v.p[2] - f.At(v.p[0], v.p[1]);
+                if (g < 3.0f && v.n[2] < -0.5f) under += v.o[3], ++nUnder;
+                if (g > 15.0f && v.n[2] > 0.7f && v.p[2] > highest[column(v)] - 1.0f) top += v.o[3], ++nTop;
+            }
+            std::printf("install: light baked on %s in %.0f ms (%s): %d unique vertices, grid %d x %d x %d, the sky's "
+                        "share %.0f%% on average, %.0f%% in deep shade; facing down on the ground %.0f%% (%d), facing up "
+                        "on top %.0f%% (%d); its shade %d vertices, darkest %.0f%%\n",
+                        names[ground], bms, baked ? "ok" : st.why, st.unique, st.cells[0], st.cells[1], st.cells[2],
+                        st.meanOpen * 100.0f, st.deepShare * 100.0f, nUnder ? 100.0 * under / nUnder : -1.0, nUnder,
+                        nTop ? 100.0 * top / nTop : -1.0, nTop, st.shadeVertices, st.shadeMost * 100.0f);
+            Check("install: the body's light baked", baked);
+            Check("install: baked within 2 s (a worker at the lowest priority, once)", bms < 2000.0);
+            Check("install: the side on the ground dark, the top open",
+                  nUnder > 0 && nTop > 0 && under / nUnder < 0.2 && top / nTop > 0.6);
+            Check("install: its shade on the ground", st.shadeVertices > 0 && st.shadeMost > 0.4f);
+            if (!dump.empty() && ground == 0) {
+                if (FILE* bf = std::fopen((dump + "_baked.vtx").c_str(), "wb")) {
+                    std::fwrite(shade.data(), sizeof(tsv::gadgetmesh::Vertex), shade.size(), bf);
+                    std::fwrite(all.data(), sizeof(tsv::gadgetmesh::Vertex), all.size(), bf);
+                    std::fclose(bf);
+                    std::printf("  dumped %s_baked.vtx (%zu vertices, its shade first)\n", dump.c_str(),
+                                shade.size() + all.size());
+                }
+            }
+        }
         if (!dump.empty()) {
             Dump(dump + "_" + names[ground] + ".bin", rparts);
             if (FILE* pf = std::fopen((dump + "_" + names[ground] + ".pts").c_str(), "wb")) {

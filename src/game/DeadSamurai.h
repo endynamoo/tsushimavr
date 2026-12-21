@@ -48,7 +48,13 @@ inline constexpr float kMostFromFeetCm = 80.0f;  // a ground this far above or b
 inline constexpr float kMostSpreadCm = 30.0f;    // the three rays' heights at most this far apart
 inline constexpr float kSinkCm = 3.0f;           // the body sits this far into the ground
 inline constexpr float kWeaponDropCm = 35.0f;    // the blades start this far above the ground
-inline constexpr float kMostShownCm = 15000.0f;  // not drawn farther than this from the eye
+inline constexpr float kMostShownCm = 6000.0f;   // not drawn farther than this from the eye (was 150 m: the
+                                                 // owner's bout 407 drew him every image from 56 m away)
+// Its own game-depth bias (gm::Placed::depthBias): 2 cm and 0.4 cm a metre off, not game_depth.txt's 12 cm
+// (made for the gadgets on his own arms): grass, stones and the ground in front of him hide him (bout 407:
+// "does not cull in relation to the correct geometry").
+inline constexpr float kBodyBiasCm = 2.0f;
+inline constexpr float kBodyBiasPerMetreCm = 0.4f;
 inline constexpr int kMostTriangles = 40000;     // the finest detail class within this
 inline constexpr int kWater = 6, kPuddle = 21;   // WeaponPhysics.h kSurfaces
 
@@ -186,6 +192,8 @@ inline gm::Placed BodyPlaced(const Layout& l) {
         p.y[k] = l.y[k];
         p.z[k] = l.z[k];
     }
+    p.depthBias[0] = kBodyBiasCm;
+    p.depthBias[1] = kBodyBiasPerMetreCm;
     return p;
 }
 
@@ -195,6 +203,32 @@ inline bool InSight(const Layout& l, const float eye[3]) {
     const float d[3] = {eye[0] - l.origin[0], eye[1] - l.origin[1], eye[2] - l.origin[2]};
     const float d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     return std::isfinite(d2) && d2 <= kMostShownCm * kMostShownCm;
+}
+
+// Whether an image draws him (`camera` rows forward, left, up, the eye; its half-angle tangents): within
+// kMostShownCm and his ball (his origin, `radiusCm`: his farthest vertex, his shade on the ground
+// included) in its view. Else why not.
+enum class Sight { kDrawn, kFar, kOutOfView };
+inline Sight BodySight(const Layout& l, float radiusCm, const float camera[16], float tanH, float tanV) {
+    if (!InSight(l, camera + 12)) return Sight::kFar;
+    return gm::SphereInView(l.origin, radiusCm, camera, tanH, tanV) ? Sight::kDrawn : Sight::kOutOfView;
+}
+
+// What a respawn (the samurai alive again after a death) does to the body (the owner, bout 407: "it should
+// only spawn during the spirit start and not every time you respawn but this is a good way to test it"):
+// shipped, the body is the spirit start's alone and goes at the first respawn after it (he had respawned
+// beside it, on the shore, so it looked laid there again); spirit_creator.txt `test` lays it again beside
+// the samurai at every respawn, to test it.
+enum class AtRespawn { kNothing, kClear, kLayAgain };
+inline AtRespawn OnRespawn(bool test, bool bodyOn, bool laid) {
+    if (!bodyOn) return AtRespawn::kNothing;
+    if (test) return AtRespawn::kLayAgain;
+    return laid ? AtRespawn::kClear : AtRespawn::kNothing;
+}
+inline const char* AtRespawnName(AtRespawn a) {
+    return a == AtRespawn::kClear ? "cleared (the body is the spirit start's alone)"
+           : a == AtRespawn::kLayAgain ? "laid again beside the samurai (TEST: spirit_creator.txt test)"
+                                        : "nothing";
 }
 
 // Each part's colour (sRGB, as the painter draws a vertex's colour): a guess, no texture is read. The

@@ -27,6 +27,8 @@
 #include "game/ItemModelIndex.h"
 #include "game/ItemModelLoad.h"
 #include "game/SpiritCreator.h"
+#include "game/SpiritGame.h"
+#include "render/MeshOcclusion.h"
 
 namespace tsv::deadsamurai {
 namespace {
@@ -51,12 +53,15 @@ int g_pose = 0;
 bool g_weapons = false;
 int g_distance = 260;
 bool g_ragdoll = true;
+bool g_test = false;  // spirit_creator.txt `test`: laid again at every respawn (OnRespawn)
 std::wstring g_dir;
 // The mesh: the pose loaded or loading (-1: none), whether the painter has its vertices.
 int g_meshPose = -1;
 bool g_meshBusy = false;
 bool g_meshReady = false;
 float g_half = kDefaultHalfCm;
+float g_radius = 2.0f * kDefaultHalfCm;  // the farthest vertex from its origin, its ground shade's included
+const char* g_path = "";                 // what laid it (the log: the spirit start, or TEST)
 // The place.
 bool g_wantPlace = false;
 uint64_t g_wantedAt = 0;
@@ -74,7 +79,11 @@ Ask g_lay[2];
 // The census (Placed).
 uint64_t g_censusAt = 0;
 int g_shown = 0;
+int g_far = 0;        // images it was left out of: beyond kMostShownCm
+int g_outOfView = 0;  // and out of their view
 float g_nearest = 1.0e30f;
+// A respawn (spirit::OnDeath, the game's thread), handled on the control thread (Tick).
+std::atomic<bool> g_respawned{false};
 
 // The ground around the chosen place for the ragdoll (FallenRagdoll.h): a grid of rays straight down, a few
 // each camera update (g_mu), handed to the worker that reads Jin's model.
@@ -209,6 +218,32 @@ classbank::FileRead OpenFile(const std::wstring& dir, const std::string& name) {
     };
 }
 
+// The body's light baked once (render/MeshOcclusion.h): each vertex's share of the sky and its bent normal
+// against itself and `ground`, and its shade on that ground (first among the parts: the body is drawn over
+// it). Logged; on a failure the body is drawn unbaked, as before.
+void BakeLight(std::vector<gm::Vertex>* vertices, const meshocclusion::Ground& ground, std::vector<gm::Vertex>* shade,
+               float* radius) {
+    const uint64_t t0 = GetTickCount64();
+    meshocclusion::Stats st;
+    const bool ok = meshocclusion::Bake(vertices, ground, shade, &st);
+    float most = 0.0f;
+    for (const auto* list : {vertices, shade}) {
+        if (!list) continue;
+        for (const gm::Vertex& v : *list) most = std::max(most, std::sqrt(v.p[0] * v.p[0] + v.p[1] * v.p[1] + v.p[2] * v.p[2]));
+    }
+    *radius = most + 10.0f;
+    if (ok) {
+        Log("%s: its light baked in %llu ms (render/MeshOcclusion.h): %d vertices each %d rays of %.0f cm through a %d x "
+            "%d x %d grid of %.0f cm, the sky's share %.0f%% on average, %.0f%% of them in deep shade; its shade on the "
+            "ground %d vertices (darkest %.0f%%); lit by the sun only within each point's open cone, two-sided",
+            kName, static_cast<unsigned long long>(GetTickCount64() - t0), st.unique, meshocclusion::kRays,
+            meshocclusion::kReachCm, st.cells[0], st.cells[1], st.cells[2], meshocclusion::kCellCm, st.meanOpen * 100.0f,
+            st.deepShare * 100.0f, st.shadeVertices, st.shadeMost * 100.0f);
+    } else {
+        Log("%s: its light NOT baked (%s): drawn lit by the sun and the image alone, one-sided", kName, st.why);
+    }
+}
+
 void LoadMesh(std::wstring dir, int pose) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     const uint64_t start = GetTickCount64();
@@ -231,6 +266,15 @@ void LoadMesh(std::wstring dir, int pose) {
         if (ok && !BuildBody(model, ends, &vertices, &info)) {
             ok = false;
             why = "its triangles could not be made into the painter's (too many?)";
+        }
+        if (ok) {
+            // Laid on the flat ground of its place: its lowest point kSinkCm under it.
+            std::vector<gm::Vertex> shade;
+            float radius = 0.0f;
+            BakeLight(&vertices, [](float, float) { return kSinkCm; }, &shade, &radius);
+            vertices.insert(vertices.begin(), shade.begin(), shade.end());
+            std::lock_guard lock(g_mu);
+            g_radius = radius;
         }
         if (ok && !gadgetmesh::SetRuntimeShape(gadgetmesh::kDeadBody, vertices)) {
             ok = false;
@@ -460,6 +504,24 @@ void LoadJin(std::wstring dir, std::vector<std::string> names, std::string sourc
         herobody::Centre(&parts, extent, &turned);
         Log("%s: ragdoll NOT settled (%s): the laid-out pose", kName, notSettled && *notSettled ? notSettled : "?");
     }
+    // Its light, baked once against itself and the ground it lies on (render/MeshOcclusion.h): all parts
+    // together (an arm shades the chest), then handed back part by part.
+    std::vector<gm::Vertex> shade;
+    float radius = 2.0f * kDefaultHalfCm;
+    {
+        std::vector<gm::Vertex> all;
+        for (const herobody::Part& p : parts) all.insert(all.end(), p.vertices.begin(), p.vertices.end());
+        const fallen::Field ground = field.field;
+        const bool onField = settled.ok;
+        BakeLight(&all,
+                  onField ? meshocclusion::Ground([ground](float x, float y) { return ground.At(x, y); })
+                          : meshocclusion::Ground([](float, float) { return kSinkCm; }),
+                  &shade, &radius);
+        size_t at = 0;
+        for (herobody::Part& p : parts) {
+            for (gm::Vertex& v : p.vertices) v = all[at++];
+        }
+    }
     // The textures, each once, in the order the parts first name them.
     gm::RuntimeModel model;
     std::unordered_map<uint64_t, int> textureOf;
@@ -493,15 +555,28 @@ void LoadJin(std::wstring dir, std::vector<std::string> names, std::string sourc
         }
     }
     int triangles = 0;
-    for (size_t k = 0; k < parts.size(); ++k) {
+    // The parts in the order they are drawn: his shade on the ground first (he is drawn over it), then the
+    // solid parts, the cut-out ones (hair, beard) last: a texel of theirs cut away still writes the meshes'
+    // own depth, so drawn first it hid the head under it (the game's image showed through the hair).
+    if (!shade.empty()) {
         gm::Part part;
-        part.first = static_cast<uint32_t>(model.vertices.size());
-        part.count = static_cast<uint32_t>(parts[k].vertices.size());
-        part.texture = parts[k].colour ? textureOf[parts[k].colour] : gm::kNoTexture;
-        part.cutout = k < cut.size() && cut[k] && part.texture != gm::kNoTexture;
-        model.vertices.insert(model.vertices.end(), parts[k].vertices.begin(), parts[k].vertices.end());
+        part.first = 0;
+        part.count = static_cast<uint32_t>(shade.size());
+        model.vertices = shade;
         model.parts.push_back(part);
-        triangles += static_cast<int>(part.count / 3);
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (size_t k = 0; k < parts.size(); ++k) {
+            gm::Part part;
+            part.texture = parts[k].colour ? textureOf[parts[k].colour] : gm::kNoTexture;
+            part.cutout = k < cut.size() && cut[k] && part.texture != gm::kNoTexture;
+            if (part.cutout != (pass == 1)) continue;
+            part.first = static_cast<uint32_t>(model.vertices.size());
+            part.count = static_cast<uint32_t>(parts[k].vertices.size());
+            model.vertices.insert(model.vertices.end(), parts[k].vertices.begin(), parts[k].vertices.end());
+            model.parts.push_back(part);
+            triangles += static_cast<int>(part.count / 3);
+        }
     }
     const size_t vertexBytes = model.vertices.size() * sizeof(gm::Vertex);
     const int textures = static_cast<int>(model.textures.size());
@@ -532,6 +607,7 @@ void LoadJin(std::wstring dir, std::vector<std::string> names, std::string sourc
     }
     g_meshReady = ok;
     if (ok && extent[0] > 10.0f) g_half = 0.5f * extent[0];
+    if (ok) g_radius = radius;
     if (ok && settled.ok && g_weapons && !g_bladesAsked) {
         // The blades clear of the fallen body, each over its own ground (the grid's, where it reaches).
         const float ky = std::min(-75.0f, settled.lo[1] - 25.0f), ty = std::min(-65.0f, settled.lo[1] - 20.0f);
@@ -554,8 +630,21 @@ void StartJin(const std::wstring& dir, std::vector<std::string> names, const cha
 
 // --- The control thread -------------------------------------------------------------------------------
 
-void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm, bool ragdoll) {
+namespace {
+// The game's thread: Jin alive again after a death (the respawn), handled at the next Tick.
+void OnJinDeath(spirit::DeathEvent event, uintptr_t) {
+    if (event == spirit::DeathEvent::Back) g_respawned.store(true, std::memory_order_relaxed);
+}
+}  // namespace
+
+void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm, bool ragdoll, bool test) {
+    static bool listening = false;  // the control thread only
+    if (!listening) {
+        listening = true;
+        spirit::OnDeath(&OnJinDeath);
+    }
     std::lock_guard lock(g_mu);
+    g_test = test;
     g_dir = dir;
     g_ragdoll = ragdoll;
     g_body = body;
@@ -577,8 +666,11 @@ void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int d
     }
 }
 
-void MomentAsked() {
+void MomentAsked(bool test) {
     std::lock_guard lock(g_mu);
+    g_path = test ? "TEST (spirit_creator.txt test: once per mod start on any save, and again at each respawn)"
+                  : "the spirit start of a new game";
+    if (g_body || g_weapons) Log("%s: laid by %s", kName, g_path);
     if (g_body && spiritcreator::kPoses[g_pose].mesh == nullptr && !g_meshBusy && !g_meshReady &&
         !OwnLook(g_pose)) {
         Log("%s: the fallen samurai: Jin's default body in the broken samurai armour (`body own` wears the "
@@ -622,8 +714,9 @@ void MomentEnded(const char* how) {
     Log("%s: the moment ended (%s): the blades wait for the place", kName, how ? how : "?");
 }
 
-void Reset(const char* why) {
-    std::lock_guard lock(g_mu);
+namespace {
+// Everything cleared (g_mu held). True when there was something to clear.
+bool ResetLocked() {
     const bool had = g_layout.known || g_wantPlace || g_lay[0].has || g_lay[1].has;
     g_layout = Layout{};
     ++g_placeGen;
@@ -643,7 +736,46 @@ void Reset(const char* why) {
     g_lay[0] = Ask{};
     g_lay[1] = Ask{};
     g_wantGround.store(false, std::memory_order_relaxed);
-    if (had) Log("%s: cleared (%s): the body is no longer drawn; blades already lying stay where they are", kName, why);
+    return had;
+}
+
+// A respawn (g_mu held): the body cleared, or, with `test`, laid again beside the samurai (a new place, a new
+// fall, Jin's look read again; the blades stay with him: they are laid only at the moment's end).
+void RespawnLocked() {
+    const bool laid = g_layout.known || g_wantPlace || g_meshBusy || g_meshReady;
+    const AtRespawn what = OnRespawn(g_test, g_body, laid);
+    if (what == AtRespawn::kNothing) return;
+    if (g_meshBusy) {
+        Log("%s: the respawn: Jin's model is still being read: %s at the next respawn", kName, AtRespawnName(what));
+        return;
+    }
+    ResetLocked();
+    if (what == AtRespawn::kClear) {
+        Log("%s: the respawn: %s: not drawn again in this world", kName, AtRespawnName(what));
+        return;
+    }
+    g_path = "TEST (spirit_creator.txt test: laid again at a respawn)";
+    Log("%s: the respawn: %s; the blades stay with the samurai", kName, AtRespawnName(what));
+    if (spiritcreator::kPoses[g_pose].mesh == nullptr) {
+        g_meshPose = g_pose;  // else Configure's next pass takes the model read now for a new pose's and drops it
+        if (OwnLook(g_pose)) {
+            g_lookWanted.store(true, std::memory_order_relaxed);
+            g_lookAskedAt = GetTickCount64();
+        } else {
+            StartJin(g_dir, std::vector<std::string>(std::begin(kDefaultLook), std::end(kDefaultLook)), "the fallen");
+        }
+    }
+    g_wantPlace = true;
+    g_wantedAt = GetTickCount64();
+    g_wantGround.store(true, std::memory_order_relaxed);
+}
+}  // namespace
+
+void Reset(const char* why) {
+    std::lock_guard lock(g_mu);
+    if (ResetLocked()) {
+        Log("%s: cleared (%s): the body is no longer drawn; blades already lying stay where they are", kName, why);
+    }
 }
 
 void Tick() {
@@ -652,6 +784,7 @@ void Tick() {
     float gaze = 0.0f;
     const bool seen = Seen(feet, &gaze, now);
     std::lock_guard lock(g_mu);
+    if (g_respawned.exchange(false, std::memory_order_relaxed)) RespawnLocked();
     if (g_lookWanted.load(std::memory_order_relaxed) && !g_meshBusy && now - g_lookAskedAt >= kLookWaitMs) {
         Log("%s: Jin's look was not read in %.0f s: the fallen look (the broken samurai armour, his hair and beard)",
             kName, kLookWaitMs / 1000.0);
@@ -681,12 +814,16 @@ void Tick() {
     }
     if (g_censusAt == 0) g_censusAt = now;
     if (now - g_censusAt >= kCensusMs) {
-        if (g_shown > 0) {
-            Log("%s: drawn in %d image(s) in the last 10 s (on the GPU: %u vertices), the nearest eye %.1f m away",
-                kName, g_shown, gadgetmesh::RuntimeShapeOnGpu(gadgetmesh::kDeadBody), g_nearest / 100.0);
+        if (g_shown > 0 || g_far > 0 || g_outOfView > 0) {
+            Log("%s: drawn in %d image(s) in the last 10 s (on the GPU: %u vertices), left out of %d out of view and %d "
+                "beyond %.0f m; the nearest eye %.1f m away (laid by %s)",
+                kName, g_shown, gadgetmesh::RuntimeShapeOnGpu(gadgetmesh::kDeadBody), g_outOfView, g_far,
+                kMostShownCm / 100.0, g_nearest / 100.0, g_path);
         }
         g_censusAt = now;
         g_shown = 0;
+        g_far = 0;
+        g_outOfView = 0;
         g_nearest = 1.0e30f;
     }
 }
@@ -859,9 +996,15 @@ void FindGround(uintptr_t ignore) {
 
 // --- The overlays and the draw machines -------------------------------------------------------------------
 
-bool Placed(const float eye[3], gadgetmesh::Placed* out) {
+bool Placed(const float camera[16], float tanH, float tanV, gadgetmesh::Placed* out) {
     std::lock_guard lock(g_mu);
-    if (!g_body || !g_meshReady || !InSight(g_layout, eye)) return false;
+    if (!g_body || !g_meshReady || !g_layout.known) return false;
+    const float* eye = camera + 12;
+    const Sight sight = BodySight(g_layout, g_radius, camera, tanH, tanV);
+    if (sight != Sight::kDrawn) {
+        ++(sight == Sight::kFar ? g_far : g_outOfView);
+        return false;
+    }
     *out = BodyPlaced(g_layout);
     ++g_shown;
     const float d = std::sqrt((eye[0] - g_layout.origin[0]) * (eye[0] - g_layout.origin[0]) +

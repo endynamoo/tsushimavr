@@ -238,6 +238,7 @@ public:
     Stage stage() const { return stage_; }
     int asks() const { return asks_; }
     bool rose() const { return rose_; }
+    bool test() const { return test_; }  // the moment running (or last run) is `test`'s
     bool Active() const { return stage_ == Stage::Wait || stage_ == Stage::Asked || stage_ == Stage::Open; }
 
     // The page shows the line and Rise (asked when its content is made: the page may open before
