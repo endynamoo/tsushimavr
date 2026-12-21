@@ -24,11 +24,17 @@
 //
 // A vendor line (placed "like the enemy spawner", the owner 2026-12-21): `vendor`, the village's
 // id, the role, then `x= y= z=` (the game's world, cm), `yaw=` (degrees), `look=` (a word: which
-// look it wears) and `on`/`off`, in any order. No village id or no role: the line is unreadable.
-// A spot missing or bad: the role stands at the game's vendor, else at the village's centre.
+// look it wears), `tag=` (a word naming this vendor) and `on`/`off`, in any order. No village id or
+// no role: the line is unreadable. A spot missing or bad: it stands at the game's vendor, else at
+// the village's centre. A village may have any number of vendors, several of one role too (the
+// owner, 2026-12-21: "Several allowed"), each line its own, like the enemy spawner's entries.
 //
-// Twice the same village, or the same role in the same village: the last line wins (as a later
-// line overrides an earlier one when people append to a file), and the log says so.
+// A vendor's identity, for the editor: its `tag=` when it has one (unique within the village),
+// else its place among its village's vendors in file order (Write keeps that order).
+//
+// Twice the same village: the last line wins (as a later line overrides an earlier one when people
+// append to a file). Twice the same vendor (the same tag in a village, or with no tags the same
+// role, spot and look): the last wins in the first one's place. The log says so each time.
 //
 // Pure: no game memory, no Windows, no I/O. Selftested by tests/villages_selftest.cpp.
 #pragma once
@@ -211,6 +217,7 @@ struct Vendor {
     bool hasYaw = false;
     float yaw = 0.0f;   // degrees, 0 to under 360
     std::string look;   // empty: the role's own look
+    std::string tag;    // empty: none; else this vendor's name within its village (the editor's key)
     bool hasOn = false;
     bool on = true;
     int line = 0;
@@ -219,7 +226,7 @@ struct Vendor {
 inline bool SameDesign(const Vendor& a, const Vendor& b) {
     return a.village == b.village && a.role == b.role && a.hasSpot == b.hasSpot &&
            (!a.hasSpot || (a.x == b.x && a.y == b.y && a.z == b.z)) && a.hasYaw == b.hasYaw &&
-           (!a.hasYaw || a.yaw == b.yaw) && a.look == b.look && a.hasOn == b.hasOn && (!a.hasOn || a.on == b.on);
+           (!a.hasYaw || a.yaw == b.yaw) && a.look == b.look && a.tag == b.tag && a.hasOn == b.hasOn && (!a.hasOn || a.on == b.on);
 }
 
 // What the log says about a line: an unreadable line, a value that fell back, an unknown word, or
@@ -263,6 +270,7 @@ inline const Village* Find(const Table& t, uint64_t id) {
     return nullptr;
 }
 
+// All of a village's vendors, in file order (the order is the identity of an untagged one).
 inline std::vector<Vendor> VendorsOf(const Table& t, uint64_t id) {
     std::vector<Vendor> out;
     for (const Vendor& v : t.vendors) {
@@ -445,6 +453,15 @@ inline void ReadVillage(Table* t, const std::vector<Token>& tok, int line) {
     t->villages.push_back(std::move(v));
 }
 
+// The same vendor twice: the same tag in the same village; or, both untagged, the same role, spot
+// and look (two of them would stand in one another). Several of a role at different spots are not.
+inline bool SameVendor(const Vendor& a, const Vendor& b) {
+    if (a.village != b.village) return false;
+    if (!a.tag.empty() || !b.tag.empty()) return a.tag == b.tag;
+    return a.role == b.role && a.hasSpot == b.hasSpot && (!a.hasSpot || (a.x == b.x && a.y == b.y && a.z == b.z)) &&
+           a.look == b.look;
+}
+
 inline void ReadVendor(Table* t, const std::vector<Token>& tok, int line) {
     Vendor v;
     v.line = line;
@@ -496,14 +513,17 @@ inline void ReadVendor(Table* t, const std::vector<Token>& tok, int line) {
                 v.yaw = 0.0f;
                 Note(t, line, Trouble::BadValue, "yaw " + Quote(val) + ": not a number of degrees, 0 kept");
             }
-        } else if (key == "look") {
+        } else if (key == "look" || key == "tag") {
             bool ok = !val.empty() && val.size() <= kMostLookChars;
             for (const char c : val) ok = ok && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_');
+            std::string& field = key == "look" ? v.look : v.tag;
             if (ok) {
-                v.look = Lower(val);
+                field = Lower(val);
             } else {
-                v.look.clear();
-                Note(t, line, Trouble::BadValue, "look " + Quote(val) + ": not one word of letters, digits or _, the role's own kept");
+                field.clear();
+                Note(t, line, Trouble::BadValue,
+                     key + " " + Quote(val) + (key == "look" ? ": not one word of letters, digits or _, the role's own kept"
+                                                             : ": not one word of letters, digits or _, no tag kept"));
             }
         } else {
             Note(t, line, Trouble::UnknownWord, "unknown word " + Quote(w) + ": ignored");
@@ -519,10 +539,10 @@ inline void ReadVendor(Table* t, const std::vector<Token>& tok, int line) {
         v.x = v.y = v.z = 0.0f;
     }
     for (Vendor& old : t->vendors) {
-        if (old.village == v.village && old.role == v.role) {
+        if (SameVendor(old, v)) {
             Note(t, line, Trouble::Duplicate,
-                 std::string("vendor ") + RoleWord(v.role) + " of " + IdText(v.village) + " again (line " +
-                     std::to_string(old.line) + "'s is replaced: the last wins)");
+                 std::string("vendor ") + (v.tag.empty() ? RoleWord(v.role) : v.tag.c_str()) + " of " + IdText(v.village) +
+                     " again (line " + std::to_string(old.line) + "'s is replaced: the last wins)");
             old = v;
             return;
         }
@@ -697,6 +717,7 @@ inline std::string VendorText(const Vendor& v) {
     if (v.hasSpot) out += "x=" + FloatText(v.x) + " y=" + FloatText(v.y) + " z=" + FloatText(v.z) + " ";
     if (v.hasYaw) out += "yaw=" + FloatText(v.yaw) + " ";
     if (!v.look.empty()) out += "look=" + v.look + " ";
+    if (!v.tag.empty()) out += "tag=" + v.tag + " ";
     if (v.hasOn) out += v.on ? "on" : "off";
     while (!out.empty() && out.back() == ' ') out.pop_back();
     return out;

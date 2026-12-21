@@ -474,8 +474,9 @@ inline const std::vector<Default>& All() {
          "# regions: izuhara toyotama kamiagata\n"
          "# trades: rice bamboo weavers mine forge tannery silk mint timber\n"
          "# roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off\n"
-         "# A vendor at a spot (the game's world in cm, facing in degrees):\n"
-         "# vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith  on\n"},
+         "# A vendor at a spot (the game's world in cm, facing in degrees), one a line, any number per\n"
+         "# village, several of a role too; tag= names one for the editor:\n"
+         "# vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith tag=smith_1  on\n"},
     };
     return all;
 }

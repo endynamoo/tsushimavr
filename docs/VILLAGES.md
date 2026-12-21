@@ -53,6 +53,11 @@ vendor  0x9988E08C5C2AC3FC  smith   x=1234.5 y=-8765.0 z=12.0 yaw=90  look=smith
 vendor  0x9988E08C5C2AC3FC  trader  x=1240.0 y=-8770.0 z=12.0 yaw=180 look=merchant on
 ```
 
+A village may have any number of vendors, several of one role too (the owner, 2026-12-21: "Several
+allowed"), each line its own, like the enemy spawner's entries. An optional `tag=smith_east` names one within
+its village, so the editor can keep track of it; an untagged vendor is known by its place among its village's
+vendor lines (the editor writes them back in the same order).
+
 The village id it belongs to (it opens with that village's phase, MACRO-LOOP.md 6.1), the role, the spot in
 the game's world (cm) and facing, and which look the vendor wears. The editor places them by clicking the
 map, or with "here" from a position the capture logged in the headset. Positions are ours, so they ship.
@@ -158,8 +163,12 @@ and by the editor's own test page, so the two can't drift.
 - **Fallbacks**: a line with no id (or a vendor with no id or no role) is skipped and logged with its line
   number. A field's bad value (`0h`, `smith,cook`, `yaw=east`, half a spot) falls back for that field only.
   An unknown word is counted, logged and ignored. A field given twice on a line: the last wins.
-- **Duplicates**: the same village twice, or the same role in the same village twice: the last line wins
-  (it replaces the earlier one in its place), and the log says so.
+- **Vendors**: any number per village, several of a role too; `VendorsOf` gives a village's in file order.
+  Identity: the `tag=` word (letters, digits, `_`; unique within the village) when given, else the place
+  among the village's vendor lines; `Write` keeps both, so parse, write and parse again change nothing.
+- **Duplicates**: the same village twice: the last line wins. The same vendor twice (the same tag in a
+  village; or, untagged, the same role, spot and look): the last wins in the first one's place. Two
+  vendors of one role at different spots (or with different looks or tags) are two. The log says so.
 - **Economy**: `Economy.h VillagePlan` (trade, cap, on) and overloads of `Accrue`, `MsToFull`, `Waiting`,
   `CollectRefusal`, `Collect` and `RaidHeld` that take it; `DefaultPlan` is the hash, the tuning's cap, on.
   Off: no production (the stock is kept), Collect refused; a held raid still pays.

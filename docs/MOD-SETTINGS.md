@@ -325,7 +325,7 @@ removes all of these files.
 | `appearance.txt` | `probe` |
 | `auto_continue.txt` | empty file |
 | `seamless_boot.txt` | `arrival probe` |
-| `villages.txt` | `# villages.txt: what each village makes and who stands there (docs/VILLAGES.md); # A village with no line keeps the mod's defaults. One village a line:; #   id  name  region  trade  roles  cap  on; # 0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on; # regions: izuhara toyotama kamiagata; # trades: rice bamboo weavers mine forge tannery silk mint timber; # roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off; # A vendor at a spot (the game's world in cm, facing in degrees):; # vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith  on` |
+| `villages.txt` | `# villages.txt: what each village makes and who stands there (docs/VILLAGES.md); # A village with no line keeps the mod's defaults. One village a line:; #   id  name  region  trade  roles  cap  on; # 0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on; # regions: izuhara toyotama kamiagata; # trades: rice bamboo weavers mine forge tannery silk mint timber; # roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off; # A vendor at a spot (the game's world in cm, facing in degrees), one a line, any number per; # village, several of a role too; tag= names one for the editor:; # vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith tag=smith_1  on` |
 
 ## The launcher's own files
 

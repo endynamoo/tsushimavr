@@ -222,15 +222,49 @@ void TestDuplicates() {
         "1 One rice\n"
         "2 Two mint\n"
         "1 Uno silk 6h\n"
-        "vendor 1 smith x=1 y=2 z=3\n"
-        "vendor 1 trader x=1 y=2 z=3\n"
-        "vendor 1 smith x=9 y=9 z=9\n");
+        "vendor 1 smith x=1 y=2 z=3\n"                    // 4
+        "vendor 1 trader x=1 y=2 z=3\n"                   // 5
+        "vendor 1 smith x=9 y=9 z=9\n"                    // 6: a second smith, another spot: its own
+        "vendor 1 smith x=1 y=2 z=3 yaw=45 off\n"         // 7: the same smith as line 4: replaces it
+        "vendor 2 smith x=1 y=2 z=3\n"                    // 8: the same spot in another village: its own
+        "vendor 1 smith x=1 y=2 z=3 look=ronin\n");       // 9: another look at that spot: its own
     Check("duplicate: the last village wins", t.villages.size() == 2 && Find(t, 1) && Find(t, 1)->name == "Uno" &&
                                                   Find(t, 1)->trade == Trade::Silk && Find(t, 1)->hasCap);
     Check("duplicate: in the first one's place", t.villages.size() == 2 && t.villages[0].id == 1 && t.villages[1].id == 2);
-    Check("duplicate: the last vendor of a role wins", t.vendors.size() == 2 && t.vendors[0].role == Role::Smith &&
-                                                           t.vendors[0].x == 9.0f && t.vendors[1].role == Role::Trader);
-    Check("duplicate: logged", t.Count(Trouble::Duplicate) == 2 && Has(t, Trouble::Duplicate, 3) && Has(t, Trouble::Duplicate, 6));
+    Check("several: five vendors kept", t.vendors.size() == 5);
+    const std::vector<Vendor> one = VendorsOf(t, 1);
+    Check("several: village 1's four, in file order", one.size() == 4 && one[0].role == Role::Smith && one[0].x == 1.0f &&
+                                                          one[1].role == Role::Trader && one[2].role == Role::Smith &&
+                                                          one[2].x == 9.0f && one[3].look == "ronin");
+    Check("duplicate: the same smith, the last wins in its place", one.size() == 4 && one[0].hasYaw && one[0].yaw == 45.0f &&
+                                                                       !one[0].on && one[0].line == 7);
+    Check("several: two smiths and more in one village", one.size() == 4 && one[0].role == one[2].role && one[2].role == one[3].role);
+    Check("duplicate: logged", t.Count(Trouble::Duplicate) == 2 && Has(t, Trouble::Duplicate, 3) && Has(t, Trouble::Duplicate, 7));
+
+    // Tags: a vendor's own name in its village. The same tag again is the same vendor (moved);
+    // the same spot with different tags is two; the same tag in another village is another.
+    const Table g = Parse(
+        "vendor 1 smith x=1 y=2 z=3 tag=forge_a\n"
+        "vendor 1 smith x=1 y=2 z=3 tag=forge_b\n"
+        "vendor 1 trader x=5 y=5 z=5 tag=forge_a\n"       // 3: forge_a again: replaces line 1
+        "vendor 2 smith x=1 y=2 z=3 tag=forge_a\n"
+        "vendor 1 smith x=1 y=2 z=3\n"                    // 5: untagged: not the same as a tagged one
+        "vendor 1 smith tag=Bad-Tag\n");                  // 6: a bad tag: none kept
+    Check("tag: read and kept", g.vendors.size() == 5 && g.vendors[0].tag == "forge_a" && g.vendors[1].tag == "forge_b");
+    Check("tag: the same tag is the same vendor", g.vendors.size() == 5 && g.vendors[0].role == Role::Trader &&
+                                                      g.vendors[0].x == 5.0f && Has(g, Trouble::Duplicate, 3));
+    Check("tag: per village", g.vendors.size() == 5 && g.vendors[2].village == 2 && g.vendors[2].tag == "forge_a");
+    Check("tag: untagged beside tagged", g.vendors.size() == 5 && g.vendors[3].tag.empty() && g.vendors[3].line == 5);
+    Check("tag: a bad tag", g.vendors.size() == 5 && g.vendors[4].tag.empty() && Has(g, Trouble::BadValue, 6));
+    Check("tag: one duplicate", g.Count(Trouble::Duplicate) == 1);
+
+    // Several vendors, tagged and not, round trip in their order.
+    const Table back = Parse(Write(t) + Write(g));
+    Check("several: round trip", back.vendors.size() == t.vendors.size() + g.vendors.size() - 1);
+    const Table again = Parse(Write(back));
+    Check("several: round trip, same design and text", SameDesign(back, again) && Write(again) == Write(back) &&
+                                                           again.problems.empty());
+    Check("several: the tag written", Write(g).find("tag=forge_b") != std::string::npos);
 }
 
 void TestDefaults() {
@@ -411,7 +445,7 @@ void TestShipped() {
     // Its example lines, without their `# `, are lines the reader takes.
     std::string examples;
     for (const char* l : {"0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on",
-                          "vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith  on"}) {
+                          "vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith tag=smith_1  on"}) {
         Check("shipped: its examples are in it", std::strstr(text, l) != nullptr);
         examples += std::string(l) + "\n";
     }
