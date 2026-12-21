@@ -59,6 +59,32 @@ function Note-Time([string]$what, [double]$seconds) {
     Write-Host "   ($line)" -ForegroundColor DarkGray
     if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Time::$line" }
 }
+# CMake's own profile of a configure (--profiling-format=google-trace): the slowest commands, as
+# notes. The first GitHub builds spent ~920 s configuring against 16 s on a desktop.
+function Note-SlowConfigure([string]$path, [int]$count = 12) {
+    $events = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $spans = New-Object System.Collections.Generic.List[object]
+    $open = @{}
+    foreach ($e in $events) {
+        $what = ("$($e.name) $($e.args.functionArgs)" -replace '\s+', ' ').Trim()
+        if ($what.Length -gt 90) { $what = $what.Substring(0, 90) + '...' }
+        $where = "$($e.args.location)" -replace '^.*[\\/]src[\\/]', ''
+        if ($e.ph -eq 'X') { $spans.Add([pscustomobject]@{ Ms = $e.dur / 1000.0; What = $what; Where = $where }) }
+        elseif ($e.ph -eq 'B') {
+            if (-not $open.ContainsKey($e.tid)) { $open[$e.tid] = New-Object System.Collections.Stack }
+            $open[$e.tid].Push([pscustomobject]@{ Ts = $e.ts; What = $what; Where = $where })
+        } elseif ($e.ph -eq 'E' -and $open.ContainsKey($e.tid) -and $open[$e.tid].Count -gt 0) {
+            $b = $open[$e.tid].Pop()
+            $spans.Add([pscustomobject]@{ Ms = ($e.ts - $b.Ts) / 1000.0; What = $b.What; Where = $b.Where })
+        }
+    }
+    foreach ($s in ($spans | Sort-Object Ms -Descending | Select-Object -First $count)) {
+        $line = '{0:N1} s  {1}  ({2})' -f ($s.Ms / 1000.0), $s.What, $s.Where
+        Write-Host "   configure: $line" -ForegroundColor DarkGray
+        if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Configure::$line" }
+    }
+}
+
 function Step([string]$text) {
     if ($script:stepName) { Note-Time $script:stepName $script:stepClock.Elapsed.TotalSeconds }
     $script:stepName = $text
@@ -189,8 +215,16 @@ if ($existing -and -not $Force) {
     if ($Tag -match '^v(\d+\.\d+\.\d+)') { $configure += "-DTSUSHIMAVR_VERSION=$($Matches[1])" }
     $configure += "-DTSUSHIMAVR_COMMIT=$short"
     if ($OpenXrSource) { $configure += "-DFETCHCONTENT_SOURCE_DIR_OPENXR=$OpenXrSource" }
+    $profile = Join-Path $work 'configure-profile.json'
+    if ($env:GITHUB_ACTIONS -eq 'true' -or $env:TSV_PROFILE_CONFIGURE) {
+        $configure += "--profiling-output=$profile"
+        $configure += '--profiling-format=google-trace'
+    }
     $code = Invoke-Logged 'cmake' $configure (Join-Path $work 'configure.log')
     if ($code -ne 0) { throw "CMake failed: see $work\configure.log" }
+    if (Test-Path -LiteralPath $profile) {
+        try { Note-SlowConfigure $profile } catch { Write-Host "   (the configure profile could not be read: $_)" }
+    }
     Note-Time 'Configure' $script:stepClock.Elapsed.TotalSeconds
     $code = Invoke-Logged 'cmake' @('--build', $build, '--config', 'Release', '--parallel') (Join-Path $work 'build.log')
     if ($code -ne 0) { throw "The build failed: see $work\build.log" }
