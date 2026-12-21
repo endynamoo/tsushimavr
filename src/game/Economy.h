@@ -2,7 +2,8 @@
 // out (docs/MACRO-LOOP.md 5, WP4a). The owner, 2026-12-21, on what a freed village produces: "Game's
 // craft items: Supplies, Steel and so on, the game's own items: they show in its menus".
 //
-//   Trade        one per village, picked from its id within its region's table (5.2)
+//   Trade        one per village: villages.txt's pick (Villages.h, VillagePlan below), else picked
+//                from its id within its region's table (5.2)
 //   Production   only while the onryō holds the village: Freed x0.5, Restored x1.0, Thriving x1.5,
 //                +25% per freed fortress in its region; Under threat pauses it, Retaken has none
 //   Stock        kept in the territory book as `stockMs` (Territory.h, book v3): milliseconds of
@@ -346,6 +347,73 @@ inline Cost FallCache(territory::Kind kind, int fort, const Verdicts& v, float p
     n = n * PlunderPermille(plunder, t) / 1000ull;
     c[Material::Supplies] = n > static_cast<uint64_t>(gear::kMostStock) ? gear::kMostStock : static_cast<int>(n);
     return c;
+}
+
+// --- The village table's say (villages.txt, Villages.h, docs/VILLAGES.md) ----------------------------
+//
+// What the design table decides about one village, as the economy needs it: its trade, its stock's
+// ceiling and whether it takes part at all. Villages.h fills it from villages.txt (PlanOf) and falls
+// back to DefaultPlan for a village with no line, so a game without the file plays exactly as the
+// calls above (the hash's trade, the tuning's cap, on). This file does not read the table itself:
+// Villages.h depends on Economy.h, not the other way round.
+struct VillagePlan {
+    Trade trade = Trade::Rice;
+    int capHours = Tuning{}.capHours;
+    bool on = true;  // off: no production and no Collect (testing or balance)
+};
+
+// The built-in plan: today's hash pick in the village's region, the tuning's cap, on.
+inline VillagePlan DefaultPlan(uint64_t villageId, Region region, const Tuning& t = Tuning{}) {
+    VillagePlan v;
+    v.trade = TradeOf(villageId, region);
+    v.capHours = t.capHours;
+    return v;
+}
+
+// The tuning with the village's own cap in place of the shared one.
+inline Tuning TuningFor(const VillagePlan& v, Tuning t) {
+    t.capHours = v.capHours;
+    return t;
+}
+
+// Accrue for one village of the table: its own cap; an off village makes nothing (its stock is kept
+// as it was, not lost, so turning it on again gives it back).
+inline Accrual Accrue(uint64_t stockMs, uint64_t elapsedMs, Phase p, int fortressesFreed, const VillagePlan& v,
+                      const Tuning& t = Tuning{}) {
+    if (!v.on) {
+        Accrual a;
+        a.stockMs = stockMs > kMostSpanMs ? kMostSpanMs : stockMs;
+        return a;
+    }
+    return Accrue(stockMs, elapsedMs, p, fortressesFreed, TuningFor(v, t));
+}
+
+inline uint64_t MsToFull(uint64_t stockMs, Phase p, int fortressesFreed, const VillagePlan& v, const Tuning& t = Tuning{}) {
+    return v.on ? MsToFull(stockMs, p, fortressesFreed, TuningFor(v, t)) : 0;
+}
+
+inline Cost Waiting(uint64_t stockMs, const VillagePlan& v, float plunder, const Tuning& t = Tuning{}) {
+    return Waiting(stockMs, v.trade, plunder, t);
+}
+
+inline const char* CollectRefusal(Phase p, uint64_t stockMs, const VillagePlan& v, float distanceM, const Tuning& t = Tuning{}) {
+    if (!v.on) return "this village trades nothing now";
+    return CollectRefusal(p, stockMs, v.trade, distanceM, t);
+}
+
+inline Payout Collect(uint64_t* stockMs, Phase p, const VillagePlan& v, float plunder, float distanceM,
+                      const Tuning& t = Tuning{}) {
+    if (!v.on) {
+        Payout out;
+        out.refused = stockMs ? CollectRefusal(p, *stockMs, v, distanceM, t) : "no village";
+        return out;
+    }
+    return Collect(stockMs, p, v.trade, plunder, distanceM, t);
+}
+
+// A raid held pays even when the village is off: the onryō fought for what is there.
+inline Payout RaidHeld(uint64_t* stockMs, const VillagePlan& v, float plunder, const Tuning& t = Tuning{}) {
+    return RaidHeld(stockMs, v.trade, plunder, t);
 }
 
 // --- Text for the log and the War page ---------------------------------------------------------------

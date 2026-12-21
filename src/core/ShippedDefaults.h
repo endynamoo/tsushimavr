@@ -463,6 +463,19 @@ inline const std::vector<Default>& All() {
         // HUD and the banners body-locked (yaw only), the HUD held still in a fight, the banners
         // 1.1 m away in the menus' look.
         {L"vr_ui.txt", "on\nhud_texture old\n"},  // v0.3.4: the sharp HUD texture waits for the headset
+        // The village table (Villages.h, docs/VILLAGES.md; the owner, 2026-12-21: a player setting, hand-picked
+        // trades shipped). Only the format for now: the owner picks each village's trade, roles and vendor
+        // spots in the editor later, and until then every village keeps the built-in defaults.
+        {L"villages.txt",
+         "# villages.txt: what each village makes and who stands there (docs/VILLAGES.md)\n"
+         "# A village with no line keeps the mod's defaults. One village a line:\n"
+         "#   id  name  region  trade  roles  cap  on\n"
+         "# 0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on\n"
+         "# regions: izuhara toyotama kamiagata\n"
+         "# trades: rice bamboo weavers mine forge tannery silk mint timber\n"
+         "# roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off\n"
+         "# A vendor at a spot (the game's world in cm, facing in degrees):\n"
+         "# vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith  on\n"},
     };
     return all;
 }

@@ -1,6 +1,6 @@
 # Villages: the table, the capture and the editor (design, for review)
 
-Status: design (2026-12-21), the owner's answers folded in. No code yet. The owner asked for "a tool to track and manipulate these
+Status: design (2026-12-21), the owner's answers folded in. Step 1 (the table and loader) built, untested in the game: see "As built" at the end. The owner asked for "a tool to track and manipulate these
 villages and control what they produce"; the editor is a web page on the PC.
 
 ## Why
@@ -146,3 +146,26 @@ and by the editor's own test page, so the two can't drift.
 1. Ship hand-picked trades, roles and spots for the 14 villages.
 2. Vendors can be placed anywhere, like the enemy spawner (above).
 3. `villages.txt` is a player setting.
+
+## As built: step 1 (2026-12-21, untested in the game)
+
+- `src/game/Villages.h` (pure; `tests/villages_selftest.cpp`): `Parse`, `Find`, `VendorsOf`, `DesignOf` /
+  `PlanOf` (the file's fields, else the defaults), `Summarize` / `SummaryLine` / `ProblemLine` for the log,
+  `Write` (the editor's side: `Parse(Write(t))` has the same design as `t`).
+- **Names**: the words after the id that start with a capital or a non-ASCII letter (`Komatsu Forge`,
+  `Ōmi`), or any text in double quotes; `-` for none. The fields after the name are told apart by their
+  words, so their order is free; field words are lowercase in the file the editor writes.
+- **Fallbacks**: a line with no id (or a vendor with no id or no role) is skipped and logged with its line
+  number. A field's bad value (`0h`, `smith,cook`, `yaw=east`, half a spot) falls back for that field only.
+  An unknown word is counted, logged and ignored. A field given twice on a line: the last wins.
+- **Duplicates**: the same village twice, or the same role in the same village twice: the last line wins
+  (it replaces the earlier one in its place), and the log says so.
+- **Economy**: `Economy.h VillagePlan` (trade, cap, on) and overloads of `Accrue`, `MsToFull`, `Waiting`,
+  `CollectRefusal`, `Collect` and `RaidHeld` that take it; `DefaultPlan` is the hash, the tuning's cap, on.
+  Off: no production (the stock is kept), Collect refused; a held raid still pays.
+- **Shipped**: `ShippedDefaults.h` writes `villages.txt` once with only its format in comments; the
+  owner's picks replace it later (an unchanged shipped file is brought up to date by `SwitchMigrate.h`).
+  Registered in `LauncherCore.h` (DevSwitches: listed read only, never written) and `tools/uninstall.ps1`.
+- **Reload**: `src/game/VillagesGame.cpp`, a feature-table row on the control thread: the file's time and
+  size are looked at every 2 s, and a change reads it again and logs the summary and each problem.
+  `villages::Current()` gives the last table to any thread. Nothing in play uses it yet.

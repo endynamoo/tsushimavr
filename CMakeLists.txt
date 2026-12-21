@@ -75,6 +75,7 @@ add_library(tsushimavr SHARED
     src/game/SpiritCreatorGame.cpp
     src/game/DeadSamuraiGame.cpp
     src/game/ReinforceGame.cpp
+    src/game/VillagesGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp
@@ -4236,6 +4237,10 @@ tsv_selftest(heat_selftest)
 # the cap, Collect, the retake, a held raid and the fall cache, in the game's own craft items.
 #   build\bin\economy_selftest.exe
 tsv_selftest(economy_selftest)
+# The village table (src/game/Villages.h, docs/VILLAGES.md): villages.txt's village and vendor lines,
+# every fallback, duplicates, the defaults (the economy's hash) and the write that reads back the same.
+#   build\bin\villages_selftest.exe
+tsv_selftest(villages_selftest)
 # The relief director (src/game/Reinforce.h, docs/MACRO-LOOP.md 3.2 and 8): reinforce.txt, no alarm
 # no relief, the clock, the wave sizes, the sources, the verdicts, the Relief caller's limits.
 #   build\bin\reinforce_selftest.exe
