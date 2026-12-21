@@ -3,7 +3,7 @@
 // perk); the wave sizes by fort, party and heat; at most per_wave and most; waves that wait while
 // the alarm is down or the heat is cold; the sources a) b) c) in order; the far side; the verdicts
 // Unseen, Swift and Unbroken; relief arriving with its first member in the world, never on a timer;
-// the level-2 arrival alarm (Normal); the spawn system's Relief caller, which answers to the cap and
+// the level-2 arrival alarm (Normal); the alarm held steady (HoldAlarm: bout 407's flaps); the spawn system's Relief caller, which answers to the cap and
 // the budget but not the frame-rate guard; and two whole attempts, a stealth clear and a loud assault.
 //   build\bin\reinforce_selftest.exe
 
@@ -339,6 +339,119 @@ void TestLoudAssault() {
     Check("loud: a fall inside half a minute of the alarm is Swift", fast.waves == 0 && Judge(fast.a, fast.t, fast.s).swift);
 }
 
+
+// The alarm held steady (HoldAlarm): bout 407's flap (1 -> 2 for one 0.5 s read, then 1) adds no
+// heat and starts no clock; a real alarm counts after 1.5 s; lowering waits 5 s, an unknown read 10 s.
+void TestAlarmHold() {
+    // Reads every 0.5 s from t = 500 ms; returns the step at each read.
+    AlarmHold h;
+    uint64_t t = 500;
+    AlarmStep st = HoldAlarm(h, 1, t);
+    Check("hold: the first read under Alarmed counts at once", st.changed && st.from == -1 && st.to == 1 && h.held == 1);
+    st = HoldAlarm(h, 2, t += 500);
+    Check("hold: a read of 2 waits", !st.changed && st.waits && h.held == 1);
+    st = HoldAlarm(h, 1, t += 500);
+    Check("hold: bout 407's flap (2 for one read) is dropped", !st.changed && st.dropped && st.flapLevel == 2 &&
+                                                                    st.flapMs == 500 && h.held == 1);
+    // The flap through the director: no heat, no clock.
+    {
+        AlarmHold hh;
+        Attempt a;
+        a.id = 1;
+        a.active = true;
+        Settings s = Parse("on\n", true);
+        float heatNow = 0.0f;
+        bool clock = false;
+        const int reads[] = {1, 2, 1, 1, 2, 1, 1, 1};
+        uint64_t now = 500;
+        for (int r : reads) {
+            const AlarmStep x = HoldAlarm(hh, r, now);
+            heat::Inputs in;
+            in.dtS = 0.5f;
+            if (x.changed) {
+                in.alarmFrom = x.from;
+                in.alarmTo = x.to;
+            }
+            in.alarm = hh.held;
+            heatNow = heat::Step(heatNow, in, heat::Weights{}, heat::Perks{}).after;
+            Obs o;
+            o.alarm = hh.held;
+            o.heat = heatNow;
+            o.fort = 3;
+            o.nowMs = now;
+            if (Tick(a, o, s).act == Act::StartClock) clock = true;
+            now += 500;
+        }
+        Check("hold: two flaps add no heat", heatNow < 0.5f);
+        Check("hold: two flaps start no relief clock", !clock && !a.clock);
+    }
+    // A real alarm: 2 held for 1.5 s (four reads) counts, once.
+    AlarmHold r;
+    t = 500;
+    HoldAlarm(r, 1, t);
+    int changes = 0;
+    for (int i = 0; i < 3; ++i) changes += HoldAlarm(r, 2, t += 500).changed ? 1 : 0;
+    Check("hold: 2 for 1.0 s does not count yet", changes == 0 && r.held == 1);
+    st = HoldAlarm(r, 2, t += 500);
+    Check("hold: 2 for 1.5 s counts (1 -> 2)", st.changed && st.from == 1 && st.to == 2 && r.held == 2);
+    // A rise through 3 then 2 counts the lowest level read while it held.
+    AlarmHold m;
+    HoldAlarm(m, 1, 500);
+    HoldAlarm(m, 3, 1000);
+    HoldAlarm(m, 2, 1500);
+    HoldAlarm(m, 3, 2000);
+    st = HoldAlarm(m, 3, 2500);
+    Check("hold: 3, 2, 3, 3 counts 2 (the lowest while it held)", st.changed && st.to == 2 && m.held == 2);
+    // Lowering: one read of 1 does not calm it; 5 s of 1 does.
+    t = 2500;
+    st = HoldAlarm(m, 1, t += 500);
+    Check("hold: one read of 1 does not lower it", !st.changed && st.waits && m.held == 2);
+    st = HoldAlarm(m, 2, t += 500);
+    Check("hold: back to 2: the lowering is dropped", st.dropped && st.flapLevel == 1 && m.held == 2);
+    const uint64_t downAt = t + 500;
+    t = downAt;
+    HoldAlarm(m, 1, t);
+    while (t < downAt + 4500) {
+        st = HoldAlarm(m, 1, t += 500);
+        Check("hold: 1 for under 5 s keeps it alarmed", !st.changed && m.held == 2);
+    }
+    st = HoldAlarm(m, 1, t += 500);
+    Check("hold: 1 for 5 s lowers it (2 -> 1)", st.changed && st.from == 2 && st.to == 1 && m.held == 1);
+    // Unknown (-1, nobody near read): 10 s, not 5; bout 407's 3 -> -1 -> 3.
+    AlarmHold u;
+    HoldAlarm(u, 3, 500);
+    t = 500;
+    for (int i = 0; i < 3; ++i) HoldAlarm(u, 3, t += 500);
+    Check("hold: a first read of 3 counts after 1.5 s", u.held == 3);
+    const uint64_t goneAt = t + 500;
+    t = goneAt;
+    HoldAlarm(u, -1, t);
+    while (t < goneAt + 9500) HoldAlarm(u, -1, t += 500);
+    Check("hold: -1 for under 10 s keeps it critical", u.held == 3);
+    st = HoldAlarm(u, -1, t += 500);
+    Check("hold: -1 for 10 s lowers it (3 -> -1)", st.changed && st.to == -1 && u.held == -1);
+    // A lowering that reads 1 then -1 counts the highest (1), after 5 s.
+    AlarmHold d;
+    HoldAlarm(d, 2, 500);
+    HoldAlarm(d, 2, 1000);
+    HoldAlarm(d, 2, 1500);
+    HoldAlarm(d, 2, 2000);
+    Check("hold: (setup) 2 counts", d.held == 2);
+    HoldAlarm(d, 1, 2500);
+    HoldAlarm(d, -1, 3000);
+    st = HoldAlarm(d, -1, 7500);
+    Check("hold: 1 then -1 for 5 s lowers to 1 (the highest while it held)", st.changed && st.to == 1);
+    // Under Alarmed nothing waits: -1 -> 0 -> 1 at once; a waiting rise cut by a 0 is a flap.
+    AlarmHold q;
+    HoldAlarm(q, -1, 500);
+    st = HoldAlarm(q, 0, 1000);
+    Check("hold: -1 -> 0 at once", st.changed && q.held == 0);
+    HoldAlarm(q, 2, 1500);
+    st = HoldAlarm(q, 1, 2000);
+    Check("hold: 0, 2, 1: the 2 is a flap and 1 counts at once", st.dropped && st.flapLevel == 2 && st.changed &&
+                                                                     st.to == 1 && q.held == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -352,6 +465,7 @@ int main() {
     TestCaller();
     TestStealthClear();
     TestLoudAssault();
+    TestAlarmHold();
     std::printf("reinforce_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

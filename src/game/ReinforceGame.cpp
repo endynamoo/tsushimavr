@@ -183,7 +183,10 @@ struct Run {
     tt::Kind kind = tt::Kind::Other;
     float at[3] = {};
     float heat = 0.0f;
-    int alarm = -1;
+    int alarm = -1;                  // the alarm that counts (HoldAlarm): flaps under 1.5 s do not
+    AlarmHold alarmHold;
+    uint64_t flapSaidMs = 0;         // the "did not hold" line, at most one each 10 s
+    int flapsUnsaid = 0;
     float approach[2] = {};          // the samurai from the place when the clock started
     uint64_t pulled[kMostPulled] = {};
     int pulledCount = 0;
@@ -588,15 +591,33 @@ void StepAll(uint64_t now, uint64_t dtMs) {
     in.alarm = g_run.alarm;
     if (g_playMs >= g_nextAlarmMs) {
         g_nextAlarmMs = g_playMs + 500;
-        const int alarm = fortress::AlarmNear(g_run.at, ls.campM * 100.0f);
-        if (alarm != g_run.alarm) {
-            in.alarmFrom = g_run.alarm;
-            in.alarmTo = alarm;
-            Log("%s: %s: its alarm %d -> %d (%s)", kTag, g_run.name, g_run.alarm, alarm,
-                alarm >= kCritical ? "critical" : alarm >= kAlarmed ? "alarmed" : alarm == 1 ? "normal" : "quiet");
-            g_run.alarm = alarm;
+        const int read = fortress::AlarmNear(g_run.at, ls.campM * 100.0f);
+        const uint64_t readMs = g_playMs > 0 ? g_playMs : 1;
+        const AlarmStep st = HoldAlarm(g_run.alarmHold, read, readMs);
+        if (st.dropped) {
+            // The game put it back (a stronghold's "alarmed on sight" write is undone at once while
+            // nobody is aware): no heat, no clock. One line each 10 s at most.
+            if (g_run.flapSaidMs == 0 || readMs - g_run.flapSaidMs >= 10000) {
+                Log("%s: %s: its alarm read %d for %.1f s, back to %d: held back, not counted (a change counts after "
+                    "1.5 s up, 5 s down, 10 s unknown)%s",
+                    kTag, g_run.name, st.flapLevel, static_cast<double>(st.flapMs) / 1000.0, read,
+                    g_run.flapsUnsaid > 0 ? (" (+" + std::to_string(g_run.flapsUnsaid) + " more since the last line)").c_str()
+                                          : "");
+                g_run.flapSaidMs = readMs;
+                g_run.flapsUnsaid = 0;
+            } else {
+                ++g_run.flapsUnsaid;
+            }
         }
-        in.alarm = alarm;
+        if (st.changed) {
+            in.alarmFrom = st.from;
+            in.alarmTo = st.to;
+            Log("%s: %s: its alarm %d -> %d (%s)%s", kTag, g_run.name, st.from, st.to,
+                st.to >= kCritical ? "critical" : st.to >= kAlarmed ? "alarmed" : st.to == 1 ? "normal" : "quiet",
+                st.to >= kAlarmed || st.from >= kAlarmed ? " (held)" : "");
+            g_run.alarm = st.to;
+        }
+        in.alarm = g_run.alarm;
     }
     // Open kills: deaths near the place while an enemy near is aware of the samurai, or the place is
     // alarmed (Rescue.h's rule: a quiet kill nobody is aware of stays quiet).
