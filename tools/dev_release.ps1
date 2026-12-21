@@ -60,7 +60,7 @@ function Note-Time([string]$what, [double]$seconds) {
     if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Time::$line" }
 }
 # CMake's own profile of a configure (--profiling-format=google-trace): the slowest commands, as
-# notes. The first GitHub builds spent ~920 s configuring against 16 s on a desktop.
+# notes. It showed GitHub's configure taking 19 s while the step took ~920 s (the wait, above).
 function Note-SlowConfigure([string]$path, [int]$count = 12) {
     $events = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
     $spans = New-Object System.Collections.Generic.List[object]
@@ -222,7 +222,9 @@ if ($existing -and -not $Force) {
     $configure += "-DTSUSHIMAVR_COMMIT=$short"
     if ($OpenXrSource) { $configure += "-DFETCHCONTENT_SOURCE_DIR_OPENXR=$OpenXrSource" }
     $profile = Join-Path $work 'configure-profile.json'
-    if ($env:GITHUB_ACTIONS -eq 'true' -or $env:TSV_PROFILE_CONFIGURE) {
+    # Opt-in (TSV_PROFILE_CONFIGURE=1): it found the 15-minute wait (Invoke-Logged), and GitHub shows
+    # only 10 notes a step, so on every run it would push the step times out.
+    if ($env:TSV_PROFILE_CONFIGURE) {
         $configure += "--profiling-output=$profile"
         $configure += '--profiling-format=google-trace'
     }
