@@ -1,6 +1,6 @@
 # Villages: the table, the capture and the editor (design, for review)
 
-Status: design only (2026-12-21). No code yet. The owner asked for "a tool to track and manipulate these
+Status: design (2026-12-21), the owner's answers folded in. No code yet. The owner asked for "a tool to track and manipulate these
 villages and control what they produce"; the editor is a web page on the PC.
 
 ## Why
@@ -40,18 +40,45 @@ logged and ignored, so an old mod reading a new file never breaks.
   village near a border can be placed on purpose.
 - **trade**: one of the economy's nine (`rice bamboo weavers mine forge tannery silk mint timber`). Any trade
   in any region is allowed; the editor warns when a trade sits outside its usual region.
-- **roles**: any of `headman recruiter smith trader`. The editor shows which roles have a game vendor nearby
-  (from the capture), so a role without one is visible as "mod's own prompt" (MACRO-LOOP.md 6.1).
+- **roles**: any of `headman recruiter smith trader`, in any village, game vendor or not (the owner,
+  2026-12-21: "we want to be able to place vendors wherever we want"). Where each one stands is a `vendor`
+  line (below); a role with no line stands at the game's vendor if there is one, else at the village centre.
 - **cap**: the stock's ceiling in hours of production (the economy's `capHours`, per village).
 - **on**: `off` takes the village out of the economy (no production, no Collect), for testing or balance.
+
+**Vendors, placed like the enemy spawner** (the owner, 2026-12-21). A `vendor` line puts a role at a spot:
+
+```
+vendor  0x9988E08C5C2AC3FC  smith   x=1234.5 y=-8765.0 z=12.0 yaw=90  look=smith   on
+vendor  0x9988E08C5C2AC3FC  trader  x=1240.0 y=-8770.0 z=12.0 yaw=180 look=merchant on
+```
+
+The village id it belongs to (it opens with that village's phase, MACRO-LOOP.md 6.1), the role, the spot in
+the game's world (cm) and facing, and which look the vendor wears. The editor places them by clicking the
+map, or with "here" from a position the capture logged in the headset. Positions are ours, so they ship.
+
+What stands at the spot comes in two steps:
+1. **A vendor point (works now):** the mod's own marker (a lantern and banner, drawn like the gadget meshes)
+   and the mod's own prompt; walking up and pointing opens the role's page (Smith, Trader...). No person.
+2. **A vendor person (after the follower probe):** a friendly person spawned at the spot, through the spawn
+   system's own caller (`Vendor`, like Fortress and Relief), standing still and never fighting. This needs
+   the friendly-spawn question answered first: the Ghost Host clones came out on the enemies' side in
+   bout 384 (their team comes from the donor roster), so MACRO-LOOP.md's WP0-A part 2 probe decides it. If
+   friendly people can't be spawned, vendors stay points, or move the game's own vendor person to the spot.
 
 Missing file, missing line or a bad value: the built-in default for that village (today's hash pick,
 `Economy.h TradeOf`), so the mod always works without the file. The mod logs, once at start, how many
 villages came from the file and how many from defaults, and every line it could not read.
 
-**Shipped:** the repo ships our own choices keyed by id (`res/villages.txt`), never game data: no names from
-the game's files, no positions. Ids are numbers the mod already reads from the game at run time, like the
-signatures it ships. The `name` column holds the village's common place name, written by us.
+**Shipped:** hand-picked (the owner, 2026-12-21): `res/villages.txt` carries our chosen trade, roles and
+vendor spots for each of the 14 villages, set once in the editor and tuned in the headset. It holds only our
+choices keyed by id, never game data from its files. Ids are numbers the mod already reads from the game at
+run time, like the signatures it ships; the `name` column is the village's common place name, written by us.
+
+**A player setting** (the owner, 2026-12-21): documented in docs/MOD-SETTINGS.md like the other mod files,
+registered in LauncherCore.h and tools/uninstall.ps1, and never written by the launcher (LauncherMayWrite).
+An update must not overwrite a player's changed file: the shipped file installs only where there is none
+(as tsushimavr.ini does), and the mod logs when the player's file is older than the shipped defaults.
 
 **Reload:** the mod re-reads `villages.txt` when its modification time changes (checked every few seconds
 on the mod's worker, never on the game or XR threads), so the editor's changes show in a running game.
@@ -103,19 +130,18 @@ and by the editor's own test page, so the two can't drift.
 
 ## The order of work
 
-1. **Table and loader** (no headset): `Villages.h` (pure: parse, defaults, validation) with
+1. **Table and loader** (no headset), vendor lines included: `Villages.h` (pure: parse, defaults, validation) with
    `villages_selftest`; Economy.h reads the trade and cap from it instead of the hash; the reload check.
 2. **Capture switch** (one headset pass to fill it): the writer in the territory game side.
 3. **Editor, read-only**: map, table, region summary from the three files.
 4. **Editor, design editing**: write `villages.txt`.
-5. **Editor, debug state editing**: after the economy is wired into the game (Collect on the War page) and
+5. **Vendor points** (one headset session): the marker, the prompt and the role pages at a placed spot.
+6. **Vendor people**: after the follower probe says friendly spawns work.
+7. **Editor, debug state editing**: after the economy is wired into the game (Collect on the War page) and
    the craft-item probe has passed, since live stock only means something then.
 
-## Open questions for the owner
+## Decided (the owner, 2026-12-21)
 
-1. Should the shipped `res/villages.txt` carry our hand-picked trade for each of the 14 villages (you choose
-   them once in the editor), or ship empty so the defaults decide until tuned?
-2. Roles: may a village without a game vendor still have a smith or trader (the mod's own prompt), or only
-   where the game has one?
-3. Should players see `villages.txt` as a mod setting they can change (documented in MOD-SETTINGS.md), or is
-   it a developer file only?
+1. Ship hand-picked trades, roles and spots for the 14 villages.
+2. Vendors can be placed anywhere, like the enemy spawner (above).
+3. `villages.txt` is a player setting.
