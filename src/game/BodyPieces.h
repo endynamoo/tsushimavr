@@ -656,7 +656,61 @@ public:
             rigid_[i].w = b.w;
         }
         piece_[0].asleep = r.asleep();
+        Mark(r);
         Centre(0);
+    }
+    // He is cut, but the cut is not on the screen yet (his mesh is still being made): the ragdoll goes on having
+    // him whole, and every piece stays where it is in him. What the cut gave each piece is kept on top of the
+    // ragdoll's own motion. From the next Step on the pieces part, out of the very pose he was last drawn in.
+    void Carry(const Ragdoll& r) {
+        if (!begun_ || !r.ready() || r.failed()) return;
+        if (!sliced_) return Follow(r);
+        Pose pose;
+        r.GetPose(&pose);
+        for (int k = 0; k < kRoles; ++k) {
+            if (!((pose.valid >> k) & 1u) || !Finite(pose.bone[k].p) || !Finite(pose.bone[k].q)) return;
+        }
+        for (int i = 0; i < kMostCells; ++i) {
+            Rigid& g = rigid_[i];
+            if (!g.used) continue;
+            int heavy = -1;
+            for (int c = 0; c < kMostCells; ++c) {
+                if (cell_[c].used && cell_[c].rigid == i && (heavy < 0 || cell_[c].mass > cell_[heavy].mass)) heavy = c;
+            }
+            if (heavy < 0) continue;
+            const Ragdoll::Body& b = r.body(cell_[heavy].body);
+            const Marked& m = marked_[cell_[heavy].body];
+            const Vec3 was = m.v + Cross(m.w, g.x - m.x);
+            const Quat turn = Normalized(b.q * Conj(m.q));
+            g.x = b.x + Rotate(turn, g.x - m.x);
+            g.q = Normalized(turn * g.q);
+            g.v += b.v + Cross(b.w, g.x - b.x) - was;
+            g.w += b.w - m.w;
+            Cap(g);
+            g.xPrev = g.x;
+            g.qPrev = g.q;
+            SymTurn(g.invLocal, g.q, g.inv);
+        }
+        for (Link& l : link_) {
+            if (!l.used) continue;
+            const Rigid& rp = rigid_[cell_[l.parent].rigid];
+            const Rigid& rc = rigid_[cell_[l.child].rigid];
+            const Vec3 at = pose.bone[kBodyDefs[l.body].joint].p;
+            l.anchorP = Unrotate(rp.q, at - rp.x);
+            l.anchorC = Unrotate(rc.q, at - rc.x);
+            l.target = Normalized(Conj(rp.q) * rc.q);
+        }
+        for (int i = 0; i < kMostPieces; ++i) {
+            Piece& p = piece_[i];
+            if (!p.used) continue;
+            for (int k = 0; k < kRoles; ++k) {
+                const Rigid& g = rigid_[cell_[p.role[k].cell].rigid];
+                p.role[k].p = Unrotate(g.q, pose.bone[k].p - g.x);
+                p.role[k].q = Normalized(Conj(g.q) * pose.bone[k].q);
+            }
+            Centre(i);
+        }
+        Mark(r);
     }
     // His ragdoll or mesh is let go: nothing of him is left here.
     void End() {
@@ -1504,6 +1558,9 @@ private:
             }
         }
     }
+    void Mark(const Ragdoll& r) {
+        for (int i = 0; i < kBodies; ++i) marked_[i] = {r.body(i).x, r.body(i).q, r.body(i).v, r.body(i).w};
+    }
     int SideOf(int slot, Vec3 point, Vec3 n) const { return Dot(n, piece_[slot].centre - point) > 0.0f ? 1 : 0; }
 
     void Centre(int slot) {
@@ -2265,7 +2322,14 @@ private:
 
     static constexpr float kLost = -60.0f;  // m: it fell through where there was no ground
 
+    struct Marked {  // the ragdoll's body when the pieces were last where it had them (Follow, Carry)
+        Vec3 x;
+        Quat q;
+        Vec3 v, w;
+    };
+
     Tuning tune_;
+    Marked marked_[kBodies];
     Piece piece_[kMostPieces];
     Cell cell_[kMostCells];
     Rigid rigid_[kMostCells];

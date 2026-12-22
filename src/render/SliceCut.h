@@ -59,6 +59,8 @@ struct Config {
     // `halves [n]` (2026-12-22): none of the above; the next enemy a blade kills is drawn as n pieces (2 to 8), split
     // at level planes, `apart` cm from each other (src/game/SliceDraw.h).
     bool halves = false;
+    // `kill` (2026-12-22): none of the above; the rest of the file is game/SliceKill.h's (a killed man sliced).
+    bool kill = false;
     int pieces = 2;
     float apart = 30.0f;
     bool caps = true;            // `cap off`: the cut faces stay open
@@ -124,6 +126,10 @@ inline Config ParseConfig(const std::string& text) {
             c.mode = Mode::Probe;
         } else if (word == "on") {
             c.mode = Mode::On;
+        } else if (word == "kill" && !c.halves) {
+            c.mode = Mode::Off;
+            c.kill = true;
+            break;
         } else if (word == "halves") {
             c.mode = Mode::Off;
             c.halves = true;
