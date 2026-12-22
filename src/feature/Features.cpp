@@ -6,15 +6,19 @@
 #include "game/BigJumpGame.h"
 #include "game/BlockHit.h"
 #include "game/BloodGame.h"
+#include "game/CampaignGame.h"
 #include "game/ChallengeGame.h"
 #include "game/ChiHomuraGame.h"
 #include "game/CombatArbiter.h"
 #include "game/CombatFxProbeGame.h"
+#include "game/CorpseProbeGame.h"
+#include "game/CraftBank.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeWindowGame.h"
+#include "game/EconomyGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyReactionGame.h"
@@ -22,6 +26,7 @@
 #include "game/EquipmentGame.h"
 #include "game/FakeAttack.h"
 #include "game/FightBlurGame.h"
+#include "game/FollowerProbe.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
 #include "game/RaidsGame.h"
@@ -69,6 +74,8 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritCreatorGame.h"
 #include "game/ReinforceGame.h"
+#include "game/VillagesCaptureGame.h"
+#include "game/VillagesGame.h"
 #include "game/SpiritGame.h"
 #include "game/SneakNotice.h"
 #include "game/StandoffProbe.h"
@@ -291,6 +298,26 @@ void Build(Registry& r) {
     // territory book's loop and the fortress reactions, whose places, levels and moves it reads.
     // Not shipped until its headset pass.
     r.Add(&reinforce::TableRow(), {{"liberation", "fortress_react"}});
+    // The village table (villages.txt, Villages.h, docs/VILLAGES.md): read at the start and again when
+    // the file changes (every 2 s on this thread), logged; the economy reads it.
+    r.Add(&villages::TableRow());
+    // The village editor's capture (villages_capture.txt, a developer switch, VillagesCapture.h): the map's
+    // villages, fortresses and vendors, and the spots logged in the headset. After the territory book's
+    // row, whose ids and areas it uses.
+    r.Add(&villagescapture::TableRow(), {{"liberation"}});
+    // The macro loop's two probes (docs/MACRO-PROBES.md): nothing without their word. The craft bank
+    // (CraftBank.h: economy.txt `probe`), and a friendly person (FollowerProbe.h: followers_probe.txt),
+    // after overrun and the zones, which let its friendly group through.
+    r.Add(&craftbank::TableRow());
+    r.Add(&followerprobe::TableRow(), {{"overrun", "spawnzones"}});
+    // corpse_probe.txt (CorpseProbe.h, docs/CORPSE-LIFETIME.md): what takes a dead person away. Reads
+    // only; its notice of the end comes from DebugTools' hook, not one of its own.
+    r.Add(&corpseprobe::TableRow());
+    // The campaign's chapter, then the economy (CampaignGame.h, EconomyGame.h, docs/MACRO-LOOP.md 5): after
+    // the book's loop, whose loads, moves and falls they follow, and the raids', whose holds pay. Their
+    // lines stand on the War page in this order.
+    r.Add(&campaign::TableRow(), {{"liberation"}});
+    r.Add(&economy::TableRow(), {{"raids", "liberation", "villages"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

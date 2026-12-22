@@ -245,6 +245,10 @@ inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout
 inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
 inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,    kPageEquipment, kPageSamurai,
                                              kPageSettings,  kPageSkills, kPageTraining};
+// The Talk page (InGameMenuTalk.h): opened by walking up to someone, never from the first page, so it
+// has no button there and takes none of its places (kMaxPages). Back and B on it close the menu.
+inline constexpr const char* kPageTalk = "Talk";
+inline bool HiddenPage(const std::string& name) { return name == kPageTalk; }
 
 // The Settings page's rows (xr/HeadTracking.cpp; the controls card's are ControlsCard.h's).
 inline constexpr const char* kSettingsControls = "Controls";  // the controls guide (VrMenu.h)
@@ -287,6 +291,9 @@ struct PageRow {
     // Its picture at its left (game/MenuArt.h; the owner, 2026-12-18: "We need artwork in our VR menu
     // in game for everything"): a picture's name, or "" for the one its id gives (menuart::RowIcon).
     std::string icon;
+    // A short note in a gold pill at its right, chosen or not (docs/VR-MENU-QUALITY.md: the Equipment
+    // page's Inventory row says "New" there, its label one word that fits); "" none.
+    std::string badge;
 };
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
@@ -327,6 +334,14 @@ struct GridCell {
     std::string mesh;
 };
 
+// A note in the right column under the rows (PageContent::sideNotes; the Talk page: a village's needs):
+// a picture and its words. `tone`: 0 well, 1 so-so, 2 badly (a colour; the words say it as well).
+struct SideNote {
+    std::string icon;
+    std::string text;
+    int tone = 0;
+};
+
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
@@ -359,6 +374,16 @@ struct PageContent {
     std::string artSub;
     std::vector<GridCell> grid;
     bool gridModels = false;  // `models` are the grid's own (AddGridModels), not the page's cells
+    // The hero's picture size (0: kHeroSize). A piece of gear's own view shows it larger (kHeroLarge:
+    // docs/VR-MENU-QUALITY.md), its game model turning there with item_models.txt (AddHeroModel).
+    int heroSize = 0;
+    // What someone says (the Talk page, InGameMenuTalk.h): rows of words in larger letters than the
+    // lines', under the hero and over the lines (kSpeechRows at most, each about kSpeechCols letters).
+    std::vector<std::string> speech;
+    // A word and up to kSideNotesMost notes under the rows of a side page (kSideNotesRows rows at most
+    // leave the room): how the village's people are.
+    std::string sideTitle;
+    std::vector<SideNote> sideNotes;
 };
 
 // Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
@@ -372,6 +397,12 @@ inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
 inline constexpr int kSideX0 = 640, kSideX1 = 920;
 inline constexpr int kSideRows = 8;      // rows in the right column (the last ends at 536)
 inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
+// The side notes: under four rows (the last ends at 312), always there however many rows there are.
+inline constexpr size_t kSideNotesRows = 4, kSideNotesMost = 4;
+inline constexpr int kSideNotesTop = 338, kSideNoteTitleH = 40, kSideNoteH = 30, kSideNoteIcon = 26;
+inline bool SideNotesFit(const PageContent& c) {
+    return c.side && c.dots.empty() && !c.sideNotes.empty() && c.rows.size() <= kSideNotesRows;
+}
 
 // --- The panel's buttons ----------------------------------------------------------------------
 // The same picture size as the main menu's (the same swapchain): kWidth x kHeight pixels.
@@ -394,6 +425,18 @@ inline constexpr int kRowsBottom = 500;  // the status line under them (506)
 
 inline constexpr int kHeroSize = 96;           // the hero's picture, at (40, 96)
 inline constexpr int kHeroLinesTop = 96 + kHeroSize + 14;
+inline constexpr int kHeroLarge = 160;         // a piece of gear's own view (PageContent::heroSize)
+inline int HeroSizeOf(const PageContent& c) { return c.heroSize > 0 ? c.heroSize : kHeroSize; }
+// The lines under the hero start here, so many of them fit above kGridBottom.
+inline int HeroLinesTop(const PageContent& c) { return 96 + HeroSizeOf(c) + 14; }
+// A page's speech (PageContent::speech; a side page): its rows, and the room it takes over the lines.
+inline constexpr size_t kSpeechRows = 3;
+inline constexpr size_t kSpeechCols = 42;
+inline constexpr int kSpeechH = 34;
+inline int SpeechRoom(const PageContent& c) {
+    const size_t n = c.speech.size() < kSpeechRows ? c.speech.size() : kSpeechRows;
+    return n ? static_cast<int>(n) * kSpeechH + 10 : 0;
+}
 inline constexpr int kGridLeft = 40, kGridRight = 624;
 inline constexpr int kGridW = 108, kGridH = 112, kGridGapX = 8, kGridGapY = 6;
 inline constexpr int kGridCols = (kGridRight - kGridLeft + kGridGapX) / (kGridW + kGridGapX);  // 5
@@ -403,6 +446,7 @@ inline constexpr int kGridDetailH = 26;        // the lit cell's line under the 
 struct GridPlan {
     bool hero = false;                // the hero is drawn (line 0 stands under it)
     bool grid = false;                // the grid is drawn (its cells' lines stand under it)
+    int speechTop = 0;                // the speech's first row (0: none)
     int linesTop = 96;
     std::vector<size_t> shown;        // the lines drawn, in order (at most kMaxLines)
     int gridTop = 0;
@@ -422,7 +466,11 @@ inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
         return g;
     }
     g.hero = c.hero && heroArt && !c.lines.empty();
-    g.linesTop = g.hero ? kHeroLinesTop : 96;
+    g.linesTop = g.hero ? HeroLinesTop(c) : 96;
+    if (!c.speech.empty()) {
+        g.speechTop = g.linesTop;
+        g.linesTop += SpeechRoom(c);
+    }
     const auto lines = [&](bool grid) {
         std::vector<size_t> out;
         for (size_t i = 0; i < c.lines.size(); ++i) {
@@ -431,7 +479,10 @@ inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
             for (const GridCell& cell : c.grid) under = under || (grid && cell.line == static_cast<int>(i));
             if (!under) out.push_back(i);
         }
-        if (out.size() > static_cast<size_t>(kMaxLines)) out.resize(kMaxLines);
+        // At most kMaxLines, and (under a hero) only those above kGridBottom: never under Back.
+        const int fit = (kGridBottom - g.linesTop) / kLineH;
+        const size_t most = static_cast<size_t>(fit < kMaxLines ? fit : kMaxLines);
+        if (out.size() > most) out.resize(most);
         return out;
     };
     if (!c.grid.empty()) {
@@ -490,6 +541,46 @@ inline void AddGridModels(PageContent* p, bool heroArt = true) {
         p->models.push_back(m);
         p->gridModels = true;
     }
+}
+
+// The hero's picture box (inside its rarity's frame when it has one): InGameMenuPanel.h Compose.
+inline void HeroPicture(const PageContent& c, int* x, int* y, int* size) {
+    const int hs = HeroSizeOf(c);
+    const int pad = c.artFrame >= 0 ? hs / 10 : 0;
+    *x = 40 + pad;
+    *y = 96 + pad;
+    *size = hs - 2 * pad;
+}
+
+// The hero's game model (item_models.txt; docs/INVENTORY-3D.md) in its picture's place, turning or
+// still: call when the page is built, after its `art` and `artFrame` (the model is drawn over the
+// composed page, its icon in its place while it is not read). The hero's icon is then left to it.
+inline void AddHeroModel(PageContent* p, const std::string& mesh, bool turning) {
+    if (mesh.empty() || !p->hero) return;
+    int x = 0, y = 0, size = 0;
+    HeroPicture(*p, &x, &y, &size);
+    itemshelf::Cell m;
+    m.mesh = mesh;
+    m.icon = p->art;
+    m.x0 = x;
+    m.y0 = y;
+    m.x1 = x + size;
+    m.y1 = y + size;
+    m.rarity = p->artFrame;
+    m.turning = turning;
+    p->models.push_back(m);
+    p->gridModels = true;
+}
+
+// Whether the hero's picture is a model's (AddHeroModel): the page leaves its icon to it.
+inline bool HeroModelled(const PageContent& c) {
+    if (!c.gridModels || !c.hero) return false;
+    int x = 0, y = 0, size = 0;
+    HeroPicture(c, &x, &y, &size);
+    for (const itemshelf::Cell& m : c.models) {
+        if (!m.mesh.empty() && m.x0 == x && m.y0 == y && m.x1 == x + size) return true;
+    }
+    return false;
 }
 
 enum class Page { Main, Added, ConfirmQuit };
@@ -643,8 +734,11 @@ public:
     // Opened: the first page; the triggers and buttons must be let go first (the press that
     // opened it, a trigger already held). `pages`: the added pages' names (the right column).
     void Open(const std::vector<std::string>& pages) {
-        pages_ = pages;
-        if (pages_.size() > static_cast<size_t>(kMaxPages)) pages_.resize(kMaxPages);
+        pages_.clear();
+        size_t listed = 0;
+        for (const std::string& p : pages) {  // the first kMaxPages with a button; the hidden ones besides
+            if (HiddenPage(p) || listed++ < static_cast<size_t>(kMaxPages)) pages_.push_back(p);
+        }
         page_ = Page::Main;
         added_ = -1;
         content_ = PageContent{};
@@ -686,6 +780,13 @@ public:
     }
     const std::string& toast() const { return toast_; }
 
+    // On a page the first page does not list (the Talk page): its foot button and B leave the menu, not
+    // to the first page, and the button says so (InGameMenuPanel.h Label).
+    bool OnHidden() const {
+        return page_ == Page::Added && added_ >= 0 && added_ < static_cast<int>(pages_.size()) &&
+               HiddenPage(pages_[static_cast<size_t>(added_)]);
+    }
+
     std::vector<Button> Buttons() const {
         std::vector<Button> out;
         switch (page_) {
@@ -693,10 +794,16 @@ public:
                 out.push_back({Item::Resume, -1, 40, 96, 600, 196, true});
                 out.push_back({Item::GameMenu, -1, 40, 212, 600, 272, true});
                 out.push_back({Item::Map, -1, 40, 288, 600, 348, true});
-                for (size_t i = 0; i < pages_.size(); ++i) {
-                    const bool roomy = pages_.size() <= static_cast<size_t>(kRoomyPages);
-                    const int y = 96 + static_cast<int>(i) * (roomy ? 76 : kPageStep);
-                    out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + (roomy ? 60 : kPageH), true});
+                {
+                    size_t listed = 0;
+                    for (const std::string& p : pages_) listed += HiddenPage(p) ? 0 : 1;
+                    const bool roomy = listed <= static_cast<size_t>(kRoomyPages);
+                    int at = 0;
+                    for (size_t i = 0; i < pages_.size(); ++i) {
+                        if (HiddenPage(pages_[i])) continue;
+                        const int y = 96 + at++ * (roomy ? 76 : kPageStep);
+                        out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + (roomy ? 60 : kPageH), true});
+                    }
                 }
                 out.push_back({Item::Quit, -1, 640, 540, 920, 600, true});
                 break;
@@ -772,7 +879,7 @@ public:
             out.clickHand = 3;
             out.clicked = Item::Back;
             out.changed = true;
-            if (page_ == Page::Main) {
+            if (page_ == Page::Main || OnHidden()) {
                 out.action = Action::Close;
             } else {
                 Go(Page::Main);
@@ -881,8 +988,14 @@ private:
                 break;
             case Item::Quit: Go(Page::ConfirmQuit); break;
             case Item::Yes: out->action = Action::Quit; break;
-            case Item::No:
-            case Item::Back: Go(Page::Main); break;
+            case Item::Back:
+                if (OnHidden()) {
+                    out->action = Action::Close;
+                    break;
+                }
+                Go(Page::Main);
+                break;
+            case Item::No: Go(Page::Main); break;
             default: break;
         }
     }

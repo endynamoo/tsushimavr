@@ -156,6 +156,7 @@
 #include "game/GadgetKiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
+#include "game/VillagesCaptureGame.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
@@ -186,6 +187,7 @@
 #include "xr/LayerStall.h"
 #include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
+#include "xr/XrCapture.h"
 
 // From game/RealHit.h (not included here: its headers clash with windows.h's macros).
 namespace tsv::realhit {
@@ -437,6 +439,7 @@ std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
 std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
 std::atomic<float> g_moveAngle{0.0f};  // of that push, radians
 std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
+std::atomic<float> g_turnPush{0.0f};  // of that turn: the stick, right positive
 // Snap turn (turn_mode.txt, xr/Comfort.h): the turns the camera hook has not taken yet
 // (radians, the game's heading), when the last one was asked for, and when it was.
 std::atomic<float> g_snapPending{0.0f};
@@ -2181,6 +2184,13 @@ bool ThumbOnRest(int side) { return ThumbDown(side) == 1; }
 // PlayHorseCall), and the horse call, the map scroll, the focus grip, the belt gadgets and the
 // jutsu clap and seals ask it before they fire. The input thread only.
 gestureguard::Guard g_gestureGuard;
+// The war horn's side of it (ChallengeOverhaul.h; the pose job's, NoteHornHands): the hands that
+// hold the horn to the lips (with when, so a stopped pose job frees them), and back from the input
+// frame: the owner holding the horn off and each thumb on its rest or stick (-1 not known).
+std::atomic<uint8_t> g_hornHands{0};
+std::atomic<uint64_t> g_hornHandsAt{0};
+std::atomic<int> g_hornHeldBy{static_cast<int>(gestureguard::Owner::Count)};
+std::atomic<int> g_hornThumb[2] = {-1, -1};
 
 // The owner that holds `g` off for `side` (-1 either hand) now, or Owner::Count.
 gestureguard::Owner GuardOwner(gestureguard::Gesture g, int side, uint64_t now) {
@@ -7189,14 +7199,23 @@ void NoteGestureOwners(const float grip[2], const float trigger[2]) {
     g_gestureGuard.Note(gg::Owner::Seal, seal, now);
     const bool free[2] = {camera::HandFree(0), camera::HandFree(1)};
     g_gestureGuard.Note(gg::Owner::Fists, gg::BothFreeFists(grip, trigger, free) ? gg::kBoth : 0, now);
+    // The war horn (ChallengeOverhaul.h): held to the lips it holds off the horse call and the
+    // signs; the clap, a seal or the whistle hold it off (the pose job reads it, HornHeldOffBy).
+    const uint64_t hornAt = g_hornHandsAt.load(std::memory_order_acquire);
+    const uint8_t horn = hornAt && now >= hornAt && now - hornAt <= 300 ? g_hornHands.load(std::memory_order_relaxed) : 0;
+    const int thumbs[2] = {ThumbDown(0), ThumbDown(1)};
+    g_gestureGuard.Note(gg::Owner::Horn, gg::HornOwns(horn, thumbs), now);
+    g_hornHeldBy.store(static_cast<int>(GuardOwner(gg::Gesture::Horn, -1, now)), std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) g_hornThumb[side].store(thumbs[side], std::memory_order_relaxed);
     int counts[gg::kGestures] = {};
     if (g_gestureGuard.Summary(now, counts)) {
         int total = 0;
         for (int k = 0; k < gg::kGestures; ++k) total += counts[k];
         if (total > 0) {
             Log("gesture guard 10 s: held off the horse call %d, the map scroll %d, the focus grip %d, a "
-                "belt gadget %d, the clap and seals %d, Mushin's stance %d (vr_input.txt gesture_guard %s)",
-                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
+                "belt gadget %d, the clap and seals %d, Mushin's stance %d, the war horn %d (vr_input.txt "
+                "gesture_guard %s)",
+                counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6],
                 g_gestureGuard.settings().on ? "on" : "off");
         }
     }
@@ -7464,6 +7483,7 @@ void PollActions(XrTime time) {
         intentlayer::End(intents::Intent::DebugPanel, intents::Result::Done,
                          "the debug panel shown or hidden; neither click reaches the game");
         debugpanellayer::ToggleShown();
+        villagescapture::NoteChord();  // villages_capture.txt: "here" (nothing without the switch)
         PulseHand(0, 0.4f, 40000000, haptics::Category::Menu);
         PulseHand(1, 0.4f, 40000000, haptics::Category::Menu);
     }
@@ -7777,6 +7797,7 @@ void PollActions(XrTime time) {
         SnapTurnStick(right.x, right.y, gameplay, stickNow)) {
         pad.rightStickX = 0.0f;  // snap turn: the view turns by itself, not the game's camera
     } else if (std::fabs(right.x) > 0.15f) {
+        g_turnPush.store(right.x, std::memory_order_relaxed);
         g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     if (shift.recenter) {
@@ -10942,6 +10963,8 @@ bool CreateSwapchain() {
     // The HUD in VR has a pipeline too: it is made with the overlays (MakePipelines).
     // The VR main menu's realm and panel (xr/MainMenuXr.h): made when first needed.
     mainmenuxr::Init(g_device, g_queue, g_session, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
+    // xr_capture.txt (xr/XrCapture.h, docs/XR-CAPTURE.md): the headset's view for recordings.
+    xrcapture::Init(g_device, g_queue, g_swapchainFormat, g_swapchainWidth, g_swapchainHeight, g_exeDir);
     // The in-game VR menu on the menu button (game/InGameMenu.h, menu_button.txt), and its
     // Settings page: the mod's in-VR switches.
     ingamemenu::Setup(g_exeDir);
@@ -11205,6 +11228,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         return false;
     }
     MakePipelines();  // before the images are taken: it may take a while
+    xrcapture::BeginFrame();  // xr_capture.txt: whether this frame is recorded
     StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
@@ -11545,17 +11569,30 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     paper::Draw(g_list, shown.paper, g_swapchainWidth, g_swapchainHeight,
                                 meshDepthTexture ? &paperDepth : nullptr);
                 }
-                sparks::Draw(g_list, shown.sparks);
-                flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                // The light effects in the world (render/FxDepth.h, docs/JUTSU-FX.md): behind the game's
+                // nearer surfaces, softly, and lighting them, with this eye's game depth as the gadget
+                // meshes read it (a made frame's moved as theirs).
+                fxdepth::Input fxDepthInput;
+                const gamedepth::Params fxParams = gamedepth::ParamsFor(meshDepth.depth);
+                fxDepthInput.texture = meshDepthTexture;
+                fxDepthInput.params[0] = fxParams.x;
+                fxDepthInput.params[1] = fxParams.y;
+                fxDepthInput.params[2] = fxParams.z;
+                fxDepthInput.params[3] = fxParams.w;
+                fxDepthInput.movedX = meshDepthInput.movedX;
+                fxDepthInput.movedY = meshDepthInput.movedY;
+                const fxdepth::Input* fxDepth = meshDepthTexture ? &fxDepthInput : nullptr;
+                sparks::Draw(g_list, shown.sparks, glowW, glowH, fxDepth);
+                flame::Draw(g_list, shown.flame, glowW, glowH, fxDepth);  // Chi-Homura's own fire (chi_homura.txt `fx`)
                 // The Spirit school's lights (game/jutsu: Hitodama's soul flames, and Gofu's talismans
                 // with `look lights`), the same painter in their own colours.
                 for (const flame::Shown& lights : shown.spirit) {
-                    flame::Draw(g_list, lights);
+                    flame::Draw(g_list, lights, glowW, glowH, fxDepth);
                 }
                 // The onryō's arts (OnibiGame.h, TsukumoGame.h): Onibi's ghost fire, Tsukumo's spirit light.
-                flame::Draw(g_list, shown.jutsuFire);
-                flame::Draw(g_list, shown.jutsuSpirit);
-                bolt::Draw(g_list, shown.bolt);  // Ikazuchi's lightning (render/BoltMath.h)
+                flame::Draw(g_list, shown.jutsuFire, glowW, glowH, fxDepth);
+                flame::Draw(g_list, shown.jutsuSpirit, glowW, glowH, fxDepth);
+                bolt::Draw(g_list, shown.bolt, glowW, glowH, fxDepth);  // Ikazuchi's lightning (render/BoltMath.h)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
@@ -11620,6 +11657,18 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     hudsnap::Record(g_list, g_exeDir, haveGame ? capture::SlotUiAfter(g_frames[1].slot) : nullptr,
                     hudlayer::DrawnImage());
     RecordUiWindow();     // vr-ui-layer: the VR UI window
+    // xr_capture.txt (xr/XrCapture.h): the HUD's image as the runtime gets it, and on a recorded
+    // frame the eye images as drawn (the right one always: mono and the screen show it).
+    if (xrcapture::Active()) {
+        XrSwapchain hudChain = XR_NULL_HANDLE;
+        if (ID3D12Resource* hudImage = hudlayer::DrawnImage(&hudChain)) {
+            xrcapture::Tap(g_list, hudChain, hudImage, g_swapchainFormat);
+        }
+        if (xrcapture::Due()) {
+            xrcapture::Tap(g_list, g_eyeSwapchain[1], targets[1], g_swapchainFormat);
+            if (xrcapture::WantsLeft()) xrcapture::Tap(g_list, g_eyeSwapchain[0], targets[0], g_swapchainFormat);
+        }
+    }
     LogHighlight();
     LogFgOverlays();      // fix/fg-pingpong-all
 
@@ -11642,6 +11691,8 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             Log("xr: the GPU did not finish the headset's frame within 1 s (%u)", slow);
         }
         crash::CheckDevice(g_device, S_OK, "the headset's frame");
+    } else {
+        xrcapture::QueueIdle();  // every list on the queue before this frame's is done
     }
     clock.Lap(looptiming::Stage::Gpu);
 
@@ -12873,6 +12924,10 @@ void ThreadMain() {
         EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
         RefreshTick(waitUs, NowUs() - endStartUs);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
+        // xr_capture.txt: this frame's layers, as the runtime got them, into the recording (its own
+        // list, after xrEndFrame's own timing; the writer thread waits for it, never this one).
+        xrcapture::Compose(g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, frameState.predictedDisplayTime,
+                           endInfo.layers, endInfo.layerCount);
         // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
         // the debug panel's drawing and copy (debug_panel.txt).
         xrFrame.rendered = rendered && XR_SUCCEEDED(endResult);
@@ -12939,6 +12994,7 @@ void ThreadMain() {
     }
 
     g_active.store(false, std::memory_order_relaxed);
+    xrcapture::Shutdown();  // its copies, readbacks and writer, before the layers' swapchains go
     DestroyFloor();
     DestroyBlackCover();
     fadespinnerlayer::Destroy();
@@ -13720,6 +13776,12 @@ bool SmoothTurning() {
     return tick != 0 && GetTickCount64() - tick <= 250;
 }
 
+float TurnPush() {
+    const uint64_t tick = g_turnTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 100 ? g_turnPush.load(std::memory_order_relaxed)
+                                                       : 0.0f;
+}
+
 bool PlayerTurning() {
     const uint64_t snapped = g_snapTick.load(std::memory_order_relaxed);
     return SmoothTurning() || (snapped != 0 && GetTickCount64() - snapped <= 250);
@@ -13785,6 +13847,18 @@ void NoteCutsceneEyes() {
     if (!g_cutsceneFadeWanted.exchange(true, std::memory_order_relaxed)) {
         Log("vignette: wanted for the fade into Jin's eyes in cutscenes");
     }
+}
+
+// The war horn and the gesture guard (see g_hornHands).
+void NoteHornHands(uint8_t hands) {
+    g_hornHands.store(hands & gestureguard::kBoth, std::memory_order_relaxed);
+    g_hornHandsAt.store(GetTickCount64(), std::memory_order_release);
+}
+
+int HornHeldOffBy() { return g_hornHeldBy.load(std::memory_order_relaxed); }
+
+int HornThumbDown(int side) {
+    return side == 0 || side == 1 ? g_hornThumb[side].load(std::memory_order_relaxed) : -1;
 }
 
 }  // namespace tsv::xr

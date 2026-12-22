@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "game/DeathProbe.h"  // NextWord, NumberWord
+#include "game/KillShape.h"   // ActOf (`act <word>`)
 #include "game/Ragdoll.h"
 #include "game/RagdollRig.h"
 
@@ -35,7 +36,10 @@ namespace tsv::ragdoll {
 
 inline constexpr char kSwitchName[] = "ragdoll";
 inline constexpr uint32_t kMostRigJoints = 2048;
-inline constexpr int kMostLive = 6;
+inline constexpr int kMostOrdinary = 6;  // `max`: corpses the ragdoll moves, and live moments
+// Bodies in pieces (slice.txt `kill`, SliceKill.h kMostInPieces) have places of their own beside them: they are never
+// handed back, so they must not take a new death's.
+inline constexpr int kMostLive = kMostOrdinary + 8;
 
 // --- ragdoll.txt ---------------------------------------------------------------------------------
 
@@ -46,13 +50,14 @@ inline const char* ModeName(Mode m) {
                               : "off";
 }
 
-// ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 6" (live ragdolls, 1-6),
+// ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 6" (live ragdolls, 1-6; bodies in pieces are not counted),
 // "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 13" (m/s2),
 // "substeps 8", "stall 250" (ms without a job that counts as a stall: no step across it),
 // "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
 // head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s);
 // 2026-12-18 (RagdollAlive.h): "impulse 1.35", "lift 0.45", "spin 1" (the dramatic death),
-// "push 1", "corpse_cut 350" (cm/s), "keep 15" (m) (the corpse that stays a ragdoll).
+// "push 1", "corpse_cut 350" (cm/s), "keep 15" (m) (the corpse that stays a ragdoll);
+// 2026-12-22 (KillShape.h): "acts on|off", "act kneel|fold|sit|arch|timber|turn|reach|give".
 struct Switch {
     Mode mode = Mode::Off;
     int most = 6;  // 4 until 2026-12-11 (the owner: more bodies thrown around); a slot is ~40 us a step
@@ -79,6 +84,10 @@ struct Switch {
     float push = 1.0f;
     float corpseCut = 350.0f;  // cm/s
     float keep = 1500.0f;      // cm
+    // 2026-12-22 (KillShape.h, docs/OWN-KILLS.md): a man killed by the player's own blade dies an act chosen
+    // from the blow (`acts on|off`); `act <word>` makes every one of them that act (-1: chosen).
+    bool acts = true;
+    int act = -1;
     bool operator==(const Switch&) const = default;
 };
 
@@ -100,7 +109,7 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "on") s.mode = Mode::On;
         else if (word == "probe") s.mode = Mode::Probe;
         else if (word == "quiet") s.quiet = true;
-        else if (word == "max" && number(1.0f, static_cast<float>(kMostLive))) s.most = static_cast<int>(v);
+        else if (word == "max" && number(1.0f, static_cast<float>(kMostOrdinary))) s.most = static_cast<int>(v);
         else if (word == "range" && number(1.0f, 100.0f)) s.range = v * 100.0f;
         else if (word == "blend" && number(0.0f, 2000.0f)) s.blendMs = v;
         else if (word == "gravity" && number(1.0f, 30.0f)) s.gravity = v;
@@ -115,6 +124,15 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "push" && number(0.0f, 3.0f)) s.push = v;
         else if (word == "corpse_cut" && number(0.0f, 3000.0f)) s.corpseCut = v;
         else if (word == "keep" && number(2.0f, 100.0f)) s.keep = v * 100.0f;
+        else if (word == "acts" || word == "act") {
+            // Its own value only: any other word after it is read as a word of its own.
+            const size_t back = at;
+            if (!deathprobe::NextWord(text, &at, &value)) continue;
+            const int act = word == "act" ? killshape::ActOf(value) : -1;
+            if (act >= 0) s.act = act;
+            else if (word == "acts" && (value == "on" || value == "off")) s.acts = value == "on";
+            else at = back;
+        }
     }
     return s;
 }
@@ -124,11 +142,14 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     return std::snprintf(out, size,
                          "%s: deaths within %.0f m, at most %d at once, blend %.0f ms, gravity %.2f "
                          "m/s2, %d substeps, a stall after %.0f ms, the blow x%.2f%s%s; the death's impulse "
-                         "x%.2f, lift %.2f, spin x%.2f; corpses kept within %.0f m, pushed x%.2f, cut at %.0f cm/s",
+                         "x%.2f, lift %.2f, spin x%.2f; corpses kept within %.0f m, pushed x%.2f, cut at %.0f cm/s; "
+                         "your own kills die %s%s",
                          ModeName(s.mode), s.range / 100.0f, s.most, s.blendMs, s.gravity, s.substeps,
                          s.stall * 1000.0f, s.hit, s.quiet ? ", quiet" : "",
                          s.live ? "; LIVE: a hard head punch ragdolls a living enemy for a moment" : "", s.impulse,
-                         s.lift, s.spin, s.keep / 100.0f, s.push, s.corpseCut);
+                         s.lift, s.spin, s.keep / 100.0f, s.push, s.corpseCut,
+                         !s.acts ? "as before (acts off)" : s.act >= 0 ? "one act, forced: " : "an act chosen from the blow",
+                         s.acts && s.act >= 0 ? killshape::Def(static_cast<killshape::Act>(s.act)).word : "");
 }
 
 // The solver's tuning from the switch.
@@ -160,7 +181,7 @@ inline const char* SkipName(Skip s) {
 struct Death {
     int from = -1, to = -1;   // life states (Suffering.h: 0 alive, 2 downed and NOT dead, 3 dead)
     float distance = 0.0f;    // cm from Jin (NAN: not known)
-    int live = 0;             // ragdolls running now
+    int live = 0;             // ragdolls running now, without the bodies in pieces
     bool finisher = false;    // a finisher or a pair move has him
     bool allyOrAnimal = false;
 };

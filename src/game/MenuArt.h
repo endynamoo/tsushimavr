@@ -324,6 +324,7 @@ inline std::string HeaderOf(const std::string& page) {
         {"Paused", "head_paused"},       {"Inventory", "head_inventory"}, {"War", "head_war"},
         {"Equipment", "head_equipment"}, {"Samurai", "head_samurai"},     {"Settings", "head_settings"},
         {"Jutsu", "head_jutsu"},         {"Training", "head_training"},   {"Quit", "head_quit"},
+        {"Talk", "head_talk"},
     };
     for (const Map& m : kMap) {
         if (page == m.page) return m.art;
@@ -340,6 +341,7 @@ inline std::string PageIcon(const std::string& page) {
     static const Map kMap[] = {
         {"Inventory", "satchel"}, {"War", "war"},           {"Equipment", "armour"}, {"Samurai", "samurai"},
         {"Settings", "settings"}, {"Jutsu", "seal"},        {"Training", "dummy"},   {"Skills", "seal"},
+        {"Talk", "talk"},
     };
     for (const Map& m : kMap) {
         if (page == m.page) return m.art;

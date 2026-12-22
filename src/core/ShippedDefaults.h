@@ -9,9 +9,10 @@
 //
 // Not shipped, and why:
 // - logging only (probes and diagnostics, as the owner keeps them in his folder): block_records,
-//   combat_records, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
+//   combat_records, corpse_probe, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
-//   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
+//   villages_capture (the village editor's, docs/VILLAGES.md),
+//   rein_rope_probe, pose_latency, controller_overlay, window_sparks and xr_capture (recordings), and the
 //   switches whose text is a probe and nothing else: parry_kick (probe),
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
@@ -201,6 +202,10 @@ inline const std::vector<Default>& All() {
         // A hit on a corpse heard and felt (CorpseHit.h; 2026-12-18, the owner: "I slashed at dead
         // enemys they are missing a slash sound and reaction"). Empty: on, with its defaults.
         {L"corpse_hits.txt", ""},
+        // A man killed by the player's blade is cut where it goes through him, again and again until the
+        // game frees him (SliceKill.h, docs/MESH-SLICING.md R2; 2026-12-22, the owner: "complete mesh
+        // slicing ... triggers on kill"). Whatever it cannot do leaves today's death, with a line in the log.
+        {L"slice.txt", "kill\n"},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
         // on, with its defaults.
@@ -463,6 +468,24 @@ inline const std::vector<Default>& All() {
         // HUD and the banners body-locked (yaw only), the HUD held still in a fight, the banners
         // 1.1 m away in the menus' look.
         {L"vr_ui.txt", "on\nhud_texture old\n"},  // v0.3.4: the sharp HUD texture waits for the headset
+        // The economy (EconomyGame.h, docs/MACRO-LOOP.md 5; the owner, 2026-12-21: villages make the game's
+        // craft items): freed villages produce while you play, Collect on the War page, a raid held and a
+        // camp's fall pay at once, all into the smith's purse. It writes nothing to the game's save.
+        {L"economy.txt", "on\n"},
+        // The village table (Villages.h, docs/VILLAGES.md; the owner, 2026-12-21: a player setting, hand-picked
+        // trades shipped). Only the format for now: the owner picks each village's trade, roles and vendor
+        // spots in the editor later, and until then every village keeps the built-in defaults.
+        {L"villages.txt",
+         "# villages.txt: what each village makes and who stands there (docs/VILLAGES.md)\n"
+         "# A village with no line keeps the mod's defaults. One village a line:\n"
+         "#   id  name  region  trade  roles  cap  on\n"
+         "# 0x0123456789ABCDEF  Example  izuhara  rice  headman,recruiter,smith  3h  on\n"
+         "# regions: izuhara toyotama kamiagata\n"
+         "# trades: rice bamboo weavers mine forge tannery silk mint timber\n"
+         "# roles: headman recruiter smith trader (or none); cap: 1h to 48h; on or off\n"
+         "# A vendor at a spot (the game's world in cm, facing in degrees), one a line, any number per\n"
+         "# village, several of a role too; tag= names one for the editor:\n"
+         "# vendor  0x0123456789ABCDEF  smith  x=0 y=0 z=0 yaw=90 look=smith tag=smith_1  on\n"},
     };
     return all;
 }
@@ -532,6 +555,18 @@ inline std::string ReadAll(const std::wstring& path, bool* exists = nullptr) {
     std::ifstream file(path, std::ios::binary);
     if (exists) *exists = static_cast<bool>(file);
     return file ? std::string(std::istreambuf_iterator<char>(file), {}) : std::string();
+}
+
+// A switch read before Apply has run (the hooks made before the device): its shipped text, when Apply will write it in
+// this start; null when it was offered before (then no file means that the player took it away) or is not shipped.
+inline const char* TextToCome(const std::string& known, const std::string& launcherKnown, const std::string& name) {
+    for (const Default& d : All()) {
+        if (Narrow(d.file) == name) return Listed(known, name) || Listed(launcherKnown, name) ? nullptr : d.text;
+    }
+    return nullptr;
+}
+inline const char* TextToCome(const std::wstring& dir, const wchar_t* file) {
+    return TextToCome(ReadAll(dir + kKnownFile), LauncherKnown(ReadAll(dir + kLauncherFile)), Narrow(file));
 }
 
 // The mod's start: writes what ToWrite says into `dir` (ending in a slash) and records the

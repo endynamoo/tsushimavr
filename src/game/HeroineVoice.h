@@ -15,13 +15,12 @@
 //   - The default is given once, when the body becomes hers and the row is on "none": a "none"
 //     chosen after that stays (silence is a choice), and so does any class.
 //   - The owner, 2026-12-18 (playing as her): "Make it so if you pick woman body the hunter voice is
-//     the default voice so it matches but players can change it if they want." So CHOOSING her (the
-//     Body row's Woman, or creator.txt's `body heroine` edited while the game runs) gives the
-//     Hunter's voice WHATEVER the row was on, once per choice (SoundsAfterChoice); a pick after
-//     that stays. Choosing the Man again gives back the pick from before her, if the Hunter's voice
-//     it gave is still the pick (the player did not change it since; in this run only), else the
-//     player's pick stays. The model worn changing (each start passes through his model once:
-//     the first load refuses hers) is no choice: only the "none" rule above then.
+//     the default voice so it matches but players can change it if they want." So the first time her
+//     body is worn with a save it gets the Hunter's voice WHATEVER the row was on; a pick made on her
+//     after that is hers and stays. Each body keeps its own voice with its own look
+//     (HeroineLooks.h MoveToBody, 2026-12-22), and it changes when the BODY does, not at the click:
+//     before, the click gave the Hunter's voice at once, and when the body then did not come (bout
+//     406, the whole session) the Man was left with it.
 //   - Every class stays offered with her body (the player decides); the page names the class,
 //     never a gender. Masako (a samurai lady of the story) is the second candidate: offered only
 //     after a probe proves her effort lines; until then the probe below only logs.
@@ -76,26 +75,6 @@ inline bool Offered(Body body, int option) {
 inline int SoundsAfterBodyChange(Body from, Body to, int pick) {
     if (from != Body::Heroine && to == Body::Heroine && pick == kSoundsNone) return kSoundsHunter;
     return pick;
-}
-
-// The choice's memory (SoundsAfterChoice), one per run: the pick before her, and the one given.
-struct SoundsMemory {
-    int before = -1;
-    int given = -1;
-};
-
-// The Sounds pick when the body CHOSEN becomes hers (`toHer`) or his: hers, the Hunter's voice
-// whatever `pick` was (kept in `m`); his, the pick from before hers if the Hunter's voice given is
-// still `pick`, else `pick`. Call only on a change of the choice.
-inline int SoundsAfterChoice(bool toHer, int pick, SoundsMemory* m) {
-    if (toHer) {
-        m->before = pick;
-        m->given = kSoundsHunter;
-        return kSoundsHunter;
-    }
-    const int back = m->given >= 0 && pick == m->given && m->before >= 0 ? m->before : pick;
-    *m = SoundsMemory{};
-    return back;
 }
 
 // --- The Masako probe (log only) --------------------------------------------------------------

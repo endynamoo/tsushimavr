@@ -535,6 +535,11 @@ const bool g_senseRegistered = jutsu::Register({.id = "reigan",
 
 }  // namespace
 
+Config ConfigNow() {
+    std::lock_guard lock(g_mutex);
+    return g_config;
+}
+
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
     const std::string text = ReadAll(dir + L"ki_levels.txt", &present);

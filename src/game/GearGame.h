@@ -179,12 +179,32 @@ struct ForgeBank {
     bool (*read)(forge::Purse* out) = nullptr;     // what it holds now; false: not known
     bool (*pay)(const forge::Cost& cost) = nullptr;   // all or nothing; false: nothing taken
     bool (*give)(const forge::Cost& cost) = nullptr;  // false: not given
+    // The game's own save keeps what it holds (the craft bank), so a load takes a payment back. False:
+    // the ledger, which stays as it is over a load that read a save with no gear file (EconomyPlay.h
+    // PaidMemory keeps the villages from paying that stock twice).
+    bool inGameSave = false;
 };
 void SetForgeBank(const ForgeBank& bank);
 
 // For the pages: what the forge's purse holds now and its bank's name ("the ledger"); false while
 // the gear is off or not read. Any thread.
 bool MenuPurse(forge::Purse* out, std::string* bank);
+
+// Materials given from outside the smith (EconomyGame.cpp: a village's stock, a held raid, a camp's
+// cache), into the same purse the smith spends from: the bank above, so a later bank takes both over
+// in one place. The game's thread, never with the book's or another part's lock held. `ok` false:
+// nothing given (gear.txt off, its save not read yet, or the bank refused).
+struct Given {
+    bool ok = false;
+    forge::Purse before, after;
+    std::string bank;         // its name
+    bool inGameSave = false;  // ForgeBank::inGameSave
+};
+Given GiveMaterials(const forge::Cost& items);
+// The worn gear's Plunder (Gear.h Totals::plunder: 0.25 for +25%); 0 with the gear off. Any thread.
+float WornPlunder();
+// How many times a save's own gear file replaced the inventory (the ledger with it). Any thread.
+uint32_t LedgerLoads();
 
 // The chapter's gear cap the upgrade stops at (docs/MACRO-LOOP.md 1.1; KiLevel's chapters, WP7).
 // Until a part sets its source, 120 (the gear's most; the +30-over-the-drop limit still holds).

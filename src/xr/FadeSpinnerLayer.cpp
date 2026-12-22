@@ -6,6 +6,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "xr/FadeSpinner.h"
+#include "xr/XrCapture.h"
 
 namespace tsv::xr::fadespinnerlayer {
 namespace fs = tsv::fadespinner;
@@ -120,6 +121,7 @@ const char* WriteAtlas(ID3D12Device* device, ID3D12CommandQueue* queue, DXGI_FOR
             barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
             barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
             list->ResourceBarrier(1, &barrier);
+            xrcapture::Tap(list, g_swapchain, image, format);  // xr_capture.txt: the atlas, for the recording
             list->Close();
             ID3D12CommandList* lists[] = {list};
             queue->ExecuteCommandLists(1, lists);

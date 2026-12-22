@@ -183,11 +183,15 @@ struct Run {
     tt::Kind kind = tt::Kind::Other;
     float at[3] = {};
     float heat = 0.0f;
-    int alarm = -1;
+    int alarm = -1;                  // the alarm that counts (AlarmHold.h): flaps under 1.5 s do not
+    int64_t flapsSeen = -1;          // of the place's flaps so far (-1: before the attempt's first read)
+    uint64_t flapSaidMs = 0;         // the "did not hold" line, at most one each 10 s
+    int flapsUnsaid = 0;
     float approach[2] = {};          // the samurai from the place when the clock started
     uint64_t pulled[kMostPulled] = {};
     int pulledCount = 0;
     int pulledPeople = 0;
+    PulledRosters pulledRosters;     // their rosters, followed until one's people stand at the place
     int pendAdd = 0, pendFar = 0;    // members still to make (b, c)
     int madeAdd = 0, madeFar = 0;
     int failed = 0;                  // members the game would not make
@@ -199,6 +203,15 @@ struct Run {
     bool failSaid = false;
 };
 Run g_run;
+
+// Whether `member` is one this attempt made (its relief, b and c).
+bool MadeHere(uintptr_t member) {
+    if (!member) return false;
+    for (int i = 0; i < g_run.madeCount; ++i) {
+        if (g_run.made[i] == member) return true;
+    }
+    return false;
+}
 
 void EndRun(const char* why, uint64_t now) {
     if (!g_run.a.active) return;
@@ -378,6 +391,25 @@ void MakePending(float campM) {
     }
 }
 
+// The rosters with a hostile person of the game's standing within `campM` m of `at`.
+constexpr int kMostHere = 32;
+int RostersAt(const float at[3], float campM, uintptr_t* out) {
+    static enemies::HostileRoster found[kMostHere];
+    const int n = enemies::HostileRostersNear(at, campM * 100.0f, found, kMostHere);
+    for (int i = 0; i < n; ++i) out[i] = found[i].roster;
+    return n;
+}
+
+// A held place pulled: its rosters followed to the contested one. Returns how many.
+int FollowPulled(const float from[3], float campM) {
+    uintptr_t theirs[kMostHere] = {}, here[kMostHere] = {};
+    const int n = RostersAt(from, campM, theirs);
+    const int h = RostersAt(g_run.at, campM, here);
+    int followed = 0;
+    for (int i = 0; i < n; ++i) followed += g_run.pulledRosters.Add(theirs[i], here, h) ? 1 : 0;
+    return followed;
+}
+
 void SendWave(const Decision& d, float campM) {
     const Spot* held[kMostHeld] = {};
     int alive[kMostHeld] = {};
@@ -398,6 +430,13 @@ void SendWave(const Decision& d, float campM) {
             const fortress::AlarmResult r = fortress::RaiseAlarmNear(held[i]->at, campM * 100.0f, kAlarmed);
             raised += r.raised;
             already += r.already;
+            if (r.raised + r.already > 0) {
+                const int followed = FollowPulled(held[i]->at, campM);
+                Log("%s: %s: %s is pulled: %d of its roster(s) followed (relief arrives when one of their people stands "
+                    "within %.0f m of the place)%s",
+                    kTag, g_run.name, nm, followed, static_cast<double>(campM),
+                    followed ? "" : ": its people stand there already, or were not read: their arrival cannot be told");
+            }
         }
     }
     g_run.pulledPeople += p.pulled;
@@ -439,10 +478,17 @@ void Fell(uint64_t now) {
         g_verdicts[g_nextVerdict] = KeptVerdict{g_run.a.id, v, now};
         g_nextVerdict = (g_nextVerdict + 1) % kMostVerdicts;
     }
-    Log("%s: %s FREED: %s (spotted %d time(s); %d wave(s), the first %s; %s); heat peak %.0f; %d relief still on the "
-        "road released, %d near left to the fight",
+    char arrived[64];
+    if (g_run.a.arrivedMs) {
+        std::snprintf(arrived, sizeof(arrived), "relief arrived %.0f s before the fall",
+                      g_playMs > g_run.a.arrivedMs ? (g_playMs - g_run.a.arrivedMs) / 1000.0 : 0.0);
+    } else {
+        std::snprintf(arrived, sizeof(arrived), "no relief arrived");
+    }
+    Log("%s: %s FREED: %s (spotted %d time(s); %d wave(s), the first %s, %s; %s); heat peak %.0f; %d relief still on "
+        "the road released, %d near left to the fight",
         kTag, g_run.name, text[0] ? text : "no verdict earned", g_run.a.spotted, g_run.a.waves,
-        g_run.a.firstWaveMs ? "sent" : (g_run.a.clock ? "never sent" : "never due (no alarm)"),
+        g_run.a.firstWaveMs ? "sent" : (g_run.a.clock ? "never sent" : "never due (no alarm)"), arrived,
         g_run.a.died ? "the samurai died in it" : "no death", static_cast<double>(g_run.a.peakHeat), released, nearOnes);
     if (text[0] && g_now.banner) {
         char body[200];
@@ -572,15 +618,47 @@ void StepAll(uint64_t now, uint64_t dtMs) {
     in.alarm = g_run.alarm;
     if (g_playMs >= g_nextAlarmMs) {
         g_nextAlarmMs = g_playMs + 500;
-        const int alarm = fortress::AlarmNear(g_run.at, ls.campM * 100.0f);
-        if (alarm != g_run.alarm) {
-            in.alarmFrom = g_run.alarm;
-            in.alarmTo = alarm;
-            Log("%s: %s: its alarm %d -> %d (%s)", kTag, g_run.name, g_run.alarm, alarm,
-                alarm >= kCritical ? "critical" : alarm >= kAlarmed ? "alarmed" : alarm == 1 ? "normal" : "quiet");
-            g_run.alarm = alarm;
+        // The pulled places' people (no body of ours, so no Appeared note): arrived once one stands here.
+        if (!g_run.a.arrivedMs && g_run.pulledRosters.count > 0) {
+            uintptr_t here[kMostHere] = {};
+            const int n = PulledHere(g_run.pulledRosters, here, RostersAt(g_run.at, ls.campM, here));
+            if (NoteAppeared(g_run.a, n, g_playMs)) {
+                g_run.arrivalNoted = true;
+                territory::NoteReliefArrived(g_run.a.id);
+                Log("%s: relief: the first of the pulled people stands within %.0f m of %s, %.0f s after the first wave: "
+                    "relief arrived, Swift is lost",
+                    kTag, static_cast<double>(ls.campM), g_run.name,
+                    g_playMs > g_run.a.firstWaveMs ? (g_playMs - g_run.a.firstWaveMs) / 1000.0 : 0.0);
+            }
         }
-        in.alarm = alarm;
+        // Shared with the territory's and fortress_react's verdicts: one read, one held level.
+        const fortress::PlaceAlarmRead st = fortress::HeldAlarm(g_run.a.id, g_run.at, ls.campM * 100.0f);
+        const uint64_t readMs = g_playMs > 0 ? g_playMs : 1;
+        if (g_run.flapsSeen >= 0 && st.flaps > g_run.flapsSeen) {
+            // The game put it back (AlarmHold.h: nobody there knows of the samurai): no heat, no
+            // clock. One line each 10 s at most.
+            if (g_run.flapSaidMs == 0 || readMs - g_run.flapSaidMs >= 10000) {
+                Log("%s: %s: its alarm read %d for %.1f s, back to %d: held back, not counted (a change counts after "
+                    "1.5 s up, 5 s down, 10 s unknown)%s",
+                    kTag, g_run.name, st.flapLevel, static_cast<double>(st.flapMs) / 1000.0, st.read,
+                    g_run.flapsUnsaid > 0 ? (" (+" + std::to_string(g_run.flapsUnsaid) + " more since the last line)").c_str()
+                                          : "");
+                g_run.flapSaidMs = readMs;
+                g_run.flapsUnsaid = 0;
+            } else {
+                ++g_run.flapsUnsaid;
+            }
+        }
+        g_run.flapsSeen = st.flaps;
+        if (st.known && st.held != g_run.alarm) {
+            in.alarmFrom = g_run.alarm;
+            in.alarmTo = st.held;
+            Log("%s: %s: its alarm %d -> %d (%s)%s", kTag, g_run.name, g_run.alarm, st.held,
+                st.held >= kCritical ? "critical" : st.held >= kAlarmed ? "alarmed" : st.held == 1 ? "normal" : "quiet",
+                st.held >= kAlarmed || g_run.alarm >= kAlarmed ? " (held)" : "");
+            g_run.alarm = st.held;
+        }
+        in.alarm = g_run.alarm;
     }
     // Open kills: deaths near the place while an enemy near is aware of the samurai, or the place is
     // alarmed (Rescue.h's rule: a quiet kill nobody is aware of stays quiet).
@@ -623,12 +701,6 @@ void StepAll(uint64_t now, uint64_t dtMs) {
         g_run.lastLoggedHeat = hr.after;
     }
     KeepHeat(g_run.a.id, g_run.heat, now);
-    // Relief counts as arrived `arrive` s after the first wave (Reinforce.h Verdicts): tell the territory once.
-    if (!g_run.arrivalNoted && g_run.a.firstWaveMs &&
-        now >= g_run.a.firstWaveMs + static_cast<uint64_t>(g_now.arriveS * 1000.0f)) {
-        g_run.arrivalNoted = true;
-        territory::NoteReliefArrived(g_run.a.id);
-    }
     // The director.
     Obs o;
     o.alarm = in.alarm;
@@ -660,11 +732,36 @@ void StepAll(uint64_t now, uint64_t dtMs) {
             break;
     }
     if (!g_now.probe) MakePending(ls.campM);
-    // Relief members that appeared (the spawn system's notes).
+    // Relief members that appeared (the spawn system's notes). Only this attempt's own members count:
+    // a note of a member released by an earlier attempt can still be in the inbox.
     {
         spawnsys::Note notes[16];
         const int n = spawnsys::TakeNotes(spawnsys::Caller::Relief, notes, 16);
-        for (int i = 0; i < n; ++i) g_run.appeared += notes[i].event == spawnsys::Event::Appeared ? 1 : 0;
+        int fresh = 0;
+        const spawnsys::Note* first = nullptr;
+        for (int i = 0; i < n; ++i) {
+            if (notes[i].event != spawnsys::Event::Appeared || !MadeHere(notes[i].member)) continue;
+            if (!first) first = &notes[i];
+            ++fresh;
+        }
+        g_run.appeared += fresh;
+        // The first relief member in the world is the relief's arrival (Reinforce.h NoteAppeared): the
+        // territory is told once (Swift lost). No timer: if none ever appears, relief never arrived.
+        if (NoteAppeared(g_run.a, fresh, g_playMs)) {
+            g_run.arrivalNoted = true;
+            territory::NoteReliefArrived(g_run.a.id);
+            // Where it stands, when the spawn system knew it (a note's spot is zero until it was seen).
+            char where[48] = "";
+            if (first && (first->at[0] != 0.0f || first->at[1] != 0.0f || first->at[2] != 0.0f)) {
+                std::snprintf(where, sizeof(where), ", %.0f m from the place",
+                              static_cast<double>(FlatM(first->at, g_run.at)));
+            }
+            Log("%s: relief: first member appeared at %s %.0f s after the alarm (%.0f s after the first wave%s): relief "
+                "arrived, Swift is lost",
+                kTag, g_run.name,
+                g_run.a.clockMs && g_playMs > g_run.a.clockMs ? (g_playMs - g_run.a.clockMs) / 1000.0 : 0.0,
+                g_playMs > g_run.a.firstWaveMs ? (g_playMs - g_run.a.firstWaveMs) / 1000.0 : 0.0, where);
+        }
     }
     // The summary, every 10 s while contested.
     if (g_playMs >= g_nextSummaryMs) {

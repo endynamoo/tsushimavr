@@ -68,6 +68,10 @@ Journal JournalNow(bool known, float x, float y);
 // False when it is not an open quest. Any thread.
 bool Track(uint64_t id, std::string* status);
 
+// The game's own text for one of its text ids (at most 60 bytes), "" when it has none or the lookup
+// is not this build's. Read only. The game's thread.
+std::string GameText(uint64_t textId);
+
 // The feature table's row (src/feature/Features.cpp).
 feature::Feature& TableRow();
 

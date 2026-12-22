@@ -3,6 +3,7 @@
 // The role map's game side (RigMap.h): the hero's own rig names kept from his model, the worn
 // model's rig read and mapped once per model, and the map the pose hook runs the VR body through.
 #include <cstdint>
+#include <string>
 
 #include "game/RigMap.h"
 
@@ -22,6 +23,15 @@ const Map* Armed(uint32_t count);
 // joint count, names that look like a rig's); once a run. Any thread (one writer of the names at a time). When
 // his own model is worn later, NoteWorn compares and logs whether the names were the same.
 bool NoteHisRigEarly(uintptr_t def);
+
+// tsushimavr_rig.ini in `dir` (RigMap.h kRigFileName): his names from an earlier start, so the first
+// hero of this one can already be hers. The control thread, twice a second:
+//   - the first call that wants her (`wantHer`) before any model was read, reads it;
+//   - once his names were read from his own model worn, writes it if it is not there or not the same;
+//   - `worn`: a hero's model was read in this run (the first spawn went well).
+// A start that ended before any model was read, with the file in use, leaves tsushimavr_rig.try: the
+// next start does not use the file (the old way: the Man first, then the swap) and removes the mark.
+void KeepHisRig(const std::wstring& dir, bool wantHer, bool worn);
 
 // The hero's own rig names have been read in this run (the swap needs them first: SwapReady).
 bool HisRigKnown();

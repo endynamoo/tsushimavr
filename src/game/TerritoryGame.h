@@ -64,6 +64,34 @@ void NoteFollowerLost(uint64_t id);
 using FallListener = std::function<void(const liberation::Fall&)>;
 void ListenFalls(FallListener listener);
 
+// --- The book's life, for the parts that live beside it (the economy, the campaign) ---------------
+//
+// Where a load's book came from: `slot` the save's name as a file stem ("auto"; empty when none was read).
+struct LoadedBook {
+    uint32_t load = 0;
+    liberation::Source source = liberation::Source::Keep;
+    std::string slot;
+};
+// A part that keeps a file of its own beside each of the book's (<slot><ext>, and current<ext>), or
+// only wants to know when the book is read and written. Everything runs on the control thread; `loaded`
+// runs before the game's thread may use the load's book, so the part owns the book there.
+struct BookWatcher {
+    const wchar_t* ext = nullptr;    // ".campaign"; nullptr: no file
+    std::string (*save)() = nullptr;  // its text, when the book's file is written (empty: none written)
+    // The load's book is in (`text`: its file beside it, nullptr when there is none). Not called when
+    // the book in memory is kept (Source::Keep): the part keeps its own then too.
+    void (*loaded)(const LoadedBook& book, const std::string* text) = nullptr;
+    // The book is about to be written beside `slot` (what changes after this may not be in it).
+    void (*writing)(const std::string& slot) = nullptr;
+};
+// Before the first load (the features' first switch read). At most kMostWatchers.
+void WatchBook(const BookWatcher& watcher);
+
+// The book is the running load's: the game's thread may move, accrue and pay. False between a load
+// and its book, and with liberation.txt off. `load`: its number (another one: another load's book).
+// The game's thread.
+bool BookReady(uint32_t* load = nullptr);
+
 // The control thread (twice a second): liberation.txt, the book's files and the log.
 void ReadSwitch(const std::wstring& dir);
 

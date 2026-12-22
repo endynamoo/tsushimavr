@@ -105,6 +105,11 @@ public:
         return heading_;
     }
 
+    // The game camera's turn since the last Update (0 before the first one, or after Reset).
+    float GameTurn(float gameHeading) const {
+        return valid_ ? WrapRadians(gameHeading - previous_) : 0.0f;
+    }
+
     // A turn the player asked for without the game camera (snap turn, turn_mode.txt): added at
     // once. Nothing before the first Update, or after Reset (the view adopts `front` then).
     float Turn(float radians) {

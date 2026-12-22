@@ -24,11 +24,15 @@
 #include "game/ControlsCard.h"
 #include "game/InGameMenuInventory.h"
 #include "game/InGameMenuPanel.h"
+#include "game/InGameMenuTalk.h"
 #include "game/SamuraiArt.h"
 #include "game/SamuraiCreator.h"
 #include "game/SkillTree.h"
 #include "game/VrMainMenuPanel.h"
 #include "game/WarTable.h"
+#if __has_include("game/TrainingPage.h")
+#include "game/TrainingPage.h"
+#endif
 #ifndef MENU_INK_BEFORE
 #include "game/MenuInk.h"
 #endif
@@ -54,6 +58,7 @@ namespace {
 
 int g_checks = 0;
 int g_failures = 0;
+bool g_systemFonts = false;  // main's second round
 
 void Check(const char* name, bool ok) {
     ++g_checks;
@@ -207,6 +212,16 @@ tsv::ingamemenu::equip::In GearIn(const tsv::gear::Inventory& inv) {
 }
 
 ig::PageContent TrainingContent() {
+#if __has_include("game/TrainingPage.h")
+    // docs/VR-MENU-QUALITY.md: the page the game makes (TrainingPage.h), lesson 11 under way.
+    tsv::training::PageIn in;
+    in.lesson = 10;
+    in.got = 1;
+    in.need = 4;
+    in.doneLine = "Done: 1 2 3 4 5 6 7 (7 of 12)";
+    in.sparring = true;
+    return tsv::training::Page(in);
+#else
     ig::PageContent c;
     c.title = "Training yard";
     c.lines.push_back("Start makes the yard where you stand. Dummies need enemies near.");
@@ -217,6 +232,7 @@ ig::PageContent TrainingContent() {
     c.rows.push_back({"spar", "Sparring", true, true, false});
     c.rows.push_back({"next", "Next: 3 Dodge", true, true, false});
     return c;
+#endif
 }
 
 std::vector<std::string> Pages() {
@@ -259,6 +275,303 @@ void Dump(const std::string& dir, const std::string& name, const dp::Canvas& c) 
     std::fwrite(c.pixels.data(), 4, c.pixels.size(), f);
     std::fclose(f);
 }
+
+#ifndef MENU_INK_BEFORE
+// The game's inventory as read (made up): ammo, materials, money, the game's worn slots.
+tsv::gameinv::Snapshot MakeSnapshot() {
+    namespace gi = tsv::gameinv;
+    gi::Snapshot s;
+    s.read = true;
+    s.countsRead = true;
+    for (int k = 0; k < gi::kCraftKinds; ++k) {
+        s.count[k] = 0;
+        s.most[k] = 0;
+    }
+    const struct {
+        int kind, count, most;
+    } kHave[] = {{0, 24, 30}, {1, 6, 10}, {6, 4, 8}, {15, 5, 6}, {16, 3, 4}, {10, 2, 3}, {13, 1, 3},
+                 {19, 18, 0}, {22, 7, 0}, {27, 12, 0}, {31, 3, 0}, {37, 9, 0}, {42, 340, 0}, {44, 75, 0}};
+    for (const auto& h : kHave) {
+        s.count[h.kind] = h.count;
+        s.most[h.kind] = h.most;
+    }
+    s.slot[gi::kSlotKatana] = 300;
+    s.slot[gi::kSlotTanto] = 306;
+    s.slot[gi::kSlotBow] = 309;
+    s.slot[15] = 328;  // the quiver
+    s.slot[16] = 329;  // the tool bag
+    s.slot[3] = 10;    // armour: the exe's own name
+    std::snprintf(s.name[3], sizeof(s.name[3]), "%s", "Traveler's Attire");
+    s.tier[3] = 2;
+    return s;
+}
+
+// docs/DIALOGUE.md: the Talk page, each of the four people and the talk's turns (made-up villages).
+void TalkShots(const std::string& dir, const char* prefix) {
+    namespace dl = tsv::dialogue;
+    using tsv::gear::Material;
+    const auto shoot = [&](const std::string& name, const dl::View& v, const dl::Facts& f, size_t hover) {
+        std::vector<std::string> pages = Pages();
+        pages.push_back(ig::kPageTalk);
+        ig::Machine m;
+        m.Open(pages);
+        m.ShowPage(static_cast<int>(pages.size()) - 1);
+        m.SetContent(dl::Page(v, f));
+        ig::Hand hands[2];
+        Hover(&m, hands, hover);
+        tsv::menuink::Painter painter;
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        ig::Draw(&c, m, hands, true, nullptr, &painter);
+        Dump(dir, std::string(prefix) + name, c);
+    };
+    const auto village = [](dl::Role role, tsv::territory::Phase phase, tsv::economy::Trade trade) {
+        dl::Facts f;
+        f.nowMs = 9 * tsv::economy::kHourMs;
+        f.village = 0x51;
+        f.name = "Azamo";
+        f.role = role;
+        f.phase = phase;
+        tsv::economy::VillagePlan plan;
+        plan.trade = trade;
+        dl::FillEconomy(&f, tsv::economy::kHourMs, plan, 0, 0.0f);
+        const struct {
+            Material m;
+            int n;
+        } kHave[] = {{Material::Supplies, 340}, {Material::Bamboo, 18}, {Material::Ore, 7}, {Material::Steel, 3}, {Material::Cloth, 12}, {Material::Linen, 9}};
+        for (const auto& h : kHave) f.purse.have[static_cast<int>(h.m)] = h.n;
+        f.raids = 2;
+        f.daysFree = 3;
+        f.heldNear = 3;
+        f.nearId = 0x77;
+        f.nearName = "Farmstead";
+        f.nearDir = "north-east";
+        f.nearM = 926;
+        f.nearFort = 2;
+        f.party = 1;
+        f.food = 14;
+        return f;
+    };
+    // How its people are (docs/MORALE.md).
+    const auto people = [](dl::Facts* f, int morale, int larder, int fighters, bool foul, uint64_t stockMs) {
+        tsv::morale::Folk folk;
+        folk.moraleMs = static_cast<int64_t>(morale) * static_cast<int64_t>(tsv::economy::kHourMs);
+        folk.larderMs = static_cast<int64_t>(larder) * static_cast<int64_t>(tsv::economy::kHourMs);
+        folk.fighters = fighters;
+        if (foul) tsv::morale::Fouled(&folk);
+        tsv::morale::Sight s;
+        s.phase = f->phase;
+        s.restore = f->phase == tsv::territory::Phase::Thriving ? 3 : f->phase == tsv::territory::Phase::Restored ? 2 : 0;
+        s.stockMs = stockMs;
+        s.ratePermille = tsv::economy::RatePermille(f->phase, 0);
+        s.trade = f->plan.trade;
+        dl::FillFolk(f, folk, s, f->food);
+    };
+    using tsv::economy::Trade;
+    using tsv::territory::Phase;
+    dl::Request r;
+    dl::Result ok;
+    ok.ok = true;
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        dl::Facts f = village(dl::Role::Headman, Phase::Restored, Trade::Weavers);
+        m.Of(dl::SpeakerKey(f))->visits = 2;  // met before, the raids since
+        people(&f, 62, 9, 1, true, tsv::economy::kHourMs);
+        c.Open(f, &m);
+        shoot("talk-headman", c.view(), f, 0);
+        c.Choose("collect", &r);
+        ok.got = r.get;
+        ok.food = r.foodGet;
+        for (int i = 0; i < tsv::gear::kMaterials; ++i) f.purse.have[i] += r.get.n[i];
+        f.waiting = {};
+        people(&f, 62, 9, 1, true, 0);
+        c.Update(f);
+        c.Resolve(r.seq, ok);
+        shoot("talk-paid", c.view(), f, 0);
+        c.Choose("news", &r);
+        c.Resolve(r.seq, ok);
+        shoot("talk-news", c.view(), f, 0);
+        c.Choose("back", &r);
+        c.Choose("folk", &r);
+        shoot("talk-people", c.view(), f, 0);
+        f.phase = Phase::UnderThreat;
+        c.Update(f);
+        shoot("talk-raid", c.view(), f, 0);
+    }
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        dl::Facts f = village(dl::Role::Recruiter, Phase::Restored, Trade::Weavers);
+        f.trialOpen = true;
+        f.trialId = 0x99;
+        f.trial = "Kaneda";
+        f.food = 6;
+        people(&f, 30, 0, 2, false, 0);
+        f.fighters = 0;
+        f.hiresLeft = 1;
+        c.Open(f, &m);
+        shoot("talk-recruiter-short", c.view(), f, 1);
+        f.food = 34;
+        people(&f, 86, 14, 1, false, tsv::economy::kHourMs);
+        dl::Memory other;
+        c.Open(f, &other);
+        shoot("talk-recruiter", c.view(), f, 0);
+    }
+    {
+        // A village just freed: nobody has eaten; then the player gives what there is.
+        dl::Memory m;
+        dl::Conversation c;
+        dl::Facts f = village(dl::Role::Headman, Phase::Freed, Trade::Mine);
+        f.raids = 0;
+        f.heldNear = 1;
+        m.Of(dl::SpeakerKey(f))->visits = 1;
+        people(&f, 38, 0, 0, true, tsv::economy::kHourMs / 8);
+        c.Open(f, &m);
+        shoot("talk-hungry", c.view(), f, 1);
+        c.Choose("feed", &r);
+        ok.food = r.food;
+        f.food -= r.food;
+        people(&f, 38, r.food, 0, true, tsv::economy::kHourMs / 8);
+        c.Update(f);
+        c.Resolve(r.seq, ok);
+        shoot("talk-fed", c.view(), f, 0);
+    }
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        const dl::Facts f = village(dl::Role::Smith, Phase::Thriving, Trade::Forge);
+        c.Open(f, &m);
+        shoot("talk-smith", c.view(), f, 0);
+    }
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        const dl::Facts f = village(dl::Role::Trader, Phase::Thriving, Trade::Rice);
+        c.Open(f, &m);
+        shoot("talk-trader", c.view(), f, 0);
+        c.Choose("buy", &r);
+        shoot("talk-buy", c.view(), f, 1);
+        c.Choose("back", &r);
+        c.Choose("swap", &r);
+        shoot("talk-swap", c.view(), f, 0);
+        c.Choose(c.view().answers[0].id, &r);
+        shoot("talk-swap-for", c.view(), f, 0);
+    }
+}
+
+// docs/VR-MENU-QUALITY.md: every view of the Equipment page (words and models), the Inventory page's
+// piece with models on, and the War table's map, as the game shows them (models: their icons here).
+void QualityShots(const std::string& dir, const char* prefix) {
+    namespace eq = tsv::ingamemenu::equip;
+    namespace ip = tsv::ingamemenu::invpage;
+    const auto shoot = [&](const std::string& name, const char* page, const ig::PageContent& content, size_t hover) {
+        ig::Machine m = OnPage(page, content);
+        ig::Hand hands[2];
+        Hover(&m, hands, hover);
+        tsv::menuink::Painter painter;
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        ig::Draw(&c, m, hands, true, nullptr, &painter);
+        tsv::itemshelf::DrawCells(&c, m.content().models, nullptr,
+                                  [&](dp::Canvas* cv, const tsv::itemshelf::Cell& cell, int x, int y, int w, int h) {
+                                      return tsv::menuart::Draw(cv, painter.Art(), cell.icon, x, y, w, h);
+                                  });
+        Dump(dir, std::string(prefix) + name, c);
+    };
+    tsv::gear::Inventory inv = MakeGear();
+    // Equipment v2: perks on the Epic hat, a second perk on the katana.
+    inv.satchel[3].extra[0] = {tsv::gear::Stat::Quiet, 0.12f};
+    inv.satchel[3].extras = 1;
+    tsv::gear::Item& katana = inv.equipped[static_cast<int>(tsv::gear::Slot::Katana)];
+    katana.extra[0] = {tsv::gear::Stat::Opening, 0.6f};
+    katana.extras = 1;
+    const tsv::gameinv::Snapshot snap = MakeSnapshot();
+    for (int models = 0; models < 2; ++models) {
+        eq::In in = GearIn(inv);
+        in.game = &snap;
+        in.models = models == 1;
+        in.lookPage = in.models ? ig::kPageSamurai : "";
+        in.forge = true;
+        in.purseKnown = true;
+        in.purse.have[0] = 340;
+        in.purse.have[3] = 3;
+        in.purse.have[4] = 12;
+        const std::string sfx = models ? "-models" : "";
+        eq::State st;
+        shoot("equipment" + sfx, ig::kPageEquipment, eq::Build(st, in), 1);
+        st.view = eq::View::Inventory;
+        shoot("equipment-inventory" + sfx, ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Item;
+        st.id = 7;
+        shoot("equipment-item" + sfx, ig::kPageEquipment, eq::Build(st, in), 0);
+        st.id = 1;
+        shoot("equipment-worn-item" + sfx, ig::kPageEquipment, eq::Build(st, in), 2);
+        if (models) {
+            ip::State item;
+            item.view = ip::View::Item;
+            item.id = 7;
+            shoot("inventory-item-models", ig::kPageInventory, ip::Build(item, in), 0);
+            ip::State top;
+            shoot("inventory-models", ig::kPageInventory, ip::Build(top, in), 1);
+            continue;
+        }
+        st.view = eq::View::Smith;
+        st.id = 7;
+        shoot("equipment-smith", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.confirm = 7;
+        shoot("equipment-smith-confirm", ig::kPageEquipment, eq::Build(st, in), 2);
+        st.confirm = 0;
+        st.view = eq::View::Reroll;
+        shoot("equipment-reroll", ig::kPageEquipment, eq::Build(st, in), 0);
+        st = eq::State{};
+        st.view = eq::View::TakeOff;
+        shoot("equipment-worn", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Ammo;
+        shoot("equipment-gadgets", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Materials;
+        in.food = 14;
+        shoot("equipment-materials", ig::kPageEquipment, eq::Build(st, in), 0);
+        st.view = eq::View::Game;
+        shoot("equipment-gear", ig::kPageEquipment, eq::Build(st, in), 0);
+    }
+    // The war table's map: the phases, a few places, you.
+    tsv::war::TableIn war;
+    war.journal.on = true;
+    const struct {
+        const char* name;
+        tsv::territory::Kind kind;
+        tsv::territory::State state;
+        float x, y;
+        int fort;
+    } kPlaces[] = {
+        {"Komatsu Forge", tsv::territory::Kind::Village, tsv::territory::State::Freed, 1000, 2000, 0},
+        {"Azamo Bay camp", tsv::territory::Kind::Camp, tsv::territory::State::Occupied, -3000, 4000, 2},
+        {"Yarikawa", tsv::territory::Kind::Village, tsv::territory::State::Raided, 4000, -2000, 0},
+        {"Castle Kaneda", tsv::territory::Kind::Fortress, tsv::territory::State::Occupied, -1000, -5000, 3},
+        {"Hiyoshi Springs", tsv::territory::Kind::Camp, tsv::territory::State::Clearing, 2500, 5200, 1},
+    };
+    uint64_t id = 1;
+    for (const auto& k : kPlaces) {
+        tsv::territory::Place p;
+        p.id = id++;
+        p.name = k.name;
+        p.kind = k.kind;
+        p.state = k.state;
+        p.x = k.x;
+        p.y = k.y;
+        p.fort = k.fort;
+        war.places.push_back(p);
+    }
+    war.you.known = true;
+    war.extraLines = {{"Chapter 1: Izuhara. 3 of 6 places free. Gear cap 120.", ""},
+                      {"Azamo: 36 Supplies, 12 Food waiting", "supplies"},
+                      {"Azamo: Hungry. Food none, water cloudy", "folk"}};
+    war.extraRows.push_back({"economy:collect", "Collect", true, false, false, false, "", "supplies"});
+    war.extraRows.push_back({"economy:feed", "Feed", true, false, false, false, "", "food", "14"});
+    war.journal.quests = {MakeQuest(1, tsv::quests::Kind::Raid, "Komatsu Forge", 0, tsv::quests::State::Active, 30000, 40000)};
+    shoot("war", ig::kPageWar, tsv::war::MapPage(war), 0);
+    shoot("war-loadouts", ig::kPageWar, tsv::war::LoadoutPage(war), 0);
+}
+#endif
 
 // The pages for tools/menu_ink_image.py: the VR main menu's home, the in-game menu's first page,
 // War > Tales (a tale just picked: its confirmation), Samurai and Settings.
@@ -407,6 +720,8 @@ int Preview(const std::string& dir, const char* prefix) {
         in.models = true;
         shoot("inventory-weapons-models", ig::kPageInventory, ip::Build(weapons, in), 0);
     }
+    QualityShots(dir, prefix);
+    TalkShots(dir, prefix);
 #endif
     std::printf("preview written to %s\n", dir.c_str());
     return 0;
@@ -577,6 +892,25 @@ void Rows() {
     ig::Machine mapm = OnPage(ig::kPageWar, tsv::war::MapPage(in));
     dp::Canvas mc(ig::kWidth, ig::kHeight, false);
     ig::Draw(&mc, mapm, hands, true);
+    // The campaign's and the economy's lines (WarTable.h extraLines), at their longest: whole left of the
+    // map, shrunk at most to the lines' least size, never cut. With the headset's fonts: the built-in
+    // letters without them are wider (no line of 48 letters fits in those).
+    if (g_systemFonts) {
+        const mi::Metrics mm = mi::MenuMetrics();
+        const int whole = ig::kMapX0 - 16 - 40;  // the chapter's has no picture
+        for (const char* l : {"Chapter 1: Izuhara. 12 of 14 places free, 2 retaken. Gear cap 120.",
+                              "Chapter 4: the Khan. Every region free. Gear cap 120.",
+                              "Ride to Komatsu Forge, 900 m north-east: 6 items, 9 Food",  // 56 letters: the most (kRideChars)
+                              "Ride to Komatsu Forge, north-east: 161 items, 54 Food",
+                              "Defend Komatsu first: 30 Supplies, 6 Leather, 2 Food",
+                              "Komatsu Forge: 161 items, 54 Food waiting, full",
+                              "Komatsu Forge: Hungry. Supplies none, shelter patched"}) {
+            const int width = l[0] == 'C' ? whole : whole - ig::kLineIcon - ig::kLineIconGap;
+            const int w = mi::Width(mi::Face::Body, l, mm.lineMinCap);
+            if (w > width) std::printf("  %d px of %d: \"%s\"\n", w, width, l);
+            Check("lines: the War page's other parts' lines fit", w <= width);
+        }
+    }
     Check("rows: the war map's box", Alpha(At(mc, (ig::kMapX0 + ig::kMapX1) / 2, ig::kMapY0 + 6)) > 200);
     ButtonsDrawn("rows: every button of the War page drawn", mc, mapm.Buttons());
     // The quit question.
@@ -659,7 +993,7 @@ void Art() {
         need(ma::PageIcon(page), "page " + page);
         need(ma::HeaderOf(page), "header " + page);
     }
-    for (const char* name : {"Paused", "Quit"}) need(ma::HeaderOf(name), name);
+    for (const char* name : {"Paused", "Quit", ig::kPageTalk}) need(ma::HeaderOf(name), name);
     for (const char* name : {ma::kResumeIcon, ma::kGameIcon, ma::kMapIcon, ma::kQuitIcon, "previous", "done", "scene_paused"}) {
         need(name, name);
     }
@@ -853,7 +1187,7 @@ void Grids() {
     };
     const int before = goldUnder(c, 1);
     ig::Input in;
-    Point(&in.hand[1], m.Buttons(), 2);  // the Mask row
+    Point(&in.hand[1], m.Buttons(), 3);  // the Mask row (Body, Head, Look, Mask)
     m.Update(in);
     const auto t1 = std::chrono::steady_clock::now();
     ig::Draw(&c, m, hands, true, nullptr, &painter);
@@ -903,6 +1237,7 @@ int main(int argc, char** argv) {
     Grids();
     // With the system's fonts: the same checks hold (the menus draw with them in the headset).
     dp::wideglyphs::Install();
+    g_systemFonts = true;
     {
         const bannerart::FaceGlyphFn fn = bannerart::FaceSource().load();
         if (fn && fn(mi::Face::Seal, 0x6226, 30)) {

@@ -28,6 +28,13 @@ look and the voice afterwards).
 | **Kannagi** 巫 | "the medium": the one the dead speak through | Spirit 霊 | Gofu, Hitodama, Tsukumo, Bunshin and Genjutsu cost x0.75 (Gofu, Hitodama, Tsukumo, Bunshin x1.25 power); the gourd x0.75 | **Tamayobi** 魂呼び "calling the soul back": out of combat, Ki returns twice as fast | Ronin | Ronin | warden and summoner, the squad leader |
 | **Kagerō** 陽炎 | "the heat haze": seen, never caught | Stealth 影 | Sumigakure costs x0.75 and lasts x1.25; Kage-Kubi, smoke and kunai cost x0.75 | **Utsuroi** 移ろい "fading": every pace is noticed x0.85 | Assassin (on the heroine's body: Samurai, Ink) | Assassin | stealth, the shadow |
 
+**Starting jutsu** (the owner, 2026-12-18: "Classes work but I dont see what the difference is besides
+the looks, are the starting jutsus different?" ... "Yes do both, starting jutsu per class"): each class
+starts with one rank of its own school's art already learned, free, once a save (section 2.5):
+Yaiba **Urami II (Tatari)**, Raika **Ikazuchi II (Inazuma)**, Kannagi **Hitodama II (Shiryō)**, Kagerō
+**Reigan**. A click on the Class row shows the class on the page's left side: its school, what the
+school's jutsu get, its passive in plain words and its starting jutsu (section 3).
+
 **Switching:** the Samurai page's new **Class** row (one word), free, any time in v1. At the spirit
 start ("Create your samurai") the row is on the same page, so the first class is chosen before Rise.
 A class is kept per save slot with the look. Picking a class sets its look and voice; the Look and
@@ -103,7 +110,8 @@ player's own `ki.txt` cost is scaled, not replaced.
   -> 4 kunai and a quarter longer, Bunshin 3 -> 4 echoes. Genjutsu: none (a threshold).
 - **Passive, Tamayobi 魂呼び:** out of combat, `regen` x2 (0.05 -> 0.1 Ki/s, up to `regen_to`; the
   tree's Inori raises that ceiling, so the two add up).
-- **Look:** Ronin (both bodies). **Voice:** Ronin.
+- **Look:** Ronin (the hero's model); Guardian on the heroine's (her only Ronin piece is a hat:
+  FEMALE-SAMURAI.md 7.6). **Voice:** Ronin.
 - **Macro loop:** the squad leader (MACRO-LOOP.md 7, followers). v2: **Warband** rewards, and when
   followers exist, one follower more (the perk Command's lever) instead of a Ki passive.
 
@@ -119,6 +127,40 @@ player's own `ki.txt` cost is scaled, not replaced.
   **Voice:** Assassin.
 - **Macro loop:** **Unseen** (MACRO-LOOP.md 1.2, 8). v2: Tama x1.5 for assassinations.
 
+### 2.5 The starting jutsu (2026-12-18)
+
+Every tier-0 art (Urami, Onibi, Ikazuchi, Gofu, Hitodama, Tsukumo, Bunshin, Genjutsu, Sumigakure) and
+Mushin, Iai, Raiken and Kage-Kubi are every player's from the start (JUTSU-TREE.md 4.3), so giving one
+of them would change nothing. The gift is the school's first rank that is not: the first upgrade of
+its signature art where the school has no tier-1 art, the first tier-1 art that casts in this build
+where it has.
+
+| Class | Starting jutsu | Tier, its price | Why |
+|---|---|---|---|
+| Yaiba 刃 | **Urami II, Tatari**: a burst passes a mark on | 2, 2 Tama | Urami is Combat's only tree art; Tatari makes the duelist's grudge spread from the first fight. |
+| Raika 雷火 | **Ikazuchi II, Inazuma**: the bolt jumps to 2 more | 2, 2 Tama | the storm caster's crowd answer; Elements has no tier-1 art. |
+| Kannagi 巫 | **Hitodama II, Shiryō**: more healing for each enemy slain near | 2, 2 Tama | the medium calls the souls of the slain (the passive's tamayobi); Spirit has no tier-1 art. |
+| Kagerō 陽炎 | **Reigan**: every enemy near glows through walls | 1, 1 Tama | Stealth's one tier-1 art that casts in this build (Kagefumi, Nukegara, Shijima are coming later). |
+
+- **When:** the first time a class is walked on a save, once the menu is closed (Rise at the spirit
+  start, or the Samurai page closed), the class unchanged for 3 s and 3 s after the game read a save
+  slot (so a load's own class and record are in first). Clicking through the row to read the
+  classes gives nothing until the menu closes.
+- **How:** through the tree (`SkillTree.h GiveClassGift`): the rank is the node's from then on, no
+  Tama spent and no tier gate asked; kept in the tree's save as a gift word
+  `class:<class>:<node>:<rank>` (the save's format unchanged; an older build keeps the word). It is
+  never counted as spent, so a respec gives nothing back for it and keeps it; the next rank costs
+  what it always did.
+- **A new game:** the tree's state is still the last save's until the new game's first save (a new
+  game reads no record), so at the spirit start the class gift carried from the last save is taken
+  off (`SkillTree.h ClearClassGift`, logged) and the new save's own waits for the "Create your samurai"
+  page to be shown and closed (Rise), or 40 s when no page comes.
+- **Once a save:** a second class on the same save gives nothing (logged: "this save's class gift
+  was already given ... switching classes gives no more"). Already learned (bought before): nothing
+  changes and nothing is kept. `skill_tree.txt off` or `all`: nothing to give.
+- **The loadout:** its art goes on a free slot when there is one (the first-run loadout is full, so
+  usually it waits on the Skills page, logged). A banner and the Learned chime say it.
+
 ## 3. Switching, the page and the save
 
 - **The row:** the Samurai page's first view gets **Class** between Head and Look (7 rows; with the
@@ -128,8 +170,27 @@ player's own `ki.txt` cost is scaled, not replaced.
   the next class: none, Yaiba, Raika, Kannagi, Kagerō, none.
 - **The line:** `Class: Yaiba 刃, the blade (Combat)`, or `Class: none (click Class to choose a
   path)`. The status after a click names the class's strengths in one line.
+- **The class's lines:** after a click on the Class row the page's left side is the class (until
+  another row is clicked or the page is opened again; `Classes.h ClassLines`, each line at most 48
+  bytes, room for the spirit start's line):
+
+  ```
+  Yaiba 刃, the blade: the duelist.
+  School: Combat 武.
+  School jutsu: 25% less Ki, 25% stronger.
+  Ichigeki 一撃: 50% more Ki from standoffs won
+  and decapitations.
+  Starting jutsu: Urami II (Tatari).
+  Free, once a save: yours when the menu closes.
+  Click Class for the next path.
+  ```
+
+  Once given: `Starting jutsu: Urami II (Tatari), given.` / `Learned: it is on the Skills page.`;
+  another class later: `Not given: one a save; Yaiba's came first.`; bought before: `Already learned:
+  nothing more to give.`; no tree: `Every art is yours already: nothing to give.` The percentages
+  are `classes.txt`'s cost and power; `other` above 1 adds `Other schools' jutsu: 25% more Ki.`
 - **The look and voice:** a click sets the Look row to the class's set and the Sounds row to its
-  voice (`classes.txt look off`: the class alone). Reset (the looks') keeps the class; a body change
+  voice; on the heroine's body the voice stays a woman's, the Hunter's (`classes.txt look off`: the class alone). Reset (the looks') keeps the class; a body change
   keeps it.
 - **The save:** in `tsushimavr_look.json`, beside the look: `"class": "yaiba"` in `current` and in
   each slot's record (still version 1; an older build ignores the key). So a class follows the save
@@ -179,6 +240,8 @@ look on            # off: picking a class leaves the look and the voice alone
 - `classes: the class is now Raika (雷火, Elements) (was none): Ikazuchi, Onibi, arrow, bomb cost x0.75; Elements jutsu x1.25 power; other schools x1.00; Hinoko: Ki from every kill x1.5`
 - `classes: Raika sets in ki.txt: cost ikazuchi 1.5, cost onibi 0.75, cost arrow 0.75, cost bomb 0.75, gain kill 0.375, gain clean_kill 0.375`
 - `creator: CLASS: Raika (the look Hunter 3, the voice Hunter; was none): <the whole look>`
+- `skills: CLASS GIFT: Yaiba's starting jutsu Urami II (Tatari) (urami II) learned free, no Tama spent, once a save; 0.00 Tama (...); the class gift: urami II (yaiba)`
+- `skills: Raika's starting jutsu ikazuchi II NOT given: this save's class gift was already given (yaiba: urami II); switching classes gives no more`
 - each cast of a school art: `jutsu: Onibi: the class Raika's school: power x1.25`, then the art's own
   line with its scaled number, and `ki: Onibi paid 0.75`.
 

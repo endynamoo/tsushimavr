@@ -181,6 +181,8 @@
 #include "game/HitLog.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/KatanaFinish.h"
+#include "game/KillReturn.h"
 #include "game/ChiHomuraGame.h"
 #include "game/SumigakureGame.h"
 #include "game/jutsu/GofuGame.h"
@@ -797,6 +799,12 @@ std::atomic<float> g_bodyTurn{0.0f};
 // The world heading of the drawn body. Only used while g_bodyTurn is not zero. Unlike
 // the turn, it does not jump when the game turns his root.
 std::atomic<float> g_drawnHeading{0.0f};
+// A kill's hand-back (KillReturn.h): when its view was given back (0 while one holds), and the
+// body's turn onto the view in its blink: when it was made (0 not yet, 1 too late for it), and how
+// far off the view the body was (radians).
+std::atomic<uint64_t> g_killBackAt{0};
+std::atomic<uint64_t> g_killStepAt{0};
+std::atomic<float> g_killStepOff{0.0f};
 std::atomic<bool> g_uprightOn{true};    // no_upright.txt turns it off
 std::atomic<bool> g_seatOn{true};       // no_riding_upright.txt turns it off
 std::atomic<bool> g_squareOn{true};     // no_square.txt turns it off
@@ -2518,6 +2526,9 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
         static nativefinisher::FinisherGate finisher;
         static float heldControl = 1.0f;
         static float heldOwn = 1.0f;  // the player's share of his turn and posture
+        static killreturn::BodyReturn killReturn;
+        static killreturn::SharedTurn sharedTurn;
+        static float heldShown = 0.0f;  // the turn as drawn, that share of it
         static nativeclimb::HideGate hide;
         static bool heldHidden = false;
         static float heldUpright = 0.0f;
@@ -2638,6 +2649,26 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             // toward the view, no straightening or squaring, and no centring under the view
             // over its animation either (bout 65: the finisher was turned 41 deg off).
             heldOwn = movesFree ? finisher.control() : 1.0f;
+            // After a kill the body does not come round to the view with the arms' slow ease (1.3 s,
+            // the eye carried round on his neck): it faces the view at once, in the blink's black.
+            {
+                const uint64_t tick = GetTickCount64();
+                const killreturn::BodyReturn::Out back = killReturn.Update(
+                    finisher.finishing(), heldOwn, g_killBackAt.load(std::memory_order_acquire),
+                    tick, dt);
+                heldOwn = back.own;
+                if (climb.climbing() || airborne) {
+                    body.EndHold();
+                } else if (back.step) {
+                    g_killStepOff.store(cameramath::WrapRadians(frame.gaze - rootHeading),
+                                        std::memory_order_relaxed);
+                    heldTurn = body.FaceNow(rootHeading, frame.gaze);
+                }
+                if (back.step || back.late) {
+                    g_killStepAt.store(back.step ? tick : 1, std::memory_order_release);
+                }
+                heldShown = sharedTurn.Update(heldTurn, heldOwn);
+            }
             if (finisher.finishing() != wasFinishing) {
                 Log("finisher: %s", !finisher.finishing() ? "END"
                                     : pairHolds && arbiter::PairIsOurs()
@@ -2691,7 +2722,7 @@ Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame&
             last = time;
         }
         weight = held;
-        stance.turn = heldTurn * heldOwn;
+        stance.turn = heldShown;
         stance.stride = heldStride * heldOwn;
         stance.upright = heldUpright * heldOwn;
         stance.control = heldControl;
@@ -26489,9 +26520,10 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         }
         // The dead samurai at the spirit start (spirit_creator.txt `body`, DeadSamurai.h): one place in
         // the world, projected with this image's own camera (each eye of a pair its own).
+        // Left out of an image that cannot see it (out of its view, or beyond 60 m: DeadSamurai.h BodySight).
         {
             gadgetmesh::Placed body;
-            if (rendered.meshes.count < gadgetmesh::kMostShown && deadsamurai::Placed(t_pose + 12, &body) &&
+            if (rendered.meshes.count < gadgetmesh::kMostShown && deadsamurai::Placed(t_pose, tangents[0], tangents[1], &body) &&
                 gadgetmesh::Project(body, t_pose, tangents[0], tangents[1], 0.9f,
                                     &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;
@@ -26843,6 +26875,13 @@ void OnSetPose(SafetyHookContext& ctx) {
     static bool moveLeadOn = false;        // this image's: the move holds and move_follow_head
     static bool moveViewOn = false;        // this image's: the move holds (MoveFollow.h MoveView)
     static float moveViewGaze = NAN;  // the player's gaze in the last image before the kill move, then kept
+    static bool moveStillAgain = false;  // the view was set anew in the move: the still eye too
+    static uint64_t moveViewTick = 0;    // the last image of a kill move's view
+    static float moveOwnTurn = 0.0f;     // the player's own turns by stick in it, radians
+    static uint64_t moveKey = 0;         // the game's move in it (its key), and when it started
+    static uint64_t moveStartTick = 0;
+    static killreturn::ReturnWatch returnWatch;
+    static char returnLine[420] = "";    // the kill's own half of its KILL VIEW line
     static movefollow::Settings moveViewSet;  // its words this image
     static movefollow::MoveViewEase moveViewEase;
     static gamemove::Kind moveFollowKind = gamemove::Kind::Finisher;
@@ -27045,7 +27084,29 @@ void OnSetPose(SafetyHookContext& ctx) {
             }
             // Smooth turn: the view follows the game camera's turn. Snap turn: the view turns
             // by the step at once, and the game camera is not turned (turn_mode.txt).
-            facing = viewHeading.Update(heading, xr::SmoothTurning(), front);
+            // In a kill, and just after, the game turns its camera by itself: only the part the
+            // stick asks for is the player's (KillReturn.h PlayerPart).
+            LARGE_INTEGER followTime{}, followFrequency{};
+            QueryPerformanceCounter(&followTime);
+            QueryPerformanceFrequency(&followFrequency);
+            const float followDt =
+                moveFollowTime.QuadPart == 0
+                    ? 0.0f
+                    : static_cast<float>(
+                          static_cast<double>(followTime.QuadPart - moveFollowTime.QuadPart) /
+                          static_cast<double>(followFrequency.QuadPart));
+            moveFollowTime = followTime;
+            if (moveViewTick != 0 && now - moveViewTick <= killreturn::kGuardAfterMs) {
+                const float part =
+                    killreturn::PlayerPart(viewHeading.GameTurn(heading), xr::TurnPush(), followDt);
+                facing = viewHeading.Update(heading, false, front);
+                if (part != 0.0f) {
+                    facing = viewHeading.Turn(part);
+                    moveOwnTurn += part;
+                }
+            } else {
+                facing = viewHeading.Update(heading, xr::SmoothTurning(), front);
+            }
             // A reset faces him: the GAZE, not only the room's heading. A recentre or a return
             // take the headset's heading as the room's (no turn here); a jump of the eye (3 m in
             // one image: a teleport, a Kage-Kubi blink) kept the room, so the gaze was off by the
@@ -27063,10 +27124,11 @@ void OnSetPose(SafetyHookContext& ctx) {
             }
             if (const float snap = xr::TakeSnapTurn(); snap != 0.0f) {
                 facing = viewHeading.Turn(snap);
+                moveOwnTurn += snap;
             }
-            // The game's kill moves turn him to his victim; the view's heading follows by a snap
-            // (with the quick fade) once the turn is big, and is handed back as it is
-            // (MoveFollow.h, head_view.txt move_follow).
+            // The game's kill moves turn him to his victim. The view's heading stays the player's,
+            // and he is turned to it as the view comes back (KillReturn.h). Only without the still
+            // view does it follow him by snaps (MoveFollow.h, head_view.txt move_follow_mid).
             {
                 gamemove::Kind kind = gamemove::Kind::Finisher;
                 uintptr_t victim = 0;
@@ -27076,28 +27138,33 @@ void OnSetPose(SafetyHookContext& ctx) {
                 if (viewReset || swapped) {
                     moveFollow.Rebase(front);
                 }
-                LARGE_INTEGER time{}, frequency{};
-                QueryPerformanceCounter(&time);
-                QueryPerformanceFrequency(&frequency);
-                const float followDt =
-                    moveFollowTime.QuadPart == 0
-                        ? 0.0f
-                        : static_cast<float>(
-                              static_cast<double>(time.QuadPart - moveFollowTime.QuadPart) /
-                              static_cast<double>(frequency.QuadPart));
-                moveFollowTime = time;
                 // The player's gaze (the view's own heading with the headset's turn): the start
                 // aligns it to him, the move and its end keep it from facing away from him; the
                 // room's heading alone can be anywhere.
                 const float gaze = onHero ? gazeAt(facing) : NAN;
                 const movefollow::Step step = moveFollow.Update(
                     killMove, onHero ? front : NAN, followDt, now, follow, gaze);
-                moveLeadOn = killMove && follow.on && follow.head;
-                if (!moveViewOn && std::isfinite(gaze)) moveViewGaze = gaze;
+                // Not with the still view: the eye stands there, and all the lead did was to slide
+                // it back over 0.35 s once the view was the player's again.
+                moveLeadOn = killMove && follow.on && follow.head && !follow.Still();
+                if (!killMove) {
+                    moveStillAgain = false;
+                } else if (moveViewOn && (viewReset || swapped)) {
+                    moveStillAgain = true;  // a load or a menu in the move: the two before it again
+                }
+                if ((!moveViewOn || moveStillAgain) && std::isfinite(gaze)) moveViewGaze = gaze;
                 moveViewOn = killMove && follow.on;
+                if (moveViewOn) moveViewTick = now;
                 moveViewSet = follow;
                 if (step.started) {
                     moveFollowKind = kind;
+                    moveOwnTurn = 0.0f;
+                    moveKey = 0;
+                    moveStartTick = now;
+                    if (returnWatch.on()) {
+                        returnWatch.Stop();
+                        Log("kill view: %s; then cut short by the next kill", returnLine);
+                    }
                     if (follow.fade) {
                         xr::WantViewSnapFade();
                     }
@@ -27105,18 +27172,26 @@ void OnSetPose(SafetyHookContext& ctx) {
                     if (step.snap != 0.0f) {
                         std::snprintf(aligned, sizeof(aligned), "aligned at start by %.1f deg",
                                       step.snap * 57.2957795f);
+                    } else if (follow.Still()) {
+                        std::snprintf(aligned, sizeof(aligned), "the view stands, never turned");
                     } else {
-                        std::snprintf(aligned, sizeof(aligned), "not aligned (under %.0f deg)",
+                        std::snprintf(aligned, sizeof(aligned),
+                                      "not aligned; a turn of %.0f deg or more is followed by a snap",
                                       follow.turnDeg);
                     }
                     Log("move follow: START in the game's %s on %llX: his heading %.1f deg, the "
-                        "player's gaze %.1f (%.1f apart; the room's heading %.1f): %s; then a "
-                        "turn of %.0f deg or more is followed by a snap%s; the head lead %s",
+                        "player's gaze %.1f (%.1f apart; the room's heading %.1f): %s%s; the head "
+                        "lead %s",
                         gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(victim),
                         front * 57.2957795f, gaze * 57.2957795f,
                         moveFollow.stats().startApartDeg, facing * 57.2957795f, aligned,
-                        follow.turnDeg, follow.fade ? " with the quick fade" : " (no fade)",
-                        follow.head ? "on" : "off (move_follow_head off)");
+                        follow.fade ? "" : " (no fade)",
+                        follow.Still() ? "not used" : follow.head ? "on" : "off (move_follow_head off)");
+                }
+                if (killMove && now - moveStartTick <= 400) {  // its move: asked, or a moment after X
+                    uint64_t at = 0;
+                    const uint64_t key = realhit::LastJinMoveKey(&at);
+                    if (at != 0 && at + 400 >= moveStartTick) moveKey = key;
                 }
                 if (step.snap != 0.0f) {
                     facing = viewHeading.Turn(step.snap);
@@ -27155,6 +27230,49 @@ void OnSetPose(SafetyHookContext& ctx) {
                         "start, T his turn, B the gaze backwards, E the end): %s; %d backwards in "
                         "the move",
                         gamemove::ProfileOf(moveFollowKind).name, headings, st.backSnaps);
+                    // One line a kill, once two seconds have shown what came of it (below).
+                    std::snprintf(
+                        returnLine, sizeof(returnLine),
+                        "the game's %s (%s %016llX): he turned %.0f deg (%.0f at most); the view: "
+                        "%.0f by the mod, %.0f by the player's own turns; given back %s after %llu "
+                        "ms, he and the gaze then %.0f deg apart",
+                        gamemove::ProfileOf(moveFollowKind).name, katanafinish::NameOf(moveKey),
+                        static_cast<unsigned long long>(moveKey), st.turnedDeg, st.mostTurnDeg,
+                        st.snappedDeg, moveOwnTurn * 57.2957795f, realhit::LastMoveEnd(),
+                        static_cast<unsigned long long>(st.ms), st.endApartDeg);
+                    returnWatch.Start(now);
+                }
+                if (returnWatch.on() && (viewReset || !onHero)) {
+                    returnWatch.Stop();
+                    Log("kill view: %s; then the view was set anew (a load, a menu, a jump)", returnLine);
+                } else if (returnWatch.on()) {
+                    float push = 0.0f;
+                    const bool pushing = xr::PushAngle(&push);
+                    if (returnWatch.Update(now, gaze, front, pushing, push, liveRoot)) {
+                        const uint64_t stepped = g_killStepAt.load(std::memory_order_acquire);
+                        const uint64_t backAt = g_killBackAt.load(std::memory_order_relaxed);
+                        char body[96], stick[112];
+                        if (stepped > 1 && backAt != 0 && stepped >= backAt) {
+                            std::snprintf(body, sizeof(body), "turned onto the view in the blink, by %.0f deg at %llu ms",
+                                          g_killStepOff.load(std::memory_order_relaxed) * 57.2957795f,
+                                          static_cast<unsigned long long>(stepped - backAt));
+                        } else {
+                            std::snprintf(body, sizeof(body), "NOT turned in the blink%s",
+                                          stepped == 1 ? " (too late for it: by the ease)" : "");
+                        }
+                        if (returnWatch.walkMs >= 0) {
+                            std::snprintf(stick, sizeof(stick), "pushed at %d ms, he went %.0f deg off its way (%d ms)",
+                                          returnWatch.firstPushMs, returnWatch.walkOffDeg, returnWatch.walkMs);
+                        } else {
+                            std::snprintf(stick, sizeof(stick), "%s", returnWatch.firstPushMs >= 0
+                                                                      ? "pushed, he did not get far enough to say"
+                                                                      : "not pushed");
+                        }
+                        Log("kill view: %s; the body %s, within %.0f deg of the gaze at %d ms, up to "
+                            "%.0f deg off in sight before; the stick %s",
+                            returnLine, body, killreturn::kAgreeDeg, returnWatch.agreedMs,
+                            returnWatch.mostSeenDeg, stick);
+                    }
                 }
             }
             // Jin was moved toward the player, and the camera hangs on him. The room's
@@ -27320,6 +27438,12 @@ void OnSetPose(SafetyHookContext& ctx) {
                     moveViewEase.weight() < 0.5f && bodyHero && moveViewOn ? "IN" : "OUT",
                     vs.viewBackCm, vs.viewUpCm, vs.viewTiltDeg, vs.fade ? "" : " (no fade)");
             }
+            // The body's turn to the view goes in the same black (TurnJin, KillReturn.h).
+            if (changed) {
+                const bool in = bodyHero && moveViewOn;
+                g_killStepAt.store(0, std::memory_order_relaxed);
+                g_killBackAt.store(in || !vs.Still() ? 0 : now, std::memory_order_release);
+            }
             // Still (MoveFollow.h StillEye): the two kept in front of an eye that stands.
             static movefollow::StillEye still;
             uintptr_t stillVictim = 0;
@@ -27333,7 +27457,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                 if (ReadJin(onHero ? view : 0, &stillJin, &stillIgnore) && stillJin &&
                     ReadBytes(stillJin + 0x180, jinGround, sizeof(jinGround))) {
                     const bool his = lastVictim && ReadBytes(lastVictim + 0x180, hisGround, sizeof(hisGround));
-                    if (changed && bodyHero && moveViewOn) {
+                    if ((changed || moveStillAgain) && bodyHero && moveViewOn) {
+                        moveStillAgain = false;
                         still.Begin(jinGround, his ? hisGround : nullptr, std::isfinite(moveViewGaze) ? moveViewGaze : facing,
                                     eye[14], vs);
                     }

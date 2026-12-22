@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "game/Classes.h"
 #include "game/SkillTree.h"
 
 // The skill tree, the game's side (SkillTree.h has the rules, SkillTreeSave.h the files;
@@ -42,6 +43,10 @@ void EarnCard(const char* screen);
 
 // A node's rank now (any thread; 0 none): for the arts' own II and III effects.
 int Rank(const char* id);
+
+// What the tree says of class `cls`'s starting jutsu on this save (Classes.h GiftNow: the Samurai
+// page's Class lines). It is given by Tick, once a save. Any thread.
+classes::GiftNow ClassGiftNow(classes::Class cls);
 
 // An art may be cast: learned, or not the tree's to say. Any thread.
 bool MayCast(jutsu::Spell spell);

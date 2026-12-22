@@ -203,6 +203,14 @@ void SetBowSteer(float x, float y);
 // buttons go back to normal if these stop.
 void SetSword(const SwordState& sword);
 bool HeadPose(float position[3], float orientation[4]);
+// The war horn (game/ChallengeOverhaul.h) and the gesture guard (game/GestureGuard.h), any thread:
+// the hands holding the horn to the lips now (kLeft | kRight; noted each pose image, forgotten
+// 300 ms after the last), the guard's owner holding the horn off (a gestureguard::Owner as int;
+// Owner::Count none), and a hand's thumb on its rest or stick (1, 0 off, -1 not known), both as
+// of the last input frame.
+void NoteHornHands(uint8_t hands);
+int HornHeldOffBy();
+int HornThumbDown(int side);
 bool HeadPositionOffset(float offset[3]);
 
 // One coherent head sample (the point between the eyes). Unlike HeadPose, its
@@ -230,6 +238,8 @@ bool PlayerTurning();
 // Only the smooth turn: the right stick sent to the game, whose camera turns with it. The
 // view's heading follows the game camera's turns only then (CameraMath.h ViewHeading).
 bool SmoothTurning();
+// The right stick's push of a smooth turn now, right positive; 0 when it is let go. Any thread.
+float TurnPush();
 
 // Snap turn (turn_mode.txt, Comfort.h): the turns of the view asked for since the last call,
 // in radians about the game's +Z (a snap to the right is negative); 0 if none. For the camera

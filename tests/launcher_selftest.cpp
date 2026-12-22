@@ -1297,6 +1297,11 @@ void TestNoModWrites(const char* root) {
         Check("no writes: never a setting's file", !LauncherMayWrite(std::wstring(L"C:\\Game\\") + s.file));
         Check("no writes: nor one set aside", !LauncherMayWrite(std::wstring(L"C:\\Game\\") + s.file + L".off"));
     }
+    {
+        const auto come = [](const char* known, const char* launcher) { return tsv::shipped::TextToCome(std::string(known), std::string(launcher), "slice.txt"); };
+        Check("shipped: a switch read before the defaults are written has its text on the first start", come("", "") && std::string(come("", "")) == "kill\n");
+        Check("shipped: one offered before and taken away stays away", !come("slice.txt\n", "") && !come("", "known=a.txt,slice.txt"));
+    }
     for (const tsv::shipped::Default& d : tsv::shipped::All()) {
         Check("no writes: never a shipped default", !LauncherMayWrite(std::wstring(L"C:/Game/") + d.file));
     }

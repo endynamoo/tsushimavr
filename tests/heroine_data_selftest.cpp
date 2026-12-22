@@ -1,9 +1,14 @@
 // Offline checks for the female samurai's data (docs/FEMALE-SAMURAI.md section 7): her looks
 // (src/game/HeroineLooks.h), her own view (HeroineView.h) and her voice rule (HeroineVoice.h),
-// against the counts tools/heroine_rig_report.py reads from the player's own heroine.xpps.
+// against the counts tools/heroine_rig_report.py reads from the player's own heroine.xpps. With
+// --install <game dir>, her package and the meshes of every look and helmet offered on her rows
+// read from that install (read only; nothing kept): the table's groups against her index, and
+// how far up her body each look and helmet reaches (a look must dress her from the feet to the
+// shoulders, a helmet stay on her head).
 //
-//   build\bin\heroine_data_selftest.exe
+//   build\bin\heroine_data_selftest.exe [--install <game dir>]
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -11,9 +16,12 @@
 #include <string>
 #include <vector>
 
+#include "game/ClassBank.h"
+#include "game/HeroBody.h"
 #include "game/HeroineLooks.h"
 #include "game/HeroineView.h"
 #include "game/HeroineVoice.h"
+#include "game/ItemModelLoad.h"
 
 using namespace tsv;
 using namespace tsv::heroine;
@@ -88,9 +96,270 @@ creator::Look With(Row r, const char* key) {
 constexpr const char* kActorWords[] = {"chenlynn", "chungcharlet", "kawamura", "chihiro", "linchristine", "christine",
                                        "misawa", "yoko", "takahashi", "lynn", "charlet"};
 
+// --- --install: her looks measured on the player's own install ----------------------------------
+
+namespace hb = tsv::herobody;
+namespace im = tsv::itemmodel;
+
+// Her package in gapack_misc_h.psarc and the mesh files of her looks' and helmets' groups in
+// gapack_meshes.psarc, by their entries' name hashes (MD5 of "/heroine.xpps" and of
+// "/meshes/heroine_<name>.xmesh"): names, nothing of the content.
+constexpr uint8_t kPackageMd5[16] = {0x68, 0xF7, 0x6B, 0x21, 0xEB, 0x64, 0x69, 0x65,
+                                     0x18, 0xFC, 0x4F, 0x90, 0x9B, 0xD7, 0xC0, 0x09};
+constexpr uint64_t kIndexAt = 0x146470;  // her group index in heroine.xpps: 190 rows {hash, offset}
+struct MeshFile {
+    const char* name;  // past "heroine_"
+    uint8_t md5[16];
+};
+constexpr MeshFile kMeshFiles[] = {
+    {"archer_hat_hair", {0x47, 0xE9, 0xC8, 0x7A, 0xF7, 0xA3, 0x35, 0x80, 0xE7, 0x2D, 0xFD, 0x25, 0x10, 0xF1, 0x73, 0x65}},
+    {"archer_hat_rank2_3", {0x3B, 0x2A, 0xE0, 0x1F, 0x28, 0x53, 0xF6, 0x86, 0x89, 0x2C, 0xD8, 0xD2, 0x9A, 0x8D, 0xCA, 0x73}},
+    {"archer_hat_rank2_strap_end", {0xF9, 0xFF, 0x70, 0x2C, 0x05, 0xB2, 0xDA, 0xA4, 0xD1, 0x24, 0x86, 0x82, 0x8A, 0x52, 0x83, 0x4E}},
+    {"archer_hat_rank2_straps", {0x86, 0x93, 0x05, 0xA1, 0xF8, 0x6C, 0x0C, 0xC2, 0xC0, 0xC4, 0xA7, 0x48, 0x26, 0x06, 0x67, 0x60}},
+    {"archer_hat_rank3", {0x99, 0x4E, 0x92, 0x03, 0x79, 0xB0, 0x36, 0x02, 0x37, 0xFE, 0x6D, 0x48, 0xA9, 0xBA, 0x2C, 0x64}},
+    {"archer_hat_rank3_strap_06", {0xE1, 0x06, 0xB1, 0x88, 0x82, 0x69, 0x5B, 0xB5, 0x6D, 0x5A, 0xEB, 0xE7, 0x52, 0x01, 0xDC, 0x19}},
+    {"archer_hat_rank3_straps", {0x4F, 0xED, 0x74, 0xB1, 0x74, 0xF0, 0x26, 0x32, 0x06, 0x05, 0xF6, 0x1E, 0x85, 0xE1, 0xAA, 0x96}},
+    {"ghost_headband", {0x57, 0x77, 0xA8, 0xB1, 0xB3, 0xA7, 0xF5, 0x10, 0x41, 0xA3, 0xCB, 0x32, 0x31, 0x56, 0xA0, 0xF9}},
+    {"ghost_headband_dynamics", {0x63, 0xC9, 0x9D, 0xD4, 0xD6, 0xF4, 0x6C, 0x84, 0x20, 0x3F, 0x6B, 0xD3, 0x31, 0x66, 0xA6, 0x33}},
+    {"jpf_body_arms_l", {0x03, 0xA7, 0x44, 0x0B, 0xC7, 0x9D, 0x8B, 0xAF, 0x03, 0xF2, 0x66, 0x7E, 0xCB, 0xA1, 0xAB, 0x4C}},
+    {"jpf_body_arms_r", {0x11, 0x9C, 0x4C, 0xEA, 0x09, 0xA5, 0x11, 0x64, 0xA4, 0x74, 0x0A, 0x36, 0xB9, 0x46, 0xF4, 0x61}},
+    {"jpf_hunter_blindfold", {0xEB, 0x77, 0xF9, 0x0B, 0x71, 0x97, 0x1E, 0x69, 0xBA, 0x44, 0x95, 0x8C, 0x5F, 0xC4, 0x1E, 0x21}},
+    {"jpf_hunter_headband_01", {0x5C, 0x68, 0x51, 0x43, 0x36, 0x45, 0x85, 0x82, 0x0E, 0x01, 0x8C, 0x4F, 0x2C, 0xA1, 0x91, 0x82}},
+    {"jpf_hunter_headband_02", {0xD2, 0xC4, 0x28, 0xB0, 0x9A, 0x74, 0x67, 0x0B, 0xB2, 0xDB, 0x48, 0x74, 0x28, 0x2E, 0xC9, 0x07}},
+    {"jpf_hunter_headband_03", {0x47, 0x09, 0x21, 0x48, 0xBE, 0xBB, 0xA2, 0xDD, 0x7F, 0x59, 0x27, 0x63, 0x44, 0x82, 0x43, 0x9D}},
+    {"jpf_hunter_headband_04", {0x52, 0x0D, 0x97, 0x4F, 0x10, 0x7A, 0xFD, 0x31, 0xFF, 0xAC, 0x42, 0x54, 0x1F, 0x51, 0xAB, 0x27}},
+    {"legends_ash", {0xC0, 0x9C, 0x2E, 0x90, 0xDA, 0xC3, 0x33, 0xB8, 0x9A, 0x80, 0x97, 0x69, 0x7A, 0xB8, 0xB6, 0x87}},
+    {"legends_blood", {0x93, 0xE1, 0xC0, 0x4F, 0x7F, 0x96, 0x34, 0x10, 0x99, 0x18, 0x79, 0x6C, 0x61, 0x47, 0x49, 0x2B}},
+    {"legends_ink", {0x26, 0x80, 0x07, 0x2C, 0xEC, 0x28, 0x64, 0x62, 0xDF, 0xFA, 0x04, 0x35, 0x9E, 0xE7, 0xA7, 0xF3}},
+    {"masako_body_arms_elbow", {0x27, 0x9D, 0xC2, 0x31, 0x48, 0x2B, 0xE1, 0xA7, 0x45, 0x8A, 0xC6, 0x1F, 0x73, 0xC4, 0x9D, 0xC5}},
+    {"masako_body_hands_gloved", {0x9A, 0x9E, 0x0B, 0xCA, 0x90, 0xC8, 0x72, 0x49, 0x2A, 0x77, 0x6C, 0xB3, 0x4E, 0xC0, 0xC3, 0x6B}},
+    {"masako_grp", {0xE8, 0x62, 0x73, 0x2A, 0xE0, 0xE9, 0x06, 0xC2, 0x48, 0x91, 0x5A, 0x35, 0xCB, 0x7B, 0xD2, 0x4C}},
+    {"ped_female_body_arms_r", {0x5A, 0xAD, 0x2F, 0xB8, 0x1D, 0x05, 0x6A, 0xA5, 0x3E, 0x9C, 0xD8, 0xED, 0x12, 0x14, 0xE3, 0x5C}},
+    {"ped_female_body_hands_l", {0x69, 0xC1, 0xE6, 0x28, 0x4D, 0xEF, 0x5A, 0xB2, 0x3B, 0x85, 0x04, 0xB9, 0xD2, 0x6D, 0xC1, 0xE2}},
+    {"ped_female_body_hands_r", {0xE7, 0xD4, 0x32, 0x5A, 0x37, 0x7B, 0x99, 0x33, 0x66, 0xCB, 0xC5, 0x70, 0x96, 0x46, 0x66, 0xAF}},
+    {"reiko_body_upper_arms", {0xD0, 0xD9, 0xBE, 0xED, 0xF7, 0x02, 0x2F, 0x44, 0x43, 0xF1, 0xA6, 0x44, 0x1F, 0xBA, 0x0B, 0x81}},
+    {"reiko_default_visibility", {0x5E, 0xC9, 0xBB, 0x6E, 0x07, 0x28, 0xB7, 0x1A, 0x04, 0x4B, 0xB8, 0x74, 0x12, 0x08, 0xEB, 0x1A}},
+    {"reiko_hunter_overgrowth", {0x9E, 0xB3, 0x36, 0x97, 0xCB, 0x5A, 0x52, 0x54, 0x50, 0xF6, 0x27, 0x27, 0xCA, 0x3C, 0xD2, 0xA2}},
+    {"reiko_hunter_overgrowth_headband", {0x58, 0xE9, 0xC9, 0x7F, 0x8C, 0xAA, 0x7F, 0xEC, 0x13, 0x35, 0xB4, 0x77, 0xFC, 0x1B, 0xE3, 0x2B}},
+    {"reiko_raid", {0x7C, 0x39, 0x03, 0xC4, 0x79, 0xCD, 0xBD, 0x74, 0xDF, 0x87, 0x3B, 0xFD, 0xAB, 0xE6, 0x93, 0x84}},
+    {"ronin_armor_rank_2", {0xD7, 0x29, 0x05, 0x64, 0xF3, 0xCF, 0x01, 0x5A, 0x80, 0xC0, 0x83, 0x18, 0x2A, 0x14, 0xBA, 0x01}},
+    {"sakai_rank1_helmet", {0xE8, 0x78, 0x12, 0xD7, 0x2A, 0x06, 0x0A, 0xDB, 0x1D, 0x74, 0xC1, 0x3F, 0x44, 0xAE, 0x04, 0x4D}},
+    {"sakai_rank1_helmet_dynamics", {0x7D, 0x58, 0xAE, 0x19, 0x6D, 0xE1, 0x66, 0x21, 0x8F, 0x1C, 0xBC, 0x0F, 0xFF, 0x59, 0xDB, 0x35}},
+    {"samurai_guardian_costume", {0xC1, 0x74, 0xCC, 0x17, 0x07, 0xC0, 0x1B, 0x87, 0x6C, 0xE5, 0x81, 0xA7, 0x15, 0x53, 0x8D, 0xEF}},
+    {"samurai_helmet_rank_5_legends", {0x45, 0x48, 0x66, 0x3B, 0xE6, 0xE0, 0x18, 0x29, 0x2E, 0xF7, 0x60, 0x17, 0x58, 0x90, 0x04, 0xC6}},
+    {"shimura_rank3_helmet", {0xAD, 0xE3, 0xEB, 0xCE, 0xE3, 0xC4, 0x09, 0x5D, 0xA6, 0x26, 0x7B, 0xF9, 0xE3, 0xA1, 0x33, 0x29}},
+    {"shimura_rank3_helmet_dynamics", {0x99, 0x03, 0xB2, 0x1D, 0x58, 0xEC, 0x70, 0x8E, 0xF8, 0xF6, 0x68, 0x9E, 0xF3, 0x7C, 0xD0, 0xD9}},
+};
+
+struct Span {
+    float lo = 1e30f, hi = -1e30f;
+    bool Any() const { return lo <= hi; }
+    void Add(const Span& o) {
+        lo = std::min(lo, o.lo);
+        hi = std::max(hi, o.hi);
+    }
+};
+
+struct Install {
+    std::vector<uint8_t> pkgBytes;
+    hb::Package pkg;
+    std::vector<uint64_t> parts;  // the package's parts in order: each its submesh's hash
+    uint64_t start = 0;           // the package's data section
+    std::vector<std::vector<uint8_t>> files;
+    std::vector<std::vector<im::Sub>> subs;
+    std::vector<hb::M4> rest, skin;
+
+    template <typename T>
+    T Get(uint64_t at) const {
+        T v{};
+        if (at + sizeof(T) <= pkgBytes.size()) std::memcpy(&v, pkgBytes.data() + at, sizeof(T));
+        return v;
+    }
+    // The package's mesh list in order (HeroBody.h ParsePackage's asset head: +128 the list, +136
+    // its count; a mesh's hash at +80): the model's part ranges count in it.
+    bool ReadParts() {
+        const uint64_t list = Get<uint32_t>(24);
+        start = Get<uint32_t>(40);
+        const uint32_t entries = Get<uint32_t>(list + 8);
+        uint64_t head = 0;
+        for (uint32_t e = 0; e < entries && e < 4096 && !head; ++e) {
+            const uint64_t at = list + 48 + 40ull * e;
+            if (Get<uint32_t>(at) != 2) continue;
+            uint64_t p = start + Get<uint32_t>(at + 8);
+            const uint64_t end = std::min<uint64_t>(p + Get<uint32_t>(at + 4), pkgBytes.size());
+            while (p + 8 <= end && !head) {
+                if (std::memcmp(pkgBytes.data() + p, " DIC", 4) == 0) {
+                    for (uint32_t k = 0; k < Get<uint32_t>(p + 8) && k < 100000; ++k) {
+                        const uint64_t h = Get<uint64_t>(p + 24 + 16ull * k);
+                        if (h == hb::kAssetTypes[0] || h == hb::kAssetTypes[1]) {
+                            head = start + Get<uint64_t>(p + 16 + 16ull * k) - 16 + 64;
+                            break;
+                        }
+                    }
+                }
+                p += 8 + static_cast<uint64_t>(Get<uint32_t>(p + 4));
+            }
+        }
+        if (!head) return false;
+        const uint64_t at = Get<uint64_t>(head + 128), n = Get<uint64_t>(head + 136);
+        for (uint64_t i = 0; i < n && i < 100000; ++i) parts.push_back(Get<uint64_t>(start + Get<uint64_t>(start + at + 8 * i) + 80));
+        return !parts.empty();
+    }
+    // The index's rows of `hash`: each row's part range.
+    std::vector<std::pair<int, int>> Rows(uint64_t hash) const {
+        std::vector<std::pair<int, int>> out;
+        for (int i = 0; i < kIndexRows; ++i) {
+            if (Get<uint64_t>(kIndexAt + 16ull * i) != hash) continue;
+            const uint64_t rec = start + Get<uint64_t>(kIndexAt + 16ull * i + 8);
+            out.push_back({Get<uint16_t>(rec), Get<uint16_t>(rec + 2)});
+        }
+        return out;
+    }
+    // How far up her body (cm, rest pose) the finest level of a group's parts reaches.
+    Span Heights(uint64_t hash) {
+        std::set<uint64_t> mine;
+        for (const auto& r : Rows(hash)) {
+            for (int p = r.first; p < r.second && p < static_cast<int>(parts.size()); ++p) mine.insert(parts[p]);
+        }
+        int finest = 1 << 30;
+        for (const auto& f : subs) {
+            for (const im::Sub& s : f) {
+                if (mine.count(s.hash) && pkg.records.count(s.hash)) finest = std::min(finest, s.Class());
+            }
+        }
+        Span out;
+        for (size_t f = 0; f < files.size(); ++f) {
+            hb::Package one;
+            one.joints = pkg.joints;
+            for (const im::Sub& s : subs[f]) {
+                if (mine.count(s.hash) && s.Class() == finest && pkg.records.count(s.hash)) one.records[s.hash] = pkg.records.at(s.hash);
+            }
+            if (one.records.empty()) continue;
+            std::vector<hb::Part> skinned;
+            hb::MeshInfo info;
+            const char* why = "";
+            if (!hb::SkinMesh(files[f].data(), files[f].size(), one, skin, 1 << 30, &skinned, &info, &why, &rest)) continue;
+            for (const hb::Part& p : skinned) {
+                for (const auto& v : p.vertices) out.Add({v.p[1], v.p[1]});
+            }
+        }
+        return out;
+    }
+    Span OptionHeights(const char* meshes, bool headOnly) {
+        Span out;
+        for (const std::string& w : heroine::detail::Words(meshes)) {
+            const Group* g = GroupOf(heroine::detail::WordHash(w));
+            if (headOnly && g && g->kind != Kind::Head) continue;  // the hair under a hat
+            out.Add(Heights(heroine::detail::WordHash(w)));
+        }
+        return out;
+    }
+};
+
+void RunInstall(const std::string& dir) {
+    im::Archives archives([dir](const std::string& name) -> tsv::classbank::FileRead {
+        FILE* f = std::fopen((dir + "/cache_pc/psarc/" + name).c_str(), "rb");
+        if (!f) return tsv::classbank::FileRead();
+        return [f](uint64_t offset, void* dst, size_t n) {
+            if (_fseeki64(f, static_cast<long long>(offset), SEEK_SET) != 0) return false;
+            return std::fread(dst, 1, n, f) == n;
+        };
+    });
+    const auto entry = [&](const char* archive, const uint8_t md5[16], std::vector<uint8_t>* out) {
+        const char* why = "";
+        tsv::classbank::Dsar* d = archives.Get(archive, &why);
+        if (!d) return false;
+        auto read = [d](uint64_t off, uint8_t* dst, size_t n) { return d->Read(off, dst, n); };
+        tsv::classbank::Entry e;
+        if (!tsv::classbank::FindEntry(read, md5, &e, &why)) return false;
+        out->resize(static_cast<size_t>(e.size));
+        return d->Read(e.offset, out->data(), out->size());
+    };
+    Install in;
+    const char* why = "";
+    const bool read = entry("gapack_misc_h.psarc", kPackageMd5, &in.pkgBytes) &&
+                      hb::ParsePackage(in.pkgBytes.data(), in.pkgBytes.size(), nullptr, &in.pkg, &why) && in.ReadParts();
+    std::printf("install: /heroine.xpps %s (%s): %zu joints, %zu parts\n", read ? "read" : "NOT read", why,
+                in.pkg.joints.size(), in.parts.size());
+    Check("install: her package read, her 658 joints", read && in.pkg.joints.size() == 658);
+    if (!read) return;
+    // Her table against her index.
+    std::set<uint64_t> known;
+    bool table = true;
+    for (const Group& g : kGroups) {
+        known.insert(g.hash);
+        const auto rows = in.Rows(g.hash);
+        int parts = 0;
+        for (const auto& r : rows) parts = std::max(parts, r.second - r.first);
+        if (static_cast<int>(rows.size()) != g.rows || parts != g.parts) {
+            std::printf("install: %s: %zu row(s), %d part(s) (the table: %d, %d)\n", g.name, rows.size(), parts, g.rows, g.parts);
+            table = false;
+        }
+    }
+    for (const Unnamed& u : kUnnamed) known.insert(u.hash);
+    for (int i = 0; i < kIndexRows; ++i) table = table && known.count(in.Get<uint64_t>(kIndexAt + 16ull * i));
+    Check("install: her index is the table's (every group's rows and parts)", table);
+    // The shoulder pieces: their full rows inside the costume's parts (the costume shows them).
+    {
+        const auto costume = in.Rows(GroupHash("masako_costume"));
+        bool inside = costume.size() == 1;
+        for (const char* n : {"masako_l_shoulder_armor", "masako_r_shoulder_armor"}) {
+            int full = 0;
+            for (const auto& r : in.Rows(GroupHash(n))) {
+                if (r.second <= r.first) continue;
+                ++full;
+                inside = inside && r.first >= costume[0].first && r.second <= costume[0].second;
+            }
+            inside = inside && full == 1;
+        }
+        Check("install: each shoulder piece one full row, inside the Samurai costume's parts", inside);
+    }
+    // Her looks' and helmets' meshes.
+    int files = 0;
+    for (const MeshFile& m : kMeshFiles) {
+        std::vector<uint8_t> x;
+        std::vector<im::Sub> s;
+        uint64_t buffers = 0;
+        if (!entry("gapack_meshes.psarc", m.md5, &x) || !im::ParseXmesh(x.data(), x.size(), &buffers, &s, &why)) {
+            std::printf("install: heroine_%s.xmesh NOT read\n", m.name);
+            continue;
+        }
+        ++files;
+        in.files.push_back(std::move(x));
+        in.subs.push_back(std::move(s));
+    }
+    Check("install: every mesh file of her looks and helmets read",
+          files == static_cast<int>(sizeof(kMeshFiles) / sizeof(kMeshFiles[0])));
+    in.rest = hb::RestPose(in.pkg.joints);
+    in.skin.resize(in.rest.size());
+    for (size_t j = 0; j < in.rest.size(); ++j) in.skin[j] = hb::Mul(in.rest[j], hb::Inverse(in.rest[j]));
+    // Every look dresses her from the feet to the shoulders: she has no body under it.
+    const Options looks = HerOptions(Row::Look);
+    bool dressed = true;
+    for (int i = 1; i < looks.count; ++i) {
+        const Span s = in.OptionHeights(looks.list[i].meshes, false);
+        const bool ok = s.Any() && s.lo < 15.0f && s.hi > 140.0f;
+        std::printf("install: look %-14s %5.0f..%5.0f cm%s\n", looks.list[i].key, s.lo, s.hi, ok ? "" : "  NOT her whole body");
+        dressed = dressed && ok;
+    }
+    Check("install: every look dresses her from the feet (under 15 cm) to the shoulders (over 140)", dressed);
+    // Every helmet stays on her head (nothing below her chest).
+    const Options helmets = HerOptions(Row::Helmet);
+    bool head = true;
+    for (int i = 2; i < helmets.count; ++i) {
+        const Span s = in.OptionHeights(helmets.list[i].meshes, true);
+        const bool ok = s.Any() && s.lo > 120.0f;
+        std::printf("install: helmet %-12s %5.0f..%5.0f cm%s\n", helmets.list[i].key, s.lo, s.hi, ok ? "" : "  NOT on her head");
+        head = head && ok;
+    }
+    Check("install: every helmet on her head (nothing under 120 cm)", head);
+    const Span ronin = in.Heights(GroupHash("heroine_ronin_armor_rank_2"));
+    Check("install: the Ronin piece is a hat (all of it over her shoulders, 145 cm)", ronin.Any() && ronin.lo > 145.0f);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     // --- Her model's groups against the package (tools/heroine_rig_report.py) -----------------
     Check("groups: 95 named", kGroupCount == 95);
     Check("groups: 93 unnamed", kUnnamedCount == 93);
@@ -140,9 +409,10 @@ int main() {
     Check("kinds: 6 brows", KindCount(Kind::Brow) == 6);
     Check("kinds: 12 hair groups (10 hairs, the band, the hat's hair)", KindCount(Kind::Hair) == 12);
     Check("kinds: 27 masks", KindCount(Kind::Mask) == 27);
-    Check("kinds: 19 head pieces", KindCount(Kind::Head) == 19);
-    Check("kinds: 12 outfit, 10 arms, 4 props, 4 crossover",
-          KindCount(Kind::Outfit) == 12 && KindCount(Kind::Arms) == 10 && KindCount(Kind::Prop) == 4 &&
+    Check("kinds: 20 head pieces (the Ronin's hat among them)", KindCount(Kind::Head) == 20 &&
+                                                               GroupNamed("heroine_ronin_armor_rank_2")->kind == Kind::Head);
+    Check("kinds: 11 outfit, 10 arms, 4 props, 4 crossover",
+          KindCount(Kind::Outfit) == 11 && KindCount(Kind::Arms) == 10 && KindCount(Kind::Prop) == 4 &&
               KindCount(Kind::Crossover) == 4);
     {
         bool aloy = true;
@@ -261,7 +531,10 @@ int main() {
                 kinds = kinds && g && (g->kind == Kind::Head || w == "heroine_archer_hat_hair");
             }
         }
-        Check("helmet: 12 + the game's + hidden; every word a head piece", h.count == 14 && kinds);
+        Check("helmet: 13 + the game's + hidden; every word a head piece", h.count == 15 && kinds);
+        Check("helmet: the Ronin's hat, by his key (kept across a body change)",
+              std::strcmp(h.list[HerOptionIndex(Row::Helmet, "ronin_hat_2")].meshes, "heroine_ronin_armor_rank_2") == 0 &&
+                  creator::OptionIndex(Row::Helmet, "ronin_hat_2") > 0);
         bool lookKinds = true;
         for (int i = 1; i < l.count; ++i) {
             for (const std::string& w : heroine::detail::Words(l.list[i].meshes)) {
@@ -270,7 +543,36 @@ int main() {
                                           heroine::detail::WordHash(w) == kHunterPieceHash);
             }
         }
-        Check("look: 9 + the game's; outfit and arm pieces only", l.count == 10 && lookKinds);
+        Check("look: 8 + the game's; outfit and arm pieces only", l.count == 9 && lookKinds);
+        // She has no body under a look (no torso or leg group): a look that shows no whole outfit
+        // dresses her in nothing (the Ronin look, a hat alone: "one armor look for the women
+        // doesnt work", 2026-12-18).
+        bool dressed = true;
+        for (int i = 1; i < l.count; ++i) {
+            bool whole = false;
+            for (const std::string& w : heroine::detail::Words(l.list[i].meshes)) {
+                for (const char* o : kWholeOutfits) whole = whole || w == o;
+            }
+            if (!whole) std::printf("look %s shows no whole outfit\n", l.list[i].key);
+            dressed = dressed && whole;
+        }
+        bool outfits = true;
+        for (const char* o : kWholeOutfits) outfits = outfits && GroupNamed(o) && GroupNamed(o)->kind == Kind::Outfit;
+        Check("look: every look shows a whole outfit (feet to shoulders)", dressed && outfits);
+        Check("look: no Ronin look (her Ronin piece is a hat)", HerOptionIndex(Row::Look, "ronin") == 0);
+        // A name listed twice in her index (rows 2: the shoulder pieces) is reached by name on one
+        // row only; it is offered only with the costume whose part range holds it.
+        bool twins = true;
+        for (int i = 1; i < l.count; ++i) {
+            const std::vector<std::string> w = heroine::detail::Words(l.list[i].meshes);
+            bool costume = false, twin = false;
+            for (const std::string& x : w) {
+                costume = costume || x == "masako_costume";
+                twin = twin || (GroupNamed(x) && GroupNamed(x)->rows > 1);
+            }
+            twins = twins && (!twin || costume);
+        }
+        Check("look: a twin-row piece only with the costume that holds it", twins);
         Check("look: no 'Current armour' on her (the game's own)", std::strcmp(l.list[0].label, "game's") == 0);
     }
 
@@ -323,6 +625,12 @@ int main() {
         Check("plan: Hunter hat 3 with its straps and the hair under it",
               Shown(hat, "heroine_archer_hat_rank3") && Shown(hat, "heroine_archer_hat_rank2_3") &&
                   Shown(hat, "heroine_archer_hat_hair") && ShownCount(hat) == 5 && Hidden(hat, "heroine_archer_hat_rank2_straps"));
+        const auto ronin = HerPlan(With(Row::Helmet, "ronin_hat_2"), cfg);
+        Check("plan: the Ronin hat is a helmet (the others hidden, no outfit touched)",
+              Shown(ronin, "heroine_ronin_armor_rank_2") && ShownCount(ronin) == 1 &&
+                  Hidden(ronin, "heroine_sakai_rank1_helmet") && !Find(ronin, "masako_costume"));
+        const auto look = HerPlan(With(Row::Look, "guardian"), cfg);
+        Check("plan: a look leaves the Ronin hat (a head piece now)", !Find(look, "heroine_ronin_armor_rank_2"));
         const auto mask = HerPlan(With(Row::Mask, "none"), cfg);
         Check("plan: mask none hides the 27 masks", static_cast<int>(mask.size()) == 27 && ShownCount(mask) == 0);
         const auto oni = HerPlan(With(Row::Mask, "oni_2"), cfg);
@@ -404,7 +712,7 @@ int main() {
     {
         // The head-hide list: 67 pieces, each a group of hers; exactly her face, brows, hair,
         // masks and head pieces and the crossover blindfolds; the parts by kind.
-        Check("hide: 67 pieces", kHeadPieceCount == 67);
+        Check("hide: 68 pieces", kHeadPieceCount == 68);
         std::set<std::string> listed;
         bool groups = true, parts = true;
         int face = 0, hair = 0, mask = 0, helmet = 0;
@@ -426,7 +734,7 @@ int main() {
         Check("hide: pieces unique", static_cast<int>(listed.size()) == kHeadPieceCount);
         Check("hide: each a group of hers", groups);
         Check("hide: parts by kind", parts);
-        Check("hide: 7 face, 12 hair, 27 masks, 21 helmets", face == 7 && hair == 12 && mask == 27 && helmet == 21);
+        Check("hide: 7 face, 12 hair, 27 masks, 22 helmets", face == 7 && hair == 12 && mask == 27 && helmet == 22);
         int headKinds = 0;
         bool covered = true;
         for (const Group& g : kGroups) {
@@ -436,7 +744,7 @@ int main() {
             if (head) covered = covered && listed.count(g.name);
             if (!head && g.kind != Kind::Crossover) covered = covered && !listed.count(g.name);
         }
-        Check("hide: every head group of hers listed, nothing of her body", covered && headKinds == 65);
+        Check("hide: every head group of hers listed, nothing of her body", covered && headKinds == 66);
         Check("hide: by hash", HeadPieceOf(GroupHash("jpf_01_head")) && HeadPieceOf(GroupHash("jpf_01_head"))->part == HidePart::Face &&
                                    !HeadPieceOf(GroupHash("reiko_costume_upper_body")));
         // Why the list: the creator's name rule (HeadHideOf, made for his names) misses her face,
@@ -457,8 +765,9 @@ int main() {
         }
         std::printf("hide: his name rule misses %d of her %d head pieces\n", missed, kHeadPieceCount);
         // The head row's HeadHideOf names her face and brows since 2026-12-18 (this list was written
-        // before that merge: 11 then); it still misses the hairband and the 3 blindfolds.
-        Check("hide: his name rule misses her hairband and blindfolds (4)", missed == 4);
+        // before that merge: 11 then); it still misses the hairband, the 3 blindfolds and the Ronin's
+        // hat (named an armour).
+        Check("hide: his name rule misses her hairband, blindfolds and the Ronin hat (5)", missed == 5);
         Check("hide: where his rule names one, it agrees", agrees);
     }
 
@@ -472,27 +781,81 @@ int main() {
                                              SoundsAfterBodyChange(Body::Heroine, Body::Hero, kSoundsHunter) == kSoundsHunter);
     Check("voice: none chosen on her stays none", SoundsAfterBodyChange(Body::Heroine, Body::Heroine, kSoundsNone) == kSoundsNone);
     {
-        // The owner, 2026-12-18: choosing the Woman gives the Hunter's voice whatever was chosen; the
-        // player may change it after; the Man again gives back the pick from before her.
-        SoundsMemory m;
-        Check("voice: choosing her gives the Hunter's over a class (Assassin)",
-              SoundsAfterChoice(true, 4, &m) == kSoundsHunter && m.before == 4 && m.given == kSoundsHunter);
-        Check("voice: the Man again gives back the class from before her",
-              SoundsAfterChoice(false, kSoundsHunter, &m) == 4 && m.before == -1 && m.given == -1);
-        SoundsMemory n;
-        SoundsAfterChoice(true, kSoundsNone, &n);
-        Check("voice: a pick changed after her stays with the Man (Ronin)", SoundsAfterChoice(false, 3, &n) == 3);
-        SoundsMemory o;
-        Check("voice: choosing her over none gives the Hunter's too", SoundsAfterChoice(true, kSoundsNone, &o) == kSoundsHunter);
-        Check("voice: the Man again gives back none", SoundsAfterChoice(false, kSoundsHunter, &o) == kSoundsNone);
-        SoundsMemory p;
-        Check("voice: the Man with nothing remembered (another run) keeps the pick",
-              SoundsAfterChoice(false, kSoundsHunter, &p) == kSoundsHunter && SoundsAfterChoice(false, 1, &p) == 1);
-        SoundsMemory q;
-        SoundsAfterChoice(true, 1, &q);
-        SoundsAfterChoice(false, kSoundsHunter, &q);
-        Check("voice: once per choice: her, him, her again remembers the new pick",
-              SoundsAfterChoice(true, 1, &q) == kSoundsHunter && q.before == 1);
+        // Each body its own look and voice (HeroineLooks.h MoveToBody, Saved::other).
+        const auto set = [](creator::Look* l, Row r, const char* key) {
+            const int at = creator::ClassOption(*l, r, key);
+            l->pick[static_cast<int>(r)] = at;
+            return at > 0;
+        };
+        creator::Saved s;
+        s.current.want = "heroine";
+        s.current.cls = "kagero";
+        Check("bodies: his look set", set(&s.current, Row::Hair, "kitsune") && set(&s.current, Row::Look, "assassin") &&
+                                          set(&s.current, Row::Mask, "kitsune") && set(&s.current, Row::Sounds, "assassin"));
+        const creator::Look his = s.current;
+        bool known = true;
+        Check("bodies: the first time hers", MoveToBody(&s, Body::Heroine, true, &known) && !known && s.hasOther &&
+                                                 s.other == his && s.current.body == "heroine");
+        Check("bodies: the Hunter's voice over a class (the owner's rule)", s.current.at(Row::Sounds) == kSoundsHunter);
+        Check("bodies: the class and its own set on her", s.current.cls == "kagero" &&
+                                                              s.current.at(Row::Look) == HerOptionIndex(Row::Look, "samurai_ink"));
+        Check("bodies: a hair she has not is the game's", s.current.at(Row::Hair) == 0);
+        Check("bodies: the body chosen stays", s.current.want == "heroine");
+        Check("bodies: the same body again does nothing", !MoveToBody(&s, Body::Heroine, true));
+        Check("bodies: her look set", set(&s.current, Row::Hair, "hair_7") && set(&s.current, Row::Beard, "brows_6") &&
+                                          set(&s.current, Row::Look, "samurai_blood"));
+        const creator::Look hers = s.current;
+        // Every start passed through his model once (bout 408, 19:10:15): both looks come back whole.
+        Check("bodies: a start through his model brings his look back",
+              MoveToBody(&s, Body::Hero, true, &known) && known && s.current == his);
+        Check("bodies: and hers after it, hair and brows too",
+              MoveToBody(&s, Body::Heroine, true, &known) && known && s.current == hers);
+        // Through the file, current and slot.
+        creator::SlotWritten(&s, "auto.sav");
+        creator::Saved back;
+        std::string error;
+        int skipped = 0;
+        Check("bodies: the file keeps both", creator::FromJson(creator::ToJson(s), &back, &error, &skipped) && skipped == 0 &&
+                                                 back.current == hers && back.hasOther && back.other == his &&
+                                                 back.slots.size() == 1 && creator::SameAs(back, back.slots[0]));
+        Check("bodies: a slot unchanged writes nothing", !creator::SlotWritten(&back, "auto.sav"));
+        creator::Saved fresh;
+        Check("bodies: a slot read brings both", creator::SlotRead(&back, "auto.sav") == false &&
+                                                     (fresh.slots = back.slots, creator::SlotRead(&fresh, "auto.sav")) &&
+                                                     fresh.current == hers && fresh.hasOther && fresh.other == his);
+        creator::Saved wrong;
+        Check("bodies: an \"other\" of the same body is left out",
+              creator::FromJson("{ \"version\": 1, \"current\": { \"body\": \"hero\", \"other\": { \"body\": \"hero\" } } }",
+                                &wrong, &error, &skipped) && !wrong.hasOther && skipped == 1);
+        // A voice picked on her stays hers; his stays his.
+        s.current.pick[static_cast<int>(Row::Sounds)] = 3;
+        MoveToBody(&s, Body::Hero, true);
+        Check("bodies: his voice from before her", s.current.at(Row::Sounds) == 4);
+        // A class picked on him meanwhile: her set follows it only where the old class had put it.
+        creator::PickClass(&s.current, classes::Class::Yaiba, true);
+        MoveToBody(&s, Body::Heroine, true);
+        Check("bodies: a voice and a look of her own stay through a class change",
+              s.current.cls == "yaiba" && s.current.at(Row::Sounds) == 3 &&
+                  s.current.at(Row::Look) == HerOptionIndex(Row::Look, "samurai_blood"));
+        creator::PickClass(&s.current, classes::Class::Raika, true);
+        Check("bodies: a class picked on her keeps a woman's voice", FemaleVoice(s.current.at(Row::Sounds)));
+        creator::PickClass(&s.current, classes::Class::Yaiba, true);
+        Check("bodies: Yaiba on her too (bout 407 gave the Samurai's)", FemaleVoice(s.current.at(Row::Sounds)));
+        MoveToBody(&s, Body::Hero, true);
+        creator::PickClass(&s.current, classes::Class::Kannagi, true);
+        MoveToBody(&s, Body::Heroine, true);
+        Check("bodies: the class's set follows the class", s.current.at(Row::Look) == HerOptionIndex(Row::Look, "guardian"));
+        // A save from before: only hers, the Hunter's voice it was given.
+        creator::Saved old;
+        old.current.body = "heroine";
+        old.current.pick[static_cast<int>(Row::Sounds)] = kSoundsHunter;
+        creator::Saved oldClass = old;
+        oldClass.current.cls = "yaiba";
+        MoveToBody(&old, Body::Hero, true);
+        MoveToBody(&oldClass, Body::Hero, true);
+        Check("bodies: an old save's Man is not left with her voice",
+              old.current.at(Row::Sounds) == kSoundsNone &&
+                  oldClass.current.at(Row::Sounds) == creator::ClassOption(oldClass.current, Row::Sounds, "samurai"));
     }
     {
         bool all = true;
@@ -590,6 +953,10 @@ int main() {
     }
     Check("calibration: the eye's drop over the shoulders 1.51 less on her",
           Near(EyeUpCmFor(Body::Heroine, 169.0f) - 169.0f, -1.51f) && EyeUpCmFor(Body::Hero, 169.0f) - 169.0f == 0.0f);
+
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::strcmp(argv[i], "--install") == 0) RunInstall(argv[i + 1]);
+    }
 
     std::printf("heroine_data_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

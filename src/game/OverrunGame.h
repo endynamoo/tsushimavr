@@ -31,6 +31,11 @@ bool LastView(float eye[3], float* yaw);
 // true when a member of `kind` is to be refused (peds on, the kind learned as a villager's).
 bool RefuseStart(uint64_t kind);
 
+// The follower probe (FollowerProbe.h, docs/MACRO-PROBES.md): while `let`, the friendly pools have
+// their own caps back and no villager is refused at a roster's start, whatever overrun.txt says; then
+// as overrun.txt has it. Any thread; never set but by the probe's own word.
+void LetFriendlies(bool let);
+
 // The story stamp's hook (docs/STORY-STAMP.md "Friendly NPCs out"): true while overrun.txt takes
 // the friendly NPCs out (pools or peds). The stamp keeps the story's and the side tales' missions
 // unavailable then; that is not done here.

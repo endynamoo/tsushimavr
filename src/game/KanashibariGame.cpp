@@ -250,7 +250,7 @@ void CloseRealm(uintptr_t jin, Close why, uint64_t now) {
         bool read = false;
         if (Alive(person, &read)) {
             ++released;
-            if (enemyreaction::OnKicked(person, jin, kStun)) ++staggered;
+            if (enemyreaction::OnAsked(person, jin, kStun, "kanashibari")) ++staggered;
         }
         if (read && !HardClose(why)) Fade(person, now);
         Drop(g_count - 1);
@@ -355,7 +355,7 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     }
     for (int i = 0; i < take; ++i) {
         // The parry pose: his own Blocked reaction, then his pose taken a moment later.
-        played[i] = enemyreaction::OnKicked(who[i], jin, enemyreaction::kBlocked);
+        played[i] = enemyreaction::OnAsked(who[i], jin, enemyreaction::kBlocked, "kanashibari");
         if (played[i]) ++parried;
         if (g_now.freeze) Freeze(i, who[i], now + g_now.poseMs);
     }
@@ -474,7 +474,7 @@ bool StepBound(int i, uintptr_t jin, uint64_t now, Close* why) {
         if (!b.placed) b.placed = true;
     } else if (++b.failures >= kMostPlaceFailures) {
         Log("%s: %llX could not be pinned (%s): let go", kName, static_cast<unsigned long long>(b.person), said);
-        enemyreaction::OnKicked(b.person, jin, kStun);
+        enemyreaction::OnAsked(b.person, jin, kStun, "kanashibari");
         Drop(i);
         return true;
     }

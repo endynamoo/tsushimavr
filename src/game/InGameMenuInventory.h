@@ -388,16 +388,22 @@ inline PageContent Build(const State& st, const In& in) {
             if (counts) {
                 p.lines.push_back(detail::CountLine(*counts, gear::kCraftKunai) + "; " +
                                   detail::CountLine(*counts, gear::kCraftSmoke));
+                SetLineIcon(&p, p.lines.size() - 1, "kunai_pouch");
                 p.lines.push_back("Supplies " + std::to_string(counts->count[gameinv::kSupplies]) + ", flowers " +
                                   std::to_string(counts->count[gameinv::kFlowers]));
             } else if (gameinv::Reads(in.mode)) {
                 p.lines.push_back(equip::detail::GameNotRead(in));
             }
             p.lines.push_back(StatsLine(inv, in.kiLine));
+            SetLineIcon(&p, p.lines.size() - 1, "ki");
             p.lines.push_back("Pick a group, then a piece to inspect it.");
-            p.art = "satchel";  // the satchel's picture, how full it is beside it
+            // Pictures before words (docs/VR-MENU-QUALITY.md): the satchel as the page's hero, how full it
+            // is beside it (line 0, the satchel's line, under it); the groups as a grid, each lit with its row.
+            p.art = "satchel";
+            p.hero = p.lines.size() > 0 && p.lines[0].rfind("Satchel:", 0) == 0;
             p.artCaption = std::to_string(c.carried) + " / " + std::to_string(gear::kSatchelSize);
             p.artNote = "carried";
+            p.artSub = c.fresh ? std::to_string(c.fresh) + (c.fresh == 1 ? " new piece" : " new pieces") : std::string("Kept with each save.");
             if (!in.last.empty()) p.lines.push_back(in.last);
             readOnly(&p);
             for (int k = 0; k < kGroups; ++k) {
@@ -407,6 +413,13 @@ inline PageContent Build(const State& st, const In& in) {
                 std::string label = GroupName(g);
                 if (!game || counts) label += " (" + std::to_string(n) + ")";
                 detail::Row(&p, GroupId(g), label, c.entries[k] > 0);
+                GridCell cell;
+                cell.icon = GroupKey(g);  // worn, weapons, gadgets, satchel, materials: their pictures
+                cell.caption = GroupName(g);
+                cell.badge = !game || counts ? std::to_string(n) : std::string();
+                cell.dim = c.entries[k] <= 0;
+                cell.row = GroupId(g);
+                p.grid.push_back(cell);
             }
             detail::Row(&p, "sort", std::string("Sort: ") + gear::SortName(st.sort), inv.satchel.size() > 1);
             detail::Row(&p, "link:Equipment", "Equipment");
@@ -496,13 +509,11 @@ inline PageContent Build(const State& st, const In& in) {
                 detail::Row(&p, "back", "Back");
                 break;
             }
-            p.title = text.title;
-            p.lines = text.lines;
-            p.lineIcons = text.lineIcons;
-            p.art = text.art;
-            p.artFrame = text.artFrame;
-            p.artCaption = text.artCaption;
-            p.artNote = text.artNote;
+            // The Equipment page's view of it whole (its hero, its model with item_models.txt), this
+            // page's rows.
+            p = text;
+            p.rows.clear();
+            p.side = true;
             const bool worn = slot != gear::Slot::Count;
             const std::string id = std::to_string(item.id);
             if (worn) {
@@ -515,7 +526,7 @@ inline PageContent Build(const State& st, const In& in) {
                 detail::Row(&p, "wear:" + id, "Equip", acts && to != gear::Slot::Count && !refused);
             }
             detail::Row(&p, "drop:" + id, "Drop", acts);
-            equip::detail::IconRow(&p, "smith:" + id, "Smith", in.forge && in.gearOn, "fortify");  // equipment v2
+            equip::detail::IconRow(&p, "smith:" + id, "Smith", in.forge && in.gearOn, "smith");  // equipment v2
             detail::Row(&p, "back", "Back");
             if (!acts) readOnly(&p);
             break;

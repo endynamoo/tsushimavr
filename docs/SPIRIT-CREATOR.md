@@ -26,6 +26,8 @@ beyond what the cited pages already hold. Player text: "the onryō", "your samur
    per slot. A line "Create your samurai, then Rise." and a **Rise** row are added to the page while
    the moment is open; Rise (or closing the menu any other way) ends it. The spirit's wake smoke
    (the Legends spawn-in on the shore) waits for Rise, so the onryō rises when the samurai is made.
+   A Man / Woman choice closes the page for a dark load and opens it again; the moment stays open over
+   it (2026-12-22, untested; FEMALE-SAMURAI.md 8).
 2. **The dead samurai** (the old Jin in his own armour, lying near): there is **no known way today to
    make a second body of the hero's model**. Every candidate is listed below with its cost; the
    cheapest real ones are (a) the game's own samurai corpse props (`corpse_samurai_a/b_*`, resident,
@@ -492,6 +494,90 @@ dead samurai: the blades will lie clear of the fallen body (its edge E cm toward
 ground's rays met ground`, `the ground's rays did not come in 10 s`, `the skeleton is not the grown Jin's
 (655 joints)`, `still moving after 3.5 s`. `the place changed while the body fell: it is read again at the
 next moment` after a reset during the fall.
+
+## 7. The body's rendering, and when it lies there (bout 407, 2026-12-18 evening; untested in the headset)
+
+Branch `feat/fallen-render` from `test/beta` f92d868e9. The owner after bout 407: "The body has rendering
+issues ... it should only spawn during the spirit start and not every time you respawn but this is a good
+way to test it first then make it only happen one. It looks unshaded and does not cull in relation to the
+correct geometry."
+
+### 7.1 Why it looked unshaded [code, log]
+
+The normals are right: `hero_body_selftest --install` now checks them against each triangle's own face
+(99.4% agree in the laid-out pose, 97.8-98.4% after each fall). The painter lit the body as it lights a
+kunai: the image's light around one spot (its origin) plus the game's sun by N.L (the log: `60% of the
+light from it (50 deg up)`). A body on its back faces the sky almost everywhere, so N.L and the image's
+light were nearly the same all over it: flat. The game's own shading (shadow map, ambient occlusion,
+contact with the ground) never reaches a mesh the mod draws over its image.
+
+Fix (`render/MeshOcclusion.h`, the shader's use in `gadget_mesh.hlsl`): he never moves once fallen, so his
+occlusion is baked once on the worker: a 2 cm grid of his triangles and the ground under him (the
+ragdoll's field), 32 cosine-weighted rays of 40 cm from each vertex (each place once) on each of its two
+sides, into `Vertex::o` (the share of the sky its outside sees and the bent normal) and `Vertex::m` (its
+inside's share; a baked shape has no bare metal). The shader multiplies the light from the sides (and the
+reflections) by 30% + 70% of that share (the game's shadows are not black), and lets the sun in only within
+the cone the vertex is open to around the bent normal (a bent-cone test): the crook of the arm, the folds and the side on the ground stay dark whatever
+the sun's way, and the lit side follows the sun. His shade on the game's ground: a sheet of 8 cm cells on
+the field around him (45 cm past him), baked against him alone, drawn black over the image by the light he
+takes from the ground there (`Vertex::m` `kGroundShade`), nothing at its rim. The gadgets keep `o` (0, 0, 0,
+1) and are drawn exactly as before. Branch-light: `step`, `lerp`, `select` only; no discard.
+
+### 7.2 Why it did not hide behind the right things [code, log]
+
+- **Its game-depth bias was the gadgets' 12 cm** (`game_depth.txt`, made for the gadgets on his own arms):
+  anything less than 12 cm in front of the body (grass, a stone, the ground's edge, the blades beside it)
+  did not hide it. Now each shape may carry its own (`Placed::depthBias`): the body 2 cm plus 0.4 cm a
+  metre off (the game's depth is read stretched from the upscaler's size, coarser far off).
+- **One-sided by the smooth normal:** a pixel whose interpolated normal turned from the eye was drawn with
+  alpha 0, yet still wrote the meshes' own depth. The broken armour and shirt are open shells and its
+  plates thin, so the inside of a sleeve or collar or the back of a hanging plate was a hole to the ground
+  (the offline render shows them), and where such a pixel was drawn first it hid the body behind it.
+  Baked shapes are now two-sided by the triangle's own facing (`SV_IsFrontFace`; the pipeline's front is
+  counter-clockwise, as the meshes are wound), each side lit by its own baked sky.
+- **Cut-out hair drawn first:** a hair texel cut away (alpha 0) also wrote depth, hiding the scalp and face
+  drawn after it. The parts are now drawn shade first, solid parts next, cut-out parts last.
+- **The meshes' own depth is reverse-Z now** (z / w = 3 cm / distance, cleared to 0, GREATER): the old
+  1 - 3 / distance was a third of a centimetre coarse at 40 m, so the layers of armour and cloth fought.
+- **Drawn every image to 150 m:** bout 407 drew it in 626 images in 10 s with the nearest eye 43.9 m away.
+  Now within 60 m only, and only in an image whose view its ball (its farthest vertex, its shade included)
+  reaches (`DeadSamurai.h BodySight`; `gm::SphereInView`).
+
+### 7.3 When it lies there [code, log]
+
+The moment (and so the body) comes only from the spirit start's summary in a new game
+(`storystamp::SpiritStartDone()` rising), which a reload of that save never replays: once a save by
+construction, no record of our own needed. What the owner saw: with `test` the body is laid once per mod
+start on any save, the respawn puts the samurai back on the same shore, and nothing ever cleared it, so it
+lay beside him again after each death. Now (`DeadSamurai.h OnRespawn`, at `spirit::DeathEvent::Back`):
+
+- shipped (no `test`): the first respawn after the spirit start clears it (it is the spirit start's alone);
+- `test`: it is laid again beside the samurai at every respawn (a new place, a new fall; the blades stay
+  with him), so it can be tested over and over.
+
+Logs to look for:
+```
+dead samurai: laid by the spirit start of a new game
+dead samurai: laid by TEST (spirit_creator.txt test: once per mod start on any save, and again at each respawn)
+dead samurai: its light baked in N ms (render/MeshOcclusion.h): U vertices each 32 rays of 40 cm through a X x Y x Z grid of 2 cm, the sky's share S% on average, D% of them in deep shade; its shade on the ground G vertices (darkest K%); lit by the sun only within each point's open cone, two-sided
+dead samurai: the respawn: laid again beside the samurai (TEST: spirit_creator.txt test); the blades stay with the samurai
+dead samurai: the respawn: cleared (the body is the spirit start's alone): not drawn again in this world
+dead samurai: drawn in N image(s) in the last 10 s (on the GPU: V vertices), left out of O out of view and F beyond 60 m; the nearest eye M m away (laid by ...)
+```
+
+Measured offline on the real body (`hero_body_selftest --install`, flat ground): baked in 235 ms on the
+test machine (57 044 vertices, a 150 x 166 x 49 grid); the side on the ground sees 6% of the sky, his top
+80%; his shade 2 448 vertices. The offline render (below) shows the lit side following the sun, the
+crooks and the ground under him dark, and the unbaked body flat and with holes, as in the headset.
+
+Checked offline: `gadget_mesh_selftest` (the bake on a cube on the ground; on the device, both shader
+kinds: the lit side follows the sun, a shut sky with the sun outside its cone is darker, the shade darkens
+the ground and an open one changes nothing, baked faces are two-sided), `game_depth_selftest` (a shape's
+own 1 cm bias hides it 3 cm behind a wall that the file's 12 cm let it show through),
+`dead_samurai_selftest` (the sight, the bias, the respawn rule), `hero_body_selftest --install` (the
+normals, the real body's bake: its time, the side on the ground dark, the side up open, its shade). An
+offline render of the real body: `hero_body_selftest --install <dir> --dump <prefix>`, then
+`gadget_mesh_selftest --render-body <prefix>_baked.vtx <out.png>` (keep both out of the repository).
 
 ## Sources
 

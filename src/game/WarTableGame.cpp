@@ -59,6 +59,7 @@ struct MapRows {
     MapPickFn pick;
 };
 std::vector<MapRows> g_mapRows;      // g_mu: the other packages' rows (AddMapRows)
+std::vector<MapLinesFn> g_mapLines;  // g_mu: and their lines (AddMapLines)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream f(path, std::ios::binary);
@@ -129,7 +130,21 @@ std::vector<ingamemenu::PageRow> ExtraRows() {
     return out;
 }
 
-war::TableIn InLocked(const std::vector<tt::Place>& places, std::vector<ingamemenu::PageRow> extra = {}) {
+std::vector<war::MapLine> ExtraLines() {
+    std::vector<MapLinesFn> fns;
+    {
+        std::lock_guard lock(g_mu);
+        fns = g_mapLines;
+    }
+    std::vector<war::MapLine> out;
+    for (const MapLinesFn& f : fns) {
+        for (const war::MapLine& l : f()) out.push_back(l);
+    }
+    return out;
+}
+
+war::TableIn InLocked(const std::vector<tt::Place>& places, std::vector<ingamemenu::PageRow> extra = {},
+                      std::vector<war::MapLine> lines = {}) {
     war::TableIn in;
     in.places = places;
     in.raidsHeld = g_saved.raidsHeld;
@@ -140,12 +155,14 @@ war::TableIn InLocked(const std::vector<tt::Place>& places, std::vector<ingameme
     in.fortDev = fortressreact::DevOn();
     in.journal = quests::JournalNow(g_you.known, g_you.x, g_you.y);
     in.extraRows = std::move(extra);
+    in.extraLines = std::move(lines);
     return in;
 }
 
 ingamemenu::PageContent Content() {
     const std::vector<tt::Place> places = TheBook().Snapshot();
     std::vector<ingamemenu::PageRow> extra = ExtraRows();
+    std::vector<war::MapLine> lines = ExtraLines();
     std::lock_guard lock(g_mu);
     if (!g_sw.on) {
         ingamemenu::PageContent off;
@@ -170,7 +187,7 @@ ingamemenu::PageContent Content() {
             risk.empty() ? "nothing freed to raid" : risk.c_str());
     }
     g_rowClicked = false;
-    const war::TableIn in = InLocked(places, std::move(extra));
+    const war::TableIn in = InLocked(places, std::move(extra), std::move(lines));
     if (g_view == war::View::Tales) {
         if (in.journal.on) return war::TalesPage(in);
         g_view = war::View::Map;  // the journal was turned off while it was open
@@ -345,6 +362,11 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 feature::Feature& TableRow() { return g_tableRow; }
+
+void AddMapLines(MapLinesFn lines) {
+    std::lock_guard lock(g_mu);
+    g_mapLines.push_back(std::move(lines));
+}
 
 void AddMapRows(const std::string& prefix, MapRowsFn rows, MapPickFn pick) {
     std::lock_guard lock(g_mu);

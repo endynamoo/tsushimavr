@@ -17,7 +17,9 @@
 //      rosters, out of view; c) members added to a roster `far_near`..`far` m out on the side away
 //      from the samurai's approach, then alarmed. The kinds are always the donor roster's own.
 //   5. When the place falls: the verdicts (Judge) Unseen (nobody SPOTTED the samurai), Swift (it
-//      fell before the first relief arrived) and Unbroken (no death in the attempt).
+//      fell before the first relief arrived) and Unbroken (no death in the attempt). Relief arrives
+//      when its first member appears in the world, or the first of a pulled place's people stands in
+//      the contested one (NoteAppeared, PulledRosters), not on a timer.
 //
 // For the territory package (WP1, FortressReact.h): ArrivalAlarm is the alarm a dug-in place
 // raises when the samurai comes near (level 2: Normal, so stealth stays possible; level 3:
@@ -30,12 +32,13 @@
 #include <sstream>
 #include <string>
 
+#include "game/AlarmHold.h"
 #include "game/Heat.h"
 
 namespace tsv::reinforce {
 
-inline constexpr int kAlarmed = 2;   // the game's encounter alarm: 0 inactive, 1 normal, 2, 3
-inline constexpr int kCritical = 3;
+inline constexpr int kAlarmed = alarmhold::kAlarmed;  // the game's encounter alarm: 0 inactive, 1 normal, 2, 3
+inline constexpr int kCritical = alarmhold::kCritical;
 inline constexpr int kMostFort = 3;
 inline constexpr int kMostPerWave = 16;
 inline constexpr int kMostPerAttempt = 40;
@@ -48,7 +51,10 @@ struct Settings {
     float gapS = 40.0f;           // then one wave this often ...
     float gapHeat = 30.0f;        // ... while heat is at least this
     float startHeat = 50.0f;      // heat this high starts the clock without the alarm
-    float arriveS = 15.0f;        // a wave counts as arrived this long after it was sent (Swift)
+    // No longer used (2026-12-21): relief arrives when its first member appears (NoteAppeared). A
+    // timer counted it as arrived in bout 407 although no relief body ever appeared, and the player
+    // lost Swift for nothing. Still read so old reinforce.txt files parse.
+    float arriveS = 15.0f;
     float fallM = 80.0f;          // relief farther than this from the place when it falls turns back
     int perWave = 8;
     int most = 20;                // relief in one attempt
@@ -181,6 +187,13 @@ inline int ArrivalAlarm(int fort) {
     return -1;
 }
 
+// --- The alarm, held steady: AlarmHold.h (shared with the territory's and the death's verdicts) ----
+
+using alarmhold::AlarmHold;
+using alarmhold::AlarmStep;
+using alarmhold::AlarmTimes;
+using alarmhold::HoldAlarm;
+
 // --- One attempt on a place -----------------------------------------------------------------------
 
 struct Attempt {
@@ -191,6 +204,7 @@ struct Attempt {
     uint64_t clockMs = 0;
     uint64_t nextWaveMs = 0;
     uint64_t firstWaveMs = 0;    // the first wave was sent (0: none yet)
+    uint64_t arrivedMs = 0;      // the first relief member appeared in the world (0: none yet)
     int waves = 0;               // waves sent
     int sent = 0;                // relief asked in all (pulled + to make)
     int spotted = 0;             // SPOTTED this attempt
@@ -341,6 +355,51 @@ inline bool AwaySide(float dx, float dy, float ax, float ay) {
     return dx * ax + dy * ay <= 0.0f;
 }
 
+// --- The relief's arrival -------------------------------------------------------------------------
+
+// `appeared` relief members of this attempt appeared in the world since the last call (the spawn
+// system's Appeared notes). The first one is the relief's arrival: true once, when it is noted, so
+// the game side tells the territory (Swift lost) and logs it. Nothing appears before a wave is sent;
+// an Appeared before that is not this attempt's and is ignored. If none ever appears (the place fell
+// first, or every request was refused), relief never arrived and Swift stands.
+inline bool NoteAppeared(Attempt& a, int appeared, uint64_t nowMs) {
+    if (!a.active || a.arrivedMs || appeared <= 0 || !a.firstWaveMs) return false;
+    a.arrivedMs = nowMs ? nowMs : 1;
+    return true;
+}
+
+// The rosters of the held places pulled this attempt (a: no body is made, so no Appeared note ever
+// comes for them). They arrive when one of their people stands within `camp` m of the contested
+// place. A roster with somebody there already when it is pulled is left out: who of it stands there
+// later says nothing.
+struct PulledRosters {
+    static constexpr int kMost = 32;
+    uintptr_t roster[kMost] = {};
+    int count = 0;
+    bool Has(uintptr_t r) const {
+        for (int i = 0; i < count; ++i) {
+            if (roster[i] == r) return true;
+        }
+        return false;
+    }
+    // True when it is followed from now on. `here`: the rosters with somebody at the place now.
+    bool Add(uintptr_t r, const uintptr_t* here, int hereCount) {
+        if (!r || Has(r) || count >= kMost) return false;
+        for (int i = 0; i < hereCount; ++i) {
+            if (here[i] == r) return false;
+        }
+        roster[count++] = r;
+        return true;
+    }
+};
+
+// How many of the rosters with somebody at the place now (`here`) are pulled ones.
+inline int PulledHere(const PulledRosters& p, const uintptr_t* here, int hereCount) {
+    int n = 0;
+    for (int i = 0; i < hereCount; ++i) n += here[i] && p.Has(here[i]) ? 1 : 0;
+    return n;
+}
+
 // --- The verdicts when the place falls --------------------------------------------------------------
 
 struct Verdict {
@@ -349,11 +408,11 @@ struct Verdict {
     bool unbroken = false;  // no death in the attempt
 };
 
-inline Verdict Judge(const Attempt& a, uint64_t fellMs, const Settings& s) {
+inline Verdict Judge(const Attempt& a, uint64_t fellMs, const Settings& /*s*/) {
     Verdict v;
     v.unseen = a.spotted == 0;
-    const uint64_t arrive = static_cast<uint64_t>(ClampF(s.arriveS, 0.0f, 120.0f) * 1000.0f);
-    v.swift = a.clock && (a.firstWaveMs == 0 || fellMs < a.firstWaveMs + arrive);
+    // Swift: the alarm was raised and the place fell before any relief arrived (NoteAppeared).
+    v.swift = a.clock && (a.arrivedMs == 0 || fellMs < a.arrivedMs);
     v.unbroken = !a.died;
     return v;
 }

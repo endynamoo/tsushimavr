@@ -233,9 +233,33 @@ void TestFirstPlace() {
                                                      Book::RealSpot(-120000, 5) && !Book::RealSpot(1.0e9f, 0));
 }
 
+// The economy's hold on the stock: the phase and the stock read and changed in one step.
+void TestStock() {
+    Book b;
+    b.Know(MakePlace(1, Kind::Village, 0));
+    b.Move(1, State::Freed, "x", 1);
+    Place p;
+    uint64_t rev = b.Revision();
+    Check("stock: grown", b.GrowStock(1, [](const Place& q, uint64_t* s) { *s += q.state == State::Freed ? 500 : 0; }) &&
+                              b.Get(1, &p) && p.stockMs == 500);
+    Check("stock: growing is no change of the war's record", b.Revision() == rev);
+    uint64_t took = 0;
+    Check("stock: taken", b.TakeStock(1, [&](const Place&, uint64_t* s) {
+        took = *s;
+        *s = 0;
+    }) && took == 500 && b.Get(1, &p) && p.stockMs == 0);
+    Check("stock: taking it is a change", b.Revision() == rev + 1);
+    rev = b.Revision();
+    b.TakeStock(1, [](const Place&, uint64_t*) {});
+    Check("stock: a refusal is not", b.Revision() == rev);
+    Check("stock: unknown places", !b.TakeStock(9, [](const Place&, uint64_t*) {}) &&
+                                       !b.GrowStock(9, [](const Place&, uint64_t*) {}));
+}
+
 }  // namespace
 
 int main() {
+    TestStock();
     TestMoves();
     TestBook();
     TestSaveLoad();

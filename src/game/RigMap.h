@@ -26,7 +26,10 @@
 // output, as the pose hook reads it: joint i at palette + 0x40 + i * 0x40).
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "game/Appearance.h"
@@ -47,6 +50,73 @@ inline bool NamesLookValid(const uint64_t* names, uint32_t count) {
     }
     std::sort(sorted.begin(), sorted.end());
     return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+}
+
+// --- tsushimavr_rig.ini: his rig's names kept between starts ---------------------------------------
+// The first hero of a start could never be the heroine: her rig is mapped by his joint names, and
+// those were read only from his model worn (the early read from his registered model found no rig in
+// any log: bouts 398, 403, 405, 406, 407, 409, "-1 joints"). So every start showed the Man first and
+// swapped with a second dark load. His names are the same every start of the same game build, so the
+// mod keeps the hashes it read in the game folder and reads them back: made by the mod on the
+// player's own machine, never shipped, never needed (without it the start is as before). Kept with
+// the exe's stamp: another build's file is not used.
+inline constexpr const char* kRigFileName = "tsushimavr_rig.ini";
+inline constexpr const char* kRigFileHead = "tsushimavr rig 1";
+
+inline uint64_t RigSum(const uint64_t* names, uint32_t count) {
+    uint64_t sum = 1469598103934665603ull;
+    for (uint32_t i = 0; i < count; ++i) sum = (sum ^ names[i]) * 1099511628211ull;
+    return sum;
+}
+
+inline std::string RigFileText(const std::vector<uint64_t>& names, uint64_t exe) {
+    char b[64];
+    std::string out = std::string(kRigFileHead) + "\n";
+    std::snprintf(b, sizeof(b), "%016llx\n", static_cast<unsigned long long>(exe));
+    out += b;
+    for (const uint64_t n : names) {
+        std::snprintf(b, sizeof(b), "%016llx\n", static_cast<unsigned long long>(n));
+        out += b;
+    }
+    std::snprintf(b, sizeof(b), "%016llx\n",
+                  static_cast<unsigned long long>(RigSum(names.data(), static_cast<uint32_t>(names.size()))));
+    return out + b;
+}
+
+// False (with `why`): not this build's, cut short, changed, or not 655 names of a rig.
+inline bool RigFileRead(const std::string& text, uint64_t exe, std::vector<uint64_t>* names, const char** why) {
+    names->clear();
+    std::vector<std::string> lines;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(line);
+        at = end + 1;
+    }
+    *why = "not a rig file of this version";
+    if (lines.empty() || lines[0] != kRigFileHead) return false;
+    *why = "cut short or too long";
+    if (lines.size() != kJin + 3) return false;
+    std::vector<uint64_t> v;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        char* end = nullptr;
+        *why = "not numbers";
+        if (lines[i].size() != 16) return false;
+        v.push_back(std::strtoull(lines[i].c_str(), &end, 16));
+        if (end != lines[i].c_str() + 16) return false;
+    }
+    *why = "another game build's";
+    if (v[0] != exe) return false;
+    const std::vector<uint64_t> got(v.begin() + 1, v.end() - 1);
+    *why = "changed since it was written";
+    if (RigSum(got.data(), kJin) != v.back()) return false;
+    *why = "its names do not read as a rig's";
+    if (!NamesLookValid(got.data(), kJin)) return false;
+    *names = got;
+    *why = "";
+    return true;
 }
 
 // A role's block on a rig: its subtree, a few joint ranges (both rigs list parents before children).

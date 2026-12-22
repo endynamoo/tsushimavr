@@ -262,11 +262,61 @@ not read. In play the share stays 1 and nothing eases the anchor.
   is moved his head, hair, mask, helmet and the creator's pieces are drawn in it (the view-only
   hide lifted as the creator's preview lifts it, `headwear::LeaveFirstPerson`), from inside the
   fade's black until the view is back. Log: `move view: his head SHOWN` / `hidden again`.
+  **2026-12-22: the view is never turned by a kill** (`src/game/KillReturn.h`); see "A kill move's
+  phases" below, which replaces the snaps described above unless `move_follow_mid on` or
+  `move_back_cm 0` is set.
 - **The flashback's young Jin: not used** (his rig is not the grown one).
 - **The game's crouch:** his neck goes down with him at once (no spring, no crouch mode). A real
   crouch drops his legs as before (`DropGoal`); the neck as drawn includes that drop, so the view
   follows the player 1:1. Where his legs cannot follow, the bubble holds the view 5 cm under his
   neck pivot.
+
+### A kill move's phases, and the rule (2026-12-22)
+
+**The rule: the view's heading in the room is the player's, before, during and after a kill. The
+samurai is turned to the view, never the view to the samurai.** Not tested in the headset yet.
+
+What the logs of 2026-12-17 and 12-18 showed (bouts 375 to 409, 85 kills). At the hand-back the body
+was 30 degrees or more from the gaze in 27. In 11 of them it was over 90, and the hand-back turned
+the **view** onto the body by 102 to 173 degrees. The start's alignment did it twice more (70 and 165
+degrees), and there the still eye stood behind the two along the gaze from before it, so the view
+then looked away from them. The kills that ended turned furthest: the parry counter's finishers
+(`standoff_attack_1` 105 and 146 degrees, `dfg_chain_finisher` 105 and 120) and eight finishers whose
+own name was not logged (101 to 180; the new line has each move's key). The tanto's other backstabs
+ended turned by 93 at most.
+
+| Phase | The view | The body |
+|---|---|---|
+| In (the blink, 0 to 220 ms) | goes to the still eye behind the two, along the player's own gaze; no turn | let go to the game in 0.25 s |
+| During | stands; turned only by the head and the player's own turns | the game's |
+| Out (the same blink) | back on the body's neck, the heading as it was | at 50 ms, in the black: turned onto the gaze at once, upright |
+| After | the player's | faces the gaze; held there until the samurai stands or walks (1.3 s at most); the arms come back over 1.3 s as before |
+
+- **Only the player turns the view.** Smooth turn follows the game camera, which swings by itself in
+  a kill (bout 405: 91 degrees in one second). In a kill and for 1 s after, only the part that goes
+  the stick's way counts, at most 360 degrees a second (`PlayerPart`).
+- **The body used to come round with the arms' 1.3 s ease**, in sight, and carried the eye with it:
+  the eye hangs on the neck and the body's heading. `BodyReturn` gives the turn and the posture
+  back whole in the black. The arms keep their ease.
+- **The head lead is not used with the still view**: after the move it slid the eye back over
+  0.35 s, longer than the blink.
+- **The stick** needs no change: the game moves the samurai relative to the view it is given, and the
+  view no longer turns. The game's own root is not written. It may face another way after a kill, as
+  it often does in free play, and it turns as the samurai starts to walk.
+- **Chained kills:** the next one takes the body from where it is over 0.15 s; the first one's turn
+  is dropped if its black had not come. **A hit or a lock break** ends the move, and the hand-back is
+  the same. **A load or a menu** in a kill sets the view anew, and the still eye with it. **Death or
+  a down:** the body is the game's, as before. **Another of the game's moves** that holds the body
+  past the black: it comes round by the old ease, and the log says so.
+- **Past half a circle:** `SharedTurn` follows the turn the short way while only a part of it is
+  drawn, so it cannot jump from +90 to -90.
+- **No new fade.** The two blinks of the still view were there already.
+
+The log, one line a kill, 2 s after it: `kill view: the game's finisher (name key): he turned ...;
+the view: 0 by the mod, ... by the player's own turns; given back ...; the body turned onto the view
+in the blink, by N deg at N ms, within 15 deg of the gaze at N ms, up to N deg off in sight before;
+the stick pushed at N ms, he went N deg off its way`. Right is: 0 by the mod, turned in the blink,
+0 deg off in sight.
 
 ## 6. Settings and the log
 

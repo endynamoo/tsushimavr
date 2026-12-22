@@ -4,6 +4,11 @@
 // faces, the sun's share by N.L and its highlight, the image as what the surface reflects, steel
 // apart from wood and cloth, and the fist's shade on a held shape).
 // A face turned away from the eye gets alpha 0, and blending leaves the image as it was there.
+// A baked shape (render/MeshOcclusion.h, the dead samurai: its vertices' occlusion, Vertex::o) is
+// two-sided instead (its cloth is open: a sleeve, a collar; its plates thin), each side by its own
+// sky: its light from the sides by the share of the sky each point sees, the sun's only within the
+// cone it is open to (a bent-cone test: the crook of an arm, the side on the ground and the folds
+// take no sun), and its shade on the game's ground (Vertex::m kGroundShade) darkens the image under it.
 // A part with a texture of the game's (paint.x 1) takes its colour from it; one without (0)
 // from its vertices. With the game's depth for the image (t2; not fed in the game yet), a pixel behind
 // the game's own surface (a wall, an enemy, Jin) gets alpha 0 too (docs/GAME-DEPTH-PLAN.md).
@@ -63,6 +68,7 @@ struct VSIn {
     float2 uv : TEXCOORD0;
     float3 color : COLOR;
     float metal : TEXCOORD1;
+    float4 occ : TEXCOORD2;  // Vertex::o: the bent normal and the sky's share (0, 0, 0, 1: none)
 };
 
 struct VSOut {
@@ -75,6 +81,7 @@ struct VSOut {
     float3 local : TEXCOORD4;  // the point, in the mesh's space
     float3 normal : TEXCOORD5;
     float metal : TEXCOORD6;
+    float4 occ : TEXCOORD7;
 };
 
 VSOut VSMain(VSIn v) {
@@ -91,6 +98,7 @@ VSOut VSMain(VSIn v) {
     o.local = v.position;
     o.normal = n;
     o.metal = v.metal;
+    o.occ = v.occ;
     return o;
 }
 
@@ -149,7 +157,7 @@ float ValueNoise(float2 p) {
     return lerp(lerp(a, b, u.x), lerp(cc, d, u.x), u.y);
 }
 
-float4 PSMain(VSOut i) : SV_TARGET {
+float4 PSMain(VSOut i, bool front : SV_IsFrontFace) : SV_TARGET {
     // paint.x 2: the texture's alpha cuts the part (the dead samurai's hair: render/GadgetMeshData.h
     // Part::cutout); 1 and 0 as before.
     float4 texel4 = colourMap.Sample(colourSampler, i.uv);
@@ -182,8 +190,28 @@ float4 PSMain(VSOut i) : SV_TARGET {
     // The surface (GadgetShade.h): its normal toward the eye's side, the eye, the light.
     float3 V = normalize(eye.xyz - i.local);
     float3 N = normalize(i.normal);
-    N = N * PICK(dot(N, V) < 0.0, -1.0, 1.0);
+    // Baked (Vertex::o xyz unit; 0 for the gadgets: all of this is 1 for them). Its side by its
+    // triangle's own facing (wound counter-clockwise seen from outside, the pipeline's front: GadgetMesh.cpp),
+    // not by the smooth normal's, which turns away at an outline; its inside (a sleeve's, a collar's,
+    // a plate's back) by its own baked sky.
+    float bentLen = length(i.occ.xyz);
+    float baked = saturate(bentLen * 4.0);
+    float side = PICK(baked > 0.5, PICK(front, 1.0, -1.0), PICK(dot(N, V) < 0.0, -1.0, 1.0));
+    N = N * side;
     float3 L = normalize(light.xyz);
+    float inside = 0.5 - 0.5 * side;
+    // Its outside's sky and bent normal (Vertex::o), or its inside's: the back side's share (Vertex::m on
+    // a baked vertex) about its flipped normal.
+    float3 B = PICK(inside > 0.5, N, i.occ.xyz / max(bentLen, 1e-4));
+    float open = PICK(inside > 0.5, saturate(i.metal), saturate(i.occ.w));
+    // The open cone's half angle (a cosine-weighted share of the sky w is sin^2 of it): the sun is
+    // seen within it, softly over its rim.
+    float coneCos = sqrt(saturate(1.0 - open));
+    float sunSeen = lerp(1.0, smoothstep(coneCos - 0.3, coneCos + 0.1, dot(B, L)), baked);
+    // The light from the sides by the sky it sees, never below 30% of it (the game's bounce light: its
+    // shadows are not black).
+    float ambientSeen = 0.3 + 0.7 * open;
+    float skySeen = lerp(1.0, ambientSeen, baked);
     float3 H = normalize(L + V + float3(0.0, 0.0, 1e-5));
     float nDotL = saturate(dot(N, L));
     float nDotV = saturate(dot(N, V));
@@ -210,7 +238,7 @@ float4 PSMain(VSOut i) : SV_TARGET {
     // The surface: steel or not (Vertex::m). Forged steel (GadgetShade.h): its roughness over
     // the blade from brushed streaks (fine across it, long along its Z) and forge marks, in the
     // shape's own place, so they stay on it.
-    float metal = saturate(i.metal);
+    float metal = saturate(i.metal) * (1.0 - baked);  // a baked vertex's m is its back side's sky
     float width = i.local.x + 0.35 * i.local.y;  // across the blade
     float streaks = 0.65 * ValueNoise(float2(width * 9.0, i.local.z * 0.35)) +
                     0.35 * ValueNoise(float2(width * 23.0, i.local.z * 0.9));
@@ -254,10 +282,10 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float3 toFist = fist.xyz - i.local;
     float fistCm = max(length(toFist), 1e-3);
     float hug = saturate(fist.w * fist.w / (fistCm * fistCm));
-    float occlusion = 1.0 - 0.85 * held * saturate(dot(N, toFist) / fistCm) * hug;
+    float occlusion = (1.0 - 0.85 * held * saturate(dot(N, toFist) / fistCm) * hug) * skySeen;
     float along = dot(toFist, L);
     float off = length(toFist - L * along);
-    float shadow = lerp(1.0, smoothstep(fist.w * 0.6, fist.w * 1.25, off), held * step(0.0, along));
+    float shadow = lerp(1.0, smoothstep(fist.w * 0.6, fist.w * 1.25, off), held * step(0.0, along)) * sunSeen;
     float3 direct = Esun * sun.rgb * (share * 2.2 * nDotL * shadow);
     float3 fromSides = Eside * ((1.0 - share) * occlusion);
 
@@ -334,5 +362,15 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float k11 = KeepFade(i.viewCm, gameDepth.Load(int3(t1.x, t1.y, 0)), fade);
     float soft = lerp(lerp(k00, k10, df.x), lerp(k01, k11, df.x), df.y);
     float keep = lerp(hard, soft, saturate(spot.z));
-    return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0) * keep * cutout);
+    // The shade on the ground (Vertex::m kGroundShade): black over the image by the light the shape
+    // takes from the ground there, its sky (open) and, where the sun is outside its open cone, the
+    // sun's share (the ground faces up: N.L is L's height).
+    float groundShade = saturate(-i.metal);
+    float sunUp = saturate(L.z);
+    float unshaded = share * 2.2 * sunUp + (1.0 - share);
+    float shaded = share * 2.2 * sunUp * sunSeen + (1.0 - share) * ambientSeen;
+    float darker = saturate(1.0 - shaded / max(unshaded, 1e-3));
+    float alpha = lerp(PICK(i.facing > 0.0, tint.a, 0.0), tint.a, baked) * keep * cutout;
+    float4 drawn = float4(lerp(flat, scene, paint.y), alpha);
+    return lerp(drawn, float4(0.0, 0.0, 0.0, darker * keep), groundShade);
 }

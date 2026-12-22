@@ -2141,6 +2141,27 @@ const char* Release(uintptr_t member, const char* who) {
     return done;
 }
 
+bool PlaceOurs(uintptr_t person, const float at[3], float yaw) {
+    if (!person || !PlaceOk(at) || !std::isfinite(yaw) || !g_personReady.load(std::memory_order_relaxed)) return false;
+    std::lock_guard lock(g_lock);
+    if (!g_registry.FindPerson(person) || !IsPerson(person) || !PersonAlive(person)) return false;
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float axes[12] = {c, s, 0.0f, 0.0f, -s, c, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    alignas(16) float matrix[16] = {};
+    PersonMatrix(axes, at, matrix);
+    return CallPlacePerson(person, matrix);
+}
+
+bool PoseOf(uintptr_t person, float at[3], float* yaw) {
+    float m[16] = {};
+    if (!person || !IsPerson(person) || !Read(person + horde::kPlace, at, sizeof(float) * 3) || !PlaceOk(at) ||
+        !Read(person + kWorldMatrix, m, sizeof(m)) || !std::isfinite(m[0] + m[1])) {
+        return false;
+    }
+    if (yaw) *yaw = std::atan2(m[1], m[0]);
+    return true;
+}
+
 void RosterEnded(uintptr_t roster) {
     tsv::heapwatch::Event("spawn: a roster with members of ours ended");
     std::lock_guard lock(g_lock);

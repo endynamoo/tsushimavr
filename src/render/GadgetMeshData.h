@@ -78,7 +78,7 @@ enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kScroll, kOccluder
 
 // The shapes whose vertices come at runtime (SetRuntimeShape), not from Build or a models file.
 inline bool IsRuntimeShape(int shape) { return shape == kDeadBody; }
-// At most this many vertices (three a triangle) in a runtime shape (60 bytes each: 36 MB).
+// At most this many vertices (three a triangle) in a runtime shape (64 bytes each: 38 MB).
 inline constexpr uint32_t kMostRuntimeVertices = 3u * 200000u;
 
 // The shape a kunai is drawn with: the mod's own (`own`), or the file's (kKunai, kKunaiWorn).
@@ -104,8 +104,19 @@ struct Vertex {
     float n[3];   // unit, out of the surface
     float uv[2];  // where its part's texture is sampled (wrapping); 0 on a part with none
     float c[3];   // colour, 0 to 1: its part's colour where the texture is not drawn
-    float m;      // 0 to 1: how much of it is bare metal (the shader's shine; render/GadgetShade.h)
+    float m;      // 0 to 1: how much of it is bare metal (the shader's shine; render/GadgetShade.h);
+                  // kGroundShade (-1): a vertex of a shape's shade on the game's ground (MeshOcclusion.h);
+                  // on a baked vertex (o xyz unit) no metal: the share of the sky its back side sees
+    // Its occlusion, baked once on the CPU (render/MeshOcclusion.h: the dead samurai): xyz the bent normal
+    // (unit, the way it is most open to the sky), w the share of the sky that reaches it (1 open). The
+    // default (0, 0, 0, 1) is none: the gadgets are shaded and cut by their facing as before. A baked
+    // vertex (xyz unit) is drawn two-sided, its ambient light times w and the sun's only within its
+    // open cone around xyz (gadget_mesh.hlsl).
+    float o[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 };
+// Vertex::m of the shade a baked shape casts on the game's ground (MeshOcclusion.h GroundShade): drawn
+// as black over the game's image, its alpha the light the shape takes from the ground there.
+inline constexpr float kGroundShade = -1.0f;
 
 struct Range {
     uint32_t first = 0;
@@ -826,6 +837,11 @@ struct Placed {
     // to this one (each of its points less this is the same point of the game's; its own space,
     // cm), w the share copied (0 none).
     float copy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // Its own game-depth bias (render/GameDepth.h): how far behind the game's surface its pixels still
+    // show, x cm plus y cm a metre from the eye; x below 0: game_depth.txt's (12 cm, for the gadgets
+    // on his own arms). A shape lying in the world (the dead samurai) takes a few cm: grass, stones and
+    // the ground in front of it hide it.
+    float depthBias[2] = {-1.0f, 0.0f};
 };
 
 // The game's sun or moon for the shading (render/SceneLight.h, render/GadgetShade.h): toward it
@@ -854,6 +870,8 @@ struct Instance {
     float fist[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     // Placed::copy as it is (the shape's own space).
     float copy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // Placed::depthBias at its distance (cm), below 0: game_depth.txt's.
+    float depthBias = -1.0f;
 };
 
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
@@ -899,6 +917,27 @@ inline bool ImageSpot(const float point[3], const float camera[16], float tanH, 
     return true;
 }
 
+// Whether a ball (`centre`, `radius` cm; game world) may be seen in an image drawn with `camera`
+// (as Project's) and its half-angle tangents: false when it lies wholly behind the near plane or
+// wholly outside one of the four sides of the view, so a big shape off to the side (the dead
+// samurai: 213 000 vertices) is not sent to the GPU for that image. Not a number: false.
+inline bool SphereInView(const float centre[3], float radius, const float camera[16], float tanH, float tanV) {
+    const float* forward = camera;
+    const float* left = camera + 4;
+    const float* up = camera + 8;
+    const float* at = camera + 12;
+    const float from[3] = {centre[0] - at[0], centre[1] - at[1], centre[2] - at[2]};
+    const float ahead = Dot(forward, from), side = -Dot(left, from), high = Dot(up, from);
+    if (!std::isfinite(ahead + side + high + radius) || !(tanH > 0.01f) || !(tanV > 0.01f)) return false;
+    if (ahead < kNearCm - radius) return false;
+    // A side plane through the eye with its inward normal (forward t - side) / sqrt(1 + t^2): the
+    // ball is out when its middle is more than `radius` beyond it.
+    const float h = std::sqrt(1.0f + tanH * tanH), v = std::sqrt(1.0f + tanV * tanV);
+    if ((ahead * tanH - side) / h < -radius || (ahead * tanH + side) / h < -radius) return false;
+    if ((ahead * tanV - high) / v < -radius || (ahead * tanV + high) / v < -radius) return false;
+    return true;
+}
+
 // For an image drawn with `camera` (rows forward, left, up and position; game world, cm) and
 // the half-angle tangents of its frustum, as glow::Project: the image's x is -left/(forward
 // tanH) and y is up/(forward tanV). False when it cannot be shown.
@@ -919,12 +958,16 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
     const float* left = camera + 4;
     const float* up = camera + 8;
     const float* at = camera + 12;
+    // Reverse-Z (the meshes' own depth: cleared to 0, nearer is more): z = kNearCm, w = the distance
+    // along the view, so z / w = kNearCm / w, 1 at the near plane and toward 0 far off, where a float
+    // is finest (a body 60 m off keeps its layers of armour and cloth apart; the old 1 - kNearCm / w
+    // was a third of a cm coarse at 40 m).
     float a[4][3];
-    float b[4] = {0.0f, 0.0f, -kNearCm, 0.0f};
+    float b[4] = {0.0f, 0.0f, kNearCm, 0.0f};
     for (int k = 0; k < 3; ++k) {
         a[0][k] = -left[k] / tanH;
         a[1][k] = up[k] / tanV;
-        a[2][k] = forward[k];
+        a[2][k] = 0.0f;
         a[3][k] = forward[k];
     }
     const float from[3] = {placed.origin[0] - at[0], placed.origin[1] - at[1],
@@ -997,6 +1040,13 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
         out->copy[0] = out->copy[1] = out->copy[2] = out->copy[3] = 0.0f;
     }
     out->copy[3] = std::fmin(1.0f, std::fmax(0.0f, out->copy[3]));
+    // Its own depth bias at its distance (its origin's), or game_depth.txt's.
+    out->depthBias = -1.0f;
+    if (std::isfinite(placed.depthBias[0]) && placed.depthBias[0] >= 0.0f) {
+        const float metres = std::sqrt(Dot(from, from)) / 100.0f;
+        const float per = std::isfinite(placed.depthBias[1]) ? std::fmax(0.0f, placed.depthBias[1]) : 0.0f;
+        out->depthBias = std::fmin(100.0f, placed.depthBias[0] + per * metres);
+    }
     const float bright = std::fmax(0.2f, std::fmin(1.2f, brightness));
     for (int k = 0; k < 3; ++k) {
         const float t = placed.tint[k];

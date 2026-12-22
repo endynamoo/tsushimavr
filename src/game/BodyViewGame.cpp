@@ -317,13 +317,17 @@ void SetFile(bool exists, const std::string& text) {
         }
     }
     if (followChanged) {
-        Log("move follow: %s: in the game's kill moves (finishers, executions, assassinations, "
+        Log("move follow: %s: %s in the game's kill moves (finishers, executions, assassinations, "
             "backstabs) the view's heading follows his turn by a snap once it is %.0f deg or "
             "more (the player's gaze aligned to him at the start the same way; a gaze %.0f deg "
             "or more from him aligned in the move and at its end)%s; its "
             "position on his neck base (the bubble), then %.0f cm back and %.0f up with the room "
             "%.0f deg down (move_back_cm, move_up_cm, move_tilt_deg)%s%s%s",
-            follow.on ? "ON" : "off (head_view.txt move_follow off)", follow.turnDeg,
+            follow.on ? "ON" : "off (head_view.txt move_follow off)",
+            follow.Still() ? "STILL, the view's heading is only the player's, and he is turned to it as "
+                             "the view comes back; without that (move_follow_mid on):"
+                           : "",
+            follow.turnDeg,
             follow.backDeg,
             follow.fade ? ", with the quick fade" : ", no fade (move_follow_fade off)",
             follow.viewBackCm, follow.viewUpCm, follow.viewTiltDeg,

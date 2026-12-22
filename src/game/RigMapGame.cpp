@@ -5,10 +5,14 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 #include "common/Log.h"
 #include "core/GameWrite.h"
+#include "game/Gear.h"
 #include "game/HeroRig.h"
 #include "game/WeaponJoint.h"
 
@@ -43,7 +47,9 @@ std::vector<uint64_t> g_his;   // his 655 names, once read
 std::vector<uint64_t> g_other;
 std::atomic<bool> g_hisKnown{false};
 std::atomic<bool> g_hisWriting{false};   // one writer of g_his (the game's thread or the early read)
-std::atomic<bool> g_hisEarly{false};     // read early (NoteHisRigEarly), not from his worn model
+std::atomic<bool> g_hisEarly{false};     // read early (NoteHisRigEarly, KeepHisRig), not from his worn model
+std::atomic<bool> g_hisWorn{false};      // g_his is what his own worn model has (KeepHisRig writes it)
+std::atomic<bool> g_hisWrong{false};     // an early read did not match his worn model: the file goes
 std::atomic<bool> g_refused{false};      // a rig of another body could not be mapped in this run
 std::atomic<const char*> g_why{"the hero's own rig not seen yet in this run (it is, at the first load)"};
 // The armed map: made on the game's thread, read by the pose hook; an old one is never freed (a
@@ -82,6 +88,7 @@ void NoteWorn(uintptr_t def, bool wanted) {
             g_his.assign(kJin, 0);
             if (Read(hashes, g_his.data(), kJin * sizeof(uint64_t))) {
                 g_hisKnown.store(true);
+                g_hisWorn.store(true);
                 g_why.store("");
                 Log("%s: the hero's own rig read (%u joint names): another body's rig can be mapped by them", kName,
                     kJin);
@@ -91,7 +98,9 @@ void NoteWorn(uintptr_t def, bool wanted) {
         } else if (g_hisEarly.exchange(false)) {
             std::vector<uint64_t> worn(kJin, 0);
             const bool same = Read(hashes, worn.data(), kJin * sizeof(uint64_t)) && worn == g_his;
-            Log("%s: the hero's own rig worn now: its names %s the early read's (his registered model)", kName,
+            (same ? g_hisWorn : g_hisWrong).store(true);
+            Log("%s: the hero's own rig worn now: its names %s the early read's (tsushimavr_rig.ini or his "
+                "registered model)", kName,
                 same ? "ARE" : "are NOT (the early read is wrong: report it)");
         }
         Disarm("the hero's own model is worn");
@@ -218,6 +227,75 @@ bool NoteHisRigEarly(uintptr_t def) {
         "worn): another body's rig can be mapped by them",
         kName, named[used], kJin);
     return true;
+}
+
+namespace {
+// The game exe's build, as its header says it: the time stamp and the image size.
+uint64_t ExeStamp() {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const uint32_t nt = Get<uint32_t>(base + 0x3C, 0);
+    if (!nt || nt > 0x1000) return 0;
+    const uint64_t stamp = Get<uint32_t>(base + nt + 8, 0);
+    return stamp << 32 | Get<uint32_t>(base + nt + 0x50, 0);
+}
+std::string FileText(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return file ? std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) : std::string();
+}
+}  // namespace
+
+void KeepHisRig(const std::wstring& dir, bool wantHer, bool worn) {
+    // The control thread's.
+    static bool s_read = false, s_marked = false, s_written = false;
+    if (dir.empty()) return;
+    const std::filesystem::path file = std::filesystem::path(dir) / kRigFileName;
+    const std::filesystem::path mark = std::filesystem::path(dir) / L"tsushimavr_rig.try";
+    std::error_code ec;
+    if (!s_read && wantHer && !worn && !g_hisKnown.load()) {
+        s_read = true;
+        if (std::filesystem::exists(mark, ec)) {
+            std::filesystem::remove(mark, ec);
+            Log("%s: %s NOT used this start: the last start that used it ended before a hero was in the world: the "
+                "Man first, then the swap (the next start uses it again)",
+                kName, kRigFileName);
+        } else {
+            const std::string text = FileText(file);
+            std::vector<uint64_t> names;
+            const char* why = "";
+            if (text.empty()) {
+                Log("%s: no %s yet: the first hero of this start is the Man, then the swap", kName, kRigFileName);
+            } else if (!RigFileRead(text, ExeStamp(), &names, &why)) {
+                Log("%s: %s NOT used (%s): the first hero of this start is the Man, then the swap", kName, kRigFileName, why);
+            } else if (!g_hisWriting.exchange(true)) {
+                std::ofstream(mark, std::ios::binary) << "the first hero of a start is being made\n";
+                s_marked = true;
+                g_his = std::move(names);
+                g_hisEarly.store(true);
+                g_hisKnown.store(true);
+                g_why.store("");
+                Log("%s: his rig's %u names read from %s (an earlier start of this game build): the first hero of "
+                    "this start can be the Woman",
+                    kName, kJin, kRigFileName);
+            }
+        }
+    }
+    if (s_marked && worn) {
+        s_marked = false;
+        std::filesystem::remove(mark, ec);
+    }
+    if (g_hisWrong.exchange(false)) {
+        std::filesystem::remove(file, ec);
+        Log("%s: %s removed: its names are not his model's", kName, kRigFileName);
+    }
+    if (!s_written && g_hisWorn.load()) {
+        s_written = true;
+        const std::string text = RigFileText(g_his, ExeStamp());
+        if (FileText(file) == text) return;
+        std::string error;
+        const bool ok = gear::WriteAtomic(file, text, &error);
+        Log("%s: his rig's names %s %s%s%s", kName, ok ? "kept in" : "NOT kept in", kRigFileName,
+            ok ? ": the next start's first hero can be the Woman" : ": ", ok ? "" : error.c_str());
+    }
 }
 
 int WornJoint(int jin) {

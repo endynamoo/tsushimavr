@@ -162,6 +162,62 @@ void TestAsks() {
     Check("no page: given up, no ask", q.stage() == Stage::GaveUp && a.loud && !a.ask);
 }
 
+// The Man / Woman choice made on the page (creator::BodyChanging): the page closes for a dark load and
+// comes back; the moment and the wake's hold go on over it.
+void TestBodySwap() {
+    const Config c = Parse("delay 0", true);
+    const auto open = [&](Moment* m) {
+        m->Update(c, At(0, false));
+        m->Update(c, At(100, true));
+        m->Update(c, At(200, true));
+        Seen s = At(300, true);
+        s.panelShown = s.pageShown = true;
+        m->Update(c, s);
+    };
+    Moment m;
+    open(&m);
+    Seen s = At(1000, true);
+    s.bodySwap = true;
+    Act a = m.Update(c, s);
+    Check("swap: the page closed for it: the moment stays open", m.stage() == Stage::Open && !a.line.empty() &&
+                                                                       m.HoldsWake(c) && m.WantsRise());
+    s.now = 1500;
+    s.play = false;  // the load
+    a = m.Update(c, s);
+    Check("swap: said once", m.stage() == Stage::Open && a.line.empty());
+    s = At(6000, true);
+    a = m.Update(c, s);
+    Check("swap: over: the page asked again, not as the moment's first ask", a.ask && m.stage() == Stage::Asked && m.asks() == 2);
+    s.now = 6500;
+    s.panelShown = s.pageShown = true;
+    m.Update(c, s);
+    Check("swap: open again", m.stage() == Stage::Open && m.Rise());
+    s.now = 7000;
+    s.panelShown = s.pageShown = false;
+    m.Update(c, s);
+    Check("swap: Rise ends it as ever", m.stage() == Stage::Done && !m.HoldsWake(c));
+    // Rise right after the choice: the wake waits for the body, then the moment is over (no page again).
+    Moment r;
+    open(&r);
+    r.Rise();
+    s = At(1000, true);
+    s.bodySwap = true;
+    r.Update(c, s);
+    Check("swap: Rise at once: held until the body came", r.stage() == Stage::Open && r.HoldsWake(c));
+    a = r.Update(c, At(6000, true));
+    Check("swap: Rise at once: then done", r.stage() == Stage::Done && !a.ask);
+    // A start whose own body change is under way: the page after it.
+    Moment w;
+    w.Update(c, At(0, false));
+    w.Update(c, At(100, true));
+    s = At(200, true);
+    s.bodySwap = true;
+    a = w.Update(c, s);
+    Check("swap: before the page: it waits", w.stage() == Stage::Wait && !a.ask);
+    a = w.Update(c, At(5000, true));
+    Check("swap: before the page: asked after it", a.ask && w.asks() == 1);
+}
+
 void TestOffAndWake() {
     const Config off = Parse("off", true);
     const Config on = Parse("", true);
@@ -253,6 +309,7 @@ int main() {
     TestParse();
     TestMoment();
     TestAsks();
+    TestBodySwap();
     TestOffAndWake();
     TestTestWord();
     TestPage();

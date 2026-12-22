@@ -43,6 +43,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [GRASS-TOUCH.md](GRASS-TOUCH.md): grass that bends away from Jin's body and hands.
 - [GAME-DEPTH-PLAN.md](GAME-DEPTH-PLAN.md): the game's depth for the mod's meshes.
 - [GADGET-RENDER-PLAN.md](GADGET-RENDER-PLAN.md): plan: gadgets shaded by the game.
+- [MESH-CUT.md](MESH-CUT.md): whole-body slicing, the geometry: a skinned body split by a plane, caps, pieces.
 - [XR-PIPELINE.md](XR-PIPELINE.md): historical: the first OpenXR session.
 
 ## Camera and view
@@ -82,6 +83,9 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [DECAPITATION.md](DECAPITATION.md): research: the head off on a neck kill (own head, the game's head row, a flying head).
 - [RAGDOLL.md](RAGDOLL.md): deaths and the ragdoll.
 - [LIVE-RAGDOLL.md](LIVE-RAGDOLL.md): a living enemy knocked down by a hard punch.
+- [OWN-KILLS.md](OWN-KILLS.md): our own deaths shaped from the blow, beside the game's kills (stage 1 on, 🧪).
+- [BODY-PIECES.md](BODY-PIECES.md): a body cut into pieces: the physics (the split, the motion, rest, reading a stroke into a cut). Not wired in.
+- [CORPSE-LIFETIME.md](CORPSE-LIFETIME.md): what takes a dead person away and when, the ways to hold or outlive him, and the probe (`corpse_probe.txt`).
 - [CHALLENGE.md](CHALLENGE.md): the challenge and the chain-slash, which replace the standoffs.
 - [COMBAT-ENTRY-FX.md](COMBAT-ENTRY-FX.md): the fight-start effect in VR.
 - [STANDOFF-PLAN.md](STANDOFF-PLAN.md), [STANDOFF-STATUS.md](STANDOFF-STATUS.md): retired: the scripted standoff.

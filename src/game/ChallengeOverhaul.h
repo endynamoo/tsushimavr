@@ -5,9 +5,9 @@
 // ChallengeGame.cpp ties it to the game, FortressReactGame.cpp makes the Oni wave, and
 // docs/CHALLENGE.md is the player's page.
 //
-//   1. The war horn: raise the scabbard or the sword over your head, or rest the thumb on the
-//      thumb rest (the challenge's own gesture), then CLAP (the two controllers meet fast; no
-//      microphone, owner rule). Every enemy within `horn` m hears it: the game's own alarm on
+//   1. The war horn: put the horn to your lips: a free hand (not the katana's) held at the mouth
+//      for a second, the other hand away (no microphone, owner rule). It sounds (JutsuSynth.h
+//      Sound::WarHorn). Every enemy within `horn` m hears it: the game's own alarm on
 //      every encounter there (its setter, as ENSURE_ALARMED calls it) and the game's own spotting
 //      for a while, so the camps near come at you.
 //   5. The challenge calls the Oni: a challenge started inside a fortified place (fortress_react
@@ -23,6 +23,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/AlarmHold.h"
+
 namespace tsv::challenge {
 
 // --- 1. The war horn -------------------------------------------------------------------------------
@@ -34,41 +36,136 @@ inline constexpr uint64_t kHornEveryDefaultMs = 30000;  // one horn this often a
 inline constexpr uint64_t kHornEveryLeastMs = 5000;
 inline constexpr uint64_t kHornEveryMostMs = 600000;
 inline constexpr uint64_t kHornHearMs = 20000;  // the game's spotting forced this long after
-// The raise: the hand that holds the scabbard or the katana this far over the head (cm), held
-// this long. The arming (a raise or the thumb rest) waits this long for the clap.
-inline constexpr float kRaiseOverHeadCm = 5.0f;
-inline constexpr uint64_t kRaiseHoldMs = 250;
-inline constexpr uint64_t kArmMs = 4000;
-// The clap: the two controllers (their grip poses, which stop some 10 cm apart when the palms
-// meet) come within kClapCm, closing at kClapSpeed cm/s at least in the last kClapLookMs, after
-// they were kApartCm apart or more within the last second. Both triggers held is the VR menu's
-// clap (VrMenu.h), never the horn's.
-inline constexpr float kClapCm = 18.0f;
-inline constexpr float kApartCm = 30.0f;
-inline constexpr float kClapSpeed = 120.0f;
-inline constexpr uint64_t kClapLookMs = 200;
-inline constexpr uint64_t kApartLookMs = 1000;
+// The blow (2026-12-21, fix/war-horn; it replaced the raise over the head and the clap, which fired
+// by accident in fights: bout 377 13:08:12 and 13:13:42, a high swing armed it and the hands
+// meeting on a two-handed grip blew it; bout 405: armed 11 times, blown 4).
+// A horn is blown by putting it to the lips: a FREE hand (not the one holding the drawn katana)
+// held at the mouth, the other hand away from it (not a two-handed grip), for kBlowHoldMs. The hand
+// is at the mouth when, in the headset's own frame (OpenXR: x right, y up, -z forward; the head's
+// point is between the eyes), it is kLipsDownLeastCm..kLipsDownMostCm under the eyes,
+// kLipsForwardLeastCm..kLipsForwardMostCm in front of them and within kLipsSideCm of the middle:
+// in front of the chin, under the headset's front (a hand on the headset is at the eyes' height:
+// not counted). Held kLipsSettleMs it is ARMED (a light tick: keep it there); held kBlowHoldMs it
+// is BLOWN. Lowered before that: lapsed. Once blown (or too soon), the hand must leave the mouth
+// before the next.
+inline constexpr float kLipsDownLeastCm = 4.0f;
+inline constexpr float kLipsDownMostCm = 22.0f;
+inline constexpr float kLipsForwardLeastCm = 3.0f;
+inline constexpr float kLipsForwardMostCm = 25.0f;
+inline constexpr float kLipsSideCm = 12.0f;
+inline constexpr float kApartCm = 30.0f;        // the other hand at least this far: no two-handed grip
+inline constexpr uint64_t kLipsSettleMs = 200;  // a swing passes the mouth in well under this
+inline constexpr uint64_t kBlowHoldMs = 1000;   // at the mouth this long (from the first image): blown
+// The holding hand's thumb brushing its rest or stick: shorter than this the horn stays (it neither arms
+// nor blows meanwhile); longer, it is the horse call's whistle and the horn ends. Two slow images under
+// the whistle's own dwell (HorseCall.h kDwellMs), so a touch long enough to call the horse always ends
+// the horn first and one gesture never does both.
+inline constexpr uint64_t kThumbTouchMs = 75;
 
-enum class Armed : uint8_t { None, Raise, ThumbRest };
+// Where a hand is against the head, in the head's frame (cm): x right, y up, z forward.
+// `hand` and `head` stage metres (y up), `q` the head's orientation (x, y, z, w; OpenXR).
+inline void InHeadFrame(const float hand[3], const float head[3], const float q[4], float out[3]) {
+    const float v[3] = {hand[0] - head[0], hand[1] - head[1], hand[2] - head[2]};
+    // The inverse rotation: the conjugate (-x, -y, -z, w) of a unit quaternion.
+    float len = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (!(len > 1e-6f)) len = 1.0f;
+    const float x = -q[0] / len, y = -q[1] / len, z = -q[2] / len, w = q[3] / len;
+    // v' = v + w t + (q x t), t = 2 (q x v)
+    const float t[3] = {2.0f * (y * v[2] - z * v[1]), 2.0f * (z * v[0] - x * v[2]), 2.0f * (x * v[1] - y * v[0])};
+    const float r[3] = {v[0] + w * t[0] + (y * t[2] - z * t[1]), v[1] + w * t[1] + (z * t[0] - x * t[2]),
+                        v[2] + w * t[2] + (x * t[1] - y * t[0])};
+    out[0] = r[0] * 100.0f;
+    out[1] = r[1] * 100.0f;
+    out[2] = -r[2] * 100.0f;  // OpenXR's forward is -z
+}
 
-inline const char* ArmedName(Armed a) {
-    switch (a) {
-        case Armed::None: return "nothing";
-        case Armed::Raise: return "the scabbard or the sword raised over the head";
-        case Armed::ThumbRest: return "the thumb on the thumb rest";
+// The hand at the mouth (see the blow above).
+inline bool AtLips(const float hand[3], const float head[3], const float q[4]) {
+    float p[3];
+    InHeadFrame(hand, head, q, p);
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
+    const float down = -p[1];
+    return down >= kLipsDownLeastCm && down <= kLipsDownMostCm && p[2] >= kLipsForwardLeastCm &&
+           p[2] <= kLipsForwardMostCm && std::fabs(p[0]) <= kLipsSideCm;
+}
+
+// The poses of one image, for HornHand.
+struct HornPose {
+    bool headKnown = false;
+    float head[3] = {};
+    float headQ[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    bool known[2] = {false, false};
+    float hand[2][3] = {};
+    int katanaSide = -1;  // the hand holding the drawn katana (0 left, 1 right), -1 none
+    // 2026-12-21 (the coordinator's review: the horse call's whistle and the gourd's drink are at the
+    // mouth too): the hand must hold nothing (CameraProbe.h HandFree: no weapon, scabbard, gadget,
+    // pull or rein; a gourd held to drink is not a horn) and its thumb must be OFF its rest or stick
+    // (the whistle is the thumb on it at the mouth). `heldOff`: the gesture guard (GestureGuard.h
+    // Gesture::Horn) says the clap, a seal or the whistle has the hands.
+    bool free[2] = {true, true};
+    bool thumbDown[2] = {false, false};
+    bool heldOff = false;
+};
+
+// Why no hand blows the horn on this image (for the log and the tests).
+enum class NoHorn : uint8_t { None, NotTracked, NotAtLips, KatanaHand, HandsTogether, Holding, ThumbDown, HeldOff };
+
+inline const char* NoHornName(NoHorn n) {
+    switch (n) {
+        case NoHorn::None: return "a free hand at the mouth";
+        case NoHorn::NotTracked: return "the head or a hand not tracked";
+        case NoHorn::NotAtLips: return "no hand at the mouth";
+        case NoHorn::KatanaHand: return "only the katana's hand at the mouth";
+        case NoHorn::HandsTogether: return "the hands together (a two-handed grip)";
+        case NoHorn::Holding: return "the hand at the mouth holds something (a gadget, the gourd, a weapon)";
+        case NoHorn::ThumbDown: return "the thumb on its rest (the horse call's whistle)";
+        case NoHorn::HeldOff: return "the gesture guard: the clap, a seal or the whistle has the hands";
     }
     return "?";
 }
 
+// The hand that holds the horn to the lips on this image (0 left, 1 right), or -1 and why not:
+// both hands and the head tracked, a hand at the mouth that is not the katana's, holds nothing and
+// has its thumb off the rest, the other hand kApartCm away or more, and the gesture guard not
+// holding it off. `holding`: the hand already holding the horn (WarHorn::holding()): the guard
+// never takes it away (whichever began first keeps the hands), and its thumb going down is
+// WarHorn's to judge (HornInput::thumb).
+inline int HornHand(const HornPose& p, NoHorn* why = nullptr, int holding = -1) {
+    NoHorn no = NoHorn::NotAtLips;
+    int hand = -1;
+    if (!p.headKnown || !p.known[0] || !p.known[1]) {
+        no = NoHorn::NotTracked;
+    } else {
+        const float d[3] = {p.hand[0][0] - p.hand[1][0], p.hand[0][1] - p.hand[1][1], p.hand[0][2] - p.hand[1][2]};
+        const float apart = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * 100.0f;
+        for (int k = 0; k < 2 && hand < 0; ++k) {
+            if (!AtLips(p.hand[k], p.head, p.headQ)) continue;
+            if (k == p.katanaSide) {
+                if (no == NoHorn::NotAtLips) no = NoHorn::KatanaHand;  // a grip's reason comes first
+            } else if (!(apart >= kApartCm)) {
+                no = NoHorn::HandsTogether;
+            } else if (!p.free[k]) {
+                no = NoHorn::Holding;
+            } else if (p.thumbDown[k] && k != holding) {  // held already: WarHorn's to judge (kThumbTouchMs)
+                no = NoHorn::ThumbDown;
+            } else if (p.heldOff && k != holding) {
+                no = NoHorn::HeldOff;
+            } else {
+                hand = k;
+                no = NoHorn::None;
+            }
+        }
+    }
+    if (why) *why = no;
+    return hand;
+}
+
 struct HornInput {
-    uint64_t now = 0;        // ms
-    bool on = true;          // `horn` not off
+    uint64_t now = 0;      // ms
+    bool on = true;        // `horn` not off
     uint64_t everyMs = kHornEveryDefaultMs;
-    bool handsKnown = false; // both controllers tracked
-    float apartCm = 0.0f;    // the controllers' distance, cm
-    bool raised = false;     // a hand holding the scabbard or the katana over the head
-    bool thumbRest = false;  // the challenge's thumb-rest gesture fired on this image
-    bool bothTriggers = false;  // the VR menu's clap (both triggers held): not the horn's
+    int hand = -1;         // HornHand's: the hand at the lips this image, -1 none
+    bool thumb = false;    // that hand's thumb is down (its rest or its stick)
 };
 
 enum class HornEvent : uint8_t { None, Armed, Blown, TooSoon, Lapsed };
@@ -79,16 +176,17 @@ inline const char* HornEventName(HornEvent e) {
         case HornEvent::Armed: return "armed";
         case HornEvent::Blown: return "BLOWN";
         case HornEvent::TooSoon: return "too soon";
-        case HornEvent::Lapsed: return "no clap in time";
+        case HornEvent::Lapsed: return "lowered too soon";
     }
     return "?";
 }
 
 struct HornOutput {
     HornEvent event = HornEvent::None;
-    Armed by = Armed::None;
-    float closing = 0.0f;  // cm/s, with Blown or TooSoon: the clap's fastest closing
+    int hand = -1;         // the hand at the lips
+    uint64_t heldMs = 0;   // how long it was held there
     uint64_t waitMs = 0;   // with TooSoon: how long until the next horn
+    bool thumb = false;    // with Lapsed: the thumb went down (the horse call), not the hand
 };
 
 class WarHorn {
@@ -99,56 +197,48 @@ public:
             *this = WarHorn();
             return out;
         }
-        // The raise, held a beat.
-        if (in.raised) {
-            if (!raisedAt_) raisedAt_ = in.now ? in.now : 1;
-        } else {
-            raisedAt_ = 0;
+        const bool at = in.hand == 0 || in.hand == 1;
+        const bool same = at && lipsAt_ && in.hand == hand_;
+        // The thumb down: a brush leaves the horn as it is (not armed, not blown on these images); a
+        // touch that stays is the horse call's, and the horn ends.
+        if (!same || !in.thumb) {
+            thumbAt_ = 0;
+        } else if (!thumbAt_) {
+            thumbAt_ = in.now ? in.now : 1;
         }
-        const bool raiseHeld = raisedAt_ && in.now - raisedAt_ >= kRaiseHoldMs;
-        const Armed now = in.thumbRest ? Armed::ThumbRest : raiseHeld ? Armed::Raise : Armed::None;
-        if (now != Armed::None) {
-            if (by_ == Armed::None) {
-                out.event = HornEvent::Armed;
-                out.by = now;
+        const bool whistle = thumbAt_ && in.now - thumbAt_ >= kThumbTouchMs;
+        if (!at || whistle || (lipsAt_ && in.hand != hand_)) {
+            // Lowered (or the other hand now): a hold armed and not blown lapses.
+            if (armed_ && !spent_) {
+                out.event = HornEvent::Lapsed;
+                out.hand = hand_;
+                out.heldMs = lastAt_ - lipsAt_;
+                out.thumb = whistle;
             }
-            by_ = now;
-            armedAt_ = in.now;  // re-armed while it is held
+            lipsAt_ = 0;
+            thumbAt_ = 0;
+            armed_ = spent_ = false;
+            hand_ = -1;
+            if (!at || whistle) return out;
         }
-        // The hands: the closing speed and when they were last apart.
-        float closing = 0.0f;
-        if (in.handsKnown && std::isfinite(in.apartCm)) {
-            if (lastKnown_ && in.now > lastAt_) {
-                closing = (lastCm_ - in.apartCm) * 1000.0f / static_cast<float>(in.now - lastAt_);
-            }
-            if (closing > peak_ || in.now - peakAt_ > kClapLookMs) {
-                peak_ = closing > 0.0f ? closing : 0.0f;
-                peakAt_ = in.now;
-            }
-            if (in.apartCm >= kApartCm) apartAt_ = in.now ? in.now : 1;
-            lastCm_ = in.apartCm;
-            lastAt_ = in.now;
-            lastKnown_ = true;
-        } else {
-            lastKnown_ = false;
-            peak_ = 0.0f;
+        if (!lipsAt_) {
+            lipsAt_ = in.now ? in.now : 1;
+            hand_ = in.hand;
         }
-        if (by_ == Armed::None) return out;
-        if (in.now - armedAt_ > kArmMs) {
-            out.event = HornEvent::Lapsed;
-            out.by = by_;
-            by_ = Armed::None;
+        lastAt_ = in.now;
+        if (spent_ || thumbAt_) return out;
+        const uint64_t held = in.now - lipsAt_;
+        if (!armed_ && held >= kLipsSettleMs) {
+            armed_ = true;
+            out.event = HornEvent::Armed;
+            out.hand = hand_;
+            out.heldMs = held;
             return out;
         }
-        const bool met = in.handsKnown && in.apartCm <= kClapCm;
-        const bool wasApart = apartAt_ && in.now - apartAt_ <= kApartLookMs;
-        const bool fast = peak_ >= kClapSpeed && in.now - peakAt_ <= kClapLookMs;
-        if (met && wasApart && fast && !in.bothTriggers) {
-            out.by = by_;
-            out.closing = peak_;
-            by_ = Armed::None;
-            apartAt_ = 0;
-            peak_ = 0.0f;
+        if (armed_ && held >= kBlowHoldMs) {
+            spent_ = true;
+            out.hand = hand_;
+            out.heldMs = held;
             if (blownAt_ && in.now - blownAt_ < in.everyMs) {
                 out.event = HornEvent::TooSoon;
                 out.waitMs = in.everyMs - (in.now - blownAt_);
@@ -159,27 +249,57 @@ public:
         }
         return out;
     }
-    Armed armed() const { return by_; }
+    bool armed() const { return armed_ && !spent_; }
+    // The hand at the lips now (from the first image there, armed or not), -1 none.
+    int holding() const { return lipsAt_ ? hand_ : -1; }
 
 private:
-    Armed by_ = Armed::None;
-    uint64_t armedAt_ = 0;
-    uint64_t raisedAt_ = 0;
-    uint64_t apartAt_ = 0;
-    uint64_t blownAt_ = 0;
-    float lastCm_ = 0.0f;
+    uint64_t lipsAt_ = 0;
     uint64_t lastAt_ = 0;
-    bool lastKnown_ = false;
-    float peak_ = 0.0f;
-    uint64_t peakAt_ = 0;
+    uint64_t blownAt_ = 0;
+    uint64_t thumbAt_ = 0;  // the holding hand's thumb down since, 0 up
+    int hand_ = -1;
+    bool armed_ = false;
+    bool spent_ = false;
 };
 
-// The raise: `hand` (the controller, stage metres, y up) over `head` (the headset) by
-// kRaiseOverHeadCm or more.
-inline bool RaisedOverHead(const float hand[3], const float head[3]) {
-    const float over = (hand[1] - head[1]) * 100.0f;
-    return std::isfinite(over) && over >= kRaiseOverHeadCm;
-}
+// The alarm held (2026-12-21): after a blow the horn writes its alarm again every kHornHoldEveryMs
+// for kHornHearMs (as long as the forced spotting), and says how often it had fallen back. The game
+// puts back an Alarmed nobody there backs (bout 407), but leaves the horn's Critical (AlarmHold.h),
+// so "raised again 0 time(s)" is what its line should say. The game's thread asks Due each image;
+// End is true once, on the first image after the hold.
+//
+// The hold is the fight's it was blown in (2026-12-22): Stops ends it when the world changes (a death,
+// the respawn, a load, the title: core/GameWrite.h's world generation) or play is left (a cutscene, a
+// menu) for kHornAwayMs, so nothing is alarmed at the respawn or in the next save. Under that nothing
+// is written either: a finisher's camera is out of play for a moment and must not end it.
+inline constexpr uint64_t kHornHoldEveryMs = 1000;
+inline constexpr uint64_t kHornAwayMs = 1500;
+enum class HornStop : uint8_t { None, World, Away };
+
+class HornHold : public alarmhold::WriteHold {
+public:
+    constexpr HornHold() : WriteHold(kHornHoldEveryMs, kHornHearMs) {}
+    void Start(uint64_t now, uint32_t world = 0) {
+        WriteHold::Start(now);
+        playAt_ = now ? now : 1;
+        world_ = world;
+    }
+    // Each image, before Due and End: whether the hold ends now (told once), and why. `inPlay`: a play
+    // image; `world`: the world's generation now.
+    HornStop Stops(uint64_t now, bool inPlay, uint32_t world) {
+        if (!Holding(now)) return HornStop::None;  // not blown, or over by itself (End says so)
+        const bool away = now - playAt_ >= kHornAwayMs;  // a gap in the images counts too
+        if (inPlay) playAt_ = now;
+        const HornStop why = world != world_ ? HornStop::World : away ? HornStop::Away : HornStop::None;
+        if (why != HornStop::None) Stop();
+        return why;
+    }
+
+private:
+    uint64_t playAt_ = 0;  // the last play image
+    uint32_t world_ = 0;   // the world it was blown in
+};
 
 // --- 5. The Oni wave ------------------------------------------------------------------------------
 

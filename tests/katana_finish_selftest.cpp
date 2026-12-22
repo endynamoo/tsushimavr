@@ -285,6 +285,26 @@ void Words() {
 }  // namespace
 
 // The air dash: the kills from above alone, the plunge one of them, and never the same twice running.
+// The standoff strike the game takes and never lands (bouts 350 to 409: 0 of 4) is never asked, on any
+// stroke; its name stays known for the log.
+void TestNeverLands() {
+    Picker p(4242);
+    bool asked = false, other = false;
+    for (int i = 0; i < 400; ++i) {
+        Context c;
+        c.stroke = static_cast<uint8_t>(i % 32);
+        const Order o = p.Next(c, Blade::Katana);
+        for (int k = 0; k < o.count; ++k) {
+            asked = asked || o.kill[k]->key == kNeverLands;
+            other = other || o.kill[k]->key == kNeverLands + 1;
+        }
+        if (o.count > 0) p.Answered(o.kill[0]->key, true);
+    }
+    Check("never lands: standoff_attack_1 is never asked", !asked);
+    Check("never lands: the other standoff strikes still are", other);
+    Check("never lands: its name is still known", std::strcmp(NameOf(kNeverLands), "standoff_attack_1") == 0);
+}
+
 void TestAir() {
     Context c;
     c.air = true;
@@ -316,6 +336,7 @@ void TestAir() {
 }
 
 int main() {
+    TestNeverLands();
     TestAir();
     Catalogue();
     Variety();

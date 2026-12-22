@@ -24,9 +24,12 @@
 #include "game/DeathProbe.h"
 #include "game/GashGame.h"  // a slash on a corpse: the game's blood along it
 #include "game/GroundRay.h"
+#include "game/KillShape.h"  // how a man killed by the player's blade dies
 #include "game/LiveRagdoll.h"
 #include "game/RagdollAlive.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
+#include "game/OverrunGame.h"    // LastView
+#include "game/SliceKillGame.h"  // slice.txt `kill`: his body cut by the player's strokes
 #include "game/RigMapGame.h"  // HisNamesFor: his names while the heroine's model is worn
 #include "game/Suffering.h"
 #include "game/SufferingGame.h"
@@ -224,6 +227,7 @@ enum class State : uint8_t { Free, Armed, Running, Released };
 struct alignas(64) Slot {
     std::atomic<uintptr_t> output{0};  // the corpse's job output (palette + 0x40), 0 free
     std::atomic<bool> giveBack{false};  // the camera says: stop writing
+    std::atomic<bool> gone{false};      // OnTakenFromWorld: `output` is 0 already, the camera lets go of the rest
     std::mutex lock;  // all below
     // Set when armed (the camera).
     State state = State::Free;
@@ -242,6 +246,20 @@ struct alignas(64) Slot {
     // The dramatic death (RagdollAlive.h DeathKick): the spin goes in at Init with the throw (in
     // blow.throwV) and the blow's push at the point times kick.pointScale.
     alive::Kick kick{};
+    // How he dies, killed by the player's own blade (KillShape.h, ragdoll.txt `acts`). Set when armed:
+    // `wanted`, and what the choice needs; the first jobs choose it (his pose is the hook's) and play it.
+    // The camera update says it (`said`), never the job.
+    struct Shaped {
+        bool wanted = false;
+        bool thrust = false, heavy = false, headless = false, legless = false;
+        Vec3 striker;  // where the player stood, world m
+        const char* via = "";
+        killshape::Met met;
+        killshape::Plan plan;
+        killshape::Player player;
+        const char* no = nullptr;  // wanted, but he dies as before: why
+        bool judged = false, said = false;
+    } death;
     // Touches waiting for the next job (the camera's, RagdollAlive.h): world m and N s, per body.
     Vec3 touchJ[kBodies], touchAt[kBodies];
     bool touched = false;
@@ -285,8 +303,19 @@ struct alignas(64) Slot {
     bool whySaid = false;
     char tree[320] = "";
     bool treeSaid = false;
+    // slice.txt `kill` (SliceKillGame.h): he may be cut in pieces, or is; null: not.
+    slicekill::Man* cut = nullptr;
 };
 Slot g_slots[kMostLive];
+bool IsFree(const Slot& s) {
+    return !s.output.load(std::memory_order_acquire) && !s.gone.load(std::memory_order_acquire);
+}
+
+// The choice of acts: one for all (never one of the last two, whoever dies), so it is locked: the pose
+// jobs run on several threads. Held for the roll only, inside a slot's lock, never the other way round.
+std::mutex g_actsLock;
+killshape::Picker g_acts{static_cast<uint32_t>(
+    std::chrono::steady_clock::now().time_since_epoch().count())};
 std::atomic<int> g_live{0};
 
 // The census (every 10 s, RagdollAlive.h): the solver's time on the pose jobs, the camera's touch
@@ -319,8 +348,20 @@ struct Track {
     double lastCut = -1e9;
     double lastWakeSaid = -1e9;
     double lastHit = -1e9;  // corpse_hits.txt: his last hit (CorpseHit.h Judge's gap)
+    double cutWait = 0.0;   // slice.txt `kill`: since when he waits for a place among those who take cuts; 0: not
 };
 Track g_tracks[kMostLive];
+static_assert(kMostLive == kMostOrdinary + slicekill::kMostInPieces);
+// The ragdolls that count for ragdoll.txt `max`: all but the bodies in pieces.
+int Ordinary() {
+    int n = 0;
+    for (Slot& s : g_slots) {
+        if (!s.output.load(std::memory_order_acquire)) continue;
+        std::lock_guard guard(s.lock);
+        n += s.cut && s.cut->body.sliced() ? 0 : 1;
+    }
+    return n;
+}
 
 struct HitSeen {
     dismember::Blow blow;
@@ -360,9 +401,9 @@ void TakeLive(const Pending& p, const Switch& sw, uintptr_t jin, uintptr_t ignor
     if (!why && (!ReadValue(person + kPalette, &palette) || palette < 0x10000)) why = SkipName(Skip::NoRig);
     int si = -1;
     for (int i = 0; i < kMostLive && si < 0 && !why; ++i) {
-        if (!g_slots[i].output.load(std::memory_order_acquire)) si = i;
+        if (IsFree(g_slots[i])) si = i;
     }
-    if (!why && (si < 0 || g_live.load(std::memory_order_relaxed) >= sw.most)) why = SkipName(Skip::Full);
+    if (!why && (si < 0 || Ordinary() >= sw.most)) why = SkipName(Skip::Full);
     if (why) {
         Log("%s: %llX LIVE (a head punch): NOT taken, %s; his reaction plays alone", kSwitchName,
             static_cast<unsigned long long>(person), why);
@@ -388,7 +429,7 @@ Watched g_watched[64];
 uint64_t g_lastScan = 0;
 Mode g_lastMode = Mode::Off;
 
-void Release(int i, const char* why) {
+void ReleaseSlot(int i, const char* why) {
     tsv::heapwatch::Event("ragdoll: released");
     Slot& s = g_slots[i];
     std::lock_guard guard(s.lock);
@@ -412,6 +453,37 @@ void Release(int i, const char* why) {
     s.shaped = false;
     s.touched = false;
     s.kicked = false;
+}
+
+// He is cut no more (the camera): his pieces are let go; a corpse not yet in pieces is as any other from here.
+void EndCut(int i, const char* why) {
+    Slot& s = g_slots[i];
+    slicekill::Man* m = nullptr;
+    {
+        std::lock_guard guard(s.lock);
+        m = s.cut;
+        s.cut = nullptr;
+    }
+    slicekill::End(m, why);
+}
+// He is in pieces: no longer the ragdoll's to hand back to the game.
+bool InPieces(Slot& s) {
+    std::lock_guard guard(s.lock);
+    return s.cut && s.cut->body.sliced();
+}
+void Release(int i, const char* why) {
+    ReleaseSlot(i, why);  // the pose jobs let go of him first
+    EndCut(i, why);
+}
+// Those the game took since the last image (OnTakenFromWorld), before a slot is looked for.
+void ReleaseGone() {
+    for (int i = 0; i < kMostLive; ++i) {
+        if (!g_slots[i].gone.load(std::memory_order_acquire)) continue;
+        ++g_census.back;
+        std::snprintf(g_census.lastBack, sizeof(g_census.lastBack), "the game took him out of the world");
+        Release(i, "the game took him out of the world (its own notice)");
+        g_slots[i].gone.store(false, std::memory_order_release);
+    }
 }
 
 // Ground rays (the camera update, where the game casts).
@@ -445,7 +517,7 @@ SlotView ViewOf(int i, uintptr_t jin) {
         v.asleep = s.asleep;
         v.judged = s.treeTried;
         v.writes = s.sw.mode == Mode::On && s.treeOk;
-        v.leaving = s.leaving;
+        v.leaving = s.leaving || (s.cut && s.cut->body.sliced());  // a man in pieces is never handed back
         who = s.person;
     }
     v.start = g_tracks[i].start;
@@ -461,6 +533,7 @@ SlotView ViewOf(int i, uintptr_t jin) {
 void BeginLeaving(int i, const char* why, float distanceCm) {
     Slot& s = g_slots[i];
     uintptr_t who = 0;
+    EndCut(i, "he goes back to the game");
     {
         std::lock_guard guard(s.lock);
         if (s.leaving) return;
@@ -468,6 +541,7 @@ void BeginLeaving(int i, const char* why, float distanceCm) {
         s.backAt = Seconds();
         who = s.person;
     }
+    g_tracks[i].cutWait = 0.0;
     ++g_census.backNear;
     Log("%s: %llX goes back to the game over %.1f s (%s, %.0f cm from Jin): its slot goes to a new death",
         kSwitchName, static_cast<unsigned long long>(who), static_cast<double>(suffering::kBackSeconds), why,
@@ -479,6 +553,102 @@ bool AnyLeaving() {
         if (s.output.load(std::memory_order_acquire) && s.leaving) return true;
     }
     return false;
+}
+
+// slice.txt `kill`: every body that may be cut or is, as SliceKill.h MakeRoom sees it (by slot).
+void Seats(slicekill::Seat out[kMostLive]) {
+    float eye[3], yaw = 0.0f;
+    const bool view = overrun::LastView(eye, &yaw);
+    for (int i = 0; i < kMostLive; ++i) {
+        slicekill::Seat& e = out[i] = slicekill::Seat{};
+        Slot& s = g_slots[i];
+        slicekill::Man* m = nullptr;
+        float at[3];
+        {
+            std::lock_guard guard(s.lock);
+            m = s.cut;
+            if (!m) continue;
+            e.cut = m->body.sliced();
+            e.asleep = m->apart && s.asleep;
+            std::memcpy(at, s.ragPelvis, sizeof(at));
+        }
+        e.start = g_tracks[i].start;
+        if (view && std::isfinite(at[0] + at[1] + at[2])) {
+            e.distance = Apart(at, eye);
+            e.behind = (at[0] - eye[0]) * std::cos(yaw) + (at[1] - eye[1]) * std::sin(yaw) < 0.0f;
+        }
+        slicekill::SeatOf(*m, &e);
+    }
+}
+unsigned long long WhoIs(int slot) { return slot < 0 ? 0ull : static_cast<unsigned long long>(g_slots[slot].person); }
+
+// The corpse in slot `si` gets a place among those who take cuts, and room is made for it. Do::Open: he has it;
+// Do::Wait: not yet (`who`: the body in the way, or -1: our worker still has the last ones).
+slicekill::Move OpenNow(int si, bool late) {
+    using slicekill::Do;
+    Slot& s = g_slots[si];
+    slicekill::Seat seats[kMostLive];
+    slicekill::Move move;
+    for (int step = 0; step <= 2 * kMostLive; ++step) {
+        Seats(seats);
+        move = slicekill::MakeRoom(seats, kMostLive, slicekill::MostOpen(), slicekill::kMostInPieces);
+        if (move.what == Do::Settle) {
+            if (!slicekill::Settle(*g_slots[move.who].cut, "a new kill needs his place, and he is the oldest that lies still")) {
+                return {Do::Wait, move.who};
+            }
+        } else if (move.what == Do::GiveUp) {
+            EndCut(move.who, "a new kill took his place, and nobody had cut him");
+        } else if (move.what == Do::LetGo) {
+            char why[200];
+            std::snprintf(why, sizeof(why), "a new kill needs a place, and of those who settled he is seen least: %.0f cm from the camera%s",
+                          seats[move.who].distance, seats[move.who].behind ? ", behind the player" : "");
+            Log("slice kill: %llX is LET GO, he is drawn whole again: %s", WhoIs(move.who), why);
+            g_slots[move.who].giveBack.store(true, std::memory_order_relaxed);
+            Release(move.who, why);
+        } else {
+            break;
+        }
+    }
+    if (move.what != Do::Open) return {Do::Wait, move.who};
+    char why[160] = "";
+    slicekill::Man* m = slicekill::Claim(s.person, late, why, sizeof(why));
+    if (!m) return {Do::Wait, -1};  // our worker still has the last ones
+    std::lock_guard guard(s.lock);
+    s.cut = m;
+    return move;
+}
+
+// A man the player killed (`by`; null: not) may be cut from now on.
+void OpenForCuts(int si, const Switch& sw, const char* by) {
+    if (!slicekill::On() || !by || sw.mode != Mode::On) return;
+    const auto who = static_cast<unsigned long long>(g_slots[si].person);
+    const slicekill::Move r = OpenNow(si, false);
+    if (r.what == slicekill::Do::Open) {
+        Log("slice kill: %llX killed by %s: his body is opened for cuts", who, by);
+        return;
+    }
+    g_tracks[si].cutWait = Seconds();
+    Log("slice kill: %llX killed by %s: NOT opened yet, he waits up to %.0f s for a place (%d men take cuts and none of them lies "
+        "still; %llX is the longest without a cut)",
+        who, by, slicekill::kWaitForRoomS, slicekill::Open(), WhoIs(r.who));
+}
+
+// The one who waits the longest, each image.
+void OpenWaiting(double now) {
+    int si = -1;
+    for (int i = 0; i < kMostLive; ++i) {
+        const double since = g_tracks[i].cutWait;
+        if (since > 0.0 && (si < 0 || since < g_tracks[si].cutWait)) si = i;
+    }
+    if (si < 0) return;
+    Track& t = g_tracks[si];
+    const double waited = now - t.cutWait;
+    const char* no = !slicekill::On() ? "slice.txt says off" : waited > slicekill::kWaitForRoomS ? "no body came to rest in time" : nullptr;
+    if (no || OpenNow(si, true).what == slicekill::Do::Open) {
+        t.cutWait = 0.0;
+        Log("slice kill: %llX waited %.1f s for a place: %s%s", WhoIs(si), waited, no ? no : "his body is opened for cuts now",
+            no ? "; NOT opened, his death is as before" : " (the stroke that killed him is not read any more)");
+    }
 }
 
 enum class Armed : uint8_t { Taken, Refused, WaitSlot, WaitFinisher };
@@ -505,7 +675,7 @@ Armed Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch
     float place[3] = {}, jinPlace[3] = {};
     const bool placed = Read(person + kPlace, place, sizeof(place));
     d.distance = placed && jin && Read(jin + kPlace, jinPlace, sizeof(jinPlace)) ? Apart(place, jinPlace) : NAN;
-    d.live = g_live.load(std::memory_order_relaxed);
+    d.live = Ordinary();
     const uintptr_t finishing = realhit::FinishTarget();
     d.finisher = realhit::Finishing() && (finishing == 0 || finishing == person);
     HitSeen hit{};
@@ -530,7 +700,7 @@ Armed Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch
             char why[160];
             std::snprintf(why, sizeof(why), "%s: its slot went to a new death", pick.why);
             Release(pick.slot, why);
-            d.live = g_live.load(std::memory_order_relaxed);
+            d.live = Ordinary();
         }
     }
     Skip skip = Judge(sw, d);
@@ -551,7 +721,7 @@ Armed Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch
     if (skip == Skip::None && (!ReadValue(person + kPalette, &palette) || palette < 0x10000)) skip = Skip::NoRig;
     int si = -1;
     for (int i = 0; i < kMostLive && si < 0 && skip == Skip::None; ++i) {
-        if (!g_slots[i].output.load(std::memory_order_acquire)) si = i;
+        if (IsFree(g_slots[i])) si = i;
     }
     if (skip == Skip::None && si < 0) skip = Skip::Full;
     if (skip != Skip::None) {
@@ -572,13 +742,29 @@ Armed Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch
     const alive::Kick kick =
         alive::DeathKick(blow, ThrowOf(blow, fromJin, sw.hit) * share, centre, sw.impulse, sw.lift, sw.spin, share);
     blow.throwV = kick.throwV;
+    // Read before the slot opens to the pose jobs (KillShape.h).
+    const bool heavy = realhit::IsBrute(person);
+    const bool headless = dismember::PartOff(person, dismember::Part::Head);
+    const bool legless = dismember::PartOff(person, dismember::Part::Leg);
     const bool cast = Take(si, person, *rig, sw, blow, place, placed, ignore, palette, false, Vec3{}, Vec3{});
     Slot& s = g_slots[si];
     {
         std::lock_guard guard(s.lock);
         s.kick = kick;
+        // Only a death by the player's own blade, in time: not a paired kill's victim (taken late, or with
+        // no killing hit of the mod's), not a man who already lay (Suffering.h).
+        Slot::Shaped& a = s.death;
+        a.wanted = sw.acts && !late && step == suffering::Step::Died && hit.tick && hit.blow.killed;
+        a.thrust = hit.blow.thrust;
+        a.heavy = heavy;
+        a.headless = headless;
+        a.legless = legless;
+        a.striker = V3(jinPlace[0], jinPlace[1], jinPlace[2]) * 0.01f;
+        if (!std::isfinite(d.distance)) a.striker.x = NAN;  // not read: he dies as before
+        a.via = hit.blow.via ? hit.blow.via : "";
     }
     if (late) ++g_census.late;
+    OpenForCuts(si, sw, late ? "a finisher" : hit.tick && hit.blow.killed ? "the player's blade" : nullptr);
     Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN%s (%s) on the %u-joint rig; ground %s; "
         "the blow %s; thrown at %.1f m/s (%.1f up), spun at %.1f rad/s, the blow's push x%.2f",
         kSwitchName, static_cast<unsigned long long>(person), from, to, d.distance,
@@ -638,7 +824,7 @@ void StepWaiting(const Switch& sw, uintptr_t jin, uintptr_t ignore, uint64_t tic
             const uintptr_t finishing = realhit::FinishTarget();
             clear = !(realhit::Finishing() && (finishing == 0 || finishing == w.person));
         } else {
-            clear = !AnyLeaving() && g_live.load(std::memory_order_relaxed) < sw.most;
+            clear = !AnyLeaving() && Ordinary() < sw.most;
         }
         if (!clear) w.clearSince = 0;
         else if (!w.clearSince) w.clearSince = tick;
@@ -691,6 +877,7 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.backAt = 0.0;
         s.leaving = false;
         s.kick = alive::Kick{};
+        s.death = Slot::Shaped{};
         s.touched = false;
         s.kicked = false;
         s.kickJ = s.kickAt = Vec3{};
@@ -853,27 +1040,146 @@ void GiveBack(Slot& s, const char* why) {
     std::snprintf(s.why, sizeof(s.why), "%s", why);
 }
 
+// Chooses how he dies, on the job that starts his ragdoll: `local` his pose, `s.anchor` its place. Any
+// doubt: `no` says it, and he dies as before.
+void ChooseAct(Slot& s, const Pose& local) {
+    Slot::Shaped& a = s.death;
+    a.judged = true;
+    if (!a.wanted) return;
+    if (!s.blow.known) {
+        a.no = "the blow's place or motion is not known";
+        return;
+    }
+    if (!Finite(a.striker)) {
+        a.no = "the player's place was not read";
+        return;
+    }
+    a.met = killshape::ReadBlow(local, s.blow.at - s.anchor, s.blow.velocity, a.thrust, a.striker - s.anchor);
+    if (!a.met.known) {
+        a.no = "his pose gives no left and right";
+        return;
+    }
+    a.met.headless = a.headless;
+    a.met.legless = a.legless;
+    std::lock_guard guard(g_actsLock);
+    a.plan = g_acts.Next(a.met, a.heavy, s.sw.act);
+    if (!a.plan.on) a.no = "no act suits the blow";
+}
+
+// The skeleton to the game: `out` over the clip's `anim`. Null, or why not (nothing is written then).
+const char* Put(Slot& s, const Pose& anim, const Pose& out, const float world[16], uint32_t count, uintptr_t joints) {
+    float deltas[kRoles][16];
+    uint32_t have = 0;
+    if (!RoleDeltas(anim, out, world, 0.01f, deltas, &have)) return "the role moves are not finite";
+    ApplyDeltas(s.buf, count, s.owner, deltas, have);
+    const float origin[3] = {0.0f, 0.0f, 0.0f};
+    if (!SaneJoints(s.buf, count, origin, kMostModelCm)) {
+        return "the written pose would not be sane (a NaN, or a joint over 6 m from his root)";
+    }
+    if (!Write(joints, s.buf, static_cast<size_t>(count) * 64)) return "the model pose could not be written";
+    ++s.writes;
+    s.wrote = true;
+    tsv::heapwatch::Event("ragdoll: the pose written (pose job)");
+    std::memcpy(s.writtenPelvis, s.ragPelvis, sizeof(s.ragPelvis));
+    return nullptr;
+}
+
+void NotePelvis(Slot& s, const Pose& anim, const Pose& out) {
+    const Vec3 c = anim.bone[kPelvis].p * 100.0f, r = out.bone[kPelvis].p * 100.0f;
+    s.clipPelvis[0] = c.x;
+    s.clipPelvis[1] = c.y;
+    s.clipPelvis[2] = c.z;
+    s.ragPelvis[0] = r.x;
+    s.ragPelvis[1] = r.y;
+    s.ragPelvis[2] = r.z;
+}
+
+void NoteSim(Slot& s, double took) {
+    ++s.steps;
+    s.simSeconds += took;
+    if (took > s.simMost) s.simMost = took;
+    const uint64_t ns = static_cast<uint64_t>(took * 1e9);
+    g_simNs.fetch_add(ns, std::memory_order_relaxed);
+    uint64_t most = g_simMostNs.load(std::memory_order_relaxed);
+    while (ns > most && !g_simMostNs.compare_exchange_weak(most, ns, std::memory_order_relaxed)) {
+    }
+}
+
+// A man in pieces (SliceKillGame.h): they move by themselves, and his skeleton goes with them (what hangs on it: his
+// weapon, his hat, arrows). Nothing here gives him back: a job that cannot write leaves the clip's skeleton.
+void RunPieces(Slot& s, const Pose& anim, const float world[16], uint32_t count, uintptr_t joints, double wall, float scale) {
+    slicekill::Man& m = *s.cut;
+    if (m.resting && !s.touched && !s.kicked && !s.giveBack.load(std::memory_order_relaxed)) {
+        // Settled and asleep: nothing of his moves. His skeleton is written over the clip's as the last job had it, and
+        // the pieces' poses are still the last frames'.
+        s.time += s.clock.Next(wall, scale, s.sw.stall);
+        NotePelvis(s, anim, m.rest);
+        Put(s, anim, m.rest, world, count, joints);
+        return;
+    }
+    if (s.touched) {
+        for (int b = 0; b < kBodies; ++b) {
+            if (Length(s.touchJ[b]) > 0.0f) slicekill::Push(m, b, s.touchAt[b] - s.anchor, s.touchJ[b]);
+            s.touchJ[b] = s.touchAt[b] = Vec3{};
+        }
+        s.touched = false;
+    }
+    if (s.kicked) {
+        if (s.kickBody >= 0 && Length(s.kickJ) > 0.0f) slicekill::Push(m, s.kickBody, s.kickAt - s.anchor, s.kickJ);
+        s.kickJ = s.kickAt = Vec3{};
+        s.kickBody = -1;
+        s.kicked = false;
+    }
+    const float dt = s.clock.Next(wall, scale, s.sw.stall);
+    const double t0 = Seconds();
+    slicekill::StepApart(m, dt);
+    if (dt > 0.0f) NoteSim(s, Seconds() - t0);
+    for (int b = 0; b < kBodies; ++b) {
+        alive::Shape& sh = s.shape[b];
+        if (!slicekill::Shape(m, b, &sh.a, &sh.b, &sh.radius, &sh.va, &sh.vb, &s.bodyMass[b])) continue;
+        sh.a = sh.a + s.anchor;
+        sh.b = sh.b + s.anchor;
+    }
+    s.time += dt;
+    s.weight = BlendWeight(s.time, s.sw.blendMs);
+    s.asleep = m.body.stats().awake == 0;
+    Pose out;
+    const bool whole = slicekill::Compose(m, anim, s.weight, &out);
+    const char* no = "not asked";
+    if (whole && !s.giveBack.load(std::memory_order_relaxed)) {
+        NotePelvis(s, anim, out);
+        no = Put(s, anim, out, world, count, joints);
+    }
+    slicekill::Show(m, no ? anim : out);  // which skeleton this frame's draws have
+    m.resting = !no && s.asleep && s.weight >= 1.0f && m.settled.load(std::memory_order_acquire);
+    if (m.resting) m.rest = out;
+}
+
 void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     if (s.state != State::Armed && s.state != State::Running) return;
     ++s.jobs;
+    // A man in pieces is never given back for one job's bad read: his pieces stay as the last job left them.
+    const auto giveBack = [&s](const char* why) {
+        if (!s.cut || !s.cut->apart) GiveBack(s, why);
+    };
     uint64_t countField = 0;
     float world[16];
     if (!ReadValue(job + kJobCount, &countField) || !Read(job, world, sizeof(world))) {
-        GiveBack(s, "the job could not be read");
+        giveBack("the job could not be read");
         return;
     }
     const uint32_t count = static_cast<uint32_t>(countField);
     if (count != s.rig.joints || count > kMostRigJoints) {
-        GiveBack(s, "the job's joint count is not the rig's");
+        giveBack("the job's joint count is not the rig's");
         return;
     }
     if (!Read(joints, s.buf, static_cast<size_t>(count) * 64)) {
-        GiveBack(s, "the model pose could not be read");
+        giveBack("the model pose could not be read");
         return;
     }
     Pose anim;
     if (!ReadPose(s.buf, count, world, s.rig, 0.01f, &anim)) {
-        GiveBack(s, "the clip's pose is not readable (a bad matrix or a role)");
+        giveBack("the clip's pose is not readable (a bad matrix or a role)");
         return;
     }
     if (!s.treeTried) {
@@ -892,6 +1198,10 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         ShiftGround(&g, s.anchor * -1.0f);
         return g;
     };
+    if (s.cut && s.state == State::Running && slicekill::GoApart(*s.cut, localGround())) {
+        RunPieces(s, anim, world, count, joints, wall, scale);
+        return;
+    }
     if (s.state == State::Armed) {
         if (!s.havePrev) {
             s.prev = local;
@@ -901,7 +1211,10 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             return;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
-        const Config cfg = s.live ? liveragdoll::ConfigFor(ConfigOf(s.sw), s.liveSet) : ConfigOf(s.sw);
+        if (!s.live && !s.death.judged) ChooseAct(s, local);
+        const killshape::Plan& plan = s.death.plan;
+        const Config cfg = s.live ? liveragdoll::ConfigFor(ConfigOf(s.sw), s.liveSet)
+                                  : killshape::ConfigFor(ConfigOf(s.sw), plan);
         const bool ok = s.rd.Init(local, dt > 0.0f ? &s.prev : nullptr, dt, cfg, localGround());
         if (!ok) {
             GiveBack(s, "Init refused the pose");
@@ -910,17 +1223,25 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         if (s.live) {
             s.rd.ApplyImpulse(s.liveAt - s.anchor, s.liveImpulse, -1, 0.2f);
         } else {
+            // His act (KillShape.h) takes its share of what follows; none: all of it, as before.
+            const bool acts = plan.on && s.death.player.Begin(plan, local, s.rd);
+            const killshape::ActDef& act = killshape::Def(plan.act);
+            const float pushed = acts ? act.pushed : 1.0f, thrown = acts ? act.thrown : 1.0f;
+            const float spun = acts ? act.spun : 1.0f;
             // The dramatic death (RagdollAlive.h DeathKick): the blow's push at the point times
             // `impulse`, the throw (made in Arm), and the whole body's turn at his hips.
             if (s.blow.known) {
                 s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power,
-                              alive::DramaTuning(s.kick.pointScale));
+                              alive::DramaTuning(s.kick.pointScale * pushed));
             }
             // The throw: every body by its mass (spread 1), so the whole man goes (ThrowOf).
             if (Length(s.blow.throwV) > 0.0f) {
-                s.rd.ApplyImpulse(local.bone[kPelvis].p, s.blow.throwV * s.rd.config().mass, -1, 1.0f);
+                s.rd.ApplyImpulse(local.bone[kPelvis].p, s.blow.throwV * (thrown * s.rd.config().mass), -1, 1.0f);
             }
-            if (Length(s.kick.spin) > 0.0f) s.rd.ApplySpin(s.kick.spin, local.bone[kPelvis].p);  // he turns at the hips
+            if (Length(s.kick.spin) > 0.0f) {
+                s.rd.ApplySpin(s.kick.spin * spun, local.bone[kPelvis].p);  // he turns at the hips
+            }
+            if (acts) killshape::Calm(&s.rd);  // no part of him flies off from the rest
         }
         s.state = State::Running;
     } else {
@@ -944,7 +1265,12 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             s.kicked = false;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
-        if (s.live || s.rd.Time() < s.rd.config().limp) s.rd.SetTargets(local);
+        Pose asked;
+        if (!s.live && s.death.player.on()) {
+            if (!s.rd.asleep() && s.death.player.Targets(s.rd, s.rd.Time(), &asked)) s.rd.SetTargets(asked);
+        } else if (s.live || s.rd.Time() < s.rd.config().limp) {
+            s.rd.SetTargets(local);
+        }
         const double t0 = Seconds();
         const bool ok = s.rd.Step(dt);
         const double took = Seconds() - t0;
@@ -954,16 +1280,7 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         }
         // The leash: a body over kLeashM from the clip's pelvis is calmed, not given back.
         if (!s.live && s.rd.Leash(local.bone[kPelvis].p, kLeashM, kLeashKeep)) ++s.leashes;
-        if (dt > 0.0f) {
-            ++s.steps;
-            s.simSeconds += took;
-            if (took > s.simMost) s.simMost = took;
-            const uint64_t ns = static_cast<uint64_t>(took * 1e9);
-            g_simNs.fetch_add(ns, std::memory_order_relaxed);
-            uint64_t most = g_simMostNs.load(std::memory_order_relaxed);
-            while (ns > most && !g_simMostNs.compare_exchange_weak(most, ns, std::memory_order_relaxed)) {
-            }
-        }
+        if (dt > 0.0f) NoteSim(s, took);
     }
     Pose rag, out;
     s.rd.GetPose(&rag);
@@ -1001,34 +1318,18 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     }
     s.asleep = s.rd.asleep();
     BlendPose(anim, rag, s.weight, &out);
-    const Vec3 c = anim.bone[kPelvis].p * 100.0f, r = out.bone[kPelvis].p * 100.0f;
-    s.clipPelvis[0] = c.x;
-    s.clipPelvis[1] = c.y;
-    s.clipPelvis[2] = c.z;
-    s.ragPelvis[0] = r.x;
-    s.ragPelvis[1] = r.y;
-    s.ragPelvis[2] = r.z;
+    NotePelvis(s, anim, out);
     if (s.sw.mode != Mode::On || !s.treeOk || s.giveBack.load(std::memory_order_relaxed)) return;
-    float deltas[kRoles][16];
-    uint32_t have = 0;
-    if (!RoleDeltas(anim, out, world, 0.01f, deltas, &have)) {
-        GiveBack(s, "the role moves are not finite");
+    if (const char* no = Put(s, anim, out, world, count, joints)) {
+        GiveBack(s, no);
         return;
     }
-    ApplyDeltas(s.buf, count, s.owner, deltas, have);
-    const float origin[3] = {0.0f, 0.0f, 0.0f};
-    if (!SaneJoints(s.buf, count, origin, kMostModelCm)) {
-        GiveBack(s, "the written pose would not be sane (a NaN, or a joint over 6 m from his root)");
-        return;
+    // slice.txt `kill`: his solids go where the ragdoll has him until his first cut is on the screen.
+    if (s.cut && s.rd.ready()) {
+        if (!s.cut->begun) slicekill::Begin(*s.cut, s.rd, s.anchor, s.sw.gravity);
+        else slicekill::Carry(*s.cut, s.rd);
+        slicekill::ShowTogether(*s.cut, out);
     }
-    if (!Write(joints, s.buf, static_cast<size_t>(count) * 64)) {
-        GiveBack(s, "the model pose could not be written");
-        return;
-    }
-    ++s.writes;
-    s.wrote = true;
-    tsv::heapwatch::Event("ragdoll: the pose written (pose job)");
-    std::memcpy(s.writtenPelvis, s.ragPelvis, sizeof(s.ragPelvis));
 }
 
 // --- The camera's per-slot work --------------------------------------------------------------------
@@ -1045,10 +1346,22 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
     uint32_t jobs = 0, steps = 0, writes = 0, pelvisJoint = 0;
     float time = 0.0f, weight = 0.0f;
     double simAvg = 0.0;
-    bool live = false;
+    bool live = false, sayAct = false;
+    killshape::Met met;
+    killshape::Plan plan;
+    const char *actNo = nullptr, *actVia = "";
+    bool actHeavy = false;
     {
         std::lock_guard guard(s.lock);
         live = s.live;
+        if (Slot::Shaped& a = s.death; a.wanted && a.judged && !a.said) {
+            a.said = sayAct = true;
+            met = a.met;
+            plan = a.plan;
+            actNo = a.no;
+            actVia = a.via;
+            actHeavy = a.heavy;
+        }
         released = s.state == State::Released;
         if (released && !s.whySaid) {
             s.whySaid = true;
@@ -1081,6 +1394,19 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
                 ? ": NOTHING will be written (the game's death plays); the ragdoll is simulated for the log"
                 : "");
     }
+    if (sayAct && plan.on) {
+        const killshape::ActDef& act = killshape::Def(plan.act);
+        Log("%s: %llX dies: %s (%s: %s, %s, driven to %s, from %s%s%s%s; tempo x%.2f, depth x%.2f, %s; %d act(s) "
+            "suit it%s); of the blow's throw x%.2f, spin x%.2f, push x%.2f",
+            kSwitchName, static_cast<unsigned long long>(person), act.name, actVia, killshape::ZoneName(met.zone),
+            killshape::StrokeName(met.stroke), met.side > 0 ? "his left" : "his right",
+            met.behind ? "behind" : "the front", actHeavy ? "; a brute" : "", met.headless ? "; the head off" : "",
+            met.legless ? "; a leg off" : "", plan.tempo, plan.depth, plan.otherHand ? "hands swapped" : "hands as made",
+            plan.suited, plan.forced ? ", FORCED by ragdoll.txt `act`" : "", act.thrown, act.spun, act.pushed);
+    } else if (sayAct) {
+        Log("%s: %llX dies as before, no act (%s): %s", kSwitchName, static_cast<unsigned long long>(person), actVia,
+            actNo ? actNo : "his ragdoll began before the blow was handed to it");
+    }
     if (released) {
         Release(i, why[0] ? why : "given back");
         return;
@@ -1101,7 +1427,8 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
     }
     // Downed, not dead (Suffering.h): his pose goes back to the game at once, eased, so his body is
     // where he moans and the game's End Suffering reaches him.
-    if (life == gamemove::kDowned) {
+    if (life == gamemove::kDowned && !InPieces(s)) {
+        EndCut(i, "he is downed, not dead");
         bool began = false;
         {
             std::lock_guard guard(s.lock);
@@ -1143,7 +1470,7 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
                     kSwitchName, static_cast<unsigned long long>(person), ok ? "STICKS" : "does NOT stick",
                     t.stick.matched(), t.stick.checks(), StickCheck::kStickCm, t.stick.most());
             }
-            if (!ok) {
+            if (!ok && !InPieces(s)) {
                 s.giveBack.store(true, std::memory_order_relaxed);
                 Release(i, "the write did not stick (something after the hook undoes it)");
                 return;
@@ -1151,13 +1478,13 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
         }
     }
     // Asleep and far: the slot goes back (ReleaseFar; no one sees the pop at 20 m).
-    if (asleep && ReleaseFar(ViewOf(i, jin))) {
+    if (asleep && !InPieces(s) && ReleaseFar(ViewOf(i, jin))) {
         s.giveBack.store(true, std::memory_order_relaxed);
         Release(i, "asleep and over 20 m from Jin");
         return;
     }
     // The ground under him again, once he moved 60 cm from the last grid (not asleep).
-    if (!asleep && now - t.lastGround >= 0.25 && Apart(rag, t.groundAt) > 60.0f && std::isfinite(rag[0])) {
+    if (!asleep && !InPieces(s) && now - t.lastGround >= 0.25 && Apart(rag, t.groundAt) > 60.0f && std::isfinite(rag[0])) {
         t.lastGround = now;
         Ground g;
         if (CastGround(rag[0], rag[1], rag[2], ignore, &g)) {
@@ -1167,7 +1494,7 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
             std::memcpy(t.groundAt, rag, sizeof(rag));
         }
     }
-    if (!sw.quiet && now - t.lastLog >= 1.0) {
+    if (!sw.quiet && now - t.lastLog >= 1.0 && !(asleep && InPieces(s))) {
         t.lastLog = now;
         Log("%s: %llX%s at %.2f s (world clock): %u jobs, %u steps (+%u), %u writes; the clip's weight %.2f; "
             "his pelvis %.0f cm from the clip's (ragdoll %.0f %.0f %.0f), %s; %.0f us a step",
@@ -1547,10 +1874,12 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
     int doneCount = 0;
     struct Corpse {
         bool on = false, asleep = false;
+        bool opened = false;  // slice.txt `kill` has him: a blade cuts him there, not at the neck and arms only
         uintptr_t person = 0;
         alive::Shape shape[kBodies];
         float mass[kBodies] = {};
         Vec3 centre;
+        alive::Ball ball;
     };
     Corpse cs[kMostLive];
     int count = 0;
@@ -1562,10 +1891,12 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
         Corpse& c = cs[i];
         c.on = true;
         c.asleep = s.asleep;
+        c.opened = s.cut != nullptr;
         c.person = s.person;
         std::memcpy(c.shape, s.shape, sizeof(c.shape));
         std::memcpy(c.mass, s.bodyMass, sizeof(c.mass));
         c.centre = alive::Lerp(s.shape[kBAbdomen].a, s.shape[kBAbdomen].b, 0.5f);
+        c.ball = alive::BallOf(c.shape, kBodies);
         ++count;
     }
     DeadHit rays[kMostDeadHits];
@@ -1609,7 +1940,7 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
                 if (!ct.met) continue;
                 in = static_cast<uint16_t>(in | (1u << b));
                 const bool wasIn = (t.inside[k] >> b) & 1u;
-                if (alive::CutsCorpse(so.kind, ct, wasIn, sw.corpseCut, b) && now - t.lastCut >= alive::kCutGapS) {
+                if (!c.opened && alive::CutsCorpse(so.kind, ct, wasIn, sw.corpseCut, b) && now - t.lastCut >= alive::kCutGapS) {
                     t.lastCut = now;
                     CutCorpse(c.person, jin, alive::CutAtBody(b), ct, c.shape[b], so);
                 }
@@ -1655,6 +1986,7 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
                 continue;
             }
             for (int bi = 0; bi < kBodies; ++bi) {
+                if (!alive::MayMeet(cs[i].shape[bi], cs[k].ball)) continue;
                 for (int bk = 0; bk < kBodies; ++bk) {
                     const alive::Contact ct = alive::Meet(cs[i].shape[bi], cs[k].shape[bk]);
                     if (!ct.met) continue;
@@ -1794,6 +2126,114 @@ void Touch(const Switch& sw, uintptr_t jin, double now) {
     if (took > g_census.touchMost) g_census.touchMost = took;
 }
 
+// slice.txt `kill`: this image's strokes through the men who are open for them, their blood, their meshes and their
+// ground (SliceKillGame.h).
+void Slice(uintptr_t jin, uintptr_t ignore, double now) {
+    constexpr int kMost = 8;
+    constexpr double kKillS = 0.35;  // a cut this soon is the killing stroke's own
+    slicekill::Sweep();
+    OpenWaiting(now);
+    const slicekill::Words w = slicekill::Now();
+    for (int i = 0; i < kMostLive; ++i) {
+        Slot& s = g_slots[i];
+        slicekill::Man* m = nullptr;
+        pieces::Verdict v[kMost];
+        int n = 0, pieceCount = 0, cuts = 0;
+        uintptr_t person = 0;
+        Vec3 anchor;
+        bool noTree = false, eased = false, rests = false;
+        {
+            std::lock_guard guard(s.lock);
+            m = s.cut;
+            if (!m) continue;
+            person = s.person;
+            anchor = s.anchor;
+            if (m->begun && m->owner.empty()) {  // begun: his skeleton is known and written
+                m->owner.assign(s.owner, s.owner + s.rig.joints);
+                std::memcpy(m->roleJoint, s.rig.role, sizeof(m->roleJoint));
+            }
+            noTree = s.treeTried && !s.treeOk;
+            const bool first = m->cutAt == 0.0;
+            const bool settled = m->settled.load(std::memory_order_relaxed);
+            rests = m->resting;
+            if (slicekill::On() && !settled) n = slicekill::Strokes(*m, now, v, kMost);
+            pieceCount = m->body.Pieces();
+            cuts = m->body.Records();
+            if (first && m->cutAt > 0.0 && now - m->beganAt < kKillS && !m->apart && s.rd.ready() && w.thrown < 1.0f) {
+                // The killing stroke went through him: most of the throw goes, his halves fall where he stood.
+                const killshape::ActDef& act = killshape::Def(s.death.plan.act);
+                const bool acts = s.death.player.on();
+                const float back = -(1.0f - w.thrown);
+                s.rd.ApplyImpulse(s.rd.body(kBPelvis).x, s.blow.throwV * (back * (acts ? act.thrown : 1.0f) * s.rd.config().mass), -1, 1.0f);
+                s.rd.ApplySpin(s.kick.spin * (back * (acts ? act.spun : 1.0f)), s.rd.body(kBPelvis).x);
+                eased = true;
+            }
+        }
+        for (int k = 0; k < n; ++k) {
+            const pieces::Verdict& o = v[k];
+            if (o.why != pieces::Why::Cut) {
+                if (o.why == pieces::Why::Gone || now - m->lastNo < 0.5) continue;
+                m->lastNo = now;
+                Log("slice kill: %llX a stroke did NOT cut piece %u: %s (%.1f m/s, through %.0f%% of it)",
+                    static_cast<unsigned long long>(person), o.piece, pieces::WhyName(o.why), o.speed, o.cover * 100.0f);
+                continue;
+            }
+            int spots = -1;
+            const Vec3 at = o.at + anchor;
+            Source blade;
+            blade.shape.a = blade.shape.b = at;
+            float nearest = 0.6f;  // m
+            for (int b = 0; b < pieces::kBlades; ++b) {
+                Vec3 hilt, tip;
+                float sa = 0.0f, sb = 0.0f;
+                if (!slicekill::Blade(b, &hilt, &tip)) continue;
+                ClosestSegments(hilt, tip, at, at, &sa, &sb);
+                const float apart = Length(alive::Lerp(hilt, tip, sa) - at);
+                if (apart > nearest) continue;
+                nearest = apart;
+                blade.shape.a = hilt;
+                blade.shape.b = tip;
+                blade.tanto = b == 1;
+            }
+            if (w.blood) {
+                alive::Contact c;
+                c.met = true;
+                c.at = at;
+                c.rel = o.way * o.speed;
+                c.normal = Unit(o.way, V3(0.0f, 0.0f, -1.0f));
+                alive::Shape body;
+                body.a = body.b = at;
+                spots = gash::NoteHit(CorpseBlow(person, jin, c, body, blade, "a cut through a body", nullptr));
+            }
+            Log("slice kill: %llX CUT %u: piece %u into %d by the %s at %.1f m/s, %.0f cm2 of flesh%s; he is in %d pieces, %d cuts; "
+                "blood %s%s",
+                static_cast<unsigned long long>(person), o.result.cut, o.result.parent, o.result.count, blade.tanto ? "tanto" : "katana",
+                o.speed, o.result.area * 1.0e4f, now - m->beganAt < kKillS ? " (the killing stroke)" : "", pieceCount, cuts,
+                spots < 0 ? "not asked" : spots > 0 ? "given" : "none", eased ? "; his throw eased" : "");
+            eased = false;
+        }
+        const char* over = noTree ? "his skeleton cannot be written" : slicekill::Follow(*m);
+        if (!over && !slicekill::On() && !InPieces(s)) over = "slice.txt says off";
+        if (!over) {
+            if (!rests) slicekill::Ground(*m, s.lock, ignore);
+            continue;
+        }
+        bool apart = false;
+        {
+            std::lock_guard guard(s.lock);
+            apart = m->apart;
+        }
+        Log("slice kill: %llX no longer cut: %s; %s", static_cast<unsigned long long>(person), over,
+            apart ? "his body goes back to the game" : "his death goes on as before");
+        if (apart) {
+            s.giveBack.store(true, std::memory_order_relaxed);
+            Release(i, over);
+        } else {
+            EndCut(i, over);
+        }
+    }
+}
+
 // Every 10 s while any corpse is live or anything happened: how many, and what they cost.
 void SayCensus(double now) {
     ++g_census.frames;
@@ -1858,7 +2298,7 @@ void SetFile(bool exists, const std::string& text) {
     if (g_said && next == g_switch) return;
     g_said = true;
     g_switch = next;
-    char words[640];
+    char words[800];
     DescribeSwitch(next, words, sizeof(words));
     Log("%s: %s%s", kSwitchName, words, exists ? " (ragdoll.txt)" : " (no ragdoll.txt)");
 }
@@ -1918,6 +2358,7 @@ void Step(uintptr_t jin, uintptr_t ignore) {
     const Switch sw = Current();
     const double now = Seconds();
     const uint64_t tick = GetTickCount64();
+    ReleaseGone();
     if (sw.mode != g_lastMode) {
         // Any change: the bodies go back to the game (a ragdoll is never switched mid-death).
         {
@@ -1934,8 +2375,12 @@ void Step(uintptr_t jin, uintptr_t ignore) {
         }
         g_lastMode = sw.mode;
     }
-    if (sw.mode == Mode::Off) return;
+    if (sw.mode == Mode::Off) {
+        slicekill::Sweep();
+        return;
+    }
     LearnJin(jin);
+    slicekill::NoteBlades(now);
     // The living hostile people near Jin, 5 times a second, and those the mod hit.
     if (tick - g_lastScan >= 200) {
         g_lastScan = tick;
@@ -1995,6 +2440,7 @@ void Step(uintptr_t jin, uintptr_t ignore) {
     }
     StepWaiting(sw, jin, ignore, tick);
     Touch(sw, jin, now);
+    Slice(jin, ignore, now);
     for (int i = 0; i < kMostLive; ++i) Follow(i, sw, jin, ignore, now);
     SayCensus(now);
 }
@@ -2035,6 +2481,21 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
             if (s.output.load(std::memory_order_relaxed) == output) RunJob(s, job, joints);
             return;
         }
+    }
+}
+
+void OnTakenFromWorld(uintptr_t person) {
+    if (!person || g_live.load(std::memory_order_relaxed) == 0) return;
+    for (Slot& s : g_slots) {
+        if (!s.output.load(std::memory_order_acquire) || s.person != person) continue;
+        // The lock: a job that writes him now ends first. No code of the game's runs under it, so this waits for one
+        // step at most.
+        std::lock_guard guard(s.lock);
+        if (s.person != person || !s.output.load(std::memory_order_relaxed)) continue;
+        s.gone.store(true, std::memory_order_release);  // first: the slot never looks free between the two
+        s.output.store(0, std::memory_order_release);
+        s.state = State::Released;
+        g_live.fetch_sub(1, std::memory_order_relaxed);
     }
 }
 
@@ -2090,6 +2551,17 @@ public:
                 }
             }
             ragdoll::SetFile(exists, text);
+        }
+        // slice.txt `kill` (SliceKillGame.h): off and on, and its numbers, while the game runs.
+        {
+            switches::Stream file(v.Dir(), L"slice.txt");
+            const bool exists = static_cast<bool>(file);
+            std::string text;
+            if (exists) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) text.resize(4096);
+            }
+            slicekill::SetFile(exists, text);
         }
         // corpse_hits.txt (CorpseHit.h): a hit on a corpse heard and felt; nothing of it without the file.
         {

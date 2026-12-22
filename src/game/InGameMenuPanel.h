@@ -147,7 +147,7 @@ inline std::string Label(const Button& b, const Machine& m) {
         case Item::GameMenu: return "Game";
         case Item::Map: return "Map";
         case Item::Quit: return "Quit";
-        case Item::Back: return "Back";
+        case Item::Back: return m.OnHidden() ? "Leave" : "Back";
         case Item::Yes: return "Yes";
         case Item::No: return "No";
         case Item::OpenPage:
@@ -245,8 +245,21 @@ inline void DrawOld(dp::Canvas* c, const Machine& m, const Hand hands[2], bool p
         const bool left = map || m.content().side;  // the lines kept left of the map or the rows
         const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
         const int right = left ? kMapX0 - 16 : c->width - 40;
+        const std::vector<std::string>& speech = m.content().speech;
+        int linesTop = 96;
+        for (size_t i = 0; i < speech.size() && i < kSpeechRows; ++i, linesTop += kLineH) {
+            c->Text(40, linesTop, FitText(speech[i], 2, right - 40), c->Pack(vm::kNote), 2, right);
+        }
+        if (SideNotesFit(m.content())) {
+            c->Text(kSideX0, kSideNotesTop, m.content().sideTitle, c->Pack(vm::kNote), 3, kSideX1);
+            const auto& notes = m.content().sideNotes;
+            for (size_t i = 0; i < notes.size() && i < kSideNotesMost; ++i) {
+                c->Text(kSideX0, kSideNotesTop + kSideNoteTitleH + static_cast<int>(i) * kSideNoteH, notes[i].text,
+                        c->Pack(vm::kPaper), 2, kSideX1);
+            }
+        }
         for (size_t i = 0; i < shown; ++i) {
-            c->Text(40, 96 + static_cast<int>(i) * kLineH, FitText(lines[i], 2, right - 40), c->Pack(vm::kPaper), 2,
+            c->Text(40, linesTop + static_cast<int>(i) * kLineH, FitText(lines[i], 2, right - 40), c->Pack(vm::kPaper), 2,
                     right);
         }
     }
@@ -307,16 +320,21 @@ inline uint64_t StateKey(const Machine& m, bool paused, const dp::Canvas* toast)
     const PageContent& c = m.content();
     k.Add(c.title).Add(static_cast<int64_t>(c.side));
     for (const std::string& l : c.lines) k.Add(l);
+    k.Add(c.sideTitle);
+    for (const SideNote& n : c.sideNotes) k.Add(n.icon).Add(n.text).Add(static_cast<int64_t>(n.tone));
+    k.Add(static_cast<int64_t>(c.speech.size()));
+    for (const std::string& l : c.speech) k.Add(l);
     k.Add(c.art).Add(static_cast<int64_t>(c.artFrame)).Add(c.artCaption).Add(c.artNote);
     for (const std::string& l : c.lineIcons) k.Add(l);
     for (const ArtTile& t : c.tiles) k.Add(t.icon).Add(static_cast<int64_t>(t.frame) * 2 + (t.dim ? 1 : 0));
     k.Add(static_cast<int64_t>(c.hero) | static_cast<int64_t>(c.gridModels) << 1).Add(c.artSub);
+    k.Add(static_cast<int64_t>(c.heroSize));
     for (const GridCell& g : c.grid) {
         k.Add(g.icon).Add(g.caption).Add(g.badge).Add(g.row).Add(g.detail).Add(g.mesh);
         k.Add(static_cast<int64_t>(g.frame) * 4 + (g.dim ? 1 : 0) + static_cast<int64_t>(g.line) * 16);
     }
     for (const PageRow& r : c.rows) {
-        k.Add(r.id).Add(r.label).Add(r.tag).Add(r.icon);
+        k.Add(r.id).Add(r.label).Add(r.tag).Add(r.icon).Add(r.badge);
         k.Add(static_cast<int64_t>(r.enabled) | static_cast<int64_t>(r.toggle) << 1 | static_cast<int64_t>(r.ticked) << 2 |
               static_cast<int64_t>(r.chosen) << 3);
     }
@@ -389,6 +407,7 @@ inline constexpr int kHeaderArtRight = 930;
 inline constexpr int kSceneX = 40, kSceneY = 382;
 // A plate (PageContent::art) on a side page: under the lines, above Back (540) or the status (506).
 inline constexpr int kPlateMost = 96, kPlateLeast = 56;
+inline constexpr dp::Rgba kSideBad{238, 128, 104, 255};  // a side note that is bad news
 inline constexpr int kLineIcon = 24;  // a line's picture
 inline constexpr int kTileMost = 64, kTileLeast = 40;  // a strip's tiles
 inline constexpr int kLineIconGap = 8;
@@ -400,7 +419,7 @@ inline std::string ButtonIcon(const Button& b, const Machine& m) {
         case Item::GameMenu: return ma::kGameIcon;
         case Item::Map: return ma::kMapIcon;
         case Item::Quit: return ma::kQuitIcon;
-        case Item::Back:
+        case Item::Back: return m.OnHidden() ? "leave" : "previous";
         case Item::No: return "previous";
         case Item::Yes: return "done";
         case Item::OpenPage:
@@ -469,6 +488,7 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                 x = bx + box + 16;
             }
             if (chosen && !row->tag.empty()) right = mi::Tag(c, mm, b.x1, b.y0, b.y1, row->tag) - 12;
+            else if (!row->badge.empty()) right = mi::Tag(c, mm, b.x1, b.y0, b.y1, row->badge) - 12;
         }
         // Its picture: at the right end of Resume (a tall button with a line under its word), else at
         // its left, the word after it.
@@ -530,13 +550,17 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
         // Pictures before words (InGameMenu.h PlanOf): the hero over line 0, the grid over its lines.
         const GridPlan plan = PlanOf(content, ma::Has(content.art));
         if (plan.hero) {
-            const int hx = 40, hy = 96, hs = kHeroSize;
+            const int hx = 40, hy = 96, hs = HeroSizeOf(content);
             if (content.artFrame >= 0) ma::Frame(c, hx, hy, hs, content.artFrame);
-            const int pad = content.artFrame >= 0 ? hs / 10 : 0;
-            ma::Draw(c, art, content.art, hx + pad, hy + pad, hs - 2 * pad, hs - 2 * pad);
+            // Its game model is drawn over the page later (AddHeroModel; its icon while not read).
+            if (!HeroModelled(content)) {
+                int px = 0, py = 0, ps = 0;
+                HeroPicture(content, &px, &py, &ps);
+                ma::Draw(c, art, content.art, px, py, ps, ps);
+            }
             const int tx = hx + hs + 20;
             int x = tx;
-            const int base = hy + 50;
+            const int base = hy + std::max(50, hs / 2 - 8);  // a little over the picture's middle
             if (!content.artCaption.empty()) {
                 const bool kanji = static_cast<unsigned char>(content.artCaption[0]) >= 0x80;
                 const dp::Rgba col = content.artFrame >= 0 ? ma::RarityColour(content.artFrame) : mi::kPaper;
@@ -547,6 +571,25 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                 mi::Words(c, x, base, content.artNote, mi::Face::Title, mm.titleCap, mm.navMinCap, right - x, mi::kGold);
             }
             if (!content.artSub.empty()) line(base + 14, content.artSub, right, mi::kDim, tx);
+        }
+        // How they are, under the rows: a word, then a picture and its words for each need.
+        if (SideNotesFit(content)) {
+            const int x0 = kSideX0 + 4;
+            mi::Words(c, x0, kSideNotesTop + mm.navCap, content.sideTitle, mi::Face::Title, mm.navCap, mm.navMinCap,
+                      kSideX1 - x0, mi::kGold);
+            for (size_t i = 0; i < content.sideNotes.size() && i < kSideNotesMost; ++i) {
+                const SideNote& n = content.sideNotes[i];
+                const int top = kSideNotesTop + kSideNoteTitleH + static_cast<int>(i) * kSideNoteH;
+                ma::Draw(c, art, n.icon, x0, top, kSideNoteIcon, kSideNoteIcon, n.tone >= 2 ? ma::kGrey : ma::kPlain);
+                line(top + (kSideNoteIcon - mm.lineCap) / 2, n.text, kSideX1,
+                     n.tone >= 2 ? kSideBad : n.tone == 1 ? mi::kGold : mi::kPaper, x0 + kSideNoteIcon + 10);
+            }
+        }
+        // The words someone says: larger than the lines, on their own (no picture beside them).
+        for (size_t i = 0; plan.speechTop && i < content.speech.size() && i < kSpeechRows; ++i) {
+            const int top = plan.speechTop + static_cast<int>(i) * kSpeechH;
+            mi::Words(c, 40, top + mm.speechCap, content.speech[i], mi::Face::Body, mm.speechCap, mm.lineCap, right - 40,
+                      mi::kPaper);
         }
         for (size_t k = 0; k < plan.shown.size(); ++k) {
             const size_t i = plan.shown[k];
@@ -593,6 +636,12 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                     ma::Draw(c, art, cell.icon, px, py, ps, ps, cell.dim ? ma::kGrey : ma::kPlain);
                 }
                 if (!cell.badge.empty()) {
+                    // On a dark slip of ink, so it reads over the rarity's frame under it.
+                    const int bw = std::min(mi::Width(mi::Face::Body, cell.badge, mm.tagCap), b.x1 - b.x0 - 8);
+                    const uint32_t slip = c->Pack(mi::kInkBottom, 0.85f);
+                    for (int y = b.y0 + 1; y < b.y0 + 9 + mm.tagCap && y < b.y1; ++y) {
+                        for (int x = b.x0 + 1; x < b.x0 + 8 + bw; ++x) bannerart::Over(c, x, y, slip, 1.0f);
+                    }
                     mi::Words(c, b.x0 + 4, b.y0 + 4 + mm.tagCap, cell.badge, mi::Face::Body, mm.tagCap, mm.tagCap,
                               b.x1 - b.x0 - 8, cell.dim ? mi::kDim : mi::kGold);
                 }

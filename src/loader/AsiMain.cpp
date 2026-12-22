@@ -9,6 +9,7 @@
 #include "platform/DriverStack.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
+#include "platform/StartupWatch.h"
 
 namespace tsv::probe {
 HMODULE g_selfModule = nullptr;
@@ -35,6 +36,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // First: a crash in anything after this is written to the log.
     tsv::crash::Install(ModuleDir(tsv::probe::g_selfModule));
     g_installed = true;
+    // A start that goes quiet before the headset shows the game: one report of the threads, the
+    // loader lock and the hooks' freezes (docs/STARTUP-HANG.md). Read only; before any hook.
+    tsv::startupwatch::Start();
     // In front of the crash reporter: the small-block heap's net (game/HeapNet.h).
     tsv::heapnet::Install(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     // And its tripwire: the first bad free-list link, with the mod event before it (HeapWatch.h).

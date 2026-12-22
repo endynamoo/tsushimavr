@@ -62,6 +62,7 @@ inline std::string SealOfPage(const std::string& name) {
         {"Skills", "術"},    {"Settings", "設"},   {"Training", "練"},      {"Training yard", "練"},
         {"Paused", "休"},    {"Home", "元"},       {"Load", "記"},          {"New", "新"},
         {"Quit", "終"},      {"Busy", "待"},       {"Controls", "操"},      {"First steps", "初"},
+        {"Talk", "話"},
     };
     for (const Seal& s : kSeals) {
         if (name == s.name) return s.kanji;
@@ -91,12 +92,13 @@ inline constexpr float kNavCapDeg = 1.1f;     // a one-word button (the serif, m
 inline constexpr float kNavMinCapDeg = 0.8f;
 inline constexpr float kRowCapDeg = 0.95f;    // a row that names the player's things (Segoe UI)
 inline constexpr float kRowMinCapDeg = 0.7f;
+inline constexpr float kSpeechCapDeg = 0.86f; // what someone says (the Talk page): over the lines' size
 inline constexpr float kLineCapDeg = 0.72f;   // a page's lines, the notes, the status
 inline constexpr float kLineMinCapDeg = 0.62f;
 inline constexpr float kTagCapDeg = 0.62f;    // a chosen row's tag ("TRACKED")
 
 struct Metrics {
-    int titleCap = 0, navCap = 0, navMinCap = 0, rowCap = 0, rowMinCap = 0, lineCap = 0, lineMinCap = 0, tagCap = 0;
+    int titleCap = 0, navCap = 0, navMinCap = 0, rowCap = 0, rowMinCap = 0, lineCap = 0, lineMinCap = 0, tagCap = 0, speechCap = 0;
     int sealX = 40, sealY = 18, seal = 0;
     int titleX = 0, titleBase = 0, ruleY = 0;
 };
@@ -111,6 +113,7 @@ inline constexpr Metrics MetricsFor(float ppd) {
     m.lineCap = ba::PxUp(kLineCapDeg, ppd);
     m.lineMinCap = ba::PxUp(kLineMinCapDeg, ppd);
     m.tagCap = ba::PxUp(kTagCapDeg, ppd);
+    m.speechCap = ba::PxUp(kSpeechCapDeg, ppd);
     m.seal = ba::PxNear(2.3f, ppd);  // 51
     m.sealX = 40;
     m.sealY = 16;
@@ -125,7 +128,8 @@ inline constexpr Metrics MenuMetrics() { return MetricsFor(kPxPerDeg); }
 inline std::vector<ba::WarmSize> WarmSizes() {
     const Metrics m = MenuMetrics();
     return {{Face::Title, m.titleCap}, {Face::Title, m.navCap}, {Face::Body, m.rowCap},
-            {Face::Body, m.lineCap},   {Face::Body, m.tagCap},  {Face::Seal, m.seal * 70 / 100}};
+            {Face::Body, m.lineCap},   {Face::Body, m.tagCap},  {Face::Body, m.speechCap},
+            {Face::Seal, m.seal * 70 / 100}};
 }
 
 // --- Colours ----------------------------------------------------------------------------------------

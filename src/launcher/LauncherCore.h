@@ -555,6 +555,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
         {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
+        {L"corpse_probe.txt", DebugGroup::Combat, L"Dead enemies: what the game reads to decide when to take them away, and what took each one (docs/CORPSE-LIFETIME.md)"},
         {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward|reverse|auto: the grip a taken weapon comes in, forward by default); a taken shield guards, makes an attacker recoil when swung into his strike, and bashes with its face: a bump from shield_bash_hit 150 cm/s, sent flying from shield_bash_launch 200, the body's own run counted shield_bash_run 1 times (shield_bash_force 1, shield_bash_damage 0.1 of the katana's hit; noshield_bash: it guards only); its face toward an enemy's bash or kick blocks it, the player shoved back shield_brace_push 40 cm (noshield_brace: no brace)"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
@@ -575,7 +576,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"input_probe.txt", DebugGroup::Markers, L"The game's pad object: its bits per frame, the moves' presses, the sticks, the devices and main pad, the virtual pad's lag in frames, and who reads input directly (read at start)"},
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
-        {L"slice.txt", DebugGroup::Rendering, L"Mesh slicing (read at start; off without the file). No word: a read-only probe of one enemy's draws, root signatures, vertex shader outputs and shadow matrices, in the log. `on`: also judges every kill (Mushin, or a hard two-handed swing across the torso) and builds his pipelines' cut variants as a link test; `fixed`: any kill, a level cut at his chest. `visual on` draws the cut (the lower part only); off by default"},
+        {L"slice.txt", DebugGroup::Rendering, L"Mesh slicing (read at start; off without the file). `kill` (as shipped): an enemy killed by a blade is cut where each stroke goes through the body, until the game removes it; `kill off` and on again while the game runs; words after it: `bodies <1-4>` (how many take cuts at once; up to eight lie in pieces), `thrown <0-1>` (the share of the death's throw kept when the killing stroke cuts), `blood off`, `speed <m/s>` a stroke needs, and the rest of BodyPieces.h's tuning. The other words are for research. No word: a read-only probe of one enemy's draws, root signatures, vertex shader outputs and shadow matrices, in the log. `on`: also judges every kill (Mushin, or a hard two-handed swing across the torso) and builds his pipelines' cut variants as a link test; `fixed`: any kill, a level cut at his chest. `visual on` draws the cut (the lower part only); off by default. `halves [n]` (none of the above): the next enemy a blade kills is drawn as n pieces, 30 cm apart (`apart`, `height`, `cap off`)"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"crash_dump.txt", DebugGroup::Rendering, L"How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\\TsushimaVR-recordings\\crash_dumps when that folder is there (the last 10)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
@@ -668,6 +669,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"classes.txt",  // the onryō's paths (Classes.h, docs/CLASSES.md): the Samurai page's Class row, a class per jutsu school (its arts' Ki x cost, power x power, a passive, its look and voice); cost, power, other, passive on|off, look on|off; nothing without it
         L"ki_levels.txt",  // Ki levels (KiLevel.h, docs/KI-LEVELS.md): on (the onryō's and the enemies' levels, the delta's damage, Ki sense on the focused hearing), scale off, sense focus|always|off, the bands and scales; nothing without it
         L"reinforce.txt",  // heat and the relief director (Reinforce.h, docs/MACRO-LOOP.md 3): no alarm, no relief; waves by heat, fort and party from held places near, added out of view, or far out; Unseen, Swift and Unbroken when a place falls; probe, delay, gap, per_wave, most, heat <input> <v>; nothing without it
+        L"followers_probe.txt",  // the follower probe (FollowerProbe.h, docs/MACRO-PROBES.md): `probe` once each time it comes in: a friendly person of the game's own copied, stood still for a minute, then beside you; japanese, camp, ronin, noseed; nothing without it
+        L"economy.txt",  // the economy (EconomyPlay.h, docs/MACRO-LOOP.md 5): freed villages make craft items while you play, Collect on the War page, a raid held and a camp's fall pay at once, into the smith's materials; the villages' people need food, water, shelter and supplies (docs/MORALE.md; no_morale); off; nothing without it
+        L"villages.txt",  // the village table (Villages.h, docs/VILLAGES.md): each village's trade, region, roles, cap, on/off, and vendor lines (a role at a spot); the player's file, written once by the mod (header only until the owner picks), the built-in defaults for any village without a line
         L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, koiguchi_regen <x> (in combat, the hilt pushed up: Ki fills x this the regen), cost <ability> <keys>, gain <source> <Ki>; on without it
         L"ghost_host.txt",  // Bunshin, the shadow double (jutsu/ShadowDouble.h): off, echoes <n>, seconds <s>, reach <m>, strikes <x>, rank <1..3>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
@@ -732,6 +736,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"blade_layers.txt",  // what the drawn katana stops at, and its probe (docs/BLADE-TREES.md)
         L"prayer_pose.txt",  // the VR menu's prayer pose: where the hands go (PrayerPose.h)
         L"eye_tag.txt",
+        L"xr_capture.txt",  // the headset's view to a pipe for recordings (xr/XrCapture.h, docs/XR-CAPTURE.md)
         L"no_hud_tint_guard.txt",  // the low-health vignette kept off the HUD, on without it (HudTint.h)
         L"controller_overlay.txt",  // the Touch controllers in the window, for recordings
         L"launcher_dev.txt",
@@ -789,6 +794,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
+        // The village editor's capture (VillagesCapture.h, docs/VILLAGES.md): the villages, fortresses and
+        // vendors the mod has read, written beside the territory book; both stick clicks log a spot.
+        L"villages_capture.txt",
         // Every fast-travel location shown discovered on the map for the session, at runtime only
         // (the save's task graph is handed the real values; the save folder is backed up first);
         // dry, kinds <Kind...>, skip <Kind...>, off (FastTravelUnlock.h, docs/FAST-TRAVEL-UNLOCK.md).

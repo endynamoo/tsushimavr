@@ -24,6 +24,10 @@
 // while held); the clap, a seal and the whistle hold it off as they do the seals. Whichever
 // began first keeps the hands: a stance noted before a gesture asks wins; a
 // gesture that already holds the hands (the scroll held, the focus on) is never taken away.
+// The war horn (ChallengeOverhaul.h, 2026-12-21: a free hand held at the lips) is both: the clap, a
+// seal and the whistle hold it off (they reach the mouth too: the horse call's hand is at the
+// mouth), kAfterMs after; and a horn held to the lips holds off the horse call and the clap and
+// seals while it is held. Whichever began first keeps the hands, as for the others.
 //
 // vr_input.txt `gesture_guard on|off` (on with no file or no word, shipped on): off, nothing is
 // held off (the owners are still noted and logged), for a test.
@@ -36,9 +40,9 @@
 namespace tsv::gestureguard {
 
 // What holds the hands (noted each input frame).
-enum class Owner : uint8_t { Clap, Seal, Fists, Whistle, Blade, Count };
+enum class Owner : uint8_t { Clap, Seal, Fists, Whistle, Blade, Horn, Count };
 // What asks.
-enum class Gesture : uint8_t { HorseCall, MapScroll, FocusGrip, Gadget, Signs, MushinStance, Count };
+enum class Gesture : uint8_t { HorseCall, MapScroll, FocusGrip, Gadget, Signs, MushinStance, Horn, Count };
 
 inline constexpr int kOwners = static_cast<int>(Owner::Count);
 inline constexpr int kGestures = static_cast<int>(Gesture::Count);
@@ -59,6 +63,7 @@ inline const char* OwnerName(Owner o) {
         case Owner::Fists: return "both hands closed into free fists (Ibuki's or Raiken's chamber)";
         case Owner::Whistle: return "the horse call's whistle";
         case Owner::Blade: return "Mushin's stance (a weapon held, the hands at the ribs)";
+        case Owner::Horn: return "the war horn held to the lips";
         default: return "nothing";
     }
 }
@@ -71,6 +76,7 @@ inline const char* GestureName(Gesture g) {
         case Gesture::Gadget: return "a belt gadget's take";
         case Gesture::Signs: return "the jutsu clap and seals";
         case Gesture::MushinStance: return "Mushin's stance";
+        case Gesture::Horn: return "the war horn";
         default: return "?";
     }
 }
@@ -86,6 +92,7 @@ inline int64_t Holds(Owner o, Gesture g) {
                 case Gesture::FocusGrip: return static_cast<int64_t>(kAfterMs);
                 case Gesture::Gadget: return static_cast<int64_t>(kGadgetAfterMs);
                 case Gesture::MushinStance: return static_cast<int64_t>(kAfterMs);
+                case Gesture::Horn: return static_cast<int64_t>(kAfterMs);
                 default: return -1;
             }
         case Owner::Fists:
@@ -97,7 +104,10 @@ inline int64_t Holds(Owner o, Gesture g) {
                 default: return -1;              // the fist seal is made of them
             }
         case Owner::Whistle:
+            if (g == Gesture::Horn) return static_cast<int64_t>(kAfterMs);
             return g == Gesture::Signs || g == Gesture::MushinStance ? 0 : -1;
+        case Owner::Horn:
+            return g == Gesture::HorseCall || g == Gesture::Signs ? 0 : -1;
         case Owner::Blade:
             switch (g) {
                 case Gesture::HorseCall:
@@ -119,6 +129,17 @@ inline bool BothFreeFists(const float grip[2], const float trigger[2], const boo
         if (!(grip[side] >= kFist && trigger[side] >= kFist && free[side])) return false;
     }
     return true;
+}
+
+// The Horn owner's hands from the pose job's note (`hands`), as of this input frame: never a hand whose
+// thumb is down now (`thumb` per hand: 1 down, 0 up, -1 not known). The note is an image old, so a
+// thumb going down at the mouth (the horse call) met the horn still noted, and HorseCall.h drops a call
+// held off once until its whole pose is left: the horse never came (the release review, 2026-12-22).
+inline uint8_t HornOwns(uint8_t hands, const int thumb[2]) {
+    for (int side = 0; side < 2; ++side) {
+        if (thumb[side] == 1) hands &= static_cast<uint8_t>(~HandBit(side));
+    }
+    return hands & kBoth;
 }
 
 struct Settings {

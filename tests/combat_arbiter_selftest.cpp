@@ -467,7 +467,58 @@ void TestGamePairCause() {
               std::strstr(GamePairCauseName(GamePairCause::NoLb), "LB up") != nullptr);
 }
 
+// Bout 405, 18:15:11.933 to 18:15:13.347: one flurry, `active` in every image, its swings 142 to 147.
+// 142 was told; 145 and 147 met him and had never been opened here.
+void TestSwingEdge() {
+    SwingEdge edge;
+    auto s = edge.Update(false, 141);
+    Check("edge: at rest, nothing", !s.started && !s.ended);
+    s = edge.Update(true, 142);
+    Check("edge: a swing starts", s.started && !s.ended);
+    s = edge.Update(true, 142);
+    Check("edge: the same swing goes on", !s.started && !s.ended);
+    int starts = 0, ends = 0;
+    for (uint32_t n = 143; n <= 147; ++n) {
+        s = edge.Update(true, n);
+        starts += s.started ? 1 : 0;
+        ends += s.ended ? 1 : 0;
+        s = edge.Update(true, n);
+        starts += s.started ? 1 : 0;
+    }
+    Check("edge: each turn ends one swing and starts the next, once", starts == 5 && ends == 5);
+    s = edge.Update(false, 147);
+    Check("edge: the last one ends", s.ended && !s.started);
+    s = edge.Update(false, 147);
+    Check("edge: once", !s.ended && !s.started);
+    edge.Update(true, 148);
+    Check("edge: the blade out of the hand closes it", edge.Close());
+    Check("edge: nothing left to close", !edge.Close());
+    s = edge.Update(true, 148);
+    Check("edge: opened again after it", s.started && !s.ended);
+
+    // With the announce gate: the cut after a told wind-up is a swing of its own, told after the gap.
+    AnnounceGate gate;
+    SwingEdge flurry;
+    int told = 0;
+    uint32_t toldLast = 0;
+    for (uint64_t t = 1000; t < 2400; t += 11) {
+        const uint32_t n = 142 + static_cast<uint32_t>((t - 1000) / 240);
+        const bool starts2 = flurry.Update(true, n).started;
+        static bool open = false;
+        open = starts2 || open;
+        if (open && gate.May(t)) {
+            gate.Announced(t, n);
+            ++told;
+            toldLast = n;
+            open = false;
+        }
+    }
+    Check("edge: a 1.4 s flurry is told more than once, never twice in 0.4 s",
+          told >= 3 && told <= 4 && toldLast > 144);
+}
+
 int main() {
+    TestSwingEdge();
     TestGate();
     TestHand();
     TestTelling();

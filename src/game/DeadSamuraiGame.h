@@ -22,10 +22,14 @@ inline constexpr int kKatana = 0, kTanto = 1;
 
 // The control thread (SpiritCreatorGame.cpp, each pass): the words. A body asked loads the pose's
 // mesh from the install once (a worker at the lowest priority) and hands it to the painter. `ragdoll`:
-// Jin's model falls onto the ground there (FallenRagdoll.h), else it is laid out.
-void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm, bool ragdoll);
-// The moment asks for the page: the place is wanted now (if `body` or `weapons`).
-void MomentAsked();
+// Jin's model falls onto the ground there (FallenRagdoll.h), else it is laid out. `test`
+// (spirit_creator.txt `test`): the body is laid again beside the samurai at every respawn
+// (DeadSamurai.h OnRespawn); without it a respawn clears it (the body is the spirit start's alone).
+void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm, bool ragdoll,
+               bool test);
+// The moment asks for the page: the place is wanted now (if `body` or `weapons`). `test`: the moment is
+// spirit_creator.txt `test`'s (once per mod start, on any save), not a new game's spirit start (logged).
+void MomentAsked(bool test);
 // The moment ended (Rise, the menu closed, or given up): the blades are asked for (if `weapons`).
 void MomentEnded(const char* how);
 // The title came back, or the switch went off: everything is cleared (the body no longer drawn).
@@ -43,9 +47,10 @@ bool WantsGround();
 // The same thread: the rays for it (groundray::CastSolid), `ignore` the game's own for Jin.
 void FindGround(uintptr_t ignore);
 
-// The overlays (CameraProbe.cpp ProjectOverlays): the body to draw for an eye at `eye` (world, cm),
-// or false.
-bool Placed(const float eye[3], gadgetmesh::Placed* out);
+// The overlays (CameraProbe.cpp ProjectOverlays): the body to draw in an image drawn with `camera`
+// (rows forward, left, up, the eye; world, cm) and its half-angle tangents, or false: not laid, beyond
+// kMostShownCm, or out of that image's view (DeadSamurai.h BodySight; counted for the census).
+bool Placed(const float camera[16], float tanH, float tanV, gadgetmesh::Placed* out);
 
 // The draw machines (CameraProbe.cpp): a blade to lay, once, with its starting place (16 floats, the
 // world's); then NoteLaid says how it went.

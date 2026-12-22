@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "game/AlarmHold.h"
 #include "game/Camps.h"
 #include "game/Fortress.h"
 #include "game/FortressReactGame.h"
@@ -64,6 +65,12 @@ constexpr uintptr_t kMemberPerson = 0x70;
 constexpr uintptr_t kHeroTeam = 0x3496774;
 constexpr uintptr_t kTeam = 0xB8, kTeamId = 0x4, kPersonPlace = 0x180, kLife = 0x3DFC;
 constexpr uintptr_t kSetAlarmFn = 0xA59240;  // (encounter, level): what ENSURE_ALARMED calls
+// A person's awareness (person+0x39B0): four records from +0x50, 0xB0 apart, each with its target
+// (+0x70) and how sure he is of him (+0x80: 3 he knows). The encounter's update keeps its alarm at
+// Alarmed by the same records (AlarmHold.h) [static].
+constexpr uintptr_t kAwareness = 0x39B0, kAwareRecords = 0x50, kAwareStride = 0xB0;
+constexpr uintptr_t kAwareTarget = 0x70, kAwareState = 0x80;
+constexpr int kAwareCount = 4, kAwareKnows = 3;
 
 struct Spot {
     uintptr_t at;
@@ -96,6 +103,17 @@ const Spot kSpots[] = {
     {0xA41F3D, kEnsureCallCode, sizeof(kEnsureCallCode), "ENSURE_ALARMED's call of the setter", true},
     {kSetAlarmFn, kSetAlarmCode, sizeof(kSetAlarmCode), "the alarm's setter", true},
 };
+
+// The awareness records' own reader, by itself: the alarm works without it.
+// +0x6918E0: add rcx,0x39B0; jmp +0x9506E0.
+constexpr uint8_t kAwarePersonCode[] = {0x48, 0x81, 0xC1, 0xB0, 0x39, 0x00, 0x00, 0xE9, 0xF4, 0xED, 0x2B, 0x00};
+// +0x9506E0: the highest state (+0x80) of the four records from +0x50 with a target (+0x70); >= 3.
+constexpr uint8_t kAwareKnowsCode[] = {
+    0x48, 0x83, 0xC1, 0x50, 0xBA, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8D, 0x81, 0xC0, 0x02, 0x00, 0x00,
+    0x48, 0x3B, 0xC8, 0x73, 0x23, 0x48, 0x8D, 0x81, 0x80, 0x00, 0x00, 0x00, 0x44, 0x8D, 0x42, 0x05,
+    0x48, 0x83, 0x78, 0xF0, 0x00, 0x74, 0x05, 0x39, 0x10, 0x0F, 0x4F, 0x10, 0x48, 0x05, 0xB0, 0x00,
+    0x00, 0x00, 0x49, 0x83, 0xE8, 0x01, 0x75, 0xE8, 0x83, 0xFA, 0x03, 0x0F, 0x9D, 0xC0, 0xC3};
+constexpr uintptr_t kAwarePersonFn = 0x6918E0, kAwareKnowsFn = 0x9506E0;
 
 uintptr_t Base() { return reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)); }
 
@@ -134,7 +152,7 @@ bool CallSetAlarm(uintptr_t encounter, int level) {
 }
 
 // -1 not checked, 0 failed, 1 ready.
-std::atomic<int> g_readOk{-1}, g_writeOk{-1};
+std::atomic<int> g_readOk{-1}, g_writeOk{-1}, g_awareOk{-1};
 
 void CheckCode() {
     if (g_readOk.load(std::memory_order_relaxed) >= 0) return;
@@ -154,6 +172,14 @@ void CheckCode() {
             (s.write ? write : read) = false;
         }
     }
+    uint8_t person[sizeof(kAwarePersonCode)] = {}, knows[sizeof(kAwareKnowsCode)] = {};
+    const bool aware = Copy(base + kAwarePersonFn, person, sizeof(person)) &&
+                       std::memcmp(person, kAwarePersonCode, sizeof(person)) == 0 &&
+                       Copy(base + kAwareKnowsFn, knows, sizeof(knows)) &&
+                       std::memcmp(knows, kAwareKnowsCode, sizeof(knows)) == 0;
+    g_awareOk.store(aware ? 1 : 0, std::memory_order_relaxed);
+    Log("fortress: who knows of the samurai %s", aware ? "can be read (a stronghold is alarmed on sight)"
+                                                       : "can NOT be read (its code was not found): no stronghold is alarmed on sight");
     g_readOk.store(read ? 1 : 0, std::memory_order_relaxed);
     g_writeOk.store(read && write ? 1 : 0, std::memory_order_relaxed);
     Log("fortress: the encounters' code %s; the alarm %s",
@@ -199,7 +225,7 @@ struct Reading {
     std::vector<fortress::View> forts;
     std::vector<RosterSeen> rosters;  // every live roster of every encounter, this reading
     std::map<uint64_t, std::vector<size_t>> garrison;  // fort key -> its hostile rosters
-    int encounters = 0, encountersOdd = 0;
+    int encounters = 0, encountersOdd = 0, encountersNotStarted = 0;
     horde::SideCount sides;  // of every member read, this reading
     bool encountersRead = false;
     float jin[3] = {};
@@ -237,6 +263,13 @@ struct RaidRetake {
     bool real = false;
 };
 std::vector<RaidRetake> g_raidRetakes;
+
+// The places' held alarms (HeldAlarm; AlarmHold.h): the game's thread only. The play clock stands
+// still in a menu or a cutscene; a load drops them all.
+std::map<uint64_t, alarmhold::PlaceAlarm> g_placeAlarms;
+std::map<uint64_t, int> g_placeAware;  // with its last read: fighters who know of the samurai
+uintptr_t g_placeJin = 0;
+uint64_t g_playMs = 0, g_playTick = 0;
 
 void RaidNote(uint64_t key, Step step, int made) {
     const auto it = g_raidIds.find(key);
@@ -292,8 +325,9 @@ void ReadRoster(uintptr_t roster, uint8_t heroTeam, RosterSeen* r) {
 // (CAMPS-AND-FORTRESSES.md 4). Before 12-18 the entries were read as rosters, every one failed the
 // roster check, and no encounter was ever found ("0 encounter(s) raised" on every stronghold, the
 // war horn's 0 camps). An entry that is a roster is still taken as one. False: the encounter does
-// not read as one (odd).
+// not read as one, or has not started (`how`, Fortress.h JudgeEncounter).
 struct EncRead {
+    EncounterRead how = EncounterRead::Odd;
     int32_t alarm = -1;
     std::vector<uintptr_t> rosters;  // entries that are rosters (none seen so far)
     std::vector<uintptr_t> members;  // the rest: roster members
@@ -303,7 +337,8 @@ bool ReadEncounterList(uintptr_t enc, EncRead* out) {
     const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
     const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
     const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
-    if (alarm < 0 || alarm > 3 || count < 0 || count > kMostEntries || (count > 0 && !HeapLike(list))) return false;
+    out->how = JudgeEncounter(alarm, count, HeapLike(list), kMostEntries);
+    if (out->how != EncounterRead::Ok) return false;
     out->alarm = alarm;
     for (int i = 0; i < count; ++i) {
         const uintptr_t e = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
@@ -353,7 +388,7 @@ void ReadEncounters(Reading* rd) {
             ++rd->encounters;
             EncRead er;
             if (!ReadEncounterList(enc, &er)) {
-                ++rd->encountersOdd;
+                ++(er.how == EncounterRead::NotStarted ? rd->encountersNotStarted : rd->encountersOdd);
                 continue;
             }
             for (uintptr_t roster : er.rosters) {
@@ -791,10 +826,10 @@ void List(const Settings& s, const Reading& rd, const char* why) {
     char b[400];
     std::snprintf(b, sizeof(b),
                   "fortress: %s: Jin at (%.0f, %.0f, %.0f); %zu fortress(es) in range; %d encounters "
-                  "read (%d odd), %zu live rosters; their people by the game's side test: %d "
+                  "read (%d not started, %d odd), %zu live rosters; their people by the game's side test: %d "
                   "enemies, %d allies, %d neither (the old team byte called %d allies)",
                   why, rd.jin[0], rd.jin[1], rd.jin[2], rd.forts.size(), rd.encounters,
-                  rd.encountersOdd, rd.rosters.size(), rd.sides.enemies, rd.sides.allies,
+                  rd.encountersNotStarted, rd.encountersOdd, rd.rosters.size(), rd.sides.enemies, rd.sides.allies,
                   rd.sides.unknown, rd.sides.byteAllies);
     Say(b);
     for (const View& v : rd.forts) {
@@ -1170,6 +1205,11 @@ void RunPhase(const Settings& s, uint64_t now) {
 }  // namespace
 
 void NoteImage(bool gameplay, bool menu) {
+    {
+        const uint64_t tick = GetTickCount64();
+        if (gameplay && !menu && g_playTick) g_playMs += std::min<uint64_t>(tick - g_playTick, 250);
+        g_playTick = tick;
+    }
     // fortress.txt off: only a raid keeps the reader running, and only the raid's lines are said.
     const bool fortOn = g_on.load(std::memory_order_relaxed);
     if (!fortOn && !g_raidsOn.load(std::memory_order_relaxed)) return;
@@ -1287,8 +1327,8 @@ void NoteImage(bool gameplay, bool menu) {
     if (rd.encountersRead && rd.encounters >= 8 && rd.encountersOdd * 4 > rd.encounters && !g_saidEncounters) {
         g_saidEncounters = true;
         Say("fortress: " + std::to_string(rd.encountersOdd) + " of " + std::to_string(rd.encounters) +
-            " encounters do not read as expected (alarm 0..3, at most 64 rosters): the garrisons may "
-            "be wrong");
+            " encounters do not read as expected (alarm -1..3, at most " + std::to_string(kMostEntries) +
+            " members): the garrisons may be wrong");
     }
     Remember(rd);
     // A raid's waves went into donor rosters that may stand away from the place: their
@@ -1572,13 +1612,32 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
 
 namespace {
 
+// Whether `who` knows of `hero` (the samurai): a record of his awareness with that target at the
+// game's state 3. Read only.
+bool KnowsOf(uintptr_t who, uintptr_t hero) {
+    for (int i = 0; i < kAwareCount; ++i) {
+        const uintptr_t rec = who + kAwareness + kAwareRecords + static_cast<uintptr_t>(i) * kAwareStride;
+        if (Get<uintptr_t>(rec + kAwareTarget, 0) == hero && Get<int32_t>(rec + kAwareState, -1) >= kAwareKnows) return true;
+    }
+    return false;
+}
+
+struct EncNear {
+    uintptr_t enc = 0;
+    int32_t alarm = -1;
+};
+
 // Every live encounter with a hostile member standing within `cm` of `at` (its list's members, or
-// a roster in its list), with its alarm. Read only.
-std::vector<std::pair<uintptr_t, int32_t>> EncountersNear(const float at[3], float cm) {
-    std::vector<std::pair<uintptr_t, int32_t>> out;
+// a roster in its list), with its alarm. `aware`: also how many of those encounters' living hostile
+// members know of the samurai, wherever they stand (they are what keeps its alarm up). Read only.
+std::vector<EncNear> EncountersNear(const float at[3], float cm, int* aware = nullptr) {
+    std::vector<EncNear> out;
     CheckCode();
     if (g_readOk.load(std::memory_order_relaxed) != 1) return out;
     const uint8_t heroTeam = Get<uint8_t>(Base() + kHeroTeam, 0xFF);
+    const uintptr_t hero = aware && g_awareOk.load(std::memory_order_relaxed) == 1
+                               ? Get<uintptr_t>(Base() + horde::kLocalHero, 0) : 0;
+    constexpr float kAnywhereCm = 1.0e9f;
     for (uint32_t id : {kEncounter, kDefendEncounter}) {
         for (uintptr_t enc : Objects(id)) {
             EncRead er;
@@ -1592,7 +1651,13 @@ std::vector<std::pair<uintptr_t, int32_t>> EncountersNear(const float at[3], flo
                 const float dx = r.at[0] - at[0], dy = r.at[1] - at[1];
                 inIt = dx * dx + dy * dy <= cm * cm;
             }
-            if (inIt) out.emplace_back(enc, er.alarm);
+            if (!inIt) continue;
+            out.push_back(EncNear{enc, er.alarm});
+            if (!hero) continue;
+            for (uintptr_t member : er.members) {
+                const uintptr_t who = HostileMemberNear(member, at, kAnywhereCm);
+                if (who && KnowsOf(who, hero)) ++*aware;
+            }
         }
     }
     return out;
@@ -1602,8 +1667,33 @@ std::vector<std::pair<uintptr_t, int32_t>> EncountersNear(const float at[3], flo
 
 int AlarmNear(const float at[3], float cm) {
     int most = -1;
-    for (const auto& [enc, alarm] : EncountersNear(at, cm)) most = std::max<int>(most, alarm);
+    for (const EncNear& e : EncountersNear(at, cm)) most = std::max<int>(most, e.alarm);
     return most;
+}
+
+PlaceAlarmRead HeldAlarm(uint64_t id, const float at[3], float cm) {
+    const uintptr_t jin = occupation::JinNow();
+    if (jin != g_placeJin) {  // a load: another world's encounters
+        g_placeJin = jin;
+        g_placeAlarms.clear();
+        g_placeAware.clear();
+    }
+    alarmhold::PlaceAlarm& p = g_placeAlarms[id];
+    if (p.ReadDue(g_playMs)) {
+        int most = -1, aware = 0;
+        for (const EncNear& e : EncountersNear(at, cm, &aware)) most = std::max<int>(most, e.alarm);
+        p.Note(most, g_playMs);
+        g_placeAware[id] = aware;
+    }
+    PlaceAlarmRead r;
+    r.known = p.known;
+    r.held = p.Held();
+    r.read = p.hold.lastRead;
+    r.aware = g_placeAware[id];
+    r.flaps = p.flaps;
+    r.flapLevel = p.flapLevel;
+    r.flapMs = p.flapMs;
+    return r;
 }
 
 AlarmResult RaiseAlarmNear(const float at[3], float cm, int level) {
@@ -1615,11 +1705,11 @@ AlarmResult RaiseAlarmNear(const float at[3], float cm, int level) {
     }
     r.ready = true;
     const int want = std::clamp(level, 2, 3);
-    for (const auto& [enc, alarm] : EncountersNear(at, cm)) {
+    for (const EncNear& e : EncountersNear(at, cm)) {
         ++r.found;
-        if (alarm >= want) {
+        if (e.alarm >= want) {
             ++r.already;
-        } else if (CallSetAlarm(enc, want)) {
+        } else if (CallSetAlarm(e.enc, want)) {
             ++r.raised;
         }
     }

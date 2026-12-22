@@ -276,6 +276,7 @@ public:
         }
         float goal = root;
         float time = 0.12f;
+        hold_ = mode == BodyMode::Game ? std::fmax(0.0f, hold_ - dt) : 0.0f;
         if (mode == BodyMode::Standing) {
             const float off = Wrap(gaze - heading_);
             away_ = std::fabs(off) > start_ ? away_ + dt : 0.0f;
@@ -291,6 +292,8 @@ public:
             aligning_ = true;  // line up with the view once he stops
             if (mode == BodyMode::Walking) {
                 goal = gaze;
+            } else if (hold_ > 0.0f) {
+                goal = heading_;  // FaceNow: the end of the kill plays out under the view
             }
         }
         float step = Wrap(goal - heading_) * (1.0f - std::exp(-dt / time));
@@ -301,11 +304,29 @@ public:
         return turn_;
     }
 
+    // Turns him to the view at once, with no ease: a kill's hand-back, in the black of its blink
+    // (KillReturn.h). It stays there until he stands or walks (kFaceHold at most): the end of the
+    // game's animation is neither, and he would swing back to the way it left his root.
+    float FaceNow(float root, float gaze) {
+        if (std::isfinite(root) && std::isfinite(gaze)) {
+            heading_ = Wrap(gaze);
+            turn_ = Wrap(heading_ - root);
+            away_ = 0.0f;
+            aligning_ = true;
+            hold_ = kFaceHold;
+            valid_ = true;
+        }
+        return turn_;
+    }
+    // A climb or a fall right after it: the game's, as ever.
+    void EndHold() { hold_ = 0.0f; }
+
 private:
     static float Wrap(float angle) { return std::remainder(angle, 2.0f * nativespine::kPi); }
 
     static constexpr float kDone = 0.0523598776f;  // 3 degrees
     static constexpr float kFastest = 12.5663706f;  // 720 degrees per second
+    static constexpr float kFaceHold = 1.3f;        // s, as NativeFinisher.h kTakeBackTime
 
     float start_ = kStandStart;
     float wait_ = kStandWait;
@@ -314,6 +335,7 @@ private:
     float heading_ = 0.0f;
     float turn_ = 0.0f;
     float away_ = 0.0f;
+    float hold_ = 0.0f;  // FaceNow's, seconds left
 };
 
 }  // namespace tsv::nativeturn

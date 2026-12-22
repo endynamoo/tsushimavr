@@ -32,7 +32,7 @@ distances are to the controller's grip pose.
 | Challenge start | the left grip on the scabbard | left thumb on the rest | 0.4 s (1.0 s with the katana drawn) | `ThumbRest.h` |
 | VR menu clap | as the jutsu clap | as the jutsu clap | since 12-07 it only closes the open menu; the `guide` seal (out, out) opens it | `VrMenu.h` |
 | Kanashibari, every jutsu | the clap's or a seal's tips | as the clap or the seal | as above | `HandSigns.h`, `JutsuSigns.h` |
-| War horn | the hand raised over the head, then a clap | | shelved (`challenge.txt horn`) | `ChallengeOverhaul.h` |
+| War horn (reworked 2026-12-21, untried in the headset) | a free hand before the mouth (4-22 cm under the eyes, 3-25 cm in front, 12 cm to a side), the other hand 30 cm or more away | none: the hand holds nothing and its thumb is off the rest | armed after 0.2 s, blown at 1 s, one each 30 s (`challenge.txt horn`) | `ChallengeOverhaul.h`, `HornStep` |
 | Hand-to-hand fist gate | anywhere | grip + trigger on an empty hand: a free fist, whose grip takes nothing | from the image the trigger closes | `FistGate.h` |
 
 ## 2. The collisions found
@@ -85,18 +85,25 @@ The owners are the stances that hold the hands. They are noted in every input fr
 | Seal | its hand (the fist seal: both) | `OneHandSeal.h` state is not Idle |
 | Fists | both hands | both hands free fists (grip and trigger at 0.6 or more, nothing held): Ibuki's or Raiken's chamber, the fist seal forming, a guard up |
 | Whistle | its hand | the horse call's pose is counting, pressed, or still held after its call (`PlayHorseCall`) |
+| Horn | its hand | the horn is held to the lips, from the first image there; never a hand whose thumb is down (`HornOwns`): that is the horse call's |
 | Blade | both hands | Mushin's stance is held (counting, or begun and not let go): a weapon held, the hands at the ribs (`MushinStance.h`, 2026-12-18; noted in `UpdateRaikenStance`) |
 
 What each owner holds off:
 
 | Asks | held off by | after the owner ends |
 |---|---|---|
-| Horse call (either hand) | Clap, Seal, Fists, Blade | 0.5 s |
+| Horse call (either hand) | Clap, Seal, Fists, Blade; Horn only while it lasts | 0.5 s |
 | Map scroll take (its hand) | Clap, Seal, Fists, Blade | 0.5 s |
 | Focus grip (its hand) | Clap, Seal, Fists, Blade | 0.5 s |
 | Belt gadget take (its hand) | Clap, Seal; Fists and Blade only while they last | 0.25 s |
-| Clap and seals forming | Whistle | none |
+| Clap and seals forming | Whistle, Horn | none |
+| War horn | Clap, Seal, Whistle, unless it is held already | 0.5 s |
 | Mushin's stance | Clap, Seal (0.5 s after); Whistle (none after) | as said |
+
+**The horn and the horse call** are at the same place, told apart by the thumb. It may go down before or
+after the hand is at the mouth: held 0.1 s it calls the horse and the horn ends (after 75 ms of thumb,
+so one touch never does both). A shorter brush leaves a held horn as it is
+(`gesture_guard_selftest` "mouth: ...", 2026-12-22).
 
 How it decides:
 

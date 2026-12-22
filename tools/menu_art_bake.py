@@ -2,7 +2,7 @@
 our VR menu in game for everything cause it's too much text and We need images to make it feel more
 complete").
 
-    python tools/menu_art_bake.py [--sheet DIR] [--only NAME,NAME]
+    python tools/menu_art_bake.py [--sheet DIR] [--only NAME,NAME] [--add NAME,NAME]
 
 Every picture is the mod's own: painted by this script with a small sumi-e brush (strokes with
 bristle streaks and dry ends, soft washes that bleed, a vermilion accent), from coordinates written
@@ -15,6 +15,9 @@ rarities' colours where the menu tints it). Each pixel is one byte: 5 bits of in
 The pixels are run-length coded and written as base64 into src/game/MenuArtData.h, which
 src/game/MenuArt.h decodes once and keeps.
 
+--add NAME,NAME: paint only these and keep the rest of MenuArtData.h as it is (each picture has its own
+seed, so the file comes out the same as a whole run, in seconds instead of minutes).
+
 --sheet DIR: a contact sheet of every picture (at its baked size and at the menu's row and line
 sizes, as the menu shrinks them) into DIR/menu-art-sheet.png.
 """
@@ -22,6 +25,7 @@ sizes, as the menu shrinks them) into DIR/menu-art-sheet.png.
 import base64
 import math
 import os
+import re
 import sys
 
 import numpy as np
@@ -683,6 +687,204 @@ def p_supplies(a):
     a.stroke([(46, 90), (46, 30), (52, 20), (64, 16)], 2.4, layer='acc', profile='even', dry=0.1)
     a.ring(76, 40, 12, 3.5, alpha=0.9, dry=0.2, profile='even')
     a.fill([(73, 37), (79, 37), (79, 43), (73, 43)], mode='erase')
+
+# docs/VR-MENU-QUALITY.md: the Equipment page's smith, its gadgets' and materials' own pictures.
+
+
+@pic('smith')
+def p_smith(a):
+    # the smith: an anvil on its block, a hammer over it, a spark
+    a.fill([(14, 42), (78, 42), (90, 34), (90, 46), (72, 54), (64, 54), (60, 66), (36, 66), (32, 54), (20, 54)],
+           alpha=0.95, rough=0.35)
+    a.erase_line((22, 47), (70, 47), 1.2)
+    a.fill([(30, 68), (66, 68), (72, 92), (24, 92)], alpha=0.8, rough=0.5)
+    a.stroke([(60, 30), (34, 6)], 4.0, profile='even', dry=0.3)
+    a.fill([(52, 20), (70, 4), (78, 12), (60, 28)], alpha=1.0, rough=0.2)
+    for k, (dx, dy) in enumerate(((-10, -8), (-4, -14), (6, -12), (12, -6))):
+        a.stroke([(46, 38), (46 + dx, 38 + dy)], 1.8, layer='acc', profile='taper', dry=0.0)
+    a.disc(46, 39, 3.0, layer='acc')
+
+
+@pic('salvage')
+def p_salvage(a):
+    # salvage: a blade broken in three, the pieces apart, a red cord of the hilt
+    katana(a, (12, 90), (40, 62), width=6.0, bend=0.0)
+    a.fill([(46, 56), (64, 38), (68, 42), (50, 60)], alpha=0.95, rough=0.2, soft=0.15)
+    a.fill([(70, 32), (88, 14), (92, 10), (90, 16), (74, 36)], alpha=0.95, rough=0.2, soft=0.15)
+    for (x, y) in ((44, 50), (66, 30), (58, 66)):
+        a.stroke([(x, y), (x + 4, y - 4)], 1.6, layer='acc', profile='taper', dry=0.0)
+    a.wash(None, alpha=0.35, blur=1.2, ellipse=(50, 86, 36, 6))
+
+
+@pic('arrows')
+def p_arrows(a):
+    # three arrows, fanned: shafts, heads, red fletching
+    for k, (bx, by, tx, ty) in enumerate(((18, 90, 70, 10), (24, 92, 86, 20), (14, 82, 58, 6))):
+        a.stroke([(bx, by), (tx, ty)], 2.4, profile='even', dry=0.15)
+        ang = math.degrees(math.atan2(ty - by, tx - bx))
+        arrow_head(a, (tx, ty), ang, 8)
+        ux, uy = (tx - bx) / math.hypot(tx - bx, ty - by), (ty - by) / math.hypot(tx - bx, ty - by)
+        for f in (0.04, 0.12):
+            cx, cy = bx + (tx - bx) * f, by + (ty - by) * f
+            a.stroke([(cx, cy), (cx - uy * 6 - ux * 4, cy + ux * 6 - uy * 4)], 2.6, layer='acc', profile='taper')
+            a.stroke([(cx, cy), (cx + uy * 6 - ux * 4, cy - ux * 6 - uy * 4)], 2.6, layer='acc', profile='taper')
+
+
+@pic('bomb')
+def p_bomb(a):
+    # a round bomb: the ball, a band, the fuse lit
+    a.disc(44, 62, 28, alpha=0.95, soft=0.5)
+    a.stroke([(20, 56), (44, 62), (68, 56)], 3.0, mode='erase', profile='even', dry=0.0)
+    a.fill([(36, 30), (52, 30), (54, 38), (34, 38)], alpha=0.95)
+    a.stroke([(44, 30), (52, 18), (64, 14)], 2.6, profile='brush', dry=0.2)
+    flame(a, 70, 12, 9, layer='acc')
+    a.stroke([(30, 50), (36, 44)], 3.5, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('dart')
+def p_dart(a):
+    # blowgun darts: two needles with red tufts, a little bottle of poison
+    for k, (bx, by, tx, ty) in enumerate(((16, 80, 74, 22), (26, 90, 88, 40))):
+        a.stroke([(bx, by), (tx, ty)], 1.6, profile='taper', dry=0.0)
+        a.disc(bx, by, 5.0, layer='acc', soft=0.8)
+    a.fill([(14, 30), (30, 30), (32, 52), (12, 52)], alpha=0.85, rough=0.4)
+    a.fill([(18, 20), (26, 20), (26, 30), (18, 30)], alpha=0.9)
+    a.disc(22, 42, 3.5, layer='acc')
+
+
+@pic('ore')
+def p_ore(a):
+    # ore: a heap of rough stones, a glint of metal in them
+    for k, (cx, cy, r) in enumerate(((34, 70, 20), (62, 74, 18), (48, 48, 16), (76, 54, 11))):
+        pts = [(cx + r * math.cos(t) * (0.8 + 0.3 * ((k + i) % 3) / 2), cy + r * 0.8 * math.sin(t))
+               for i, t in enumerate(np.linspace(0, 2 * math.pi, 7)[:-1])]
+        a.fill(pts, alpha=0.9 - 0.08 * k, rough=1.2)
+        a.stroke([(cx - r * 0.4, cy - r * 0.2), (cx + r * 0.2, cy - r * 0.5)], 1.6, mode='erase', profile='taper', dry=0.0)
+    a.disc(52, 46, 3.0, layer='acc')
+    a.disc(38, 68, 2.4, layer='acc')
+
+
+@pic('steel')
+def p_steel(a):
+    # steel: two bars stacked, the smith's mark stamped in red
+    for k, y in enumerate((60, 40)):
+        x = 18 + k * 10
+        a.fill([(x, y), (x + 56, y), (x + 64, y + 16), (x + 8, y + 16)], alpha=0.92 - 0.1 * k, rough=0.3)
+        a.erase_line((x + 4, y + 4), (x + 58, y + 4), 1.0)
+    a.disc(58, 72, 5.0, layer='acc', soft=0.3)
+    a.stroke([(20, 86), (84, 84)], 2.0, profile='taper', alpha=0.5)
+
+
+@pic('cloth')
+def p_cloth(a):
+    # cloth: a folded bolt with its loose end, a red band round it
+    a.fill([(16, 36), (72, 36), (78, 50), (78, 78), (22, 78), (16, 64)], alpha=0.9, rough=0.4)
+    for y in (46, 56, 66):
+        a.erase_line((20, y), (74, y), 1.0)
+    a.stroke([(78, 50), (88, 62), (84, 84), (90, 94)], 6.0, profile='brush', dry=0.3, alpha=0.8)
+    a.fill([(42, 34), (52, 34), (52, 80), (42, 80)], layer='acc', alpha=0.9)
+
+
+@pic('wood')
+def p_wood(a):
+    # wood: three logs stacked, their rings showing
+    for k, (cx, cy) in enumerate(((30, 74), (62, 74), (46, 48))):
+        a.disc(cx, cy, 14, alpha=0.9, soft=0.4)
+        a.stroke(arc_pts(cx, cy, 8, 8, 0, 300, 10), 1.4, mode='erase', profile='even', dry=0.0)
+        a.disc(cx, cy, 2.2, layer='acc', soft=0.2)
+    a.stroke([(16, 92), (84, 92)], 2.4, profile='taper', alpha=0.6)
+
+
+@pic('flowers')
+def p_flowers(a):
+    # flowers (the dyes' money): a sprig of three blossoms, red at their hearts
+    a.stroke([(50, 94), (48, 60), (34, 36)], 2.4, profile='taper', dry=0.2)
+    a.stroke([(48, 66), (66, 40)], 2.0, profile='taper', dry=0.2)
+    a.stroke([(49, 78), (30, 70)], 1.8, profile='taper', dry=0.2)
+    for cx, cy, r in ((34, 30, 12), (68, 34, 11), (26, 68, 8)):
+        for i in range(5):
+            t = math.radians(90 + i * 72)
+            a.disc(cx + r * 0.55 * math.cos(t), cy - r * 0.55 * math.sin(t), r * 0.45, alpha=0.85, soft=0.5)
+        a.disc(cx, cy, r * 0.25, layer='acc', soft=0.2)
+
+# docs/DIALOGUE.md: the trader's goods and the village's store, each told from the others.
+
+
+@pic('bamboo')
+def p_bamboo(a):
+    # bamboo: three cut poles leaning together, their joints, a cord, two leaves
+    for k, (x0, x1) in enumerate(((26, 40), (46, 52), (70, 62))):
+        a.stroke([(x0, 94), ((x0 + x1) / 2, 52), (x1, 10)], 11, profile='even', dry=0.12, alpha=0.95 - 0.06 * k)
+        for j in range(1, 5):
+            f = j / 5.0
+            x, y = x0 + (x1 - x0) * f, 94 - 84 * f
+            a.erase_line((x - 7, y), (x + 7, y), 1.8)
+    a.stroke([(24, 62), (48, 66), (74, 62)], 5, layer='acc', profile='even', dry=0.1)
+    a.stroke([(62, 26), (76, 24), (92, 32)], 6, profile='taper', dry=0.2)
+    a.stroke([(62, 28), (74, 34), (84, 48)], 5, profile='taper', dry=0.2)
+
+
+@pic('linen')
+def p_linen(a):
+    # linen: two rolls lying on each other, their ends showing the turns
+    for k, (x, y, tail) in enumerate(((16, 74, False), (26, 46, True))):
+        a.fill([(x + 12, y - 14), (x + 60, y - 14), (x + 60, y + 14), (x + 12, y + 14)], alpha=0.85, rough=0.4, grain=0.25)
+        a.erase_line((x + 14, y - 7), (x + 58, y - 7), 0.9)
+        a.wash(None, alpha=0.95, blur=0.3, edge=0.5, ellipse=(x + 12, y, 10, 14))
+        a.ring(x + 12, y, 5.5, 1.6, layer='acc', alpha=1.0, sweep=1.1, dry=0.0, profile='even')
+        if tail:
+            a.stroke([(x + 60, y + 11), (x + 68, y + 20), (x + 66, y + 34)], 5.0, profile='brush', dry=0.3, alpha=0.8)
+
+
+@pic('leather')
+def p_leather(a):
+    # leather: a hide stretched on its frame, the lacing in red
+    for (p, q) in (((12, 10), (12, 92)), ((88, 10), (88, 92)), ((6, 16), (94, 16)), ((6, 86), (94, 86))):
+        a.line(p, q, 4.5, profile='even', dry=0.25)
+    hide = [(30, 26), (42, 30), (50, 24), (58, 30), (70, 26), (68, 42), (74, 54), (68, 64), (72, 78), (58, 72), (50, 78),
+            (42, 72), (28, 78), (32, 64), (26, 54), (32, 42)]
+    a.fill(hide, alpha=0.85, rough=0.8, grain=0.35)
+    for (p, q) in (((30, 26), (14, 18)), ((70, 26), (86, 18)), ((28, 78), (14, 84)), ((72, 78), (86, 84)),
+                   ((26, 54), (13, 52)), ((74, 54), (87, 52)), ((50, 24), (50, 17)), ((50, 78), (50, 85))):
+        a.line(p, q, 1.8, layer='acc', profile='even', dry=0.0)
+
+
+@pic('silk')
+def p_silk(a):
+    # silk: a hank of thread over a peg, tied in red, its long end loose; a cocoon beside it
+    a.stroke([(14, 12), (74, 12)], 5, profile='even', dry=0.2)
+    for k in range(9):
+        w = (k - 4) * 4.4
+        a.stroke([(44 + w, 12), (44 + w * 1.05, 26), (44 + w * 0.42, 40), (44 + w * 0.95, 58), (44 + w * 1.1, 78),
+                  (44 + w * 0.9, 92)], 2.9, profile='even', dry=0.15, alpha=0.95 - 0.12 * (k % 2))
+    a.stroke([(33, 39), (44, 42), (55, 39)], 6.5, layer='acc', profile='even', dry=0.0)
+    a.wash(None, alpha=0.95, blur=0.4, edge=0.5, ellipse=(82, 80, 13, 9))
+    a.stroke(arc_pts(82, 80, 8, 4.5, 190, 330, 6), 1.2, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('silver')
+def p_silver(a):
+    # silver: rough cast pieces and the beam of the scale that weighs them
+    a.stroke([(50, 8), (50, 26)], 2.4, layer='acc', profile='even', dry=0.0)
+    a.stroke([(14, 32), (50, 25), (88, 20)], 4.0, profile='taper', dry=0.1)
+    for x, y, r in ((18, 32, 15), (84, 21, 12)):
+        a.stroke([(x, y), (x - r * 0.8, y + 26)], 1.2, profile='even', dry=0.0)
+        a.stroke([(x, y), (x + r * 0.8, y + 26)], 1.2, profile='even', dry=0.0)
+        a.stroke([(x - r, y + 26), (x, y + 32), (x + r, y + 26)], 4.0, profile='even', dry=0.0)
+    a.wash(None, alpha=1.0, blur=0.3, edge=0.4, ellipse=(18, 53, 8, 4.5))
+    for k, (cx, cy) in enumerate(((36, 84), (62, 86), (50, 72))):
+        a.wash(None, alpha=0.95, blur=0.4, edge=0.6, ellipse=(cx, cy, 15, 8))
+        a.stroke([(cx - 7, cy - 2), (cx + 5, cy - 3)], 1.6, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('gold')
+def p_gold(a):
+    # gold: a pan with its grains in red
+    a.wash(None, alpha=0.95, blur=0.5, edge=0.8, ellipse=(50, 58, 40, 24))
+    a.fill(arc_pts(50, 55, 32, 16, 0, 360, 24), mode='erase', alpha=0.85)
+    a.dots([(40, 56), (48, 61), (55, 54), (62, 60), (50, 50), (44, 64), (58, 65)], 3.4, layer='acc')
+    a.stroke([(20, 84), (50, 92), (80, 84)], 3.0, profile='taper', dry=0.3, alpha=0.7)
+
 
 # ================================================================================================
 # The menu's own buttons and actions
@@ -1856,6 +2058,202 @@ def s_realm(a):
     mist(a, 190, 22, alpha=0.4)
     a.fade_edges(18)
 
+# docs/MORALE.md: what a village needs, and its people.
+
+
+@pic('food')
+def p_food(a):
+    # food: a bowl of rice heaped over its rim, two chopsticks in red, steam
+    a.fill(arc_pts(50, 52, 27, 20, 180, 360, 16) + [(77, 54), (23, 54)], alpha=0.95, rough=0.9, grain=0.3)
+    a.fill([(14, 56), (86, 56), (76, 78), (62, 88), (38, 88), (24, 78)], alpha=0.9, rough=0.3)
+    a.erase_line((12, 55), (88, 55), 1.6)
+    a.erase_line((24, 68), (76, 68), 1.2)
+    a.stroke([(60, 42), (92, 14)], 3.6, layer='acc', profile='even', dry=0.05)
+    a.stroke([(66, 46), (97, 23)], 3.6, layer='acc', profile='even', dry=0.05)
+    for k, x in enumerate((34, 48)):
+        a.stroke([(x, 26), (x - 4, 19), (x + 3, 12), (x - 1, 4)], 2.6, profile='taper', dry=0.3, alpha=0.7)
+
+
+@pic('water')
+def p_water(a):
+    # water: a well bucket on its rope, a ripple of water at the brim
+    a.stroke([(50, 2), (50, 24)], 2.6, layer='acc', profile='even', dry=0.0)
+    a.stroke([(24, 46), (32, 28), (50, 22), (68, 28), (76, 46)], 3.6, profile='even', dry=0.15)
+    a.fill([(20, 46), (80, 46), (73, 92), (27, 92)], alpha=0.88, rough=0.3)
+    for y in (58, 82):
+        a.erase_line((22, y), (78, y), 2.0)
+    for x in (36, 50, 64):
+        a.erase_line((x, 60), (x + (x - 50) * -0.1, 91), 0.9)
+    a.wash(None, alpha=1.0, blur=0.3, edge=0.6, ellipse=(50, 46, 30, 7))
+    a.stroke([(30, 46), (42, 43), (54, 48), (70, 45)], 2.0, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('shelter')
+def p_shelter(a):
+    # shelter: a thatched house, its door dark, a red cloth over it
+    a.fill([(22, 90), (78, 90), (78, 54), (22, 54)], alpha=0.65, rough=0.3)
+    a.fill([(4, 60), (28, 16), (72, 16), (96, 60), (80, 58), (20, 58)], alpha=0.95, rough=0.8, grain=0.3)
+    for k in range(-3, 4):
+        a.stroke([(50 + k * 6, 22), (50 + k * 11, 56)], 1.0, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(26, 15), (74, 15)], 6.0, profile='even', dry=0.2)
+    a.fill([(40, 90), (60, 90), (60, 62), (40, 62)], mode='erase', rough=0.2)
+    a.fill([(39, 61), (61, 61), (61, 72), (39, 72)], layer='acc', alpha=0.95)
+    a.stroke([(8, 92), (92, 92)], 2.4, profile='taper', alpha=0.6)
+
+
+@pic('stores')
+def p_stores(a):
+    # stores: straw bales stacked three high, their ropes in red
+    for k, (cx, cy) in enumerate(((30, 76), (70, 76), (50, 48))):
+        a.fill([(cx - 19, cy - 13), (cx + 19, cy - 13), (cx + 21, cy), (cx + 19, cy + 13), (cx - 19, cy + 13), (cx - 21, cy)],
+               alpha=0.92 - 0.05 * k, rough=0.6, grain=0.3)
+        for x in (-10, 10):
+            a.stroke([(cx + x, cy - 14), (cx + x + 1, cy), (cx + x, cy + 14)], 2.6, layer='acc', profile='even', dry=0.0)
+        a.erase_line((cx - 17, cy), (cx + 17, cy), 0.9)
+    a.stroke([(8, 92), (92, 92)], 2.6, profile='taper', alpha=0.6)
+    a.stroke([(50, 34), (50, 22), (58, 14)], 2.0, profile='taper', dry=0.2)
+
+
+@pic('folk')
+def p_folk(a):
+    # the people of a village: three of them close together, one small
+    for x, h, al in ((30, 64, 0.8), (66, 72, 0.95), (50, 42, 1.0)):
+        s = h / 72.0
+        a.fill([(x - 17 * s, 94), (x + 17 * s, 94), (x + 13 * s, 94 - h * 0.55), (x + 5 * s, 94 - h * 0.7), (x - 5 * s, 94 - h * 0.7),
+                (x - 13 * s, 94 - h * 0.55)], alpha=al, rough=0.4, grain=0.2)
+        a.disc(x, 94 - h * 0.84, 9.5 * s, alpha=al, soft=0.3)
+        a.stroke([(x - 6 * s, 94 - h * 0.66), (x, 94 - h * 0.45), (x + 6 * s, 94 - h * 0.66)], 1.4, mode='erase', profile='even', dry=0.0)
+    a.stroke([(42, 78), (50, 80), (58, 78)], 4.0, layer='acc', profile='even', dry=0.0)
+
+
+# ================================================================================================
+# The Talk page (docs/DIALOGUE.md): the people of a freed village, head and shoulders
+# ================================================================================================
+
+
+def bust(a, cx=50, face=0.92, robe=0.8, r=16, cy=42):
+    """Head and shoulders: the robe crossed left over right, the neck, the face left for the caller."""
+    a.fill([(cx - 40, 100), (cx - 34, 76), (cx - 14, 66), (cx + 14, 66), (cx + 34, 76), (cx + 40, 100)], alpha=robe,
+           rough=0.6, grain=0.25)
+    a.fill([(cx - 6, 54), (cx + 6, 54), (cx + 8, 70), (cx, 80), (cx - 8, 70)], alpha=face)
+    a.stroke([(cx + 13, 65), (cx + 2, 80), (cx - 14, 98)], 2.6, mode='erase', profile='even', dry=0.0)
+    a.stroke([(cx - 13, 65), (cx - 4, 74), (cx, 80)], 2.6, mode='erase', profile='even', dry=0.0)
+    a.fill(arc_pts(cx, cy, r * 0.86, r, 0, 360, 24), alpha=face, rough=0.25)
+
+
+def features(a, cx=50, cy=42, brow=0.0, eyes=2.0, mouth=9):
+    for side in (-1, 1):
+        a.stroke([(cx + side * 9.5, cy - 4 - brow), (cx + side * 3, cy - 3 + brow)], 1.9, mode='erase', profile='taper', dry=0.0)
+        a.stroke([(cx + side * 8.5, cy + 0.5), (cx + side * 3.5, cy + 1)], eyes, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(cx, cy + 1), (cx - 1.5, cy + 7), (cx + 1.5, cy + 7.4)], 1.3, mode='erase', profile='even', dry=0.0)
+    a.stroke([(cx - 4, cy + mouth + 1.5), (cx + 4, cy + mouth + 1)], 1.6, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('talk_headman')
+def p_talk_headman(a):
+    # the headman: a soft cap folded to one side, a long thin beard, the tally of the village in red
+    bust(a, face=0.95)
+    features(a, brow=-1.3, eyes=1.5)
+    a.fill([(35, 32), (37, 20), (48, 13), (64, 12), (80, 18), (84, 27), (72, 25), (65, 32), (50, 28)], alpha=0.8, rough=0.5,
+           grain=0.3)
+    a.stroke([(46, 15), (60, 17), (74, 23)], 1.4, mode='erase', profile='taper', dry=0.0)
+    a.erase_line((35, 31), (65, 31), 1.6)
+    for k in range(5):
+        x = 44 + k * 3
+        a.stroke([(x, 54), (x + (k - 2) * 0.6, 66), (50 + (k - 2) * 1.6, 82)], 2.2, profile='taper', dry=0.3)
+    for k in range(3):
+        a.stroke([(74 + k * 5, 70), (75 + k * 5, 96)], 3.4, layer='acc', profile='even', dry=0.05)
+    a.stroke([(70, 76), (90, 76)], 1.8, profile='even', dry=0.0)
+
+
+@pic('talk_recruiter')
+def p_talk_recruiter(a):
+    # the recruiter: a wide straw hat over the eyes, a bundle of spears behind
+    for x0, x1 in ((82, 74), (90, 86), (74, 64)):
+        a.stroke([(x0, 100), (x1, 14)], 2.6, profile='even', dry=0.2, alpha=0.75)
+        a.stroke([(x1 + 0.4, 18), (x1 - 0.8, 2)], 5.0, profile='tip', dry=0.0, layer='acc' if x0 == 90 else 'ink')
+    bust(a, cx=46, face=0.95)
+    features(a, cx=46, cy=44, mouth=8)
+    a.fill([(6, 40), (24, 26), (46, 10), (68, 26), (86, 40), (66, 37), (46, 36), (26, 37)], alpha=1.0, rough=0.4)
+    for k in range(-4, 5):
+        a.stroke([(46 + k * 1.5, 13), (46 + k * 8, 37)], 0.9, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(30, 38), (36, 56), (46, 63), (56, 56), (62, 38)], 1.8, layer='acc', profile='even', dry=0.0)
+
+
+@pic('talk_smith')
+def p_talk_smith(a):
+    # the smith: a knotted headband, one shoulder bare, the hammer over it, sparks
+    bust(a, cx=46, face=0.95)
+    features(a, cx=46, brow=0.6)
+    a.fill(arc_pts(46, 34, 14.5, 12, 180, 360, 14), alpha=0.95, rough=0.4)
+    a.stroke([(31, 35), (46, 32), (61, 35)], 5.0, layer='acc', profile='even', dry=0.1)
+    a.stroke([(61, 35), (70, 32), (76, 36)], 3.6, layer='acc', profile='tip', dry=0.1)
+    a.stroke([(61, 35), (69, 40), (72, 47)], 3.4, layer='acc', profile='tip', dry=0.1)
+    a.stroke([(54, 98), (72, 72), (86, 50)], 4.6, profile='even', dry=0.15)
+    a.fill([(72, 44), (84, 36), (99, 50), (88, 59)], alpha=1.0, rough=0.2)
+    for (p, q) in (((90, 30), (94, 20)), ((82, 28), (82, 16)), ((97, 36), (99, 30))):
+        a.line(p, q, 1.8, layer='acc', profile='taper', dry=0.0)
+
+
+@pic('talk_trader')
+def p_talk_trader(a):
+    # the trader: a cloth tied over the head, a tall pack on its frame behind
+    a.stroke([(66, 98), (70, 8)], 3.0, profile='even', dry=0.2, alpha=0.85)
+    a.stroke([(94, 98), (92, 8)], 3.0, profile='even', dry=0.2, alpha=0.85)
+    for k, y in enumerate((14, 34, 54)):
+        a.fill([(64, y), (96, y), (97, y + 17), (65, y + 17)], alpha=0.8 - 0.08 * k, rough=0.5)
+        a.erase_line((65, y + 1), (96, y + 1), 1.4)
+    a.stroke([(80, 13), (81, 71)], 3.2, layer='acc', profile='even', dry=0.05)
+    a.fill(arc_pts(40, 42, 21, 24, 0, 360, 20), mode='erase', rough=0.2)
+    bust(a, cx=40, face=0.95)
+    features(a, cx=40, mouth=8.5)
+    a.stroke([(36, 53), (41, 53.5), (46, 51)], 1.4, mode='erase', profile='taper', dry=0.0)
+    a.fill(arc_pts(40, 36, 17, 17, 172, 368, 16) + [(52, 34), (28, 34)], alpha=0.9, rough=0.4)
+    a.stroke([(23, 36), (40, 32.5), (57, 36)], 1.6, mode='erase', profile='even', dry=0.0)
+    a.stroke([(24, 40), (28, 54), (38, 61)], 4.0, profile='even', dry=0.1, alpha=0.9)
+    a.stroke([(38, 61), (30, 70)], 4.0, profile='tip', dry=0.1)
+    a.stroke([(38, 61), (45, 70)], 4.0, profile='tip', dry=0.1)
+
+
+@pic('talk')
+def p_talk(a):
+    # words: a face in profile, three strokes leaving its mouth
+    a.fill([(8, 96), (10, 74), (6, 52), (12, 28), (30, 16), (46, 22), (50, 38), (57, 50), (50, 54), (51, 60), (47, 63),
+            (49, 69), (44, 77), (32, 78), (32, 96)], alpha=0.92, rough=0.4)
+    a.stroke([(34, 40), (43, 40)], 2.4, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(60, 58), (72, 48), (86, 42)], 5.0, profile='taper', dry=0.2)
+    a.stroke([(61, 65), (76, 64), (95, 64)], 5.6, layer='acc', profile='taper', dry=0.1)
+    a.stroke([(60, 72), (72, 80), (86, 86)], 5.0, profile='taper', dry=0.2)
+
+
+def house(a, x, base, w, h, alpha=0.8):
+    """A thatched house: a deep roof, a low wall, the dark of its door."""
+    a.fill([(x + w * 0.14, base), (x + w * 0.86, base), (x + w * 0.86, base - h * 0.45), (x + w * 0.14, base - h * 0.45)],
+           alpha=alpha * 0.6, rough=0.3)
+    a.fill([(x, base - h * 0.36), (x + w * 0.24, base - h), (x + w * 0.76, base - h), (x + w, base - h * 0.36)], alpha=alpha,
+           rough=0.6, grain=0.3)
+    a.stroke([(x + w * 0.2, base - h), (x + w * 0.8, base - h)], h * 0.09, alpha=alpha, profile='even', dry=0.2)
+    a.fill([(x + w * 0.42, base), (x + w * 0.58, base), (x + w * 0.58, base - h * 0.32), (x + w * 0.42, base - h * 0.32)],
+           mode='erase', rough=0.2)
+
+
+@pic('head_talk', 'header')
+def h_talk(a):
+    # a village at dusk: thatched houses, and two people talking over a fire
+    ridge(a, 40, 9, 0.22, 31, x0=120, x1=420, depth=14)
+    house(a, 180, 66, 62, 40, alpha=0.6)
+    house(a, 246, 60, 44, 27, alpha=0.42)
+    house(a, 352, 66, 66, 44, alpha=0.62)
+    for x, side in ((300, 1), (338, -1)):
+        a.fill([(x - 9, 68), (x + 9, 68), (x + 6, 50), (x + 1, 45), (x - 5, 50)], alpha=0.98, rough=0.3)
+        a.disc(x + side * 1.5, 40, 4.6, alpha=0.98, soft=0.3)
+    flame(a, 319, 67, 13, layer='acc', alpha=1.0)
+    for k in range(3):
+        a.ring(319 + k * 3, 42 - k * 11, 4 + k * 1.8, 1.6, alpha=0.4, sweep=0.65, start=0.15 + 0.2 * k)
+    a.stroke([(120, 70), (420, 68)], 3.0, profile='taper', dry=0.6, alpha=0.7)
+    a.fade_x(130, 230)
+
+
 # ================================================================================================
 # Baking
 # ================================================================================================
@@ -1960,6 +2358,19 @@ def sheet(baked, out_dir):
     return path
 
 
+def read_header():
+    """The pictures MenuArtData.h holds now: name -> (kind, their bytes as an image)."""
+    with open(HEADER, encoding='utf-8') as f:
+        text = f.read()
+    table = re.findall(r'\{"(\w+)", Kind::(\w+), (\d+), (\d+), (\d+), (\d+)\}', text)
+    blob = base64.b64decode(''.join(re.findall(r'^    "([A-Za-z0-9+/=]+)",$', text, re.M)))
+    out = {}
+    for name, kind, w, h, off, size in table:
+        r = np.frombuffer(blob, np.uint8, int(size), int(off))
+        out[name] = (kind.lower(), np.repeat(r[1::2], r[0::2]).reshape(int(h), int(w)))
+    return out
+
+
 def write_header(baked):
     names = sorted(baked)
     blob = bytearray()
@@ -2018,16 +2429,19 @@ def main():
     only = None
     if '--only' in args:
         only = set(args[args.index('--only') + 1].split(','))
+    add = set(args[args.index('--add') + 1].split(',')) if '--add' in args else None
+    kept = {n: v for n, v in read_header().items() if n in PICTURES and n not in add} if add else {}
     sheet_dir = args[args.index('--sheet') + 1] if '--sheet' in args else None
     baked = {}
     for name in PICTURES:
-        if only and name not in only:
+        if (only and name not in only) or name in kept:
             continue
         kind, ink, acc = paint(name)
         baked[name] = (kind, quantise(ink, acc))
     if sheet_dir:
         print(sheet(baked, sheet_dir))
     if not only:
+        baked.update(kept)
         size, text = write_header(baked)
         px = sum(q.size for _, q in baked.values())
         print('%d pictures, %d pixels, %d bytes of runs, %d of base64 -> %s' % (len(baked), px, size, text, HEADER))

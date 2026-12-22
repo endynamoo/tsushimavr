@@ -11,15 +11,21 @@ Painter g_headset;
 
 std::atomic<bool> g_ready{false};
 
-// A root signature has room for 64 values: each draw has kEach of the segments.
+// A root signature has room for 64 values, one of them the depth's table (FxDepth.h MakeRoot): each
+// draw has kPerDraw of the segments.
+constexpr int kPerDraw = 3;
+static_assert(kSegments % kPerDraw == 0, "whole draws");
 struct Constants {
-    float seg[kEach][4];
-    float look[kEach][4];
-    float info[4];  // the aspect, the thinnest a segment can be, nothing, nothing
-    float box[4];   // what to draw: left, bottom, right, top
+    float seg[kPerDraw][4];
+    float look[kPerDraw][4];
+    float ends[kPerDraw][4];  // cm at from, at to, the crackle's seed, the core's radius (cm)
+    float info[4];            // the aspect, the thinnest a segment can be, tan of the half-height, nothing
+    float box[4];             // what to draw: left, bottom, right, top
+    float depth[4];           // FxDepth.h Fill
+    float target[4];
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 56);
+static_assert(kValues == 52);
 
 // The shaders: shaders/bolt.hlsl (render/ShaderSet.h).
 
@@ -39,39 +45,19 @@ bool Painter::Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error)
     if (!device || format == DXGI_FORMAT_UNKNOWN) {
         return Fail(error, "device or format", E_INVALIDARG);
     }
-    D3D12_ROOT_PARAMETER parameter{};
-    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameter.Constants.ShaderRegister = 0;
-    parameter.Constants.Num32BitValues = kValues;
-    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-    rootDesc.NumParameters = 1;
-    rootDesc.pParameters = &parameter;
-    ID3DBlob* signature = nullptr;
-    HRESULT hr = D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, nullptr);
-    if (FAILED(hr)) {
-        return Fail(error, "root signature description", hr);
-    }
-    hr = device->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
-                                     IID_PPV_ARGS(&root_));
-    signature->Release();
+    HRESULT hr = fxdepth::MakeRoot(device, kValues, &root_);
     if (FAILED(hr)) {
         return Fail(error, "root signature", hr);
+    }
+    hr = views_.Create(device);
+    if (FAILED(hr)) {
+        return Fail(error, "depth views", hr);
     }
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = root_;
-    // Light is added. The image's own alpha stays.
-    D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
-    blend.BlendEnable = TRUE;
-    blend.SrcBlend = D3D12_BLEND_ONE;
-    blend.DestBlend = D3D12_BLEND_ONE;
-    blend.BlendOp = D3D12_BLEND_OP_ADD;
-    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
-    blend.DestBlendAlpha = D3D12_BLEND_ONE;
-    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-    blend.LogicOp = D3D12_LOGIC_OP_NOOP;
-    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    // Light is added (its alpha is 0). The image's own alpha stays.
+    fxdepth::LightBlend(&pso.BlendState.RenderTarget[0]);
     pso.SampleMask = UINT_MAX;
     pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
     pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -91,25 +77,31 @@ bool Painter::Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error)
     return true;
 }
 
-int Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown) const {
+int Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown, uint32_t width, uint32_t height,
+                  const fxdepth::Input* depth) {
     if (!list || !pso_ || !(shown.strength > 0.0f) || !(shown.aspect > 0.01f)) {
         return 0;
     }
     int draws = 0;
-    for (int first = 0; first < kSegments; first += kEach) {
+    bool used = false;
+    for (int first = 0; first < kSegments; first += kPerDraw) {
         Constants constants{};
-        std::memcpy(constants.seg, shown.seg + first, sizeof(constants.seg));
-        std::memcpy(constants.look, shown.look + first, sizeof(constants.look));
-        constants.info[0] = shown.aspect;
-        constants.info[1] = kThinnest;
-        if (!Box(shown, first, kEach, constants.box)) {
+        if (!Box(shown, first, kPerDraw, constants.box)) {
             continue;
         }
+        std::memcpy(constants.seg, shown.seg + first, sizeof(constants.seg));
+        std::memcpy(constants.look, shown.look + first, sizeof(constants.look));
+        std::memcpy(constants.ends, shown.ends + first, sizeof(constants.ends));
+        constants.info[0] = shown.aspect;
+        constants.info[1] = kThinnest;
+        constants.info[2] = shown.tanV;
         if (draws == 0) {
             list->SetGraphicsRootSignature(root_);
             list->SetPipelineState(pso_);
             list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            used = views_.Bind(list, 1, width > 0 && height > 0 ? depth : nullptr);
         }
+        fxdepth::Fill(depth, used, width, height, constants.depth, constants.target);
         list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);
         list->DrawInstanced(4, 1, 0, 0);
         ++draws;
@@ -118,6 +110,7 @@ int Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown) const {
 }
 
 void Painter::Stop() {
+    views_.Stop();
     if (pso_) {
         pso_->Release();
         pso_ = nullptr;
@@ -134,7 +127,10 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error) {
     return made;
 }
 
-int Draw(ID3D12GraphicsCommandList* list, const Shown& shown) { return g_headset.Draw(list, shown); }
+int Draw(ID3D12GraphicsCommandList* list, const Shown& shown, uint32_t width, uint32_t height,
+         const fxdepth::Input* depth) {
+    return g_headset.Draw(list, shown, width, height, depth);
+}
 
 void Stop() {
     g_ready.store(false, std::memory_order_relaxed);

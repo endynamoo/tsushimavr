@@ -56,6 +56,8 @@ float BehindReach();
 // enemy whose awareness meter is filling for Jin fills it at least at kForceRate per second, so
 // the game's own AI spots him and comes. TODO after 0.2: target only the challenge's enemies.
 void ForceNoticeUntil(uint64_t untilMs);
+// The forced spotting over now (the fight it was called for is gone: a death, a load).
+void EndForcedNotice();
 inline constexpr float kForceRate = 4.0f;  // per second: the meter (0 to 1) full in 0.25 s
 // The lever the other way (Sumigakure's ink, SumigakureGame.cpp): until `untilMs` every enemy further
 // than `nearCm` from the samurai fills his meter for it at most at `scale` of the game's rate (0 to 1;

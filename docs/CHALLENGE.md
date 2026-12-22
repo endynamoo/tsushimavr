@@ -172,13 +172,20 @@ Items 1, 5 and 6 of the owner's list (BETA-WEEK-PLAN.md). The rules are in
 
 ### The war horn (`horn`)
 
-Raise the scabbard or the sword over your head for a quarter of a second, or rest your thumb on
-the thumb rest (the challenge's own gesture), then clap within 4 s: the two controllers meet
-(within 18 cm), closing at 120 cm/s or more, after they were at least 30 cm apart. No microphone
-is used. A clap with both triggers held is the VR menu's, never the horn's. Every enemy within 200 m
+Put the horn to your lips: hold a free hand (not the one with the drawn katana; with no katana
+out, either hand) in front of your mouth, under the headset, with the other hand at least 30 cm
+away, for a second. After 0.2 s a light tick says it is armed; at 1 s the horn sounds (a low,
+synthesized horn, played with the jutsu sounds and their volume) and both hands buzz. Lower it
+sooner and nothing happens. The katana's hand, both hands on a hilt, a swing passing the face and a
+hand over the head never count; nor a hand holding anything (the gourd at the mouth, a gadget),
+a thumb on its rest or stick (that is the horse call's whistle), or while the jutsu clap, a seal or
+the whistle has the hands (the gesture guard, GestureGuard.h; a horn held holds them off in turn) (the old gesture, a raise over the head and a clap, fired by
+accident in fights: bout 377). No microphone is used. Every enemy within 200 m
 hears it: the game's own alarm setter raises every encounter with a member there to critical (3),
 and the game's spotting is forced for 20 s (sneak.txt's forced notice), so the camps near come at
-you. One horn every 30 s at most.
+you. The game puts a written alarm back when nobody in the camp is aware of you (bout 407: 2 -> 1
+within half a second), so for those 20 s the horn writes it again each second and logs each time
+it had fallen back. One horn every 30 s at most.
 
 The mod has no "go to this place" order for a roster. The game's alarm is what sends them. Whether
 critical sends a far camp across 200 m or only puts it on guard is the headset test.
@@ -238,7 +245,10 @@ Words: `terror off`, `terror 15` (m, 3 to 60), `terror_time 20` (s, 3 to 120).
 
 ### Its log
 
-`challenge: the war horn ARMED by ...`, `the WAR HORN blown ...`, `the war horn HEARD: the game's
+`challenge: the war horn ARMED: the <side> hand at the lips ...`, `the war horn: the <side> hand lowered
+after N s ...: not blown`, `the WAR HORN blown (the <side> hand at the lips N s; its sound posted) ...`,
+`jutsu sounds: war_horn (pan ...)`, `the war horn: N encounter(s) had fallen back ...`, `the war horn's hold
+over: ...`, `the war horn HEARD: the game's
 alarm critical on N encounter(s) ...`; `the challenge CALLS THE ONI at <place> (level n) ...` or
 `no Oni wave: <why>`; `fortress_react: the Oni wave CALLED ...`, `... its LEADER made ...`,
 `... N of it made ...`, `... it stands ...`, `... BEATEN after ...`, then `fortress_react: won:

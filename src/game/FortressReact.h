@@ -13,10 +13,12 @@
 //     what a failed attempt costs, nothing more), a raid on it was lost, or a counter-attack.
 //   - The ladder, on approach to an occupied place with a level (once per visit):
 //       1 Alerted:    +grow[1] members in its own rosters; a smoke column at its centre.
-//       2 Fortified:  +grow[2] (oni[2] of them Oni); its encounters alarmed within `alarm` m;
+//       2 Fortified:  +grow[2] (oni[2] of them Oni); not alarmed on approach (it can be crept);
 //                     the Mongol ambient of a town on; the MongolTertiary pools' cap raised
 //                     while the onryō is within `pool` m.
-//       3 Stronghold: +grow[3] (oni[3] Oni); once three quarters of the garrison is down, one
+//       3 Stronghold: +grow[3] (oni[3] Oni); alarmed ON SIGHT: once one of its fighters has known
+//                     of the onryō for a second (SightAlarm below), never by distance or a load;
+//                     once three quarters of the garrison is down, one
 //                     counter wave of `wave` and the alarm critical; and the battlefield dead:
 //                     `dead` bodies (the game's JapaneseDead groups, five a group) called round
 //                     it by the spawn zones (SpawnZones.h BattlefieldSpots), out of view, while it
@@ -62,9 +64,8 @@
 //   death_every <min>   at most one fortify from the onryō's deaths per place per this many minutes
 //                       of play (60; 0..600; 0 no ceiling): a place died at every few minutes
 //                       would otherwise climb to a stronghold in one session
-//   old_alarm           level 2 raises its encounters to Alarmed at `alarm` m, as before 12-18
-//                       (MACRO-LOOP.md 8: by default only a stronghold starts alarmed, so a dug-in
-//                       place can still be crept)
+//   old_alarm           level 2 is alarmed on sight too, the onryō within `alarm` m (MACRO-LOOP.md
+//                       8: by default only a stronghold is)
 //   towns <names>       the towns restored: komatsu, azamo (both)
 //   allow_original_save the restore may write the game's own save (else the mod's save only)
 //   dev                 the testing words below and the war table's two test rows; without it
@@ -87,6 +88,7 @@
 #include <string>
 #include <vector>
 
+#include "game/AlarmHold.h"
 #include "game/Territory.h"
 
 namespace tsv::fortressreact {
@@ -387,7 +389,8 @@ inline std::string Describe(const Settings& s) {
                   s.relief ? "softens its region by one level" : "softens nothing (no_relief)",
                   s.deathEveryMin > 0 ? ("once per place per " + std::to_string(s.deathEveryMin) + " min of play").c_str()
                                       : "every time (death_every 0)",
-                  s.oldAlarm ? "alarmed at its alarm distance (old_alarm)" : "is not alarmed on approach (a stronghold is)");
+                  s.oldAlarm ? "alarmed on sight within its alarm distance (old_alarm)"
+                             : "is not alarmed on approach (a stronghold is, on sight)");
     std::snprintf(b, sizeof(b),
                   "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
                   "Oni %d/%d, wave %d, battlefield dead %d; range %.0f m, alarm %.0f m, %s, pools +%d within %.0f m); a death "
@@ -417,7 +420,8 @@ inline bool FailedAttempt(State from, State to) {
 enum class DeathAct : uint8_t { None, Abandon, Fortify };
 
 // A death of the onryō, per place. Being cleared and within `leaveM`: the attempt fails (the
-// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+) or
+// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+; the
+// held one, AlarmHold.h: a level read for a moment is not an alarm) or
 // Mongols up near the onryō (`fight`; the owner: "a death counts as a failed attempt"): an
 // attempt that never began clearing, failed once per `againMs` at most.
 inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, int alarm, bool fight,
@@ -497,11 +501,112 @@ inline int TownOni(int level, int baseOni) {
     return baseOni + std::max(0, std::clamp(level, 0, kLevels - 1) - 1);
 }
 
+// "A stronghold: alarmed on sight" (docs/FORTRESS-REACT-RESEARCH.md, the ladder's table). Until
+// 12-22 the alarm was written once as the onryō came within `range` (300 m), also when a save loaded
+// there: distance, not sight; and the game undid it at once, as nobody there knew of the onryō.
+//
+// The rule now: SIGHT is one of the place's own living fighters whose awareness of the onryō is full
+// (the game's own state 3, FortressGame.h HeldAlarm `aware`), by the game's own senses, so never
+// through a wall or because a save loaded near. It has to last kSightMs: a guard cut down in the
+// moment he looks round raises nothing. Creeping stays possible, and the alarm costs nobody Unseen who
+// was not seen.
+//
+// Then the alarm is Alarmed, as the game keeps it while somebody there knows. Fallen back while one
+// still does, it is written again: at most once a second, kAgainMost times, and for kSightHoldMs.
+// With nobody left who knows, it is the game's to put down: never fought. A new alarm only after
+// nobody there has known of the onryō for kSightLostMs (Spent), or on a new visit.
+inline constexpr uint64_t kSightMs = 1000;
+inline constexpr uint64_t kSightLostMs = 5000;
+inline constexpr uint64_t kSightHoldMs = 20000;  // as long as the war horn's
+inline constexpr uint64_t kSightEveryMs = 1000;
+inline constexpr int kAgainMost = 5;
+
+enum class SightAct : uint8_t {
+    None,
+    Glimpse,  // known for less than kSightMs, and no longer: no alarm
+    Raise,    // alarmed on sight: raise it
+    Again,    // it fell back while somebody knows: raise it again
+    Calm,     // the hold is over: nobody has known of the onryō for kSightLostMs
+    TimeOut,  // the hold is over: kSightHoldMs passed (somebody still knows: the game keeps it)
+    GiveUp,   // the hold is over: the game put it back kAgainMost times though somebody knows
+};
+
+class SightAlarm {
+public:
+    // One look, on the play clock. `watch`: this place is alarmed on sight and the onryō is there;
+    // `aware`: its fighters who know of the onryō now; `alarm`: as read now (-1 none).
+    SightAct Look(bool watch, int aware, int alarm, uint64_t nowMs) {
+        if (!nowMs) nowMs = 1;
+        if (aware > 0) {
+            if (!knownSinceMs_) knownSinceMs_ = nowMs;
+            lastKnownMs_ = nowMs;
+        } else {
+            knownSinceMs_ = 0;
+        }
+        const bool lost = aware <= 0 && nowMs - lastKnownMs_ >= kSightLostMs;
+        switch (phase_) {
+            case Phase::Quiet:
+                if (watch && aware > 0) phase_ = Phase::Seen;
+                return SightAct::None;
+            case Phase::Seen:
+                if (aware <= 0 || !watch) {
+                    phase_ = Phase::Quiet;
+                    return watch ? SightAct::Glimpse : SightAct::None;
+                }
+                if (nowMs - knownSinceMs_ < kSightMs) return SightAct::None;
+                phase_ = Phase::Holding;
+                hold_.Start(nowMs);
+                again_ = 0;
+                return SightAct::Raise;
+            case Phase::Holding:
+                if (lost) {
+                    phase_ = Phase::Quiet;
+                    hold_.Stop();
+                    return SightAct::Calm;
+                }
+                if (hold_.End(nowMs)) {
+                    phase_ = Phase::Spent;
+                    return SightAct::TimeOut;
+                }
+                if (aware <= 0 || alarm >= alarmhold::kAlarmed || !hold_.Due(nowMs)) return SightAct::None;
+                if (again_ >= kAgainMost) {
+                    phase_ = Phase::Spent;
+                    hold_.Stop();
+                    return SightAct::GiveUp;
+                }
+                ++again_;
+                return SightAct::Again;
+            case Phase::Spent:
+                if (lost) phase_ = Phase::Quiet;
+                return SightAct::None;
+        }
+        return SightAct::None;
+    }
+    // The place fell, the onryō left or died, a menu, a cutscene or a load: nothing is written any
+    // more. True when a hold was under way (for its line).
+    bool Stop() {
+        const bool was = phase_ == Phase::Holding;
+        phase_ = was || phase_ == Phase::Spent ? Phase::Spent : Phase::Quiet;
+        hold_.Stop();
+        return was;
+    }
+    bool Holding() const { return phase_ == Phase::Holding; }
+    int Again() const { return again_; }                                 // times written again
+    uint64_t HeldMs(uint64_t nowMs) const { return hold_.For(nowMs); }    // since it was raised
+
+private:
+    enum class Phase : uint8_t { Quiet, Seen, Holding, Spent };
+    Phase phase_ = Phase::Quiet;
+    uint64_t knownSinceMs_ = 0, lastKnownMs_ = 0;
+    alarmhold::WriteHold hold_{kSightEveryMs, kSightHoldMs};
+    int again_ = 0;
+};
+
 // One visit of the onryō to a fortified place: what to do this look.
 struct Visit {
     bool in = false;          // within `range`
     bool grown = false;       // its members were added this visit
-    bool alarmed = false;     // level 2's alarm raised this visit
+    SightAlarm sight;         // alarmed on sight (a stronghold; level 2 with old_alarm)
     bool waveSent = false;    // level 3's wave sent this visit
     int maxAlive = 0;         // the most of its garrison seen standing this visit
     uint64_t nextSmokeMs = 0;
@@ -531,9 +636,13 @@ inline int GrowFor(const Settings& s, int level, int* oni) {
     return s.grow[l];
 }
 
-// Level 2 raises its encounters' alarm on approach only with old_alarm (MACRO-LOOP.md 8: a dug-in
-// place stays creepable; a stronghold starts alarmed on sight).
+// Level 2 is alarmed on sight only with old_alarm (MACRO-LOOP.md 8: a dug-in place stays creepable).
 inline bool Level2Alarms(const Settings& s) { return s.oldAlarm; }
+
+// A place of this level, the onryō `distM` away and in its visit, is alarmed on sight.
+inline bool AlarmsOnSight(const Settings& s, int level, float distM) {
+    return level >= 3 || (level == 2 && Level2Alarms(s) && distM <= s.alarmM);
+}
 
 // Level 3's counter wave: once a visit, when three quarters of the most seen are down (and at
 // least four were seen).

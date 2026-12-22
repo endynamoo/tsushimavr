@@ -75,6 +75,12 @@ add_library(tsushimavr SHARED
     src/game/SpiritCreatorGame.cpp
     src/game/DeadSamuraiGame.cpp
     src/game/ReinforceGame.cpp
+    src/game/VillagesGame.cpp
+    src/game/VillagesCaptureGame.cpp
+    src/game/CraftBank.cpp
+    src/game/FollowerProbe.cpp
+    src/game/CampaignGame.cpp
+    src/game/EconomyGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp
@@ -94,7 +100,10 @@ add_library(tsushimavr SHARED
     src/game/DismemberGame.cpp
     src/game/DecapGame.cpp
     src/game/DecapFragmentGame.cpp
+    src/game/SliceDrawGame.cpp
+    src/game/SliceKillGame.cpp
     src/game/DeathProbeGame.cpp
+    src/game/CorpseProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/WalkupGame.cpp
     src/game/BambooCutGame.cpp
@@ -177,6 +186,7 @@ add_library(tsushimavr SHARED
     src/game/OnibiGame.cpp
     src/game/EnemyAIGame.cpp
     src/game/EnemyAIReactGame.cpp
+    src/game/CombatStatesGame.cpp
     src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
     src/game/SkillTreeGame.cpp
@@ -210,6 +220,8 @@ add_library(tsushimavr SHARED
     src/xr/UiWindowLayer.cpp
     src/xr/HudLayer.cpp
     src/xr/HudSnapshot.cpp
+    src/xr/XrCapture.cpp
+    src/render/XrCaptureDraw.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/VrUiFile.cpp
     src/xr/IntentLayer.cpp
@@ -223,6 +235,7 @@ add_library(tsushimavr SHARED
     src/debug/DebugTools.cpp
     src/debug/WideGlyphs.cpp
     src/platform/CrashGuard.cpp
+    src/platform/StartupWatch.cpp
     src/platform/ExitGuard.cpp
     src/platform/DriverStack.cpp
     src/platform/DrawTrace.cpp
@@ -247,6 +260,7 @@ add_library(tsushimavr SHARED
     src/render/Sparks.cpp
     src/render/Flame.cpp
     src/render/Bolt.cpp
+    src/render/FxDepth.cpp
     src/render/Realm.cpp
     src/render/Paper.cpp
     src/game/JutsuSound.cpp
@@ -277,7 +291,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm menu_lobby ui_window fg_shadow_hold fg_body_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm menu_lobby ui_window fg_shadow_hold fg_body_hold xr_capture)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -544,6 +558,25 @@ target_compile_options(mid_hook_race_selftest PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
 )
 set_target_properties(mid_hook_race_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# safetyhook's thread freeze from several threads at once and while threads come and go (the
+# vendored externals/safetyhook, patched: the start-up hang, docs/STARTUP-HANG.md). Run:
+#   build\bin\freeze_race_selftest.exe
+add_executable(freeze_race_selftest
+    tests/freeze_race_selftest.cpp
+    externals/safetyhook/safetyhook.cpp
+    externals/safetyhook/Zydis.c
+)
+target_include_directories(freeze_race_selftest PRIVATE externals/safetyhook)
+target_compile_definitions(freeze_race_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(freeze_race_selftest PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:/permissive- /utf-8 /W3>
+)
+set_target_properties(freeze_race_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -1259,6 +1292,27 @@ set_target_properties(slice_gs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Whole-body slicing's draw: the pure part (src/render/SlicePieces.h, SliceHalve.h, src/game/SliceDraw.h's
+# rules): the game's vertex layouts in and out, the palette of pieces, repeated cuts. With the game's exe as an
+# argument it checks the maker's bytes too. Run:
+#   build\bin\slice_pieces_selftest.exe
+# and on the software device (WARP): a body in the game's layout cut 6 times, its pieces in one draw a part,
+# with a shadow pass, two eyes and motion vectors:
+#   build\bin\slice_pieces_gpu_selftest.exe [folder for pictures]
+add_executable(slice_pieces_selftest tests/slice_pieces_selftest.cpp)
+add_executable(slice_pieces_gpu_selftest tests/slice_pieces_gpu_selftest.cpp)
+target_link_libraries(slice_pieces_gpu_selftest PRIVATE d3d12 d3dcompiler dxgi)
+foreach(t slice_pieces_selftest slice_pieces_gpu_selftest)
+    target_include_directories(${t} PRIVATE src tests)
+    target_compile_definitions(${t} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+    target_compile_options(${t} PRIVATE /permissive- /utf-8 /W3)
+    set_target_properties(${t} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+    )
+endforeach()
 
 # Offline checks for the sword around the horse (header only). Run:
 #   build\bin\horse_sword_selftest.exe
@@ -2194,7 +2248,7 @@ set_target_properties(enemy_reaction_selftest PROPERTIES
 
 # Offline checks for the sparks of a block, drawn on the software device. Run:
 #   build\bin\sparks_selftest.exe
-add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/ShaderSet.cpp)
+add_executable(sparks_selftest tests/sparks_selftest.cpp src/render/Sparks.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
 target_include_directories(sparks_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(sparks_selftest tsv_shaders)
 target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
@@ -2208,7 +2262,7 @@ set_target_properties(sparks_selftest PROPERTIES
 
 # Offline checks for Chi-Homura's own fire (FlameMath.h), drawn on the software device. Run:
 #   build\bin\flame_selftest.exe
-add_executable(flame_selftest tests/flame_selftest.cpp src/render/Flame.cpp src/render/ShaderSet.cpp)
+add_executable(flame_selftest tests/flame_selftest.cpp src/render/Flame.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
 target_include_directories(flame_selftest PRIVATE src "${TSV_SHADER_GEN}")
 add_dependencies(flame_selftest tsv_shaders)
 target_compile_definitions(flame_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
@@ -2559,6 +2613,13 @@ set_target_properties(death_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# What takes a dead person out of the game's world (src/game/CorpseProbe.h, docs/CORPSE-LIFETIME.md):
+# the words, why he stays, what changed first, who took him, when a line is due; with the game's exe,
+# the bytes the offsets were read from.
+#   build\bin\corpse_probe_selftest.exe [the game exe]
+tsv_selftest(corpse_probe_selftest)
+target_compile_definitions(corpse_probe_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+
 # Offline checks for the ragdoll's core (header only: the XPBD solver, the rig maps, the pose
 # reader; docs/RAGDOLL.md B2). Run: build/bin/ragdoll_selftest.exe
 add_executable(ragdoll_selftest tests/ragdoll_selftest.cpp)
@@ -2593,6 +2654,25 @@ set_target_properties(ragdoll_alive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the shaped deaths (header only: the blow read, the act chosen, every act through the
+# ragdoll's solver; docs/OWN-KILLS.md stage 1, not wired in). Run: build/bin/kill_shape_selftest.exe
+add_executable(kill_shape_selftest tests/kill_shape_selftest.cpp)
+target_include_directories(kill_shape_selftest PRIVATE src)
+target_compile_options(kill_shape_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(kill_shape_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for a body cut into pieces (header only: the solids, the cut, the pieces' motion and rest, the
+# stroke read from the blade's images; docs/BODY-PIECES.md, not wired in). Run: build/bin/body_pieces_selftest.exe
+tsv_selftest(body_pieces_selftest)
+
+# A killed man sliced again and again: the rules that join the pieces, the mesh cutter and the draw
+# (src/game/SliceKill.h, docs/MESH-SLICING.md stage R2). Run: build/bin/slice_kill_selftest.exe
+tsv_selftest(slice_kill_selftest)
 
 # Offline checks for a hit on a corpse (header only: corpse_hits.txt, the slash and strike test, the
 # kick, the hand's pulse, the game's cues; src/game/CorpseHit.h). Run: build/bin/corpse_hit_selftest.exe
@@ -4116,6 +4196,10 @@ tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(perf_meter_selftest)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(territory_selftest)
+# WP7: the campaign's rules (game/Campaign.h): region liberated, chapters, the gear cap proposal,
+# the War page's chapter line.
+#   build\bin\campaign_selftest.exe
+tsv_selftest(campaign_selftest)
 # FSR frame generation per eye (render/FsrFrameGen.h): AMD's layouts, the words, the pacing.
 #   build\bin\fsr_framegen_selftest.exe
 tsv_selftest(fsr_framegen_selftest)
@@ -4184,6 +4268,10 @@ tsv_selftest(war_table_selftest)
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
 target_compile_definitions(samurai_creator_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)  # Sneak.h sscanf (Classes.h)
+# The Man / Woman choice as one transaction (src/game/BodyBridge.h, docs/FEMALE-SAMURAI.md 8): one click,
+# a menu over the save, two quick clicks, deaths, other saves, failures, and any order of them.
+#   build\bin\body_bridge_selftest.exe
+tsv_selftest(body_bridge_selftest)
 # The onryō's paths, four classes on the jutsu schools (src/game/Classes.h, docs/CLASSES.md): the table,
 # classes.txt, the costs, the power, the passives' Ki and sneak words.
 #   build\bin\classes_selftest.exe
@@ -4199,8 +4287,10 @@ target_compile_definitions(item_model_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMIN
 # The female samurai's data (src/game/HeroineLooks.h, HeroineView.h, HeroineVoice.h;
 # docs/FEMALE-SAMURAI.md section 7): her groups against the package's counts, her creator rows,
 # the plan of her groups, her head-hide list and eye offset, the voice pairing and the Masako probe.
-#   build\bin\heroine_data_selftest.exe
+# --install reads her package and her looks' meshes from an install (read only).
+#   build\bin\heroine_data_selftest.exe [--install <game dir>]
 tsv_selftest(heroine_data_selftest)
+target_compile_definitions(heroine_data_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe
@@ -4228,6 +4318,11 @@ target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
 #   build\bin\hero_body_selftest.exe [--install <game dir>]
 tsv_selftest(hero_body_selftest)
 target_compile_definitions(hero_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Whole-body slicing's geometry (src/game/MeshCut.h, docs/MESH-CUT.md): a skinned body split by planes, its caps and
+# parts, on made-up meshes; --picture draws the made-up man cut up; --install cuts the samurai's own meshes.
+#   build\bin\mesh_cut_selftest.exe [--picture <out.bmp> | --install <game dir> [--dump <prefix>] [--look <n>]]
+tsv_selftest(mesh_cut_selftest)
+target_compile_definitions(mesh_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The fallen samurai's ragdoll (src/game/FallenRagdoll.h, docs/SPIRIT-CREATOR.md 6.3): flat ground, a slope,
 # a step, the bones' lengths, the seeds, the ground's grid.
 #   build\bin\fallen_ragdoll_selftest.exe
@@ -4236,6 +4331,40 @@ tsv_selftest(fallen_ragdoll_selftest)
 # the cooling and the clamp.
 #   build\bin\heat_selftest.exe
 tsv_selftest(heat_selftest)
+# The economy (src/game/Economy.h, docs/MACRO-LOOP.md 5): trades by region, production by phase,
+# the cap, Collect, the retake, a held raid and the fall cache, in the game's own craft items.
+#   build\bin\economy_selftest.exe
+tsv_selftest(economy_selftest)
+# A village's morale and its Food (src/game/Morale.h, docs/MORALE.md): the four needs, up and down, the
+# floor, a player who looks after nobody, feeding, hiring, the file, a death after a payment, the words.
+# `--play` prints a few villages hour by hour.
+#   build\bin\morale_selftest.exe
+tsv_selftest(morale_selftest)
+# The village table (src/game/Villages.h, docs/VILLAGES.md): villages.txt's village and vendor lines,
+# every fallback, duplicates, the defaults (the economy's hash) and the write that reads back the same.
+#   build\bin\villages_selftest.exe
+tsv_selftest(villages_selftest)
+# The village editor's cases (tests/data/village_cases.json): Villages.h, Economy.h, the territory book and
+# the capture's lines against the same table tools/villages.html?test runs, so the two can't drift.
+#   build\bin\village_cases_selftest.exe
+tsv_selftest(village_cases_selftest SOURCE_DIR)
+# The village capture's file (src/game/VillagesCapture.h): its lines, a second session added to a first
+# with nothing lost, a drifted marker, the vendors near a place, the "here" spots.
+#   build\bin\villages_capture_selftest.exe
+tsv_selftest(villages_capture_selftest)
+# The macro loop's two probes (docs/MACRO-PROBES.md): the craft bank's rules, its owed record and the
+# fallback ledger (src/game/CraftBank.h), the one-shot ask (ProbeAsk.h), the follower probe's donors,
+# order and verdicts (FollowerProbe.h).
+#   build\bin\craft_bank_selftest.exe
+tsv_selftest(craft_bank_selftest)
+target_compile_definitions(craft_bank_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The people of a freed village (src/game/Dialogue.h, DialogueLines.h, InGameMenuTalk.h, docs/DIALOGUE.md):
+# every node and every line reached, no dead ends, one-word answers, nothing offered that cannot be paid,
+# a raid or a loss in the middle, the words' limits, no repeats while another line is true, the Talk page.
+# `--talk [n]` prints conversations to read.
+#   build\bin\dialogue_selftest.exe
+tsv_selftest(dialogue_selftest)
+target_compile_definitions(dialogue_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The relief director (src/game/Reinforce.h, docs/MACRO-LOOP.md 3.2 and 8): reinforce.txt, no alarm
 # no relief, the clock, the wave sizes, the sources, the verdicts, the Relief caller's limits.
 #   build\bin\reinforce_selftest.exe
@@ -4332,6 +4461,23 @@ target_compile_definitions(paper_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
 target_compile_options(paper_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(paper_selftest PRIVATE d3d12 d3dcompiler dxgi gdi32)
 set_target_properties(paper_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+# The jutsu effects' preview (tools/jutsu_fx_preview, docs/JUTSU-FX.md): Ikazuchi's lightning, the Iai
+# Flash's steel, the fire of Chi-Homura, Onibi and Hitodama, Gofu's talismans and a block's sparks drawn
+# by the headset's own painters over a made-up scene with a game-like depth buffer, into PNGs. Not a
+# test, run by hand:
+#   build\bin\jutsu_fx_preview.exe <folder> [--prefix p] [--only name] [--both] [--hw --bench 30]
+add_executable(jutsu_fx_preview tools/jutsu_fx_preview/jutsu_fx_preview.cpp src/render/Bolt.cpp
+    src/render/Flame.cpp src/render/Paper.cpp src/render/Sparks.cpp src/render/FxDepth.cpp src/render/ShaderSet.cpp)
+target_include_directories(jutsu_fx_preview PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(jutsu_fx_preview tsv_shaders)
+target_compile_definitions(jutsu_fx_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX= _CRT_SECURE_NO_WARNINGS)
+target_compile_options(jutsu_fx_preview PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(jutsu_fx_preview PRIVATE d3d12 d3dcompiler dxgi gdi32)
+set_target_properties(jutsu_fx_preview PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -4451,3 +4597,34 @@ tsv_selftest(enemy_ai_selftest)
 # and one outcome at the blade's contact (EnemyAIReact.h; docs/ENEMY-REACTIONS.md). Run:
 #   build\bin\enemy_react_selftest.exe
 tsv_selftest(enemy_react_selftest)
+
+# Who guards, since when and why: an enemy's guard as an episode (answered, no blade came, by itself)
+# and the samurai's own (CombatStates.h; docs/COMBAT-STATES.md). Run:
+#   build\bin\combat_states_selftest.exe
+tsv_selftest(combat_states_selftest)
+
+# xr_capture.txt: the headset's view for recordings (src/xr/XrCaptureMath.h, src/xr/XrCapture.cpp,
+# shaders/xr_capture.hlsl, docs/XR-CAPTURE.md): the words, pacing, ring, crop and the layers' maths. Run:
+#   build\bin\xr_capture_selftest.exe
+tsv_selftest(xr_capture_selftest SOURCE_DIR)
+
+# xr_capture.txt's composite drawn on the software device (src/render/XrCaptureDraw.cpp,
+# shaders/xr_capture.hlsl): a projection view 1:1, a quad and a cylinder the right way round, their
+# blend, against src/xr/XrCaptureMath.h. Run:
+#   build\bin\xr_capture_draw_selftest.exe
+add_executable(xr_capture_draw_selftest tests/xr_capture_draw_selftest.cpp src/render/XrCaptureDraw.cpp
+               src/render/ShaderSet.cpp)
+target_include_directories(xr_capture_draw_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(xr_capture_draw_selftest tsv_shaders)
+target_compile_definitions(xr_capture_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(xr_capture_draw_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(xr_capture_draw_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(xr_capture_draw_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# The start-up watch's decisions (src/platform/StartupWatch.h, docs/STARTUP-HANG.md). Run:
+#   build\bin\startup_watch_selftest.exe
+tsv_selftest(startup_watch_selftest)

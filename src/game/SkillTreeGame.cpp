@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/ClassesGame.h"
+#include "game/EquipmentGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/ItemBannerGame.h"
 #include "game/JutsuLoadoutGame.h"
@@ -20,6 +21,8 @@
 #include "game/ModSaveGame.h"
 #include "game/RoomMove.h"
 #include "game/SkillTreeSave.h"
+#include "game/SpiritCreatorGame.h"
+#include "game/StoryStampGame.h"
 
 namespace tsv::skills {
 namespace {
@@ -29,6 +32,12 @@ constexpr const wchar_t* kExt = L".skills.json";
 constexpr uint64_t kEveryMs = 1000;
 constexpr uint64_t kWriteEveryMs = 3000;   // the last state's file, at most this often
 constexpr uint64_t kRespecCalmMs = 10000;  // no fight for this long
+// A class's starting jutsu waits for the class to have stayed this long, and as long after the game
+// read a save slot (the slot's record and the slot's look come in on different threads).
+constexpr uint64_t kGiftSettleMs = 3000;
+// A new game's spirit start: the gift waits for its "Create your samurai" page to be shown and closed
+// (the class chosen before Rise), or this long when no page comes (spirit_creator.txt off).
+constexpr uint64_t kNewSaveWaitMs = 40000;
 
 std::mutex g_mu;  // everything below
 std::wstring g_dir;
@@ -45,6 +54,13 @@ bool g_calm = true;           // no fight for kRespecCalmMs of play (the menu's 
 uint64_t g_lastFightMs = 0;  // the last moment in a fight, or the last kill (CardIsFind)
 std::string g_saidWords[2];
 std::string g_reopenSigns;  // the art whose Signs the page opens on next (ShowSigns), "" none
+classes::Class g_giftClass = classes::Class::None;  // the class as the gift last saw it
+uint64_t g_giftClassAt = 0;  // since when
+uint64_t g_slotReadAt = 0;   // the game last read a save slot
+bool g_saveKnown = false;    // a slot read or written, or a new game's spirit start, since the mod started
+std::string g_giftSaid;      // the last gift line logged (once each)
+bool g_spiritWas = false;    // storystamp::SpiritStartDone() at the last tick
+uint64_t g_newSaveAt = 0;    // a new game's spirit start, until its page was shown (0 none)
 
 // --- The files' thread ---------------------------------------------------------------------------
 // The deeds come in the middle of a fight, on the game's and the XR threads: the files are written
@@ -123,8 +139,12 @@ std::string SayLocked() {
     for (const auto& [id, rank] : g_state.learned) {
         bought += (bought.empty() ? "" : ", ") + id + " " + std::to_string(rank);
     }
+    RankGift gift;
+    const std::string given = ClassGiftOf(g_state, &gift)
+                                  ? "; the class gift: " + gift.id + " " + Roman(gift.rank) + " (" + gift.from + ")"
+                                  : "";
     return TamaText(g_state.tama) + " Tama (" + TamaText(g_state.earned) + " earned, " + TamaText(Spent(g_state)) +
-           " spent); learned past the start: " + (bought.empty() ? "nothing" : bought);
+           " spent); learned past the start: " + (bought.empty() ? "nothing" : bought) + given;
 }
 
 // g_mu held: a state read from a file is this one now.
@@ -425,6 +445,38 @@ std::string Words(File f, const std::string& text) {
     return words;
 }
 
+// The class's starting jutsu (Classes.h ClassInfo::gift, SkillTree.h GiveClassGift): given once a save,
+// free, the first time the class is walked with the menu closed. `*equip` the art to put on the
+// loadout (a free slot), `*word` the loadout's word, `*banner` what to show; true when given.
+bool ClassGiftLocked(classes::Class cls, jutsu::Spell* equip, SlotWord* word, std::string* banner) {
+    const classes::ClassInfo& info = classes::InfoOf(cls);
+    if (cls == classes::Class::None || !*info.gift) return false;
+    RankGift before;
+    const GiftHow how = GiveClassGift(&g_state, g_settings, info.id, info.gift, info.giftRank, &before);
+    const std::string say = std::string(info.id) + "|" + GiftHowName(how) + "|" + before.from + before.id;
+    const bool news = say != g_giftSaid;
+    g_giftSaid = say;
+    if (how != GiftHow::Given) {
+        if (news) {
+            Log("%s: %s's starting jutsu %s %s NOT given: %s%s", kName, info.name, info.gift, Roman(info.giftRank),
+                GiftHowName(how),
+                how == GiftHow::Already
+                    ? (" (" + before.from + ": " + before.id + " " + Roman(before.rank) + "); switching classes gives no more")
+                          .c_str()
+                    : "");
+        }
+        return false;
+    }
+    g_dirty = true;
+    Log("%s: CLASS GIFT: %s's starting jutsu %s (%s %s) learned free, no Tama spent, once a save; %s", kName, info.name,
+        info.giftName, info.gift, Roman(info.giftRank), SayLocked().c_str());
+    const Node* n = NodeOf(info.gift);
+    if (!n || !SpellFor(*n, equip)) *equip = jutsu::Spell::Count;
+    *word = WordLocked();
+    *banner = std::string("Starting jutsu: ") + info.giftName;
+    return true;
+}
+
 }  // namespace
 
 void Tick(const std::wstring& dir) {
@@ -446,10 +498,17 @@ void Tick(const std::wstring& dir) {
     const std::string key = (there ? "1" : "0") + text;
     const bool fight = roommove::InFight();
     const bool menu = ingamemenu::Shown();
+    const classes::Class cls = classes::Now();
+    const bool spiritDone = storystamp::SpiritStartDone();
+    const bool play = spiritcreator::PlayUp(), feedSeen = equipment::SlotFeedNow().hooked;
 
     bool follow = false;
     SlotWord word;
     std::string banner;
+    bool gift = false;
+    jutsu::Spell giftSpell = jutsu::Spell::Count;
+    SlotWord giftWord;
+    std::string giftBanner;
     {
         std::lock_guard lock(g_mu);
         g_dir = dir;
@@ -485,10 +544,10 @@ void Tick(const std::wstring& dir) {
         }
         // The fight's clock, in play time: the menu stops the game, so the time in it is no calm.
         if (fight) g_lastFightMs = now;
-        static uint64_t play = 0;
+        static uint64_t playMs = 0;
         if (!menu) {
-            play += kEveryMs;
-            g_calm = g_calmClock.Update(play, fight, kRespecCalmMs);
+            playMs += kEveryMs;
+            g_calm = g_calmClock.Update(playMs, fight, kRespecCalmMs);
         }
         if (g_dirty && (!g_wroteAt || now - g_wroteAt >= kWriteEveryMs)) {
             g_dirty = false;
@@ -496,9 +555,51 @@ void Tick(const std::wstring& dir) {
             Write(std::filesystem::path(dir) / kSaveFile, ToJson(g_state), "");
         }
         if (!menu) g_banner.Due(now, fight, g_state.tama, &banner);
+        // A new game's spirit start: the state is still the last save's (a new game reads no record), so the
+        // class gift carried from it is taken off; this save's own comes with the class chosen before Rise.
+        if (spiritDone && !g_spiritWas && g_loaded) {
+            double back = 0.0;
+            const std::string gone = ClearClassGift(&g_state, &back);
+            g_newSaveAt = now;
+            g_saveKnown = true;
+            g_giftSaid.clear();
+            Log("%s: the spirit start (a new game): %s; this save's class gift waits for its samurai page", kName,
+                gone.empty() ? "no class gift carried"
+                             : ("the class gift carried from the last save taken off: " + gone +
+                                (back > 0.0 ? "; the rank bought over it given back: " + TamaText(back) + " Tama" : std::string()))
+                                   .c_str());
+            if (!gone.empty()) {
+                g_dirty = true;
+                follow = true;
+            }
+        }
+        g_spiritWas = spiritDone;
+        if (g_newSaveAt && (menu || now - g_newSaveAt >= kNewSaveWaitMs)) g_newSaveAt = 0;
         if (follow) word = WordLocked();
+        // The class's starting jutsu: once the class has stayed, with the menu closed (a Rise at the
+        // spirit start, the Samurai page closed), not just after a save was read.
+        if (cls != g_giftClass) {
+            g_giftClass = cls;
+            g_giftClassAt = now;
+        }
+        if (g_loaded && GiftMoment(g_saveKnown, feedSeen, play) && cls != classes::Class::None && !menu && !g_newSaveAt && now - g_giftClassAt >= kGiftSettleMs &&
+            (!g_slotReadAt || now - g_slotReadAt >= kGiftSettleMs)) {
+            gift = ClassGiftLocked(cls, &giftSpell, &giftWord, &giftBanner);
+        }
     }
     if (follow) jutsu::loadout::FollowTree(word.extraSlots, word.notLearned, "skill_tree.txt");
+    if (gift) {
+        jutsu::loadout::FollowTree(giftWord.extraSlots, giftWord.notLearned, "the class's starting jutsu");
+        if (giftSpell != jutsu::Spell::Count) {
+            const jutsu::loadout::Change c = jutsu::loadout::Set(giftSpell, true, "the class's starting jutsu");
+            if (c == jutsu::loadout::Change::Full) {
+                Log("%s: the class's starting jutsu %s: no free slot on the loadout: equip it on the Skills page", kName,
+                    jutsu::SpellId(giftSpell));
+            }
+        }
+        jutsusound::Learned();
+        itembanner::Show(giftBanner, "");
+    }
     if (!banner.empty()) {
         Log("%s: banner: %s", kName, banner.c_str());
         itembanner::Show(banner, "");
@@ -508,6 +609,9 @@ void Tick(const std::wstring& dir) {
 SlotWord OnSlotRead(const std::string& slot) {
     WaitWritten();
     std::lock_guard lock(g_mu);
+    g_saveKnown = true;
+    g_slotReadAt = GetTickCount64();  // the class's starting jutsu waits for the slot's look too
+    g_giftSaid.clear();               // and is said again for this save
     const std::filesystem::path path = SlotPath(g_dir, slot);
     State st;
     std::string error;
@@ -529,6 +633,7 @@ SlotWord OnSlotRead(const std::string& slot) {
 void OnSlotWrite(const std::string& slot) {
     std::lock_guard lock(g_mu);
     const std::filesystem::path path = SlotPath(g_dir, slot);
+    g_saveKnown = true;
     if (path.empty() || !g_loaded) return;
     Write(path, ToJson(g_state), std::string(kName) + ": saved with the game's " + slot + ": " + SayLocked());
 }
@@ -559,6 +664,17 @@ void EarnCard(const char* screen) {
 int Rank(const char* id) {
     std::lock_guard lock(g_mu);
     return id ? RankOf(g_state, g_settings, std::string(id)) : 0;
+}
+
+classes::GiftNow ClassGiftNow(classes::Class cls) {
+    std::lock_guard lock(g_mu);
+    classes::GiftNow g;
+    g.tree = g_settings.on && !g_settings.all;
+    RankGift before;
+    if (ClassGiftOf(g_state, &before)) g.givenTo = before.from;
+    const classes::ClassInfo& info = classes::InfoOf(cls);
+    g.owned = *info.gift && RankOf(g_state, g_settings, std::string(info.gift)) >= info.giftRank;
+    return g;
 }
 
 bool MayCast(jutsu::Spell spell) {

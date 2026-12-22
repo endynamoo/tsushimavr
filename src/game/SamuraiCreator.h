@@ -51,32 +51,36 @@
 //   body hero|heroine         the player's model (default hero): `heroine` is the Legends
 //                             heroine's, from the next load, and only while the VR body can run
 //                             on her rig (RigMap.h; SamuraiCreatorGame.cpp refuses it otherwise);
-//                             the Head view's Body row (Man / Woman, kept per save slot) wins
+//                             the page's Body row (Man / Woman, kept per save slot) wins
 //                             over it once clicked
 //   masako_probe              log only (HeroineVoice.h): whether the speaker `masako` has each of
 //                             the hero's effort lines; nothing played or changed
 //   body_live                 the body bridge (BodyBridge.h): a Body row choice comes in play, not
-//                             at the next load: once the VR menu is closed and the samurai is calm
-//                             (no fight, not riding, not down), the game's own respawn (its
+//                             at the next load: the page closes by itself and, once the samurai is
+//                             calm (no fight, not riding, not down), the game's own respawn (its
 //                             autosave, then its load of auto.sav: a moment of dark) gives the body
-//                             chosen; the samurai is put back where it stood. ON by default (the
+//                             chosen; the samurai is put back where it stood and the page opens
+//                             again. ON by default (the
 //                             owner, 2026-12-18: a player who picks the Woman must not need to know
 //                             a word; a first spawn as the Man is swapped too); `body_live off`
 //                             leaves the choice for the next load
 //
-// The page's first view: Head (a link to the Head view: hair, beard, band; on the heroine's model
-// her hair and brows), Look, Mask, Helmet, Sounds, Reset.
+// The page's first view: Body (Man / Woman), Head (a link to the Head view: hair, beard, band; on the
+// heroine's model her hair and brows), Look, Mask, Helmet, Sounds, Reset.
 //
 // The body (2026-12-18, the heroine wiring, docs/FEMALE-SAMURAI.md 7.4): `Look::body` is the model
 // the look was made on. With the heroine's ("heroine") every row reads her lists
 // (HeroineLooks.h OptionsFor: Hair her 10, the Beard row her Brows, Look, Mask, Helmet hers), the
-// plan is hers (HerPlan), and a change of body re-picks each row by its key (ChangeBody). With the
-// hero's, everything is as before.
+// plan is hers (HerPlan). Each body keeps its own look, voice included (`Saved::other`, 2026-12-22):
+// a change of body puts the other one's back (HeroineLooks.h MoveToBody); the first time a body is
+// worn its look comes from the one before, each row by its key (ChangeBody). With the hero's,
+// everything is as before.
 // '#' starts a comment.
 //
 // tsushimavr_look.json (in the game folder, beside tsushimavr_gear.json): the look now
 // ("current"), and the look each save slot had when the game saved it ("slots", by the slot's
-// name); loading a slot with a record brings its look back. The game's own save is never written.
+// name); loading a slot with a record brings its look back. A look's "other" is the other body's.
+// The game's own save is never written.
 
 #include <cctype>
 #include <cmath>
@@ -1192,11 +1196,14 @@ struct PageState {
     bool headHidden = false; // the head is left out of the player's own view (head_view.txt)
     bool headView = false;   // the Head view (its row on the page's first view opens it)
     bool heroine = false;    // the heroine's model is worn now (her face is a group of the model)
+    std::string bodyLine;    // the body change under way, in plain words (BodyBridge.h StatusLine)
     bool classes = false;    // classes.txt is on: the Class row (Classes.h)
     classes::Settings classSettings;  // classes.txt's, for the row's lines
+    bool classFocus = false;          // the Class row was the last clicked: the left side is the class's
+    classes::GiftNow classGift;       // the skill tree on the class's starting jutsu (SkillTreeGame.h)
 };
 
-// The page's two views: the first (Head, Look, Mask, Helmet, Sounds, Reset) and the Head view
+// The page's two views: the first (Body, Head, Look, Mask, Helmet, Sounds, Reset) and the Head view
 // (Hair, Beard, Band; on the heroine's model her Hair and Brow; Back).
 inline constexpr const char* kHeadView = "view:head";
 inline constexpr const char* kFirstView = "view:main";
@@ -1214,11 +1221,12 @@ inline bool ViewClick(const std::string& id, bool* headView) {
     return false;
 }
 
-// The Body row (the Head view's first, the owner 2026-12-18: "toggling it in the head option for
-// female and then that switches the vrik body and all the options to female options"): Man or
-// Woman, the model the game gives at its next pick (+0x79C140 at a load: a death, a loaded save;
-// the game picks the hero's model nowhere else, research 13). Its options follow the model worn
-// (Look::body), so they become hers once she is worn.
+// The Body row (first on both views; the owner 2026-12-18: "toggling it in the head option for
+// female and then that switches the vrik body and all the options to female options"; on the first
+// view too since 2026-12-22, so the choice is not a page deeper): Man or Woman, the model the game
+// gives at its next pick (+0x79C140 at a load: a death, a loaded save; the game picks the hero's
+// model nowhere else, research 13). Its options follow the model worn (Look::body), so they become
+// hers once she is worn.
 inline constexpr const char* kBodyRow = "body:next";
 // The body chosen: the Body row's, else creator.txt's `body`.
 inline bool WantsHer(const Look& l, bool configHeroine) {
@@ -1235,10 +1243,10 @@ inline bool BodyClick(const std::string& id, Look* l, bool configHeroine, std::s
     if (status) *status = BodyRowLabel(*l, configHeroine);
     return true;
 }
-// The page's line while the body chosen is not the one worn (the swap waits for the game's pick;
-// with creator.txt `body_live` the bridge gives it once the menu closes, BodyBridge.h).
+// The page's line while the body chosen is not the one worn and the bridge has said nothing yet (the
+// moment after a click; BodyBridge.h StatusLine after that), or with creator.txt `body_live off`.
 inline std::string BodyWaitLine(bool her, bool live = false) {
-    if (live) return std::string(her ? "Woman" : "Man") + ": when the menu closes (a quick load).";
+    if (live) return std::string(her ? "Woman" : "Man") + ": a moment of dark, then back here.";
     return std::string(her ? "Woman" : "Man") + ": from the next load or death.";
 }
 
@@ -1289,7 +1297,11 @@ inline bool PickClass(Look* l, classes::Class c, bool look) {
         const classes::ClassInfo& info = classes::InfoOf(c);
         const int at = ClassOption(*l, Row::Look, HerBody(l->body) ? info.lookHer : info.lookHero);
         if (at > 0) l->pick[static_cast<int>(Row::Look)] = at;
-        const int voice = ClassOption(*l, Row::Sounds, info.voice);
+        // On the heroine's body the voice stays hers (the Hunter's, HeroineVoice.h): the other three
+        // class voices are men's, so a class clicked there used to leave her with one (bout 407,
+        // 18:33:18: "CLASS: Yaiba (the look Samurai Blood, the voice Samurai", body heroine). The
+        // Sounds row still offers every voice.
+        const int voice = HerBody(l->body) ? heroine::kSoundsHunter : ClassOption(*l, Row::Sounds, info.voice);
         if (voice > 0) l->pick[static_cast<int>(Row::Sounds)] = voice;
     }
     return *l != before;
@@ -1323,6 +1335,26 @@ inline std::string ClassRowLabel(const Look& l) {
     return std::string("Class: ") + classes::NameOf(ClassOf(l));
 }
 
+// The Body row, for either view.
+inline ingamemenu::PageRow BodyRowOf(const Look& l, const Config& c) {
+    ingamemenu::PageRow row;
+    row.id = kBodyRow;
+    row.label = BodyRowLabel(l, c.heroine);
+    row.icon = "samurai";
+    return row;
+}
+// The body change's line (first on either view), or "": the body chosen is worn.
+inline std::string BodyLine(const Look& l, const Config& c, const PageState& s) {
+    if (!s.bodyLine.empty()) return s.bodyLine;
+    const bool wants = WantsHer(l, c.heroine);
+    return wants != s.heroine ? BodyWaitLine(wants, c.bodyLive) : std::string();
+}
+inline void PutBodyLine(ingamemenu::PageContent* p, const std::string& line) {
+    if (line.empty()) return;
+    p->lines.insert(p->lines.begin(), line);
+    if (p->lines.size() > static_cast<size_t>(ingamemenu::kMaxLines)) p->lines.resize(ingamemenu::kMaxLines);
+}
+
 // The page: lines on the left (what is worn, how it is kept), a row per choice on the right
 // (each click the next option), and the way back to the game's own look.
 inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageState& s) {
@@ -1342,15 +1374,11 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
             p.lines.push_back("scar is part of its model).");
         }
         const bool her = HerBody(l.body);
-        const bool wants = WantsHer(l, c.heroine);
-        if (wants != s.heroine) p.lines.push_back(BodyWaitLine(wants, c.bodyLive));
         p.lines.push_back(her ? "Bands and hats: the Helmet row." : "Band: worn with any hair, helmet or hat.");
         if (s.headHidden) p.lines.push_back(her ? kBrowsHelp : kBeardHelp);
         p.lines.push_back("Kept per save slot; never in the game's save.");
-        ingamemenu::PageRow bodyRow;
-        bodyRow.id = kBodyRow;
-        bodyRow.label = BodyRowLabel(l, c.heroine);
-        p.rows.push_back(bodyRow);
+        PutBodyLine(&p, BodyLine(l, c, s));
+        p.rows.push_back(BodyRowOf(l, c));
         for (const Row r : HeadRows(her)) {
             ingamemenu::PageRow row;
             row.id = std::string(kNextPrefix) + RowKey(r);
@@ -1399,6 +1427,14 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
     }
     p.lines.push_back("Kept per save slot; never in the game's save.");
+    if (s.classes && s.classFocus) {
+        // The Class row just clicked: the class, its school, its passive and its starting jutsu in place
+        // of the look's lines (Classes.h ClassLines; the owner 2026-12-18: "I dont see what the difference
+        // is besides the looks, are the starting jutsus different?").
+        p.lines = classes::ClassLines(ClassOf(l), s.classSettings, s.classGift);
+    }
+    PutBodyLine(&p, BodyLine(l, c, s));
+    p.rows.push_back(BodyRowOf(l, c));  // the one choice that decides every other row: first
     ingamemenu::PageRow head;
     head.id = kHeadView;
     head.label = "Head";  // the Head view: hair, beard, band (one word: a page's link)
@@ -1516,15 +1552,29 @@ inline bool Click(const std::string& id, Look* l, std::string* status, const Mis
 
 // --- tsushimavr_look.json ------------------------------------------------------------------------
 
+// The other body's look, kept while this one is worn (2026-12-22). Before it, a change of body kept
+// only what both bodies share: every start passes through the hero's model once, so each start lost
+// the heroine's hair and brows (bout 408, 19:10:15: "hair hair_7, brows brows_6" became "hair game,
+// beard game"), and choosing her lost the Man's hair, beard and armour (bout 403, 17:55:25: "hair
+// kitsune, beard hidden, look assassin_fire" became "hair game, ... look own").
 struct SlotLook {
     std::string slot;  // the game's slot name (auto.sav, manual_0001.sav ...)
     Look look;
+    Look other = {};        // with `hasOther`
+    bool hasOther = false;  // the other body has been worn with this save
 };
 
 struct Saved {
     Look current;
+    Look other = {};
+    bool hasOther = false;
     std::vector<SlotLook> slots;  // the oldest first
 };
+
+// The slot's record is what is worn now, both bodies'.
+inline bool SameAs(const Saved& s, const SlotLook& sl) {
+    return sl.look == s.current && sl.hasOther == s.hasOther && (!s.hasOther || sl.other == s.other);
+}
 
 namespace detail {
 inline std::string Escape(const std::string& s) {
@@ -1536,7 +1586,7 @@ inline std::string Escape(const std::string& s) {
     }
     return out;
 }
-inline std::string LookJson(const Look& l) {
+inline std::string LookJson(const Look& l, const Look* other = nullptr) {
     std::string out = "{ \"body\": \"" + Escape(l.body) + "\"";
     if (!l.want.empty()) out += ", \"want\": \"" + Escape(l.want) + "\"";
     if (!l.cls.empty()) out += ", \"class\": \"" + Escape(l.cls) + "\"";
@@ -1544,6 +1594,7 @@ inline std::string LookJson(const Look& l) {
         const Row r = static_cast<Row>(i);
         out += std::string(", \"") + RowKey(r) + "\": \"" + PickedOption(l, r).key + "\"";
     }
+    if (other) out += ", \"other\": " + LookJson(*other);
     return out + " }";
 }
 // The option of `r` with `key` in the lists of `body`, or -1.
@@ -1582,6 +1633,11 @@ inline Look LookOf(const json::Value& v, int* skipped) {
         const json::Value& x = v[RowKey(r)];
         if (!x.IsString()) continue;
         int at = OptionIndexFor(l.body, r, x.text);
+        // v0.4.0's Ronin look on her was a hat alone and is no look now (HeroineLooks.h): the Kannagi, whose
+        // look it was, wears its class's own; any other keeps the armour worn.
+        if (her && at < 0 && r == Row::Look && x.text == "ronin" && l.cls == classes::IdOf(classes::Class::Kannagi)) {
+            at = OptionIndexFor(l.body, r, classes::InfoOf(classes::Class::Kannagi).lookHer);
+        }
         if (her && at < 0 && x.text == "game") at = 0;  // a row she has no list for, written as the game's
         // A band chosen in the Helmet row before 2026-12-18: now the Band row's, with the helmet
         // hidden (as that choice hid every other head piece), unless the save has a band of its own.
@@ -1597,14 +1653,25 @@ inline Look LookOf(const json::Value& v, int* skipped) {
     }
     return l;
 }
+// A look's "other", the other body's; one of the same body (a file edited by hand) is left out.
+inline bool OtherOf(const json::Value& v, const Look& look, Look* other, int* skipped) {
+    if (!v.IsObject() || !v["other"].IsObject()) return false;
+    const Look l = LookOf(v["other"], skipped);
+    if (HerBody(l.body) == HerBody(look.body)) {
+        ++*skipped;
+        return false;
+    }
+    *other = l;
+    return true;
+}
 }  // namespace detail
 
 inline std::string ToJson(const Saved& s) {
     std::string out = "{ \"version\": " + std::to_string(kVersion) + ",\n  \"current\": " +
-                      detail::LookJson(s.current) + ",\n  \"slots\": {";
+                      detail::LookJson(s.current, s.hasOther ? &s.other : nullptr) + ",\n  \"slots\": {";
     for (size_t i = 0; i < s.slots.size(); ++i) {
         out += std::string(i ? ",\n" : "\n") + "    \"" + detail::Escape(s.slots[i].slot) + "\": " +
-               detail::LookJson(s.slots[i].look);
+               detail::LookJson(s.slots[i].look, s.slots[i].hasOther ? &s.slots[i].other : nullptr);
     }
     out += s.slots.empty() ? "}\n}\n" : "\n  }\n}\n";
     return out;
@@ -1626,9 +1693,14 @@ inline bool FromJson(const std::string& text, Saved* s, std::string* error, int*
         return false;
     }
     s->current = detail::LookOf(root["current"], &bad);
+    s->hasOther = detail::OtherOf(root["current"], s->current, &s->other, &bad);
     for (const auto& [slot, v] : root["slots"].members) {
         if (slot.empty() || s->slots.size() >= kMostSlots) continue;
-        s->slots.push_back({slot, detail::LookOf(v, &bad)});
+        SlotLook sl;
+        sl.slot = slot;
+        sl.look = detail::LookOf(v, &bad);
+        sl.hasOther = detail::OtherOf(v, sl.look, &sl.other, &bad);
+        s->slots.push_back(sl);
     }
     if (skipped) *skipped = bad;
     return true;
@@ -1639,13 +1711,22 @@ inline bool SlotWritten(Saved* s, const std::string& slot) {
     if (slot.empty()) return false;
     for (size_t i = 0; i < s->slots.size(); ++i) {
         if (s->slots[i].slot != slot) continue;
-        if (s->slots[i].look == s->current && i + 1 == s->slots.size()) return false;
+        if (SameAs(*s, s->slots[i]) && i + 1 == s->slots.size()) return false;
         s->slots.erase(s->slots.begin() + static_cast<std::ptrdiff_t>(i));  // to the back: the newest
         break;
     }
-    s->slots.push_back({slot, s->current});
+    s->slots.push_back({slot, s->current, s->other, s->hasOther});
     while (s->slots.size() > kMostSlots) s->slots.erase(s->slots.begin());
     return true;
+}
+
+// The body was just chosen: the running game's own record (auto.sav, what a death loads) chooses it too.
+// Without this a death between the click and the next autosave brought the old choice back with the
+// old record, and the click was silently undone. The other slots keep their own choice.
+inline void KeepChoice(Saved* s) {
+    for (SlotLook& sl : s->slots) {
+        if (sl.slot == "auto.sav") sl.look.want = s->current.want;
+    }
 }
 
 // The game read `slot`: its look, when it has a record, is the look now. True when it changed.
@@ -1654,8 +1735,10 @@ inline bool SlotRead(Saved* s, const std::string& slot, bool* found = nullptr) {
     for (const SlotLook& sl : s->slots) {
         if (sl.slot != slot) continue;
         if (found) *found = true;
-        if (sl.look == s->current) return false;
+        if (SameAs(*s, sl)) return false;
         s->current = sl.look;
+        s->other = sl.other;
+        s->hasOther = sl.hasOther;
         return true;
     }
     return false;

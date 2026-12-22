@@ -7,6 +7,7 @@
 
 #include "common/Log.h"
 #include "render/ShaderSet.h"
+#include "xr/XrCapture.h"
 
 namespace tsv::xr::menurealmlayer {
 namespace {
@@ -594,6 +595,9 @@ bool Draw(const XrView views[2], XrSpace space, float floorY, const menurealm::A
         g_list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, 3);
         g_list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, 0, 4, g_readback, 0);
         g_timing = 1;
+    }
+    for (int eye = 0; eye < 2; ++eye) {  // xr_capture.txt: the realm's eyes, for the recording
+        xrcapture::Tap(g_list, g_swapchain[eye], g_images[eye][index[eye]].texture, g_format);
     }
     g_list->Close();
     ID3D12CommandList* lists[] = {g_list};

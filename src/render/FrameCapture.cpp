@@ -560,7 +560,8 @@ bool PreparePainter(State& s, ID3D12Device* device, DXGI_FORMAT format) {
 // Draws them where the 3D view is. The backbuffer has to be a render target.
 void DrawWindowSparks(State& s, ID3D12Device* device, ID3D12GraphicsCommandList* list,
                       ID3D12Resource* backbuffer, const float region[4],
-                      const sparks::Shown& shown) {
+                      const sparks::Shown& shown, uint32_t width, uint32_t height,
+                      const fxdepth::Input* depth) {
     const D3D12_CPU_DESCRIPTOR_HANDLE target = s.targets->GetCPUDescriptorHandleForHeapStart();
     device->CreateRenderTargetView(backbuffer, nullptr, target);
     const D3D12_VIEWPORT viewport{region[0], region[1], region[2], region[3], 0.0f, 1.0f};
@@ -571,7 +572,7 @@ void DrawWindowSparks(State& s, ID3D12Device* device, ID3D12GraphicsCommandList*
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
     list->OMSetRenderTargets(1, &target, FALSE, nullptr);
-    s.painter.Draw(list, shown);
+    s.painter.Draw(list, shown, width, height, depth);
 }
 
 // The game's folder, with its last backslash.
@@ -985,6 +986,21 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         }
         maindepth::NoteCopy(depthCopied);
     }
+    // The light effects (sparks, fire, lightning) behind the game's nearer surfaces and lighting
+    // them, as in the headset (render/FxDepth.h, docs/JUTSU-FX.md): the depth copied just above,
+    // read where each pixel of the window is (the 3D view's place in it included, as the meshes').
+    fxdepth::Input windowFx;
+    {
+        const gamedepth::FileSettings fxFile = maindepth::GameDepth();
+        const gamedepth::Params fxParams = gamedepth::ParamsFor(fxFile.depth);
+        windowFx.texture = depthCopied && fxFile.depth.on ? slot.depth.Texture() : nullptr;
+        windowFx.params[0] = fxParams.x;
+        windowFx.params[1] = fxParams.y;
+        windowFx.params[2] = fxParams.z;
+        windowFx.params[3] = fxParams.w;
+    }
+    const fxdepth::Input* windowFxDepth = windowFx.texture ? &windowFx : nullptr;
+    const uint32_t windowW = static_cast<uint32_t>(shown.Width), windowH = static_cast<uint32_t>(shown.Height);
     // After the copy: the headset draws its own.
     D3D12_RESOURCE_STATES last = D3D12_RESOURCE_STATE_COPY_SOURCE;
     D3D12_RESOURCE_STATES slotState = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -994,7 +1010,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
         slot.list->ResourceBarrier(1, &target);
         last = D3D12_RESOURCE_STATE_RENDER_TARGET;
-        DrawWindowSparks(s, device.Get(), slot.list.Get(), backbuffer, region, view.sparks);
+        DrawWindowSparks(s, device.Get(), slot.list.Get(), backbuffer, region, view.sparks, windowW, windowH,
+                         windowFxDepth);
     }
     // The gadgets' meshes too, where the 3D view is (recordings: window_sparks.txt).
     if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.meshes.count > 0 &&
@@ -1125,12 +1142,14 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                               static_cast<uint32_t>(shown.Height), nullptr);
             }
             if (flames) {
-                s.flames.Draw(slot.list.Get(), view.flame);
-                for (const flame::Shown& lights : view.spirit) s.flames.Draw(slot.list.Get(), lights);
-                s.flames.Draw(slot.list.Get(), view.jutsuFire);
-                s.flames.Draw(slot.list.Get(), view.jutsuSpirit);
+                s.flames.Draw(slot.list.Get(), view.flame, windowW, windowH, windowFxDepth);
+                for (const flame::Shown& lights : view.spirit) {
+                    s.flames.Draw(slot.list.Get(), lights, windowW, windowH, windowFxDepth);
+                }
+                s.flames.Draw(slot.list.Get(), view.jutsuFire, windowW, windowH, windowFxDepth);
+                s.flames.Draw(slot.list.Get(), view.jutsuSpirit, windowW, windowH, windowFxDepth);
             }
-            if (bolts) s.bolts.Draw(slot.list.Get(), view.bolt);
+            if (bolts) s.bolts.Draw(slot.list.Get(), view.bolt, windowW, windowH, windowFxDepth);
         }
     }
     // controller_overlay.txt: the Touch controllers in the lower corners, the same on every

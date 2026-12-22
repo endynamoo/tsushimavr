@@ -44,6 +44,23 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n);
 int AlarmNear(const float at[3], float cm);
 AlarmResult RaiseAlarmNear(const float at[3], float cm, int level);
 
+// The alarm of a place of the territory book as everything acts on it (AlarmHold.h PlaceAlarm): held,
+// so a level read for a moment does not count. One state per place (`id`), shared by the relief
+// director, the territory's Unseen and Swift, and fortress_react's sight and death verdicts: whoever
+// asks first reads the game (at most every 0.4 s of play per place), the others get that read. Dropped
+// at a load. `at` (cm) and `cm` as for AlarmNear. The game's thread only.
+struct PlaceAlarmRead {
+    bool known = false;      // a level counts
+    int held = -1;           // the level that counts (-1 none yet, or no encounter near)
+    int read = -1;           // as last read
+    int aware = 0;           // living fighters of its encounters who know of the samurai now (the
+                             // game's awareness state 3; 0 when that code is not as expected)
+    uint32_t flaps = 0;      // changes so far that did not hold: the last one's level, and how long
+    int flapLevel = -1;
+    uint64_t flapMs = 0;
+};
+PlaceAlarmRead HeldAlarm(uint64_t id, const float at[3], float cm);
+
 // --- The garrison by mission (docs/MACRO-LOOP.md 2.2, CAMPS-AND-FORTRESSES.md "minimal change" 1) --
 //
 // Every roster with a hostile fighter standing (MoreEnemies.h HostileRostersNear, the whole world),

@@ -37,6 +37,10 @@ bool PreviewView(uintptr_t jin, const float root[3], float front, const float ce
 // head hidden, while the player looks at the body from outside). Any thread.
 bool PreviewActive();
 
+// A Man / Woman choice was just made, or its load is under way (BodyBridge.h Busy): the page closes for
+// it and opens again after it. "Create your samurai" waits for it (SpiritCreatorGame.cpp). Any thread.
+bool BodyChanging();
+
 // The feature table's row (src/feature/Features.cpp): creator.txt, the page, the look each image.
 feature::Feature& TableRow();
 

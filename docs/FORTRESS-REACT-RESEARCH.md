@@ -259,8 +259,8 @@ and the restore ladder starts; a place freed at a higher level gives more on the
 |---|---|---|---|---|---|
 | 0 | Occupied | the game's | the game's | the game's | nothing |
 | 1 | Alerted | +2 members in its own rosters (archer or spear by the roster's kinds) | the game's | a signal-fire smoke column at the centre while Jin is within 800 m | `spawnsys::Spawn` (caller Fortress), `smokeatpoint::Spawn` |
-| 2 | Fortified | +4, one of them Oni (a brute leader look) | its encounters raised to Alarmed (2) when Jin comes within 60 m: no free stealth opener | the place's own Mongol ambient on where one exists (towns: `_occupied`; Yarikawa `_mongols`; Komoda/Yarikawa `_stronghold`...); the MongolTertiary pool's cap raised within 500 m (watchtowers and outposts nearby fill with Mongols) | the above, `+0xA59240`, the task-graph request, the pool cap write (overrun `pools` / battlefield already write pool caps) |
-| 3 | Stronghold | +6, two Oni; when three quarters of the garrison is down, one counter wave of 4 from the place's own rosters | Alarmed on sight, Critical (3) once the wave comes | the dead around it (battlefield's dead pool opened near the place: pikes, pyres, `banner_sashimono_legend_a_raided` are in that catalogue); its marker drawn occupied (overrun `map`) | fortress counter (`Counter::StartRaid`-style wave), battlefield pools |
+| 2 | Fortified | +4, one of them Oni (a brute leader look) | not alarmed on approach (it can be crept); with `old_alarm`, on sight within 60 m | the place's own Mongol ambient on where one exists (towns: `_occupied`; Yarikawa `_mongols`; Komoda/Yarikawa `_stronghold`...); the MongolTertiary pool's cap raised within 500 m (watchtowers and outposts nearby fill with Mongols) | the above, `+0xA59240`, the task-graph request, the pool cap write (overrun `pools` / battlefield already write pool caps) |
+| 3 | Stronghold | +6, two Oni; when three quarters of the garrison is down, one counter wave of 4 from the place's own rosters | Alarmed on **sight** (2026-12-22): once one of its own fighters has known of the onryō (the game's awareness state 3) for a second. Never by distance or a load; held while they know, at most 20 s (`SightAlarm`). Critical (3) once the wave comes | the dead around it (battlefield's dead pool opened near the place: pikes, pyres, `banner_sashimono_legend_a_raided` are in that catalogue); its marker drawn occupied (overrun `map`) | fortress counter (`Counter::StartRaid`-style wave), battlefield pools |
 
 Numbers are switches (`fortify` words, below); the defaults fit the spawn system's tested limits
 (burst 6, 4 a second; the fortress caller is event-driven and not refused by the cap).
@@ -347,7 +347,7 @@ uninstaller, like the other switches.
 3. **The ladder's garrison** (4 h). New `src/game/FortressReact.h` (pure: words, level table, what to
    send) + `FortressReactGame.cpp`: on approach to an occupied place with `fort > 0`, find its rosters
    by mission (Camps.h model; fallbacks as FortressGame), `spawnsys::Spawn` `grow[level]` members
-   (Oni by `oni[level]`), out of view; raise its encounters' alarm at `alarm` m for level ≥ 2; the
+   (Oni by `oni[level]`), out of view; a level-3 place alarmed on sight (`SightAlarm`; level 2 only with `old_alarm`); the
    level-3 wave through the fortress counter's code. Towns: pass the level to overrun's garrison size.
    Selftest for the table and the once-per-visit rule.
 4. **Signals** (2 h). Level ≥ 1: a far signal at the place's centre (2026-12-15: a column of 3 to 5

@@ -225,6 +225,8 @@ struct Seen {
     bool panelShown = false;  // the in-game VR menu is up (ingamemenu::Shown)
     bool pageShown = false;   // on the Samurai page (ingamemenu::PageShown)
     bool pause = true;        // menu_button.txt pause (the world held while the panel is up)
+    bool bodySwap = false;    // a Man / Woman choice just made or under way (creator::BodyChanging): the page
+                              // closes for it and comes back, and the moment goes on
 };
 
 struct Act {
@@ -238,6 +240,7 @@ public:
     Stage stage() const { return stage_; }
     int asks() const { return asks_; }
     bool rose() const { return rose_; }
+    bool test() const { return test_; }  // the moment running (or last run) is `test`'s
     bool Active() const { return stage_ == Stage::Wait || stage_ == Stage::Asked || stage_ == Stage::Open; }
 
     // The page shows the line and Rise (asked when its content is made: the page may open before
@@ -304,11 +307,16 @@ public:
                     }
                     return a;
                 }
+                if (s.bodySwap) return a;  // a start's own body change first, then the page
                 if (!s.pageAdded) {
                     return GiveUp(a, "the Samurai page is not in the in-game VR menu (creator.txt off?): given up");
                 }
                 return Ask(a, s);
             case Stage::Asked:
+                if (s.bodySwap && !s.panelShown) {
+                    asked_ = s.now;  // the change's dark load: the ask starts after it
+                    return a;
+                }
                 if (rose_ && !s.panelShown) {
                     // Rise clicked before a pass saw the page shown (passes are half a second apart).
                     stage_ = Stage::Done;
@@ -337,6 +345,21 @@ public:
                 return Ask(a, s);
             case Stage::Open:
                 if (s.panelShown) return a;
+                if (s.bodySwap) {
+                    if (!swapping_) {
+                        swapping_ = true;
+                        a.line = rose_ ? "Rise clicked with a body change under way: the moment ends after it"
+                                       : "the page closed for a body change: the moment stays open";
+                    }
+                    return a;
+                }
+                if (swapping_) {
+                    swapping_ = false;
+                    if (!rose_) {
+                        asks_ = 1;  // not the moment's first ask: nothing is laid again
+                        return Ask(a, s);
+                    }
+                }
                 stage_ = Stage::Done;
                 std::snprintf(line_, sizeof(line_), "done: the menu closed after %.1f s (%s)%s",
                               (s.now - opened_) / 1000.0,
@@ -364,6 +387,7 @@ private:
         asks_ = 0;
         asked_ = opened_ = 0;
         rose_ = false;
+        swapping_ = false;
         test_ = test;
     }
 
@@ -393,6 +417,7 @@ private:
     bool testUsed_ = false;
     bool test_ = false;
     bool rose_ = false;
+    bool swapping_ = false;  // the page is closed for a body change (Seen::bodySwap)
     int asks_ = 0;
     uint64_t at_ = 0, asked_ = 0, opened_ = 0;
     char line_[320] = {};

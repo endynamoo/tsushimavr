@@ -6,6 +6,15 @@ resolutions") and the owner's four asks. **Not tried in the headset.** Code:
 (the mod), `src/launcher/LauncherCore.h` (the VR anti-aliasing's automatic choice, the
 preview), `src/render/Upscale.h` (the start's log line). Tests: `headset_resolution_selftest`, `upscale_selftest`, `launcher_selftest`.
 
+> **TODO, the owner 2026-12-21: render above the monitor's size here too.** In Rubicon Eyes (the AC6
+> mod, `endynamoo/rubiconvr`) the owner saw the same softness in native stereo ("super pixelated like I
+> doubt it's 2880p"): the game is capped to the monitor (2560x1440) and that 16:9 image is stretched over
+> the headset's field of view. The owner: "We need to do that for Genko as well." Rubicon is building the
+> fix on `feat/render-size` (`docs/RENDER-SIZE.md` there): offer the game display modes larger than the
+> monitor through dxgi (`GetDisplayModeList`, the swap chain's size) so it renders each eye at about the
+> headset's size, with FSR per eye buying the frame rate back. When it works there, port it here (both are
+> our own MIT code) and measure against section 1's numbers below.
+
 ## 1. What is wrong today (measured from the 2026-12-09 log)
 
 - The game draws 2560 x 1440 (the launcher's Resolution). OpenXR asks 2688 x 2880 an eye

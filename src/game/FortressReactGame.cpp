@@ -149,7 +149,7 @@ struct Grow {
     bool saidWait = false;
     bool test = false;  // a dev test's level: made in view too (the tester wants to see them)
 };
-std::set<uint64_t> g_testVisit;  // places whose next arrival is a dev test's (made in view, alarmed at once)
+std::set<uint64_t> g_testVisit;  // places whose next arrival is a dev test's (made in view)
 std::map<uint64_t, Visit> g_visits;
 std::map<uint64_t, Grow> g_grows;
 std::map<uint64_t, uint64_t> g_stageAt;    // place -> when it reached its stage (this session)
@@ -157,6 +157,18 @@ std::map<uint64_t, uint32_t> g_stageLoad;  // place -> the load it reached it in
 std::map<uint64_t, uint64_t> g_deathFortAt;  // place -> the play clock of its last death-fortify (kept over loads)
 uint64_t g_playMs = 0;                        // play time (gameplay, no menu), at most 0.25 s an image
 uint64_t g_playTick = 0;
+
+// The alarms held on sight (FortressReact.h SightAlarm) stop: a menu, a cutscene, a death, a load.
+// Whoever still knows of the onryō keeps the game's own alarm up without them.
+void StopSights(const char* why) {
+    for (auto& [id, v] : g_visits) {
+        const uint64_t ms = v.sight.HeldMs(g_playMs);
+        if (v.sight.Stop()) {
+            Sayf("%s: %s: its alarm is no longer held (%s) after %.0f s; raised again %d time(s)", kTag, NameOf(id).c_str(),
+                 why, ms / 1000.0, v.sight.Again());
+        }
+    }
+}
 
 uint64_t DeathEveryMs() { return static_cast<uint64_t>(g_now.deathEveryMin) * 60000ull; }
 
@@ -910,6 +922,7 @@ void TakeMoves() {
 // The onryō died (spirit::OnDeath, the game's thread).
 void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
     if (e == spirit::DeathEvent::Died && g_wave.active) g_wave.died = true;  // the Oni wave is lost
+    if (e == spirit::DeathEvent::Died) StopSights("the onryō died");
     if (e != spirit::DeathEvent::Died || !g_on.load(std::memory_order_relaxed)) return;
     if (!g_now.death || !g_now.fortify || !tt::On()) return;
     float jin[3] = {};
@@ -928,9 +941,12 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
         const float at[3] = {p.x, p.y, p.z};
         const float d = FlatM(jin, at);
         if (d > ls.leaveM) continue;
-        int alarm = -1;
+        // The held alarm: one read up for a moment (or the first read of all) is no alarm yet.
+        int alarm = -1, read = -1;
         if ((p.state == State::Occupied || p.state == State::Lost) && d <= ls.clearM) {
-            alarm = fortress::AlarmNear(at, ls.campM * 100.0f);
+            const fortress::PlaceAlarmRead r = fortress::HeldAlarm(p.id, at, ls.campM * 100.0f);
+            alarm = r.held;
+            read = r.read;
         }
         const auto last = g_deathFortAt.find(p.id);
         const DeathAct act = DeathVerdict(p.state, d, ls.clearM, ls.leaveM, alarm, fight,
@@ -941,7 +957,8 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
             if (!MongolHeld(p.state)) {
                 nearest += ": yours, a death there costs nothing";
             } else {
-                nearest += alarm >= 0 ? ", alarm " + std::to_string(alarm) : ", alarm not read";
+                nearest += alarm >= 0 ? ", alarm " + std::to_string(alarm) : ", no alarm held";
+                if (read != alarm) nearest += " (read " + std::to_string(read) + " just now: not held)";
                 if (act == DeathAct::None) {
                     nearest += p.state == State::Clearing ? ": no verdict"
                                : d > ls.clearM        ? ": no verdict (outside its " +
@@ -972,15 +989,73 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
 
 // --- The ladder ---------------------------------------------------------------------------------------
 
+// Alarmed on sight (FortressReact.h SightAlarm), one look at one place in its visit. `scene`: a
+// cutscene runs (nothing is seen or written in it).
+void LookSight(const Place& p, const std::string& name, Visit& v, float distM, float campM, bool scene) {
+    const bool watch = !scene && AlarmsOnSight(g_now, p.fort, distM);
+    if (!watch && !v.sight.Holding()) {
+        v.sight.Look(false, 0, -1, g_playMs);
+        return;
+    }
+    const float at[3] = {p.x, p.y, p.z};
+    const fortress::PlaceAlarmRead r = fortress::HeldAlarm(p.id, at, campM * 100.0f);
+    const uint64_t heldMs = v.sight.HeldMs(g_playMs);
+    const SightAct act = v.sight.Look(watch, r.aware, r.read, g_playMs);
+    switch (act) {
+        case SightAct::None: break;
+        case SightAct::Glimpse: {
+            static uint64_t saidMs = 0;
+            if (saidMs && g_playMs - saidMs < 10000) break;
+            saidMs = g_playMs ? g_playMs : 1;
+            Sayf("%s: %s: glimpsed for under %.0f s, then nobody there knew of the onryō: no alarm", kTag, name.c_str(),
+                 kSightMs / 1000.0);
+            break;
+        }
+        case SightAct::Raise: {
+            const fortress::AlarmResult a = fortress::RaiseAlarmNear(at, campM * 100.0f, 2);
+            Sayf("%s: %s: %s, the onryō SIGHTED (%d of its fighters know of the onryō, %.0f m from its centre): alarmed "
+                 "(%d encounter(s) raised, %d already; it read %d); held while they know, at most %.0f s%s%s", kTag,
+                 name.c_str(), LevelName(p.fort), r.aware, distM, a.raised, a.already, r.read, kSightHoldMs / 1000.0,
+                 a.ready ? "" : "; NOT raised: ", a.ready ? "" : a.why);
+            break;
+        }
+        case SightAct::Again: {
+            const fortress::AlarmResult a = fortress::RaiseAlarmNear(at, campM * 100.0f, 2);
+            Sayf("%s: %s: its alarm had fallen back to %d though %d there know of the onryō: raised again (%d of at most "
+                 "%d; %d encounter(s))", kTag, name.c_str(), r.read, r.aware, v.sight.Again(), kAgainMost, a.raised);
+            break;
+        }
+        case SightAct::Calm:
+        case SightAct::TimeOut:
+        case SightAct::GiveUp:
+            Sayf("%s: %s: its alarm is the game's again after %.0f s (%s): raised again %d time(s); it reads %d, %d there "
+                 "know of the onryō", kTag, name.c_str(), heldMs / 1000.0,
+                 act == SightAct::Calm     ? "nobody there knows of the onryō any more"
+                 : act == SightAct::GiveUp ? "the game keeps putting it back"
+                                           : "the hold's time is over",
+                 v.sight.Again(), r.read, r.aware);
+            break;
+    }
+}
+
 void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now) {
     if (!g_now.fortify) return;
     const lib::Settings ls = tt::Current();
     const bool real = g_now.Real();
+    const bool scene = clockslot::CutsceneNow(now);
+    if (scene) StopSights("a cutscene");
     const Place* smokeAt = nullptr;
     float smokeM = g_now.smokeM;
     bool poolWanted = false;
     for (const Place& p : book) {
-        if (!MongolHeld(p.state) || p.fort <= 0) continue;
+        if (!MongolHeld(p.state) || p.fort <= 0) {
+            const auto gone = g_visits.find(p.id);
+            if (gone != g_visits.end() && gone->second.sight.Stop()) {
+                Sayf("%s: %s: its alarm is no longer held: %s", kTag, NameOf(p.id).c_str(),
+                     MongolHeld(p.state) ? "no longer dug in" : "it fell");
+            }
+            continue;
+        }
         const float at[3] = {p.x, p.y, p.z};
         const float d = FlatM(jin, at);
         if (p.fort >= 2 && g_now.poolM > 0 && d <= g_now.poolM) poolWanted = true;
@@ -1005,7 +1080,7 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
             const int grow = GrowFor(g_now, p.fort, &oni);
             Sayf("%s: %s (level %d, %s) is %.0f m away: +%d (%d Oni)%s%s%s", kTag, name.c_str(), p.fort,
                  LevelName(p.fort), d, grow, oni,
-                 p.fort >= 3 || (p.fort == 2 && Level2Alarms(g_now)) ? ", alarmed near it"
+                 p.fort >= 3 || (p.fort == 2 && Level2Alarms(g_now)) ? ", alarmed once one of its fighters has seen the onryō"
                  : p.fort == 2 ? ", not alarmed on approach (it can be crept)"
                                : "",
                  p.fort >= 3 ? (g_now.DeadBodies() > 0 ? ", a counter wave when it falls, the battlefield dead round it (zones.txt calls them)"
@@ -1017,20 +1092,8 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
             g.left = real ? grow : 0;  // made once the spawn system is ready (it may not be yet)
             g.oni = oni;
             g.test = g_testVisit.erase(p.id) > 0;
-            if (g.test && p.fort == 2 && real && Level2Alarms(g_now)) {
-                // A dev test: the alarm at once, not at `alarm` m (the tester stands back to watch).
-                const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
-                v.alarmed = true;
-                Sayf("%s: %s: a test's level 2: alarmed at once (%d encounter(s) raised, %d already)%s", kTag,
-                     name.c_str(), r.raised, r.already, r.ready ? "" : r.why);
-            }
-            if (p.fort >= 3 && real) {
-                const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
-                v.alarmed = true;
-                Sayf("%s: %s: a stronghold: alarmed on sight (%d encounter(s) raised, %d already)%s", kTag,
-                     name.c_str(), r.raised, r.already, r.ready ? "" : r.why);
-            }
         } else if (edge == VisitEdge::Left) {
+            if (v.sight.Stop()) Sayf("%s: %s: its alarm is no longer held: the onryō left", kTag, name.c_str());
             Grow& g = g_grows[p.id];
             if (g.left > 0) Sayf("%s: %s: left before its garrison grew (%d not made)", kTag, name.c_str(), g.left);
             g.left = 0;
@@ -1043,12 +1106,7 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
         }
         const int alive = AliveAt(p, ls.campM);
         v.maxAlive = std::max(v.maxAlive, alive);
-        if (p.fort == 2 && Level2Alarms(g_now) && !v.alarmed && d <= g_now.alarmM) {
-            const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
-            v.alarmed = true;
-            Sayf("%s: %s (level %d): the onryō is %.0f m away: alarmed (%d encounter(s) raised, %d already)%s", kTag,
-                 name.c_str(), p.fort, d, r.raised, r.already, r.ready ? "" : r.why);
-        }
+        LookSight(p, name, v, d, ls.campM, scene);
         if (WaveDue(v, p.fort, alive, g_now.wave) && fortress::WavesHandedOff()) {
             v.waveSent = true;  // the relief director (reinforce.txt, WP3) sends what comes
             Sayf("%s: %s: three quarters of %d down: its counter wave steps aside for the relief director "
@@ -1192,7 +1250,7 @@ bool RunTest(const Test& t, const float jin[3], const char* from) {
         tt::Global().SetFort(id, level);
         g_visits.erase(id);  // its visit starts again: the ladder applies at once within `range`
         g_grows.erase(id);
-        if (level >= 1) g_testVisit.insert(id);  // made in view, alarmed at once
+        if (level >= 1) g_testVisit.insert(id);  // made in view
         Sayf("%s: TEST %s: %s: level -> %d (%s)%s%s", kTag, why.c_str(), where, level, LevelName(level), retaken.c_str(),
              MongolHeld(p.state) ? (d <= g_now.rangeM ? "; the ladder applies now (within range)"
                                                       : "; the ladder applies on arrival within range")
@@ -1449,6 +1507,7 @@ void Status(const std::vector<Place>& book, uint64_t now) {
 void NoteImage(bool gameplay, bool menu) {
     if (!g_on.load(std::memory_order_relaxed)) {
         if (!g_raised.empty()) PutPoolsBack("fortress_react.txt off");
+        StopSights("fortress_react.txt off");
         std::lock_guard lock(g_mutex);
         g_moved.clear();
         return;
@@ -1471,6 +1530,7 @@ void NoteImage(bool gameplay, bool menu) {
     if (jin != g_jin) {
         g_jin = jin;
         if (jin) ++g_load;
+        StopSights("a load");
         g_visits.clear();
         g_grows.clear();
         g_restoreSaid.clear();
@@ -1488,7 +1548,10 @@ void NoteImage(bool gameplay, bool menu) {
         if (gameplay && !menu && jin && g_playTick) g_playMs += std::min<uint64_t>(tick - g_playTick, 250);
         g_playTick = tick;
     }
-    if (!gameplay || menu || !jin) return;
+    if (!gameplay || menu || !jin) {
+        StopSights(menu ? "a menu" : "not in play");
+        return;
+    }
     const uint64_t now = GetTickCount64();
     if (now < g_nextTick) return;
     g_nextTick = now + kTickMs;
