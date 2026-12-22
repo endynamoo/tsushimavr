@@ -306,7 +306,7 @@ void WarmBannerLetters() {
                         made += FaceGlyph(w.face, NextLetter(kanji, &at), w.px) != nullptr;
                     }
                     for (const char* page : {"War", "Samurai", "Inventory", "Equipment", "Jutsu", "Settings", "Training",
-                                             "Paused", "Home", "Load", "New", "Quit", "Busy"}) {
+                                             "Paused", "Home", "Load", "New", "Quit", "Busy", "Talk"}) {
                         const std::string kanji = menuink::SealOfPage(page);
                         size_t at = 0;
                         made += FaceGlyph(w.face, NextLetter(kanji, &at), w.px) != nullptr;

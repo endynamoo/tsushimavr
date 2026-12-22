@@ -245,6 +245,10 @@ inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout
 inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
 inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,    kPageEquipment, kPageSamurai,
                                              kPageSettings,  kPageSkills, kPageTraining};
+// The Talk page (InGameMenuTalk.h): opened by walking up to someone, never from the first page, so it
+// has no button there and takes none of its places (kMaxPages). Back and B on it close the menu.
+inline constexpr const char* kPageTalk = "Talk";
+inline bool HiddenPage(const std::string& name) { return name == kPageTalk; }
 
 // The Settings page's rows (xr/HeadTracking.cpp; the controls card's are ControlsCard.h's).
 inline constexpr const char* kSettingsControls = "Controls";  // the controls guide (VrMenu.h)
@@ -365,6 +369,9 @@ struct PageContent {
     // The hero's picture size (0: kHeroSize). A piece of gear's own view shows it larger (kHeroLarge:
     // docs/VR-MENU-QUALITY.md), its game model turning there with item_models.txt (AddHeroModel).
     int heroSize = 0;
+    // What someone says (the Talk page, InGameMenuTalk.h): rows of words in larger letters than the
+    // lines', under the hero and over the lines (kSpeechRows at most, each about kSpeechCols letters).
+    std::vector<std::string> speech;
 };
 
 // Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
@@ -404,6 +411,14 @@ inline constexpr int kHeroLarge = 160;         // a piece of gear's own view (Pa
 inline int HeroSizeOf(const PageContent& c) { return c.heroSize > 0 ? c.heroSize : kHeroSize; }
 // The lines under the hero start here, so many of them fit above kGridBottom.
 inline int HeroLinesTop(const PageContent& c) { return 96 + HeroSizeOf(c) + 14; }
+// A page's speech (PageContent::speech; a side page): its rows, and the room it takes over the lines.
+inline constexpr size_t kSpeechRows = 3;
+inline constexpr size_t kSpeechCols = 42;
+inline constexpr int kSpeechH = 34;
+inline int SpeechRoom(const PageContent& c) {
+    const size_t n = c.speech.size() < kSpeechRows ? c.speech.size() : kSpeechRows;
+    return n ? static_cast<int>(n) * kSpeechH + 10 : 0;
+}
 inline constexpr int kGridLeft = 40, kGridRight = 624;
 inline constexpr int kGridW = 108, kGridH = 112, kGridGapX = 8, kGridGapY = 6;
 inline constexpr int kGridCols = (kGridRight - kGridLeft + kGridGapX) / (kGridW + kGridGapX);  // 5
@@ -413,6 +428,7 @@ inline constexpr int kGridDetailH = 26;        // the lit cell's line under the 
 struct GridPlan {
     bool hero = false;                // the hero is drawn (line 0 stands under it)
     bool grid = false;                // the grid is drawn (its cells' lines stand under it)
+    int speechTop = 0;                // the speech's first row (0: none)
     int linesTop = 96;
     std::vector<size_t> shown;        // the lines drawn, in order (at most kMaxLines)
     int gridTop = 0;
@@ -433,6 +449,10 @@ inline GridPlan PlanOf(const PageContent& c, bool heroArt) {
     }
     g.hero = c.hero && heroArt && !c.lines.empty();
     g.linesTop = g.hero ? HeroLinesTop(c) : 96;
+    if (!c.speech.empty()) {
+        g.speechTop = g.linesTop;
+        g.linesTop += SpeechRoom(c);
+    }
     const auto lines = [&](bool grid) {
         std::vector<size_t> out;
         for (size_t i = 0; i < c.lines.size(); ++i) {
@@ -696,8 +716,11 @@ public:
     // Opened: the first page; the triggers and buttons must be let go first (the press that
     // opened it, a trigger already held). `pages`: the added pages' names (the right column).
     void Open(const std::vector<std::string>& pages) {
-        pages_ = pages;
-        if (pages_.size() > static_cast<size_t>(kMaxPages)) pages_.resize(kMaxPages);
+        pages_.clear();
+        size_t listed = 0;
+        for (const std::string& p : pages) {  // the first kMaxPages with a button; the hidden ones besides
+            if (HiddenPage(p) || listed++ < static_cast<size_t>(kMaxPages)) pages_.push_back(p);
+        }
         page_ = Page::Main;
         added_ = -1;
         content_ = PageContent{};
@@ -739,6 +762,13 @@ public:
     }
     const std::string& toast() const { return toast_; }
 
+    // On a page the first page does not list (the Talk page): its foot button and B leave the menu, not
+    // to the first page, and the button says so (InGameMenuPanel.h Label).
+    bool OnHidden() const {
+        return page_ == Page::Added && added_ >= 0 && added_ < static_cast<int>(pages_.size()) &&
+               HiddenPage(pages_[static_cast<size_t>(added_)]);
+    }
+
     std::vector<Button> Buttons() const {
         std::vector<Button> out;
         switch (page_) {
@@ -746,10 +776,16 @@ public:
                 out.push_back({Item::Resume, -1, 40, 96, 600, 196, true});
                 out.push_back({Item::GameMenu, -1, 40, 212, 600, 272, true});
                 out.push_back({Item::Map, -1, 40, 288, 600, 348, true});
-                for (size_t i = 0; i < pages_.size(); ++i) {
-                    const bool roomy = pages_.size() <= static_cast<size_t>(kRoomyPages);
-                    const int y = 96 + static_cast<int>(i) * (roomy ? 76 : kPageStep);
-                    out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + (roomy ? 60 : kPageH), true});
+                {
+                    size_t listed = 0;
+                    for (const std::string& p : pages_) listed += HiddenPage(p) ? 0 : 1;
+                    const bool roomy = listed <= static_cast<size_t>(kRoomyPages);
+                    int at = 0;
+                    for (size_t i = 0; i < pages_.size(); ++i) {
+                        if (HiddenPage(pages_[i])) continue;
+                        const int y = 96 + at++ * (roomy ? 76 : kPageStep);
+                        out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + (roomy ? 60 : kPageH), true});
+                    }
                 }
                 out.push_back({Item::Quit, -1, 640, 540, 920, 600, true});
                 break;
@@ -825,7 +861,7 @@ public:
             out.clickHand = 3;
             out.clicked = Item::Back;
             out.changed = true;
-            if (page_ == Page::Main) {
+            if (page_ == Page::Main || OnHidden()) {
                 out.action = Action::Close;
             } else {
                 Go(Page::Main);
@@ -934,8 +970,14 @@ private:
                 break;
             case Item::Quit: Go(Page::ConfirmQuit); break;
             case Item::Yes: out->action = Action::Quit; break;
-            case Item::No:
-            case Item::Back: Go(Page::Main); break;
+            case Item::Back:
+                if (OnHidden()) {
+                    out->action = Action::Close;
+                    break;
+                }
+                Go(Page::Main);
+                break;
+            case Item::No: Go(Page::Main); break;
             default: break;
         }
     }

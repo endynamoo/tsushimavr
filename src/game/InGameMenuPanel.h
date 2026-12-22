@@ -147,7 +147,7 @@ inline std::string Label(const Button& b, const Machine& m) {
         case Item::GameMenu: return "Game";
         case Item::Map: return "Map";
         case Item::Quit: return "Quit";
-        case Item::Back: return "Back";
+        case Item::Back: return m.OnHidden() ? "Leave" : "Back";
         case Item::Yes: return "Yes";
         case Item::No: return "No";
         case Item::OpenPage:
@@ -245,8 +245,13 @@ inline void DrawOld(dp::Canvas* c, const Machine& m, const Hand hands[2], bool p
         const bool left = map || m.content().side;  // the lines kept left of the map or the rows
         const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
         const int right = left ? kMapX0 - 16 : c->width - 40;
+        const std::vector<std::string>& speech = m.content().speech;
+        int linesTop = 96;
+        for (size_t i = 0; i < speech.size() && i < kSpeechRows; ++i, linesTop += kLineH) {
+            c->Text(40, linesTop, FitText(speech[i], 2, right - 40), c->Pack(vm::kNote), 2, right);
+        }
         for (size_t i = 0; i < shown; ++i) {
-            c->Text(40, 96 + static_cast<int>(i) * kLineH, FitText(lines[i], 2, right - 40), c->Pack(vm::kPaper), 2,
+            c->Text(40, linesTop + static_cast<int>(i) * kLineH, FitText(lines[i], 2, right - 40), c->Pack(vm::kPaper), 2,
                     right);
         }
     }
@@ -307,6 +312,8 @@ inline uint64_t StateKey(const Machine& m, bool paused, const dp::Canvas* toast)
     const PageContent& c = m.content();
     k.Add(c.title).Add(static_cast<int64_t>(c.side));
     for (const std::string& l : c.lines) k.Add(l);
+    k.Add(static_cast<int64_t>(c.speech.size()));
+    for (const std::string& l : c.speech) k.Add(l);
     k.Add(c.art).Add(static_cast<int64_t>(c.artFrame)).Add(c.artCaption).Add(c.artNote);
     for (const std::string& l : c.lineIcons) k.Add(l);
     for (const ArtTile& t : c.tiles) k.Add(t.icon).Add(static_cast<int64_t>(t.frame) * 2 + (t.dim ? 1 : 0));
@@ -401,7 +408,7 @@ inline std::string ButtonIcon(const Button& b, const Machine& m) {
         case Item::GameMenu: return ma::kGameIcon;
         case Item::Map: return ma::kMapIcon;
         case Item::Quit: return ma::kQuitIcon;
-        case Item::Back:
+        case Item::Back: return m.OnHidden() ? "leave" : "previous";
         case Item::No: return "previous";
         case Item::Yes: return "done";
         case Item::OpenPage:
@@ -553,6 +560,12 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                 mi::Words(c, x, base, content.artNote, mi::Face::Title, mm.titleCap, mm.navMinCap, right - x, mi::kGold);
             }
             if (!content.artSub.empty()) line(base + 14, content.artSub, right, mi::kDim, tx);
+        }
+        // The words someone says: larger than the lines, on their own (no picture beside them).
+        for (size_t i = 0; plan.speechTop && i < content.speech.size() && i < kSpeechRows; ++i) {
+            const int top = plan.speechTop + static_cast<int>(i) * kSpeechH;
+            mi::Words(c, 40, top + mm.speechCap, content.speech[i], mi::Face::Body, mm.speechCap, mm.lineCap, right - 40,
+                      mi::kPaper);
         }
         for (size_t k = 0; k < plan.shown.size(); ++k) {
             const size_t i = plan.shown[k];

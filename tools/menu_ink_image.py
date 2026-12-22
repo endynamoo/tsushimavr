@@ -76,6 +76,19 @@ PAGES = [
     ('inventory-item-models', 'Inventory > an Epic helmet (item_models.txt on)'),
     ('war', 'War table: the map'),
     ('war-loadouts', 'War table: loadouts'),
+    # docs/DIALOGUE.md: talking to the people of a freed village.
+    ('talk-headman', 'Talk: the headman, two raids beaten off since the last visit'),
+    ('talk-paid', 'Talk: the headman > Collect'),
+    ('talk-news', 'Talk: the headman > News'),
+    ('talk-people', 'Talk: the headman > People'),
+    ('talk-raid', 'Talk: a raid cuts in'),
+    ('talk-recruiter', 'Talk: the recruiter'),
+    ('talk-recruiter-short', 'Talk: the recruiter, not enough Supplies'),
+    ('talk-smith', 'Talk: the smith'),
+    ('talk-trader', 'Talk: the trader'),
+    ('talk-buy', 'Talk: the trader > Buy'),
+    ('talk-swap', 'Talk: the trader > Swap: what to give'),
+    ('talk-swap-for', 'Talk: the trader > Swap: what for'),
 ]
 
 
