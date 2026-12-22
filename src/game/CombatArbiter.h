@@ -158,6 +158,33 @@ inline float ImpactSeconds(float distance, float approach) {
                                      : seconds;
 }
 
+// When a swing starts and ends, as the telling and its line see it. A swing is its NUMBER
+// (Swing.h): a stroke that turns back while still fast ends and a new one starts in the same
+// image, so `active` alone never falls between the two. Before, only `active` was watched, and a
+// flurry was one "swing" here: in the five fights of 2026-12-18, 52 of 173 contacts came on a
+// number that was never opened (bout 405: 142 told at 18:15:11.933, the cuts that met him were 145
+// and 147, never told, and 142's attack stayed on him). Enemies answered the wave of the blade and
+// not the cut (docs/COMBAT-STATES.md).
+struct SwingEdge {
+    bool active = false;
+    uint32_t number = 0;
+    struct Step {
+        bool ended = false;
+        bool started = false;
+    };
+    // One image: whether the open swing ended, and whether a new one started (both, on a turn).
+    Step Update(bool now, uint32_t n) {
+        Step step;
+        step.ended = active && (!now || n != number);
+        step.started = now && (!active || n != number);
+        active = now;
+        number = now ? n : 0;
+        return step;
+    }
+    // The blade is out of the hand: true if a swing was open.
+    bool Close() { return Update(false, 0).ended; }
+};
+
 // One telling a swing; none within kAnnounceGapMs of the last, unless that swing met somebody.
 class AnnounceGate {
 public:

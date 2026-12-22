@@ -32,7 +32,11 @@ struct Started {
     Answer answer = Answer::None;
     bool shown = false;
     bool outOfReach = false;  // the swing cannot reach him: the game is not told it (no guard of its own)
+    bool inHurt = false;      // his hurt plays: not told either
 };
+// The blade landed on him moments ago (enemy_react.txt hurt_hold): this swing is not told him yet, so
+// neither the mod nor the game raises a guard over his hurt. Aim asks on every image of the swing.
+bool InHurt(uintptr_t foe, uint32_t swing);
 // `broken`: his guard is broken (GuardStagger): he is open.
 Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3], const float velocity[3],
                 bool bound, bool broken = false);

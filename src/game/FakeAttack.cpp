@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/CombatArbiter.h"
+#include "game/CombatStatesGame.h"
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
 #include "game/GameWriteGame.h"
@@ -1771,7 +1772,10 @@ void TellTarget(uintptr_t foe, const game::GameObjectRef& foeRef, int state, int
         g_eventsOk = false;
         Log("fake attack: events: telling %llX that Jin's move is in state %d FAILED; events are "
             "off until the game restarts", static_cast<unsigned long long>(foe), state);
-    } else if (state == 4 && logged++ < 60) {
+    } else if (state == 4) {
+        combatstates::NoteAttackEnded(foe);
+    }
+    if (!failed && state == 4 && logged++ < 60) {
         Log("fake attack: events: told %llX that Jin's move ended (state 4) with %d %s%s",
             static_cast<unsigned long long>(foe), outcome, OutcomeName(outcome),
             lend ? " (Jin his partner for the event only)" : "");
@@ -2052,6 +2056,10 @@ void SeenOpen(uintptr_t person, uint64_t now) {
     *slot = {person, now};
 }
 }  // namespace
+
+int PeekGuardWindow(uintptr_t person) {
+    return person && g_hasTagOk && g_guardOn.load(std::memory_order_relaxed) ? WindowNow(person) : -1;
+}
 
 int GuardWindow(uintptr_t person, uint64_t* sinceMs) {
     if (sinceMs) {

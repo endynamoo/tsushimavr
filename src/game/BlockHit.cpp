@@ -1,6 +1,7 @@
 #include "game/BlockHit.h"
 #include "game/TrainingYardGame.h"
 #include "feature/Feature.h"
+#include "game/CombatStatesGame.h"
 #include "game/JinArms.h"
 #include "game/SlowMotion.h"
 
@@ -71,6 +72,7 @@ bool GuardForGame(unsigned ms, bool again, unsigned gapMs, bool keepLonger, cons
         }
         return false;
     }
+    combatstates::NoteSamuraiGuard(what);
     uint64_t keys[2] = {};
     const int n = db::KeysToAsk(db::LearnedKey(db::Slot::Press), db::LearnedKey(db::Slot::Down), keys);
     const bool padHolding = input::LeftShoulderHoldLeft() > 0 && !db::Held().Holding(now);

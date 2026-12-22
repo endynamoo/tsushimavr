@@ -663,6 +663,46 @@ void Reach() {
 
 // --- His hurt (HurtReact.h) -------------------------------------------------------------------
 
+// Bout 405, 18:15:06.165: swing 134 HURT him; swing 135, the tail of the same cut, was told 69 ms later
+// and "alerted (the blade on him 79 ms ago)" started his Blocked over his hurt.
+void HurtHold() {
+    const Settings s;
+    Memory m;
+    m.person = 1;
+    Keep(m, 134, Outcome::Hurt, 100165);
+    StartIn in = Start(135, 100234);
+    in.style = Style::Shield;
+    StartOut o = Plan(s, m, in);
+    Check("hurt hold: the tail of the cut that hit him raises no guard",
+          o.answer == Answer::None && o.inHurt && std::strstr(o.why, "his hurt plays"));
+    in.guardUp = true;
+    in.now = 100317;  // 152 ms, bout 405 18:14:17.813
+    in.swing = 136;
+    Check("hurt hold: nor is he told it with his window open", Plan(s, m, in).inHurt);
+    Check("hurt hold: InHurt says the same to the telling", InHurt(s, m, 100317) && !InHurt(s, m, 100415));
+    in.guardUp = false;
+    in.now = 100473;  // 308 ms: a real second cut (bout 403, 17:57:15.650)
+    in.swing = 137;
+    o = Plan(s, m, in);
+    Check("hurt hold: over, the next cut finds him defending", o.answer == Answer::Guard && o.alerted && !o.inHurt);
+    Memory g;
+    g.person = 2;
+    Keep(g, 1, Outcome::Guarded, 200000);
+    in = Start(2, 200060);
+    Check("hurt hold: a guard that held is no hurt: it stays up", Plan(s, g, in).answer == Answer::Guard);
+    Memory b;
+    b.person = 3;
+    Keep(b, 1, Outcome::Guarded, 300000);
+    Keep(b, 1, Outcome::Broken, 300000);  // the guard stagger's refinement
+    Check("hurt hold: a broken guard is a hurt", InHurt(s, b, 300100));
+    Settings off = Parse("hurt_hold 0", true);
+    Check("hurt hold: 0 is off", off.hurtHoldMs == 0 && !InHurt(off, m, 100200) && !(off == s));
+    Check("hurt hold: its word", Parse("hurt_hold 400", true).hurtHoldMs == 400 &&
+                                     Parse("hurt_hold 5000", true).hurtHoldMs == kHurtHoldMsDefault);
+    Check("hurt hold: never with enemy_react.txt off", !InHurt(Parse("off", true), m, 100200));
+    Check("hurt hold: nobody hit yet", !InHurt(s, Memory{}, 50));
+}
+
 void HurtWords() {
     const Settings d = Parse("", false);
     Check("hurt: shipped on", d.hurtWay && d.hurtSound == kHurtSoundMissing && d.flinchBelow == 0.0f);
@@ -836,6 +876,7 @@ int main() {
     Memories();
     Tallies();
     Reach();
+    HurtHold();
     HurtWords();
     HurtAim();
     HurtHook();
