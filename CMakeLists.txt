@@ -2629,6 +2629,10 @@ set_target_properties(kill_shape_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for a body cut into pieces (header only: the solids, the cut, the pieces' motion and rest, the
+# stroke read from the blade's images; docs/BODY-PIECES.md, not wired in). Run: build/bin/body_pieces_selftest.exe
+tsv_selftest(body_pieces_selftest)
+
 # Offline checks for a hit on a corpse (header only: corpse_hits.txt, the slash and strike test, the
 # kick, the hand's pulse, the game's cues; src/game/CorpseHit.h). Run: build/bin/corpse_hit_selftest.exe
 add_executable(corpse_hit_selftest tests/corpse_hit_selftest.cpp)
