@@ -21,6 +21,8 @@
 #include "debug/DebugFormat.h"
 #include "game/AnimalKind.h"
 #include "game/CameraProbe.h"
+#include "game/CorpseProbe.h"
+#include "game/CorpseProbeGame.h"
 #include "game/GameMove.h"
 #include "game/RealHit.h"
 #include "platform/Probe.h"
@@ -142,7 +144,15 @@ void OnAddToWorld(safetyhook::Context& ctx) {
     g_world.Add(ctx.rcx);
     if (g_traceAdds.load(std::memory_order_relaxed)) NoteAdd(ctx);
 }
-void OnTakeFromWorld(safetyhook::Context& ctx) { g_world.Remove(ctx.rcx); }
+void OnTakeFromWorld(safetyhook::Context& ctx) {
+    // corpse_probe.txt (game/CorpseProbe.h): a dead one it follows, still whole here, and who takes him.
+    if (corpseprobe::Follows(ctx.rcx)) {
+        uint32_t ret[corpseprobe::kMostFrames] = {}, fn[corpseprobe::kMostFrames] = {};
+        const int frames = UnwindFrom(ctx, ret, fn, corpseprobe::kMostFrames);
+        corpseprobe::Taken(ctx.rcx, fn, ret, frames);
+    }
+    g_world.Remove(ctx.rcx);
+}
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) {

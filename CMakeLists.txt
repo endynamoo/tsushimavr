@@ -101,6 +101,7 @@ add_library(tsushimavr SHARED
     src/game/DecapGame.cpp
     src/game/DecapFragmentGame.cpp
     src/game/DeathProbeGame.cpp
+    src/game/CorpseProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/WalkupGame.cpp
     src/game/BambooCutGame.cpp
@@ -2588,6 +2589,13 @@ set_target_properties(death_probe_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# What takes a dead person out of the game's world (src/game/CorpseProbe.h, docs/CORPSE-LIFETIME.md):
+# the words, why he stays, what changed first, who took him, when a line is due; with the game's exe,
+# the bytes the offsets were read from.
+#   build\bin\corpse_probe_selftest.exe [the game exe]
+tsv_selftest(corpse_probe_selftest)
+target_compile_definitions(corpse_probe_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 
 # Offline checks for the ragdoll's core (header only: the XPBD solver, the rig maps, the pose
 # reader; docs/RAGDOLL.md B2). Run: build/bin/ragdoll_selftest.exe
