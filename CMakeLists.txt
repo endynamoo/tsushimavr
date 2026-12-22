@@ -2618,6 +2618,17 @@ set_target_properties(ragdoll_alive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the shaped deaths (header only: the blow read, the act chosen, every act through the
+# ragdoll's solver; docs/OWN-KILLS.md stage 1, not wired in). Run: build/bin/kill_shape_selftest.exe
+add_executable(kill_shape_selftest tests/kill_shape_selftest.cpp)
+target_include_directories(kill_shape_selftest PRIVATE src)
+target_compile_options(kill_shape_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(kill_shape_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for a hit on a corpse (header only: corpse_hits.txt, the slash and strike test, the
 # kick, the hand's pulse, the game's cues; src/game/CorpseHit.h). Run: build/bin/corpse_hit_selftest.exe
 add_executable(corpse_hit_selftest tests/corpse_hit_selftest.cpp)
