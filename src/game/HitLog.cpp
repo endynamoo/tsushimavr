@@ -22,6 +22,7 @@
 #include "game/BlockHit.h"
 #include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
+#include "game/FollowerProbe.h"
 #include "game/HitsToKillGame.h"
 #include "game/KanashibariGame.h"
 #include "game/HurtReactGame.h"
@@ -282,6 +283,8 @@ void OnDamage(safetyhook::Context& ctx) {
     // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
     // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
     enemies::HordeHit(target, hit);
+    // The follower probe's person (FollowerProbe.h): who hits them and whom they hit, counted.
+    followerprobe::OnDamage(target, hit);
     // chi_homura.txt: while Chi-Homura burns, a hit Jin lands gives him back a share of the
     // health it takes (ChiHomuraGame.h). Before the damage: the amount and his health now.
     chihomura::OnDamage(target, hit);

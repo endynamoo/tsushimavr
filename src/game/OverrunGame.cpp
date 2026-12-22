@@ -103,6 +103,7 @@ std::atomic<int> g_mapCount{0};
 std::atomic<uint64_t> g_mapOverrides{0};
 
 std::atomic<bool> g_on{false};
+std::atomic<bool> g_letFriendlies{false};  // the follower probe runs: no friendly is taken out
 std::atomic<bool> g_pedsLive{false};    // peds on and not dry: the hook refuses
 std::atomic<uint32_t> g_generation{0};  // overrun.txt changed
 std::mutex g_mutex;
@@ -938,8 +939,15 @@ void OnLoad(uint64_t now) {
 
 // --- The entry points ---------------------------------------------------------------------------------
 
+void LetFriendlies(bool let) {
+    if (g_letFriendlies.exchange(let, std::memory_order_relaxed) == let) return;
+    Say(let ? "overrun: the follower probe runs: friendly pools and villagers are let through for it"
+            : "overrun: the follower probe is over: friendly pools and villagers as overrun.txt says again");
+}
+
 bool RefuseStart(uint64_t kind) {
     if (!g_pedsLive.load(std::memory_order_relaxed)) return false;
+    if (g_letFriendlies.load(std::memory_order_relaxed)) return false;
     if (!RefuseKind(true, false, true, HasPedKind(kind))) return false;
     // 0.2b: Jin in a freed village: its villagers come back (liberation.txt).
     if (territory::JinInFreedTown()) return false;
@@ -1016,7 +1024,11 @@ void NoteImage(bool gameplay, bool menu) {
     const bool play = gameplay && !menu && jin;
     if (g_now.Pools() && play && now - g_lastPools >= kPoolsMs) {
         g_lastPools = now;
-        LookAtPools();
+        if (g_letFriendlies.load(std::memory_order_relaxed)) {
+            RestorePools("the follower probe runs");
+        } else {
+            LookAtPools();
+        }
     }
     if (g_now.Peds() && play && now - g_lastPeds >= kPedsMs) {
         g_lastPeds = now;

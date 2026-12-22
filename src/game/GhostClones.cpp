@@ -543,6 +543,22 @@ void Install(uintptr_t base) {
         ask ? "found" : "NOT found", g_towardsOk ? "found" : "NOT found");
 }
 
+SideRead ReadSide(uintptr_t person, uintptr_t other) {
+    SideRead r;
+    r.person = IsPerson(person);
+    if (!r.person) return r;
+    r.faction = Get<int32_t>(person + kFactionField, -1);
+    r.relation = Get<int32_t>(person + kRelationNow, -1);
+    r.team = TeamId(person);
+    r.archetype = Get<int32_t>(person + kArchetype, -1);
+    r.towards = Towards(person, other);
+    r.side = realhit::SideOfPerson(person);
+    r.enemySide = horde::SideOf(r.side, realhit::HostileSide()) == horde::Side::Enemy;
+    return r;
+}
+
+bool SidesReady() { return g_ready && g_towardsOk; }
+
 bool TurnToJin(uintptr_t person, char* said, size_t size) {
     if (!g_ready || !IsPerson(person)) {
         std::snprintf(said, size, "%s", !g_ready ? "the turn's code is not as expected"

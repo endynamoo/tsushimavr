@@ -51,6 +51,21 @@ bool TurnToJin(uintptr_t person, char* said, size_t size);
 // key is learned for his archetype (GhostHost.h AttackKeys).
 void NoteAttack(uintptr_t attacker, uintptr_t weapon);
 
+// A person's side as the game has it, read only (the follower probe, FollowerProbe.h).
+struct SideRead {
+    bool person = false;         // it is one, and the reads went through
+    int32_t faction = -1;        // +0x3670
+    int32_t relation = -1;       // +0x367C, the hero relationship (0 Buddy, 1 BuddyIndependent, 2 Enemy)
+    int32_t team = -1;           // the roster's team id ([[+0x3E90]+0x28]+0x24C)
+    int32_t archetype = -1;
+    int towards = -1;            // the game's RELATIONSHIP_TOWARDS to `other`: 1 allied, 2 hostile, 0 none
+    int side = -1;               // the game's side test (1, 2)
+    bool enemySide = false;      // that side is the enemies'
+};
+SideRead ReadSide(uintptr_t person, uintptr_t other);
+// Whether the relationship query and TurnToJin were found as expected.
+bool SidesReady();
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

@@ -10,6 +10,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/CombatArbiter.h"
 #include "game/CombatFxProbeGame.h"
+#include "game/CraftBank.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
@@ -22,6 +23,7 @@
 #include "game/EquipmentGame.h"
 #include "game/FakeAttack.h"
 #include "game/FightBlurGame.h"
+#include "game/FollowerProbe.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
 #include "game/RaidsGame.h"
@@ -295,6 +297,11 @@ void Build(Registry& r) {
     // The village table (villages.txt, Villages.h, docs/VILLAGES.md): read at the start and again when
     // the file changes (every 2 s on this thread), logged; the economy's game side will read it.
     r.Add(&villages::TableRow());
+    // The macro loop's two probes (docs/MACRO-PROBES.md): nothing without their word. The craft bank
+    // (CraftBank.h: economy.txt `probe`), and a friendly person (FollowerProbe.h: followers_probe.txt),
+    // after overrun and the zones, which let its friendly group through.
+    r.Add(&craftbank::TableRow());
+    r.Add(&followerprobe::TableRow(), {{"overrun", "spawnzones"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

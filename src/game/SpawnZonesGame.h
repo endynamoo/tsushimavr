@@ -24,6 +24,22 @@ void AskMark();
 // thread.
 void SetBattlefieldDead(int bodies);
 
+// The follower probe (FollowerProbe.h, docs/MACRO-PROBES.md): one group of the game's own of an encounter
+// kind (0 Japanese, 1 JapaneseTertiary, 11 RoninOnly), in place of the next group the game draws by
+// itself: at that spot, checked by the game and out of the onryō's view, with a free proxy of the
+// kind (the swap the zones and the roads make). One group an ask; nothing with no ask. Any thread.
+struct GroupAsk {
+    enum class State : uint8_t { None, Waiting, Placed };
+    State state = State::None;
+    int encounter = -1;
+    float at[3] = {};      // Placed: its spot (world cm)
+    int noProxy = 0;       // draws passed over: no free proxy of the kind
+    bool hooked = false;   // the swap's hooks are in and zones.txt is on
+};
+void AskGroup(int encounter);
+void DropGroupAsk();
+GroupAsk GroupAskNow();
+
 // The feature table's row (src/feature/Features.cpp): the hooks' install, zones.txt's read and
 // the book's files (control thread), every image (the game's thread).
 feature::Feature& TableRow();
