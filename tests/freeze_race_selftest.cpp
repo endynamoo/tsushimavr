@@ -37,19 +37,28 @@ void Spin(Worker* w) {
     }
 }
 
-// Runs `body` on a thread of its own; false when it did not end within `ms` (a deadlock). On a
-// deadlock the process is ended: its threads are suspended for good.
+// Runs `body` on a thread of its own; false when `progress` stood still for `ms` (a deadlock). Not a
+// limit on the whole: on a machine full of builds, at idle priority, the freezes are slow and still go
+// on (2026-12-22: 30 s were not enough there, and 2 s are on a free one). On a deadlock the process is
+// ended: its threads are suspended for good.
 template <class F>
-bool FinishesWithin(DWORD ms, F body) {
+bool KeepsGoing(DWORD ms, const std::atomic<int>& progress, F body) {
     std::atomic<bool> done{false};
     std::thread t([&] {
         body();
         done.store(true);
     });
-    const ULONGLONG start = GetTickCount64();
-    while (!done.load() && GetTickCount64() - start < ms) Sleep(10);
+    ULONGLONG moved = GetTickCount64();
+    int last = progress.load();
+    while (!done.load() && GetTickCount64() - moved < ms) {
+        Sleep(10);
+        if (const int now = progress.load(); now != last) {
+            last = now;
+            moved = GetTickCount64();
+        }
+    }
     if (!done.load()) {
-        std::printf("FAIL: still running after %lu ms: a deadlock (the threads stay suspended)\n", ms);
+        std::printf("FAIL: no freeze ended for %lu ms, after %d: a deadlock (the threads stay suspended)\n", ms, last);
         std::fflush(stdout);
         TerminateProcess(GetCurrentProcess(), 3);
     }
@@ -80,7 +89,7 @@ int main() {
     // 1. Two freezes at once, many times (the camera's thread and the start's, the XR thread's).
     {
         std::atomic<int> runs{0};
-        const bool ok = FinishesWithin(30000, [&] {
+        const bool ok = KeepsGoing(30000, runs, [&] {
             auto freezer = [&] {
                 for (int i = 0; i < 400; ++i) {
                     safetyhook::execute_while_frozen([&] { runs.fetch_add(1); }, {});
@@ -104,7 +113,7 @@ int main() {
             }
         });
         std::atomic<int> runs{0};
-        const bool ok = FinishesWithin(30000, [&] {
+        const bool ok = KeepsGoing(30000, runs, [&] {
             auto freezer = [&] {
                 for (int i = 0; i < 300; ++i) {
                     safetyhook::execute_while_frozen([&] { runs.fetch_add(1); }, {});
