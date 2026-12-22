@@ -2124,6 +2124,9 @@ bool g_worldKnown = false;
 // The main blade's tip motion in its last image (cm/s, world; NAN until known), under g_lock: the
 // Iai Flash's dash-kill reads it for its cut (CutNow).
 float g_tipMove[3] = {NAN, NAN, NAN};
+// The same with the samurai's own motion on the ground taken out: in a dash (17 m/s) g_tipMove is mostly the
+// dash. Under g_lock, as g_tipMove.
+float g_tipOwn[3] = {NAN, NAN, NAN};
 float g_run = 0.0f;  // cm/s Jin goes, eased
 float g_jinWas[3] = {};
 bool g_jinKnown = false;
@@ -3367,8 +3370,10 @@ struct CounterCut {
     bool thrust = false;
     bool tanto = false, foreign = false;  // the main hand's blade then (its dash ends between the tracks)
 };
+CounterCut CutNow(uintptr_t jin, uintptr_t target);  // the main blade as it is now, below
+// `what` and `who`: the kill for the log (the perfect counter's, or the Iai Flash's, which borrows its cut).
 void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
-                    const CounterCut& cc);
+                    const CounterCut& cc, const char* what, const char* who);
 int ReactRank(uintptr_t target);
 int KillRank(uintptr_t target);
 dodgecounter::Config DodgeCounterConfig();  // dodge_counter.txt, below
@@ -6144,7 +6149,7 @@ struct DashTry {
 // One image of a dash on `target`, `sinceMs` after it began. `force`: the hit now if it can be
 // made (the chain's next strike began), whatever the step.
 DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t sinceMs,
-                   DashDamage damage, bool force, float counterTimes = 4.0f) {
+                   DashDamage damage, bool force, float counterTimes = 4.0f, const char* what = "the perfect counter") {
     DashTry t;
     if (!Strikable(target)) {
         t.gone = true;
@@ -6179,7 +6184,7 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     if (damage == DashDamage::Counter) {
         hit.amount = SureCap(target,
                              parrycounter::Amount(t.plain, t.health, KillRank(target), counterTimes),
-                             "the perfect counter");
+                             what);
     } else if (damage == DashDamage::Mushin) {
         hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
         if (mushin::StrikeTag()) {
@@ -6258,6 +6263,19 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
                               : !chain  ? DashDamage::Mushin
                               : d.sure  ? DashDamage::Challenge
                                         : DashDamage::ChallengeNoKill;
+    // The Iai Flash's cut: the draw's own swing, read as it is made. At the flash the blade has only just left
+    // the scabbard and has no motion yet (all 32 dash-kills of 2026-12-18 said "the blade not read"), and the
+    // swing comes during the dash (bout 403, 17:56: the flash at 18.785, the blade at 2545 cm/s at 19.010). The
+    // fastest image so far is the cut: its way, its height and side.
+    if (iaiDash && jin && Strikable(target)) {
+        const CounterCut now = CutNow(jin, target);
+        if (iai::BetterCut(d.cut.known, d.cut.speed, now.known, now.speed)) {
+            const bool tanto = d.cut.tanto, foreign = d.cut.foreign;
+            d.cut = now;
+            d.cut.tanto = tanto;
+            d.cut.foreign = foreign;
+        }
+    }
     // The dash-kill: its hit at the dash's time whatever the step, so it never misses.
     const bool force = d.counter && since + 100 >= owndash::kMissMs;
     // The perfect counter's finisher, as he arrives (dodge_counter.txt `counter_finisher`).
@@ -6271,7 +6289,8 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
             return;
         }
     }
-    const DashTry t = TryOwnDash(jin, ignore, target, since, damage, force, d.counterTimes);
+    const DashTry t = TryOwnDash(jin, ignore, target, since, damage, force, d.counterTimes,
+                                 iaiDash ? "the Iai Flash's dash-kill" : "the perfect counter");
     if (t.gone) {
         Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
             "(the blade got there first): no hit, the pull lets go",
@@ -6320,7 +6339,7 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
         }
     }
     if (d.counter) {
-        CounterEffects(jin, target, t.hit, t.made, t.health, d.cut);
+        CounterEffects(jin, target, t.hit, t.made, t.health, d.cut, what, by);
     } else {
         OwnDashEffects(jin, target, t.hit, t.made, t.health, what, by);
     }
@@ -7012,7 +7031,8 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
 // challenge's first flash and chain-slash (ChainDashStep): Jin pulled to him in real time, the
 // mod's hit as he arrives (iai.txt's `damage`, through his guard); OwnDashStep answers
 // iai::StrikeOver. Another dash out: nothing, the cooldown given back.
-// The main blade as it is now (g_world, g_tipMove) as the dash-kill's cut on `target`.
+// The main blade as it is now (g_world, g_tipOwn: the hand's motion, not the dash's) as the dash-kill's cut on
+// `target`.
 CounterCut CutNow(uintptr_t jin, uintptr_t target) {
     CounterCut cut;
     float jf[3] = {}, hf[3] = {};
@@ -7026,7 +7046,7 @@ CounterCut CutNow(uintptr_t jin, uintptr_t target) {
         for (int k = 0; k < 3; ++k) {
             cut.blade[k] = g_world[last][k] - g_world[0][k];
             point[k] = g_world[0][k] + 0.7f * cut.blade[k];
-            cut.move[k] = g_tipMove[k];
+            cut.move[k] = g_tipOwn[k];
         }
     }
     const float toward[2] = {hf[0] - jf[0], hf[1] - jf[1]};
@@ -7614,7 +7634,7 @@ void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
 // The blow of it: false when the swing or the two places are not known. `hit` (the dash's) is put
 // where the swing was.
 bool CounterBlow(uintptr_t jin, uintptr_t target, const CounterCut& cc, bool killed, float health, Hit* placed,
-                 dismember::Blow* out) {
+                 dismember::Blow* out, const char* what = "the perfect counter") {
     float jf[3] = {}, hf[3] = {};
     if (!cc.known || !jin || !Read(jin + 0x180, jf, sizeof(jf)) || !Read(target + 0x180, hf, sizeof(hf))) {
         return false;
@@ -7630,7 +7650,7 @@ bool CounterBlow(uintptr_t jin, uintptr_t target, const CounterCut& cc, bool kil
         tip[k] = hilt[k] + cc.blade[k];
     }
     dismember::Blow b = BlowOf(hit, cc.thrust, cc.speed, killed, health, hilt, tip,
-                               "the perfect counter", false, false);
+                               what, false, false);
     const dismember::Config dc = dismember::Current();
     const float need = std::fmax(dismember::PowerFor(dc, dismember::Part::Head),
                                  dismember::PowerFor(dc, dismember::Part::Body));
@@ -7641,18 +7661,18 @@ bool CounterBlow(uintptr_t jin, uintptr_t target, const CounterCut& cc, bool kil
 }
 
 void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
-                    const CounterCut& cc) {
+                    const CounterCut& cc, const char* what, const char* who) {
     const bool killed = sent && !(health > made.amount);
     Hit hit = made;
     dismember::Blow b;
-    if (!sent || !CounterBlow(jin, target, cc, killed, health, &hit, &b)) {
-        OwnDashEffects(jin, target, made, sent, health, "the perfect counter", parrycounter::kName);
+    if (!sent || !CounterBlow(jin, target, cc, killed, health, &hit, &b, what)) {
+        OwnDashEffects(jin, target, made, sent, health, what, who);
         return;
     }
     const int spots = BlowToDismember(b, hit, std::fmax(cc.speed, TipSpeed()), false, false);
     Log("%s: kill effects: the swing put on him %.0f cm up, %.0f cm to the side (%s), a %s, "
         "power %.2f (full), %s; gash %d spot(s)",
-        parrycounter::kName, cc.cut.height, cc.cut.side,
+        who, cc.cut.height, cc.cut.side,
         dismember::PartName(dismember::PartAtHeight(cc.cut.height)), cc.thrust ? "thrust" : "cut",
         b.power, killed ? "a kill: dismember.txt's angles decide the cut" : "not a kill: no cut",
         spots);
@@ -9487,6 +9507,7 @@ bool SpellHit(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, 
 }
 
 bool IsBoss(uintptr_t person) { return person && BossForCut(person); }
+bool IsBrute(uintptr_t person) { return person && FoeOf(person).foe == guardstagger::Foe::Brute; }
 
 float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
@@ -12079,11 +12100,14 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         }
         if (main) {
             const int last = swing::kPoints - 1;
+            float root[3];  // g_jinWas is the image before's until the block below
+            const bool rooted = g_jinKnown && Read(jin + 0x180, root, sizeof(root));
             std::lock_guard guard(g_lock);
             for (int k = 0; k < 3; ++k) {
                 g_tipMove[k] = g_worldKnown && !jump && dt > 0.0f
                                    ? (world[last][k] - g_worldWas[last][k]) / dt
                                    : NAN;
+                g_tipOwn[k] = rooted ? g_tipMove[k] - (k < 2 ? (root[k] - g_jinWas[k]) / dt : 0.0f) : NAN;
             }
         }
         std::memcpy(g_worldWas, world, sizeof(world));

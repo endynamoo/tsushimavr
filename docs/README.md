@@ -82,7 +82,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [DECAPITATION.md](DECAPITATION.md): research: the head off on a neck kill (own head, the game's head row, a flying head).
 - [RAGDOLL.md](RAGDOLL.md): deaths and the ragdoll.
 - [LIVE-RAGDOLL.md](LIVE-RAGDOLL.md): a living enemy knocked down by a hard punch.
-- [OWN-KILLS.md](OWN-KILLS.md): research: our own deaths shaped from the blow, beside the game's kills.
+- [OWN-KILLS.md](OWN-KILLS.md): our own deaths shaped from the blow, beside the game's kills (stage 1 on, 🧪).
 - [CHALLENGE.md](CHALLENGE.md): the challenge and the chain-slash, which replace the standoffs.
 - [COMBAT-ENTRY-FX.md](COMBAT-ENTRY-FX.md): the fight-start effect in VR.
 - [STANDOFF-PLAN.md](STANDOFF-PLAN.md), [STANDOFF-STATUS.md](STANDOFF-STATUS.md): retired: the scripted standoff.

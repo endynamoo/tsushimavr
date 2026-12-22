@@ -651,6 +651,9 @@ were `NOT taken, a finisher's pair move has him`, so those corpses stayed the ga
 5. **Late takes.** A death a finisher's pair move holds waits (up to 15 s) for the move to let him go, then
    0.4 s, and is taken lying: no blow, no throw, no spin. So the finishers' corpses can be cut and pushed too.
 
+**2026-12-22:** `acts on|off` and `act <word>`: how a man killed by the player's own blade dies
+([OWN-KILLS.md](OWN-KILLS.md)).
+
 **Words** (`ragdoll.txt`, any line): `impulse 1.35` (0-3), `lift 0.45` (0-1.5), `spin 1` (0-3), `push 1`
 (0-3; 0 never), `corpse_cut 350` (cm/s, 0-3000; 0 never), `keep 15` (m, 2-100). The shipped file is now the
 owner's: `on`, `live`, `hit 2`, `gravity 16` (it was `probe live`, which drew nothing).

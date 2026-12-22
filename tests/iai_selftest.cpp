@@ -836,6 +836,17 @@ void TestWalledChoice() {
                                   std::strcmp(LineName(Line::Unknown), "not known") == 0);
 }
 
+// The flash's cut read during its dash (2026-12-22): at the flash the blade had no motion yet (NAN).
+void TestCut() {
+    Check("cut: not read: nothing", !BetterCut(false, 0.0f, false, 2000.0f));
+    Check("cut: a NaN is nothing", !BetterCut(false, 0.0f, true, NAN));
+    Check("cut: the draw's slow first image is not a cut", !BetterCut(false, 0.0f, true, 293.0f - 5.0f));
+    Check("cut: the first real image is it", BetterCut(false, 0.0f, true, 900.0f));
+    Check("cut: a faster one replaces it", BetterCut(true, 900.0f, true, 2545.0f));
+    Check("cut: a slower one does not", !BetterCut(true, 2545.0f, true, 900.0f));
+    Check("cut: a jump of the pose is no hand", !BetterCut(true, 900.0f, true, 9000.0f));
+}
+
 int main() {
     TestSettings();
     TestAcross();
@@ -852,6 +863,7 @@ int main() {
     TestLookedAt();
     TestReadyCue();
     TestWalledChoice();
+    TestCut();
     std::printf("iai_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

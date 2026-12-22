@@ -187,6 +187,8 @@ bool SpellHit(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, 
               SpellStrike* out);
 // Any thread: a boss or a duelist (EliteBoss.h Rank::Boss), by his class now.
 bool IsBoss(uintptr_t person);
+// The same for a brute (HitsToKill.h Kind::Brute, OniBrute).
+bool IsBrute(uintptr_t person);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);

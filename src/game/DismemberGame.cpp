@@ -2408,6 +2408,10 @@ int HeadOf(uintptr_t person) {
     return 0;
 }
 
+bool PartOff(uintptr_t person, Part part) {
+    return person && (WasCutPart(person, part, Side::Any) || (part == Part::Head && HeadOf(person) != 0));
+}
+
 void Step(uint64_t now) {
     for (Pending& p : g_pending) {
         if (!p.live) continue;

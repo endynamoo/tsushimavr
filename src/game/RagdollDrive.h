@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "game/DeathProbe.h"  // NextWord, NumberWord
+#include "game/KillShape.h"   // ActOf (`act <word>`)
 #include "game/Ragdoll.h"
 #include "game/RagdollRig.h"
 
@@ -52,7 +53,8 @@ inline const char* ModeName(Mode m) {
 // "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
 // head punch ragdolls a living enemy for a moment, LiveRagdoll.h), "live_hold 0.45" (s);
 // 2026-12-18 (RagdollAlive.h): "impulse 1.35", "lift 0.45", "spin 1" (the dramatic death),
-// "push 1", "corpse_cut 350" (cm/s), "keep 15" (m) (the corpse that stays a ragdoll).
+// "push 1", "corpse_cut 350" (cm/s), "keep 15" (m) (the corpse that stays a ragdoll);
+// 2026-12-22 (KillShape.h): "acts on|off", "act kneel|fold|sit|arch|timber|turn|reach|give".
 struct Switch {
     Mode mode = Mode::Off;
     int most = 6;  // 4 until 2026-12-11 (the owner: more bodies thrown around); a slot is ~40 us a step
@@ -79,6 +81,10 @@ struct Switch {
     float push = 1.0f;
     float corpseCut = 350.0f;  // cm/s
     float keep = 1500.0f;      // cm
+    // 2026-12-22 (KillShape.h, docs/OWN-KILLS.md): a man killed by the player's own blade dies an act chosen
+    // from the blow (`acts on|off`); `act <word>` makes every one of them that act (-1: chosen).
+    bool acts = true;
+    int act = -1;
     bool operator==(const Switch&) const = default;
 };
 
@@ -115,6 +121,15 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "push" && number(0.0f, 3.0f)) s.push = v;
         else if (word == "corpse_cut" && number(0.0f, 3000.0f)) s.corpseCut = v;
         else if (word == "keep" && number(2.0f, 100.0f)) s.keep = v * 100.0f;
+        else if (word == "acts" || word == "act") {
+            // Its own value only: any other word after it is read as a word of its own.
+            const size_t back = at;
+            if (!deathprobe::NextWord(text, &at, &value)) continue;
+            const int act = word == "act" ? killshape::ActOf(value) : -1;
+            if (act >= 0) s.act = act;
+            else if (word == "acts" && (value == "on" || value == "off")) s.acts = value == "on";
+            else at = back;
+        }
     }
     return s;
 }
@@ -124,11 +139,14 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
     return std::snprintf(out, size,
                          "%s: deaths within %.0f m, at most %d at once, blend %.0f ms, gravity %.2f "
                          "m/s2, %d substeps, a stall after %.0f ms, the blow x%.2f%s%s; the death's impulse "
-                         "x%.2f, lift %.2f, spin x%.2f; corpses kept within %.0f m, pushed x%.2f, cut at %.0f cm/s",
+                         "x%.2f, lift %.2f, spin x%.2f; corpses kept within %.0f m, pushed x%.2f, cut at %.0f cm/s; "
+                         "your own kills die %s%s",
                          ModeName(s.mode), s.range / 100.0f, s.most, s.blendMs, s.gravity, s.substeps,
                          s.stall * 1000.0f, s.hit, s.quiet ? ", quiet" : "",
                          s.live ? "; LIVE: a hard head punch ragdolls a living enemy for a moment" : "", s.impulse,
-                         s.lift, s.spin, s.keep / 100.0f, s.push, s.corpseCut);
+                         s.lift, s.spin, s.keep / 100.0f, s.push, s.corpseCut,
+                         !s.acts ? "as before (acts off)" : s.act >= 0 ? "one act, forced: " : "an act chosen from the blow",
+                         s.acts && s.act >= 0 ? killshape::Def(static_cast<killshape::Act>(s.act)).word : "");
 }
 
 // The solver's tuning from the switch.

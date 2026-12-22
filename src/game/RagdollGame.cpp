@@ -24,6 +24,7 @@
 #include "game/DeathProbe.h"
 #include "game/GashGame.h"  // a slash on a corpse: the game's blood along it
 #include "game/GroundRay.h"
+#include "game/KillShape.h"  // how a man killed by the player's blade dies
 #include "game/LiveRagdoll.h"
 #include "game/RagdollAlive.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
@@ -242,6 +243,20 @@ struct alignas(64) Slot {
     // The dramatic death (RagdollAlive.h DeathKick): the spin goes in at Init with the throw (in
     // blow.throwV) and the blow's push at the point times kick.pointScale.
     alive::Kick kick{};
+    // How he dies, killed by the player's own blade (KillShape.h, ragdoll.txt `acts`). Set when armed:
+    // `wanted`, and what the choice needs; the first jobs choose it (his pose is the hook's) and play it.
+    // The camera update says it (`said`), never the job.
+    struct Shaped {
+        bool wanted = false;
+        bool thrust = false, heavy = false, headless = false, legless = false;
+        Vec3 striker;  // where the player stood, world m
+        const char* via = "";
+        killshape::Met met;
+        killshape::Plan plan;
+        killshape::Player player;
+        const char* no = nullptr;  // wanted, but he dies as before: why
+        bool judged = false, said = false;
+    } death;
     // Touches waiting for the next job (the camera's, RagdollAlive.h): world m and N s, per body.
     Vec3 touchJ[kBodies], touchAt[kBodies];
     bool touched = false;
@@ -287,6 +302,12 @@ struct alignas(64) Slot {
     bool treeSaid = false;
 };
 Slot g_slots[kMostLive];
+
+// The choice of acts: one for all (never one of the last two, whoever dies), so it is locked: the pose
+// jobs run on several threads. Held for the roll only, inside a slot's lock, never the other way round.
+std::mutex g_actsLock;
+killshape::Picker g_acts{static_cast<uint32_t>(
+    std::chrono::steady_clock::now().time_since_epoch().count())};
 std::atomic<int> g_live{0};
 
 // The census (every 10 s, RagdollAlive.h): the solver's time on the pose jobs, the camera's touch
@@ -572,11 +593,26 @@ Armed Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch
     const alive::Kick kick =
         alive::DeathKick(blow, ThrowOf(blow, fromJin, sw.hit) * share, centre, sw.impulse, sw.lift, sw.spin, share);
     blow.throwV = kick.throwV;
+    // Read before the slot opens to the pose jobs (KillShape.h).
+    const bool heavy = realhit::IsBrute(person);
+    const bool headless = dismember::PartOff(person, dismember::Part::Head);
+    const bool legless = dismember::PartOff(person, dismember::Part::Leg);
     const bool cast = Take(si, person, *rig, sw, blow, place, placed, ignore, palette, false, Vec3{}, Vec3{});
     Slot& s = g_slots[si];
     {
         std::lock_guard guard(s.lock);
         s.kick = kick;
+        // Only a death by the player's own blade, in time: not a paired kill's victim (taken late, or with
+        // no killing hit of the mod's), not a man who already lay (Suffering.h).
+        Slot::Shaped& a = s.death;
+        a.wanted = sw.acts && !late && step == suffering::Step::Died && hit.tick && hit.blow.killed;
+        a.thrust = hit.blow.thrust;
+        a.heavy = heavy;
+        a.headless = headless;
+        a.legless = legless;
+        a.striker = V3(jinPlace[0], jinPlace[1], jinPlace[2]) * 0.01f;
+        if (!std::isfinite(d.distance)) a.striker.x = NAN;  // not read: he dies as before
+        a.via = hit.blow.via ? hit.blow.via : "";
     }
     if (late) ++g_census.late;
     Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN%s (%s) on the %u-joint rig; ground %s; "
@@ -691,6 +727,7 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.backAt = 0.0;
         s.leaving = false;
         s.kick = alive::Kick{};
+        s.death = Slot::Shaped{};
         s.touched = false;
         s.kicked = false;
         s.kickJ = s.kickAt = Vec3{};
@@ -853,6 +890,32 @@ void GiveBack(Slot& s, const char* why) {
     std::snprintf(s.why, sizeof(s.why), "%s", why);
 }
 
+// Chooses how he dies, on the job that starts his ragdoll: `local` his pose, `s.anchor` its place. Any
+// doubt: `no` says it, and he dies as before.
+void ChooseAct(Slot& s, const Pose& local) {
+    Slot::Shaped& a = s.death;
+    a.judged = true;
+    if (!a.wanted) return;
+    if (!s.blow.known) {
+        a.no = "the blow's place or motion is not known";
+        return;
+    }
+    if (!Finite(a.striker)) {
+        a.no = "the player's place was not read";
+        return;
+    }
+    a.met = killshape::ReadBlow(local, s.blow.at - s.anchor, s.blow.velocity, a.thrust, a.striker - s.anchor);
+    if (!a.met.known) {
+        a.no = "his pose gives no left and right";
+        return;
+    }
+    a.met.headless = a.headless;
+    a.met.legless = a.legless;
+    std::lock_guard guard(g_actsLock);
+    a.plan = g_acts.Next(a.met, a.heavy, s.sw.act);
+    if (!a.plan.on) a.no = "no act suits the blow";
+}
+
 void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     if (s.state != State::Armed && s.state != State::Running) return;
     ++s.jobs;
@@ -901,7 +964,10 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             return;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
-        const Config cfg = s.live ? liveragdoll::ConfigFor(ConfigOf(s.sw), s.liveSet) : ConfigOf(s.sw);
+        if (!s.live && !s.death.judged) ChooseAct(s, local);
+        const killshape::Plan& plan = s.death.plan;
+        const Config cfg = s.live ? liveragdoll::ConfigFor(ConfigOf(s.sw), s.liveSet)
+                                  : killshape::ConfigFor(ConfigOf(s.sw), plan);
         const bool ok = s.rd.Init(local, dt > 0.0f ? &s.prev : nullptr, dt, cfg, localGround());
         if (!ok) {
             GiveBack(s, "Init refused the pose");
@@ -910,17 +976,25 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         if (s.live) {
             s.rd.ApplyImpulse(s.liveAt - s.anchor, s.liveImpulse, -1, 0.2f);
         } else {
+            // His act (KillShape.h) takes its share of what follows; none: all of it, as before.
+            const bool acts = plan.on && s.death.player.Begin(plan, local, s.rd);
+            const killshape::ActDef& act = killshape::Def(plan.act);
+            const float pushed = acts ? act.pushed : 1.0f, thrown = acts ? act.thrown : 1.0f;
+            const float spun = acts ? act.spun : 1.0f;
             // The dramatic death (RagdollAlive.h DeathKick): the blow's push at the point times
             // `impulse`, the throw (made in Arm), and the whole body's turn at his hips.
             if (s.blow.known) {
                 s.rd.ApplyHit(s.blow.at - s.anchor, s.blow.velocity, s.blow.power,
-                              alive::DramaTuning(s.kick.pointScale));
+                              alive::DramaTuning(s.kick.pointScale * pushed));
             }
             // The throw: every body by its mass (spread 1), so the whole man goes (ThrowOf).
             if (Length(s.blow.throwV) > 0.0f) {
-                s.rd.ApplyImpulse(local.bone[kPelvis].p, s.blow.throwV * s.rd.config().mass, -1, 1.0f);
+                s.rd.ApplyImpulse(local.bone[kPelvis].p, s.blow.throwV * (thrown * s.rd.config().mass), -1, 1.0f);
             }
-            if (Length(s.kick.spin) > 0.0f) s.rd.ApplySpin(s.kick.spin, local.bone[kPelvis].p);  // he turns at the hips
+            if (Length(s.kick.spin) > 0.0f) {
+                s.rd.ApplySpin(s.kick.spin * spun, local.bone[kPelvis].p);  // he turns at the hips
+            }
+            if (acts) killshape::Calm(&s.rd);  // no part of him flies off from the rest
         }
         s.state = State::Running;
     } else {
@@ -944,7 +1018,12 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
             s.kicked = false;
         }
         const float dt = s.clock.Next(wall, scale, s.sw.stall);
-        if (s.live || s.rd.Time() < s.rd.config().limp) s.rd.SetTargets(local);
+        Pose asked;
+        if (!s.live && s.death.player.on()) {
+            if (!s.rd.asleep() && s.death.player.Targets(s.rd, s.rd.Time(), &asked)) s.rd.SetTargets(asked);
+        } else if (s.live || s.rd.Time() < s.rd.config().limp) {
+            s.rd.SetTargets(local);
+        }
         const double t0 = Seconds();
         const bool ok = s.rd.Step(dt);
         const double took = Seconds() - t0;
@@ -1045,10 +1124,22 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
     uint32_t jobs = 0, steps = 0, writes = 0, pelvisJoint = 0;
     float time = 0.0f, weight = 0.0f;
     double simAvg = 0.0;
-    bool live = false;
+    bool live = false, sayAct = false;
+    killshape::Met met;
+    killshape::Plan plan;
+    const char *actNo = nullptr, *actVia = "";
+    bool actHeavy = false;
     {
         std::lock_guard guard(s.lock);
         live = s.live;
+        if (Slot::Shaped& a = s.death; a.wanted && a.judged && !a.said) {
+            a.said = sayAct = true;
+            met = a.met;
+            plan = a.plan;
+            actNo = a.no;
+            actVia = a.via;
+            actHeavy = a.heavy;
+        }
         released = s.state == State::Released;
         if (released && !s.whySaid) {
             s.whySaid = true;
@@ -1080,6 +1171,19 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
             sw.mode == Mode::On && std::strncmp(tree, "the tree read", 13) != 0
                 ? ": NOTHING will be written (the game's death plays); the ragdoll is simulated for the log"
                 : "");
+    }
+    if (sayAct && plan.on) {
+        const killshape::ActDef& act = killshape::Def(plan.act);
+        Log("%s: %llX dies: %s (%s: %s, %s, driven to %s, from %s%s%s%s; tempo x%.2f, depth x%.2f, %s; %d act(s) "
+            "suit it%s); of the blow's throw x%.2f, spin x%.2f, push x%.2f",
+            kSwitchName, static_cast<unsigned long long>(person), act.name, actVia, killshape::ZoneName(met.zone),
+            killshape::StrokeName(met.stroke), met.side > 0 ? "his left" : "his right",
+            met.behind ? "behind" : "the front", actHeavy ? "; a brute" : "", met.headless ? "; the head off" : "",
+            met.legless ? "; a leg off" : "", plan.tempo, plan.depth, plan.otherHand ? "hands swapped" : "hands as made",
+            plan.suited, plan.forced ? ", FORCED by ragdoll.txt `act`" : "", act.thrown, act.spun, act.pushed);
+    } else if (sayAct) {
+        Log("%s: %llX dies as before, no act (%s): %s", kSwitchName, static_cast<unsigned long long>(person), actVia,
+            actNo ? actNo : "his ragdoll began before the blow was handed to it");
     }
     if (released) {
         Release(i, why[0] ? why : "given back");
@@ -1858,7 +1962,7 @@ void SetFile(bool exists, const std::string& text) {
     if (g_said && next == g_switch) return;
     g_said = true;
     g_switch = next;
-    char words[640];
+    char words[800];
     DescribeSwitch(next, words, sizeof(words));
     Log("%s: %s%s", kSwitchName, words, exists ? " (ragdoll.txt)" : " (no ragdoll.txt)");
 }
