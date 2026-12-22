@@ -9,7 +9,7 @@
 //
 // Not shipped, and why:
 // - logging only (probes and diagnostics, as the owner keeps them in his folder): block_records,
-//   combat_records, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
+//   combat_records, corpse_probe, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
 //   villages_capture (the village editor's, docs/VILLAGES.md),
 //   rein_rope_probe, pose_latency, controller_overlay, window_sparks and xr_capture (recordings), and the

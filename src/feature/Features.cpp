@@ -11,6 +11,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/CombatArbiter.h"
 #include "game/CombatFxProbeGame.h"
+#include "game/CorpseProbeGame.h"
 #include "game/CraftBank.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DamagePowerGame.h"
@@ -309,6 +310,9 @@ void Build(Registry& r) {
     // after overrun and the zones, which let its friendly group through.
     r.Add(&craftbank::TableRow());
     r.Add(&followerprobe::TableRow(), {{"overrun", "spawnzones"}});
+    // corpse_probe.txt (CorpseProbe.h, docs/CORPSE-LIFETIME.md): what takes a dead person away. Reads
+    // only; its notice of the end comes from DebugTools' hook, not one of its own.
+    r.Add(&corpseprobe::TableRow());
     // The campaign's chapter, then the economy (CampaignGame.h, EconomyGame.h, docs/MACRO-LOOP.md 5): after
     // the book's loop, whose loads, moves and falls they follow, and the raids', whose holds pay. Their
     // lines stand on the War page in this order.
