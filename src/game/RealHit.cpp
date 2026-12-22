@@ -2340,6 +2340,7 @@ bool g_tantoAskDodge = false;  // the camera update's own: the tanto's ask was i
 // him (OnDamage): what the dive and the landing of a game's move are judged by.
 std::atomic<uint64_t> g_jinMoves{0};  // how many moves Jin started (a count)
 std::atomic<uint64_t> g_jinMoveKey{0};
+std::atomic<const char*> g_moveEndedHow{"not known"};  // LastMoveEnd, a literal
 std::atomic<uintptr_t> g_jinMoveTarget{0};
 std::atomic<uint64_t> g_jinMoveTick{0};  // GetTickCount64 of the last (NoteJinMoveStart)
 std::atomic<uint64_t> g_gameHitTick{0};
@@ -9414,6 +9415,13 @@ void NoteJinMoveStart(uint64_t key, uintptr_t target) {
 
 uint64_t LastJinMoveStartMs() { return g_jinMoveTick.load(std::memory_order_relaxed); }
 
+uint64_t LastJinMoveKey(uint64_t* at) {
+    *at = g_jinMoveTick.load(std::memory_order_relaxed);
+    return g_jinMoveKey.load(std::memory_order_relaxed);
+}
+
+const char* LastMoveEnd() { return g_moveEndedHow.load(std::memory_order_relaxed); }
+
 bool KillMoveConfirmed() {
     return Finishing() && g_moveConfirmed.load(std::memory_order_relaxed);
 }
@@ -9451,6 +9459,7 @@ bool BreakMove(MoveBreak* out) {
     out->health = target ? Health(target) : 0.0f;
     out->life = target ? LifeOf(target) : -1;
     out->lateKill = false;
+    g_moveEndedHow.store("by the lock break", std::memory_order_relaxed);
     g_move.Cancel();
     g_moving.store(false, std::memory_order_relaxed);
     g_moveLanded.store(false, std::memory_order_relaxed);
@@ -13311,6 +13320,14 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 } else {
                     Log("finisher: the game's %s: %s: handed back", name, why);
                 }
+            }
+            if (event == gamemove::Event::Done || event == gamemove::Event::Missed ||
+                event == gamemove::Event::NotStarted) {
+                g_moveEndedHow.store(event == gamemove::Event::Done
+                                         ? gamemove::EndedByText(g_move.endedBy())
+                                     : event == gamemove::Event::Missed ? "as it did not land"
+                                                                        : "as it did not start",
+                                     std::memory_order_relaxed);
             }
             if (event == gamemove::Event::Done) {
                 Log("finisher: the game's %s ended %s, %llu ms after X, %llu after it landed", name,

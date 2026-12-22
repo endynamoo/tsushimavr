@@ -11,13 +11,20 @@
 // 12-18 (2026-12-16, "assassinations point me backwards"): the heading math (wrap, sign, the
 //    gaze against the room's heading), genjutsu's swap replayed, a gaze backwards in the move and
 //    at the hand-back, no turn applied twice, the tail held, the HEADINGS line, move_follow_back.
+// 21-26 (2026-12-22, "the view can feel off as it comes back"): the view never turned by a kill
+//    (KillReturn.h), the body turned to it in the blink, chained and interrupted kills, half a
+//    circle, the player's own turns, the log's watch.
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include "game/CameraMath.h"
 #include "game/Headwear.h"
+#include "game/KillReturn.h"
 #include "game/MoveFollow.h"
+#include "game/NativeFinisher.h"
+#include "game/NativeTurn.h"
 
 using namespace tsv::movefollow;
 
@@ -82,6 +89,37 @@ float Sim(Follower& f, const Settings& s, Player& p, uint64_t from, uint64_t to,
 }
 
 float Apart(float a, float b) { return std::fabs(Wrap((a - b) * kRad) / kRad); }
+
+// The drawn body through a kill as TurnJin makes it (CameraProbe.cpp): the game's gate, the
+// hand-back, the turn. `old`: as it was before KillReturn.h.
+struct Body {
+    tsv::nativefinisher::FinisherGate gate;
+    tsv::nativeturn::BodyHeading heading;
+    tsv::killreturn::BodyReturn back;
+    tsv::killreturn::SharedTurn shared;
+    bool old = false;
+    float drawn = 0.0f;   // degrees, world
+    float mostStep = 0.0f;  // the most it turned in one image, degrees
+    int steps = 0, late = 0;
+    explicit Body(bool o = false) : old(o) { gate.SetSmooth(true); }
+
+    void Image(uint64_t now, bool move, float root, float gaze, uint64_t at,
+               tsv::nativeturn::BodyMode mode, float dt) {
+        float turn = heading.Update(root * kRad, gaze * kRad, mode, false, dt);
+        gate.Update(move, false, dt);
+        float shown = turn * gate.control();
+        if (!old) {
+            const auto out = back.Update(gate.finishing(), gate.control(), at, now, dt);
+            if (out.step) turn = heading.FaceNow(root * kRad, gaze * kRad);
+            steps += out.step;
+            late += out.late;
+            shown = shared.Update(turn, out.own);
+        }
+        const float next = root + shown / kRad;
+        mostStep = std::fmax(mostStep, Apart(next, drawn));
+        drawn = next;
+    }
+};
 
 }  // namespace
 
@@ -148,7 +186,9 @@ int main() {
         Check("still eye: over", !e.At(jin, his, at));
         Check("still: no snap in the move", snaps == 0 && !ended && f.active());
         Sim(f, still, p, 1511, 1533, false, [](uint64_t) { return 100.0f; }, [](uint64_t) { return 0.0f; }, &snaps, &ended);
-        Check("still: one alignment, with the end", snaps == 1 && ended && !f.active() && Apart(p.room, 100.0f) < 1.0f);
+        Check("still: handed back with the end, the view never turned", snaps == 0 && ended && !f.active() && p.room == 0.0f);
+        Check("still: how far apart is still measured", Close(f.stats().endApartDeg, 100.0f, 0.5f) &&
+                                                            Close(f.stats().snappedDeg, 0.0f));
     }
     // 3. A small turn (30 deg) is never followed.
     {
@@ -582,6 +622,158 @@ int main() {
         for (int t = 44; t <= 132; t += 11) e.Update(false, 0.011f);
         Check("head: hidden again once the view is back, inside the fade",
               !MoveViewShowsHead(e.weight()) && e.weight() == 0.0f);
+    }
+
+    using tsv::nativeturn::BodyMode;
+    namespace kr = tsv::killreturn;
+    // 21. No kill turns the view: any start, any turn, both ways round, past half a circle.
+    {
+        const Settings still;
+        bool turned = false, ended = true;
+        for (int apart = -180; apart <= 180; apart += 45) {
+            for (int spin = -360; spin <= 360; spin += 60) {
+                Follower f;
+                Player p;
+                bool over = false;
+                const auto jin = [&](uint64_t t) {
+                    return static_cast<float>(apart) + spin * std::fmin(1.0f, t / 900.0f);
+                };
+                const auto head = [](uint64_t) { return 0.0f; };
+                Sim(f, still, p, 0, 1600, true, jin, head);
+                Sim(f, still, p, 1611, 2200, false, jin, head, nullptr, &over);
+                turned |= p.room != 0.0f || f.stats().snaps != 0;
+                ended &= over;
+            }
+        }
+        Check("still: no kill ever turns the view", !turned && ended);
+    }
+    // 22. Bout 405, 18:13:54: the gaze at -143, his root from -156 round by 120 (175 at most), handed
+    //     back after 1.67 s, 30 images a second. The body is on the gaze inside the blink and stays;
+    //     as it was, it came round in sight.
+    for (int which = 0; which < 3; ++which) {
+        const BodyMode after = which == 2 ? BodyMode::Game : which == 1 ? BodyMode::Standing : BodyMode::Walking;
+        const auto root = [](float s) {
+            return s < 1.0f ? -156.0f + 175.0f * s : s < 1.6f ? 19.0f - 92.0f * (s - 1.0f) : -36.0f;
+        };
+        const float gaze = -143.0f, dt = 0.033f;
+        const uint64_t over = 1000 + 1670;
+        Body now, was(true);
+        for (Body* b : {&now, &was}) {
+            for (int i = 0; i < 40; ++i) {
+                b->Image(100 + i, false, -156.0f, gaze, 0, BodyMode::Standing, dt);
+            }
+        }
+        float seenNow = 0.0f, seenWas = 0.0f, inMove = 0.0f;
+        for (float s = 0.0f; s < 4.0f; s += dt) {
+            const uint64_t t = 1000 + static_cast<uint64_t>(s * 1000.0f);
+            const bool move = t < over;
+            const uint64_t at = move ? 0 : over;
+            for (Body* b : {&now, &was}) {
+                b->Image(t, move, root(s), gaze, at, move ? BodyMode::Walking : after, dt);
+            }
+            if (move && s > 0.3f) inMove = std::fmax(inMove, Apart(now.drawn, root(s)));
+            if (t >= over + 120 && t < over + 1200) {  // the black is over, before any later settling
+                seenNow = std::fmax(seenNow, Apart(now.drawn, gaze));
+                seenWas = std::fmax(seenWas, Apart(was.drawn, gaze));
+            }
+        }
+        Check("hand-back: in the move the body is wholly the game's", inMove < 0.01f);
+        Check("hand-back: turned once, in the black", now.steps == 1 && now.late == 0);
+        Check("hand-back: on the gaze from then on", seenNow < 1.0f);
+        Check("hand-back: it was not before", seenWas > 60.0f);
+    }
+    // 23. When the body is taken: a chained kill, one before the black, another move, a late one.
+    {
+        kr::BodyReturn b;
+        Check("return: nothing handed back: the ease's share", b.Update(false, 0.4f, 0, 1000, 0.011f).own == 0.4f);
+        b.Update(true, 0.0f, 0, 1500, 0.011f);
+        Check("return: not in the fade before its black",
+              !b.Update(false, 0.0f, 2000, 2020, 0.011f).step && b.Update(false, 0.1f, 2000, 2030, 0.011f).own == 0.1f);
+        auto o = b.Update(false, 0.1f, 2000, 2055, 0.011f);
+        Check("return: whole in the black", o.step && o.own == 1.0f);
+        o = b.Update(false, 0.2f, 2000, 2066, 0.011f);
+        Check("return: once, and it stays whole", !o.step && o.own == 1.0f);
+        // Chained: the next kill's view goes in while the arms still come back.
+        float before = 1.0f, most = 0.0f;
+        for (int i = 0; i < 20; ++i) {
+            o = b.Update(true, 0.0f, 0, 2300 + i * 11, 0.011f);
+            most = std::fmax(most, before - o.own);
+            before = o.own;
+        }
+        Check("return: a chained kill takes it without a jump", most < 0.08f && before == 0.0f);
+        o = b.Update(false, 0.0f, 3000, 3060, 0.011f);
+        Check("return: and gives it back in its own blink", o.step && o.own == 1.0f);
+        // Over before its black came: the next kill's hand-back is the one that counts.
+        kr::BodyReturn c;
+        c.Update(false, 0.0f, 5000, 5010, 0.011f);
+        Check("return: a kill at once after: no turn in it", !c.Update(true, 0.0f, 0, 5055, 0.011f).step);
+        // Another of the game's moves holds him past the black (a pair right after the kill).
+        kr::BodyReturn d;
+        d.Update(true, 0.0f, 7000, 7060, 0.011f);
+        o = d.Update(false, 0.3f, 7000, 7400, 0.011f);
+        Check("return: too late to be hidden: the ease, and said", !o.step && o.late && o.own == 0.3f);
+        Check("return: said once", !d.Update(false, 0.4f, 7000, 7411, 0.011f).late);
+        // A gap (a load) in it: no step long after.
+        kr::BodyReturn e;
+        e.Update(false, 0.0f, 9000, 9010, 0.011f);
+        Check("return: after a load, no turn", !e.Update(false, 1.0f, 9000, 12000, 0.6f).step);
+    }
+    // 24. Half a circle: his root goes on turning past it while the arms' ease has a part of the turn.
+    {
+        kr::SharedTurn t;
+        float last = 0.0f, most = 0.0f;
+        for (int i = 0; i <= 100; ++i) {
+            const float turn = (150.0f + 0.6f * i) * kRad;  // 150 to 210
+            const float own = 1.0f - 0.5f * i / 100.0f;
+            const float shown = t.Update(kr::Wrap(turn), own) / kRad;
+            if (i) most = std::fmax(most, Apart(shown, last));
+            last = shown;
+        }
+        Check("shared: no jump past half a circle", most < 2.0f && Close(last, 105.0f, 0.5f));
+        Check("shared: whole again, the same way", Apart(t.Update(-150.0f * kRad, 1.0f) / kRad, 210.0f) < 0.01f);
+        Check("shared: none", t.Update(1.0f, 0.0f) == 0.0f && t.Update(NAN, 0.5f) == 0.0f);
+    }
+    // 25. The player's own turn in a kill: the game's camera swings 91 degrees by itself in a second.
+    {
+        tsv::cameramath::ViewHeading v;
+        v.Update(-131.0f * kRad, false, 10.0f * kRad);
+        const auto run = [&](float stick, float perImage) {
+            const float from = v.Turn(0.0f);
+            static float camera = -131.0f;
+            for (int i = 0; i < 90; ++i) {
+                camera += perImage;
+                const float part = kr::PlayerPart(v.GameTurn(camera * kRad), stick, 0.011f);
+                v.Update(camera * kRad, false, 0.0f);
+                v.Turn(part);
+            }
+            return Wrap(v.Turn(0.0f) - from) / kRad;
+        };
+        Check("own turn: none without the stick", Close(run(0.0f, 1.0f), 0.0f, 0.01f));
+        Check("own turn: none against the stick", Close(run(1.0f, 1.0f), 0.0f, 0.01f));
+        Check("own turn: the stick's way counts", Close(run(1.0f, -1.0f), -90.0f, 0.1f));
+        Check("own turn: a cut of the camera does not",
+              std::fabs(kr::PlayerPart(120.0f * kRad, -1.0f, 0.011f)) / kRad < 4.1f);
+        Check("own turn: before the first image, nothing", tsv::cameramath::ViewHeading().GameTurn(1.0f) == 0.0f);
+    }
+    // 26. The log's watch: when the body and the gaze agreed, and the way he went for the stick.
+    {
+        kr::ReturnWatch w;
+        const float still[2] = {0.0f, 0.0f};
+        Check("watch: off", !w.Update(5, 0.0f, 0.0f, false, 0.0f, still));
+        w.Start(1000);
+        bool done = false;
+        for (uint64_t t = 1000; t <= 3010 && !done; t += 11) {
+            const float body = t < 1055 ? 100.0f : 0.0f;
+            const float s = t < 1300 ? 0.0f : (t - 1300) * 0.3f;
+            const float at[2] = {-s * std::sin(5.0f * kRad), s * std::cos(5.0f * kRad)};
+            done = w.Update(t, 0.0f, body * kRad, t >= 1300, 90.0f * kRad, at);
+        }
+        Check("watch: over after its time", done && !w.on());
+        Check("watch: agreed in the blink", w.agreedMs >= 55 && w.agreedMs < 80 && w.mostSeenDeg == 0.0f);
+        Check("watch: he went 5 deg off the stick's way", w.walkMs > 400 && Close(w.walkOffDeg, 5.0f, 0.1f));
+        w.Start(5000);
+        w.Update(5300, 0.0f, 100.0f * kRad, false, 0.0f, still);
+        Check("watch: a body that comes round late is said", w.agreedMs == -1 && Close(w.mostSeenDeg, 100.0f, 0.1f));
     }
 
     std::printf("move_follow_selftest: %d checks, %d failures\n", g_checks, g_failures);

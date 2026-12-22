@@ -69,12 +69,23 @@
 //     following it chased the view with the body. The tail now holds his heading at the let-go.
 // The HEADINGS line (Headings) has each move's start, snaps and end in one line.
 //
+// 2026-12-22 (the README's known issue "some kill animations turn the samurai a long way, so the
+// view can feel off as it comes back"): with the still view (Settings::Still, the default since bout
+// 375) none of the snaps is left. The end's turned the view 102 to 173 deg in 11 of the 85 kills of
+// bouts 375 to 409. The start's was wrong too: the still eye stands behind the two along the gaze
+// from BEFORE it, so the view then looked away from them (bout 405 18:15:27: 165 deg). Now the
+// view's heading is only ever the player's, and the BODY is turned to it in the hand-back's blink
+// (KillReturn.h). `move_follow_mid on` or `move_back_cm 0` (no still eye) follow him as before.
+//
 // head_view.txt words (the follow is ON with no word):
 //   move_follow on|off       the follow
-//   move_follow_turn <deg>   the turn that is followed (20 to 180; default 45)
+//   move_follow_turn <deg>   the turn that is followed (20 to 180; default 45). This one and
+//                            move_follow_back only count without the still view
 //   move_follow_fade on|off  the quick fade at each snap (default on)
-//   move_follow_mid on|off   snaps in the middle of a move too (default off: only its start and end)
-//   move_follow_head on|off  the eye takes his head's motion from his neck base (default on)
+//   move_follow_mid on|off   the view snaps after him, in the middle of a move too (default off:
+//                            the still view, which never turns)
+//   move_follow_head on|off  the eye takes his head's motion from his neck base (default on; not
+//                            with the still view, which stands)
 //   move_follow_back <deg>   the gaze this far from his heading is aligned in the move and at its
 //                            end (45 to 180; default 90)
 
@@ -327,7 +338,8 @@ public:
     // drawn heading (radians, the view's convention; NaN: not read this image). `dt` seconds since
     // the last image, `now` ms. `gaze`: the player's view heading now, before this image's snap
     // (NaN: not known). At the start a gaze `turnDeg` or more from his heading is aligned by one
-    // snap; in the move and at the hand-back one `backDeg` or more from it (never backwards).
+    // snap; in the move and at the hand-back one `backDeg` or more from it (never backwards). None
+    // of it with the still view (Settings::Still): it only measures there.
     Step Update(bool moving, float jinHeading, float dt, uint64_t now, const Settings& s,
                 float gaze = NAN) {
         Step step;
@@ -352,7 +364,7 @@ public:
                 const float apart = Wrap(jinHeading - gaze);
                 stats_.startApartDeg = apart * kDeg;
                 stats_.startGazeDeg = gaze * kDeg;
-                if (std::fabs(apart) >= threshold - 1.0e-5f) {
+                if (!s.Still() && std::fabs(apart) >= threshold - 1.0e-5f) {
                     step.snap = apart;  // the reference stays his heading: the turn since is followed
                     lastSnapMs_ = now ? now : 1;
                     stats_.alignedDeg = apart * kDeg;
@@ -397,7 +409,7 @@ public:
                 Note(now, left, 'T');
             }
         }
-        // Still: the hand-back's alignment in the same blink as the view's way back.
+        // Still: handed back with the move's end, in the same blink as the view's way back.
         if (tailFrom_ != 0 && now - tailFrom_ >= (s.Still() ? 0 : kTailMs)) End(now, &step, gaze, s);
         return step;
     }
@@ -422,7 +434,7 @@ public:
     const Stats& stats() const { return stats_; }
 
 private:
-    // The hand-back. `gaze` this image's (before its snap; NaN: no alignment): `backDeg` or more
+    // The hand-back. Without the still view: `gaze` this image's (before its snap; NaN: no alignment): `backDeg` or more
     // from his heading at the let-go is aligned by one more snap, so the body does not turn round
     // to a gaze behind him after the move (2026-12-16 14:46:07: view-root -151, then body -177).
     void End(uint64_t now, Step* step, float gaze, const Settings& s) {
@@ -439,7 +451,8 @@ private:
             stats_.endApartDeg = away * kDeg;
             const float back = std::fmax(kMinBackDeg, std::fmin(kMaxBackDeg, s.backDeg)) / kDeg;
             float after = before;
-            if (std::fabs(away) >= back - 1.0e-5f) {
+            // Still: the view is the player's, the body comes to it (KillReturn.h BodyReturn).
+            if (!s.Still() && std::fabs(away) >= back - 1.0e-5f) {
                 step->snap += away;
                 after = Wrap(before + away);
                 stats_.endAlignedDeg = away * kDeg;

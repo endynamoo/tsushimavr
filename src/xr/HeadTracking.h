@@ -238,6 +238,8 @@ bool PlayerTurning();
 // Only the smooth turn: the right stick sent to the game, whose camera turns with it. The
 // view's heading follows the game camera's turns only then (CameraMath.h ViewHeading).
 bool SmoothTurning();
+// The right stick's push of a smooth turn now, right positive; 0 when it is let go. Any thread.
+float TurnPush();
 
 // Snap turn (turn_mode.txt, Comfort.h): the turns of the view asked for since the last call,
 // in radians about the game's +Z (a snap to the right is negative); 0 if none. For the camera
