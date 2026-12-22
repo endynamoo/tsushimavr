@@ -12,7 +12,7 @@ class Feature;
 // OccupationGame.h) and handed over; the control thread, the one VillagesGame.cpp reads its file on,
 // adds them to <the player's save folder>\TsushimaVR Territory\villages_capture.txt. Nothing here
 // writes game memory.
-namespace tsv::villages::capture {
+namespace tsv::villagescapture {
 
 // Control thread, twice a second (the feature table's row): the switch and the file.
 void ReadSwitch(const std::wstring& dir);
@@ -27,4 +27,4 @@ void NoteChord();
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md).
 feature::Feature& TableRow();
 
-}  // namespace tsv::villages::capture
+}  // namespace tsv::villagescapture

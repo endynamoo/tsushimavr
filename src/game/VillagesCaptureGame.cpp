@@ -25,7 +25,7 @@
 #include "game/TerritoryGame.h"
 #include "game/VillagesCapture.h"
 
-namespace tsv::villages::capture {
+namespace tsv::villagescapture {
 namespace {
 
 constexpr const wchar_t* kSwitch = L"villages_capture.txt";  // the switch, and the file's own name too
@@ -206,7 +206,7 @@ void NoteImage(bool gameplay, bool menu) {
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
     const std::string text = switches::SwitchText(dir, kSwitch, &present);
-    const bool on = present && Lower(text).find("off") == std::string::npos;
+    const bool on = present && villages::Lower(text).find("off") == std::string::npos;
     if (on != g_on.load(std::memory_order_relaxed)) {
         g_on.store(on, std::memory_order_relaxed);
         Log("villages capture: %s", on ? "villages_capture.txt on: the villages, fortresses and vendors go to "
@@ -289,8 +289,12 @@ class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "villages_capture"; }
     std::wstring_view Switch() const override { return kSwitch; }
-    void ReadSwitch(const feature::SwitchView& v) override { villages::capture::ReadSwitch(v.Dir()); }
-    void OnImage(const feature::ImageCtx& c) override { villages::capture::NoteImage(c.gameplay, c.menu); }
+    void ReadSwitch(const feature::SwitchView& v) override {
+        villagescapture::ReadSwitch(v.Dir());
+    }
+    void OnImage(const feature::ImageCtx& c) override {
+        villagescapture::NoteImage(c.gameplay, c.menu);
+    }
 };
 TableRowFeature g_tableRow;
 
@@ -298,4 +302,4 @@ TableRowFeature g_tableRow;
 
 feature::Feature& TableRow() { return g_tableRow; }
 
-}  // namespace tsv::villages::capture
+}  // namespace tsv::villagescapture

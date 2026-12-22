@@ -7481,7 +7481,7 @@ void PollActions(XrTime time) {
         intentlayer::End(intents::Intent::DebugPanel, intents::Result::Done,
                          "the debug panel shown or hidden; neither click reaches the game");
         debugpanellayer::ToggleShown();
-        villages::capture::NoteChord();  // villages_capture.txt: "here" (nothing without the switch)
+        villagescapture::NoteChord();  // villages_capture.txt: "here" (nothing without the switch)
         PulseHand(0, 0.4f, 40000000, haptics::Category::Menu);
         PulseHand(1, 0.4f, 40000000, haptics::Category::Menu);
     }

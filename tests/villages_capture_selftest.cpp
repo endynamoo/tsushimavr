@@ -21,7 +21,7 @@ void Check(const char* name, bool ok) {
     }
 }
 
-using namespace tsv::villages::capture;
+using namespace tsv::villagescapture;
 using tsv::kilevel::Region;
 
 Place At(uint64_t id, const char* name, float xM, float yM, bool fortress = false) {
@@ -66,8 +66,8 @@ void TestMerge() {
     Check("round trip: the same text", Write(back) == text);
     Check("round trip: all read", back.places.size() == 3 && back.vendors.size() == 3 && back.heres.size() == 2 && back.kept.empty());
     Check("round trip: a here", back.heres.size() == 2 && back.heres[0].n == 1 && back.heres[0].hasYaw && back.heres[0].yaw == 270.0f &&
-                                    back.heres[0].near == 0xA1 && back.heres[0].distM == 5 && !back.heres[1].hasYaw &&
-                                    back.heres[1].near == 0xA2);
+                                    back.heres[0].nearest == 0xA1 && back.heres[0].distM == 5 && !back.heres[1].hasYaw &&
+                                    back.heres[1].nearest == 0xA2);
 
     // A second session that knows less, and other things: the file's own are all still there.
     Capture file = Parse(text);
@@ -108,7 +108,7 @@ void TestText() {
     for (size_t i = 0; i < kMostHeres; ++i) AddHere(&full, {1, 2, 3}, false, 0);
     Check("here: the most, then no more", AddHere(&full, {1, 2, 3}, false, 0) == 0 && full.heres.size() == kMostHeres);
     Capture none;
-    Check("here: no village known", AddHere(&none, {1, 2, 3}, true, 359.99f) == 1 && none.heres[0].near == 0 && none.heres[0].yaw == 0.0f);
+    Check("here: no village known", AddHere(&none, {1, 2, 3}, true, 359.99f) == 1 && none.heres[0].nearest == 0 && none.heres[0].yaw == 0.0f);
 }
 
 }  // namespace

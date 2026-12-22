@@ -28,7 +28,7 @@ namespace {
 
 using namespace tsv::villages;
 namespace eco = tsv::economy;
-namespace cap = tsv::villages::capture;
+namespace cap = tsv::villagescapture;
 namespace ter = tsv::territory;
 using tsv::json::Value;
 using Lines = std::vector<std::string>;

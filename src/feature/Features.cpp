@@ -299,7 +299,7 @@ void Build(Registry& r) {
     // The village editor's capture (villages_capture.txt, a developer switch, VillagesCapture.h): the map's
     // villages, fortresses and vendors, and the spots logged in the headset. After the territory book's
     // row, whose ids and areas it uses.
-    r.Add(&villages::capture::TableRow(), {{"liberation"}});
+    r.Add(&villagescapture::TableRow(), {{"liberation"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

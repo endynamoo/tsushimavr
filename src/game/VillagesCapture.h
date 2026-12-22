@@ -37,7 +37,16 @@
 #include "game/Territory.h"
 #include "game/Villages.h"
 
-namespace tsv::villages::capture {
+namespace tsv::villagescapture {
+
+using villages::FloatText;
+using villages::IdFrom;
+using villages::IdText;
+using villages::NumberFrom;
+using villages::RegionFrom;
+using villages::RegionWord;
+using villages::Token;
+using villages::Tokens;
 
 // A vendor this near a place (flat metres) is listed with it.
 inline constexpr float kNearM = 100.0f;
@@ -84,7 +93,7 @@ struct Here {
     Spot at;
     bool hasYaw = false;
     float yaw = 0.0f;
-    uint64_t near = 0;  // the nearest known village; 0: none known
+    uint64_t nearest = 0;  // the nearest known village; 0: none known (`near` is a macro of windows.h)
     int distM = 0;
 };
 
@@ -140,7 +149,7 @@ inline std::string NearText(const Near& v) {
 
 inline std::string HereText(const Here& h) {
     return "here " + std::to_string(h.n) + " " + SpotText(h.at) + (h.hasYaw ? " yaw=" + FloatText(h.yaw) : "") +
-           (h.near ? " near=" + IdText(h.near) + " dist=" + std::to_string(h.distM) : "");
+           (h.nearest ? " near=" + IdText(h.nearest) + " dist=" + std::to_string(h.distM) : "");
 }
 
 inline constexpr const char* kHeader =
@@ -235,7 +244,7 @@ inline bool ReadLine(Capture* c, const std::vector<Token>& tok) {
         if (!IdFrom(tok[1].text, &n) || n > 1000000 || !ReadSpot(tok, 2, &h.at)) return false;
         h.n = static_cast<int>(n);
         h.hasYaw = Number(tok, 2, "yaw", &h.yaw);
-        if (Value(tok, 2, "near", &v) && IdFrom(v, &h.near)) Whole(tok, 2, "dist", &h.distM);
+        if (Value(tok, 2, "near", &v) && IdFrom(v, &h.nearest)) Whole(tok, 2, "dist", &h.distM);
         c->heres.push_back(h);
         return true;
     }
@@ -359,8 +368,8 @@ inline int AddHere(Capture* c, const Spot& at, bool hasYaw, float yawDeg) {
     for (const Place& p : c->places) {
         if (p.fortress) continue;
         const float d = FlatM(p.at, at);
-        if (!h.near || d < best) {
-            h.near = p.id;
+        if (!h.nearest || d < best) {
+            h.nearest = p.id;
             best = d;
         }
     }
@@ -369,4 +378,4 @@ inline int AddHere(Capture* c, const Spot& at, bool hasYaw, float yawDeg) {
     return h.n;
 }
 
-}  // namespace tsv::villages::capture
+}  // namespace tsv::villagescapture
