@@ -306,6 +306,8 @@ struct In {
     forge::Purse purse;
     std::string bank = "the ledger";
     int gearCap = gear::kMostLevel;
+    // The Food carried (EconomyGame.h FoodCarried: the mod's own, for villages and fighters); -1: no economy.
+    int food = -1;
 };
 
 // What a row asks for (its id).
@@ -937,6 +939,7 @@ inline PageContent Build(const State& st, const In& in) {
             const bool ammo = st.view == View::Ammo;
             p.title = ammo ? "Gadgets & ammo" : "Materials";
             if (!ammo && in.forge) detail::IconLine(&p, detail::PurseLine(in), "supplies");  // equipment v2: the forge's own
+            if (!ammo && in.food >= 0) detail::IconLine(&p, "Food: " + std::to_string(in.food) + " (for villages and fighters)", "food");
             if (!g || !g->countsRead) {
                 p.lines.push_back(detail::GameNotRead(in));
             } else {

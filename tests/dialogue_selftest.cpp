@@ -21,6 +21,7 @@
 #include "game/InGameMenuPanel.h"
 #include "game/InGameMenuTalk.h"
 #include "game/MenuArt.h"
+#include "game/Morale.h"
 
 using namespace tsv::dialogue;
 namespace ec = tsv::economy;
@@ -61,7 +62,24 @@ Facts Village(Role role, Phase phase) {
     f.purse.have[static_cast<int>(Material::Bamboo)] = 6;
     f.purse.have[static_cast<int>(Material::Steel)] = 3;
     f.party = 0;
+    f.food = 25;
     return f;
+}
+
+// How the village's people are, over what Village() says of it.
+void People(Facts* f, int morale, int larder, int fighters = 0, uint64_t stockMs = ec::kHourMs) {
+    tsv::morale::Folk folk;
+    folk.moraleMs = static_cast<int64_t>(morale) * static_cast<int64_t>(ec::kHourMs);
+    folk.larderMs = static_cast<int64_t>(larder) * static_cast<int64_t>(ec::kHourMs);
+    folk.fighters = fighters;
+    tsv::morale::Sight s;
+    s.phase = f->phase;
+    s.restore = f->phase == Phase::Thriving ? 3 : f->phase == Phase::Restored ? 2 : 0;
+    s.stockMs = stockMs;
+    s.ratePermille = ec::RatePermille(f->phase, 0);
+    s.trade = f->plan.trade;
+    s.on = f->plan.on;
+    FillFolk(f, folk, s, f->food);
 }
 
 void Near(Facts* f, int held, int fort = 0) {
@@ -247,6 +265,11 @@ Facts Random(Dice& d, int often = 0) {  // `often`: the village half the talks a
     f.plan.on = d.Chance(90);
     FillEconomy(&f, static_cast<uint64_t>(d.Below(6)) * ec::kHourMs * 3 / 4, f.plan, d.Below(3), d.Chance(30) ? 0.25f : 0.0f);
     for (int m = 0; m < tsv::gear::kMaterials; ++m) f.purse.have[m] = d.Chance(30) ? 0 : d.Below(m == 0 ? 400 : 12);
+    f.food = d.Chance(30) ? 0 : d.Below(40);
+    if (d.Chance(85)) {
+        People(&f, d.Below(101), d.Chance(50) ? 0 : d.Below(21), d.Below(5), static_cast<uint64_t>(d.Below(4)) * ec::kHourMs / 3);
+        if (d.Chance(30)) f.needs.of[static_cast<int>(tsv::morale::Need::Water)] = tsv::morale::State::Missing;
+    }
     f.raids = d.Below(5) - 1;
     f.timesLost = d.Chance(20) ? 1 : 0;
     f.daysFree = d.Below(6) - 1;
@@ -274,8 +297,24 @@ void Pay(Facts* f, const Request& r) {  // the game side's half, for a request i
         f->purse.have[m] += r.get.n[m] - r.pay.n[m];
         Check("walk: no count below none", f->purse.have[m] >= 0);
     }
-    if (r.ask == Ask::Collect) f->waiting = Cost{};
-    if (r.ask == Ask::Hire) ++f->party;
+    if (r.ask == Ask::Collect) {
+        f->waiting = Cost{};
+        f->waitingFood = 0;
+        f->food += r.foodGet;
+    }
+    f->food -= r.food;
+    Check("walk: no Food below none", f->food >= 0);
+    if (r.ask == Ask::Hire) {
+        ++f->party;
+        ++f->fighters;
+        if (f->hiresLeft > 0) --f->hiresLeft;
+    }
+    if (r.ask == Ask::Feed) {
+        Check("walk: something is given", r.food > 0);
+        f->needs.of[static_cast<int>(tsv::morale::Need::Food)] = tsv::morale::State::Met;
+        f->feedLot = 0;
+        f->feedWhy = "their larder is full";
+    }
     if (r.ask == Ask::MarkCamp && r.place == f->nearId) f->nearMarked = true;
     if (r.ask == Ask::MarkCamp && r.place == f->trialId) f->trialMarked = true;
 }
@@ -308,7 +347,7 @@ void Walk() {
                 leave = leave || a.next == Node::End || (a.enabled && a.id == "back");
                 Check("walk: a greyed answer says why", a.enabled == a.why.empty());
                 if (a.enabled && a.request.ask != Ask::None) {
-                    Check("walk: what is offered can be paid: " + a.id, c.facts().purse.Covers(a.request.pay));
+                    Check("walk: what is offered can be paid: " + a.id, c.facts().purse.Covers(a.request.pay) && a.request.food <= c.facts().food);
                     Check("walk: and the game side would accept it: " + a.id, Refusal(a.request, c.facts()).empty());
                 }
             }
@@ -344,7 +383,8 @@ void Walk() {
             asked.insert(static_cast<int>(f.role) * 16 + static_cast<int>(r.ask));
             Request second;
             Check("walk: nothing else is taken while it is out", !c.Choose(a.id, &second) && second.ask == Ask::None);
-            const Result res = d.Chance(85) ? Ok(r.get) : No("the book is busy");
+            Result res = d.Chance(85) ? Ok(r.get) : No("the book is busy");
+            res.food = r.ask == Ask::Feed ? r.food : r.foodGet;
             if (res.ok) Pay(&f, r);
             c.Update(f);
             Check("walk: the result is heard", c.Resolve(r.seq, res));
@@ -358,7 +398,7 @@ void Walk() {
     // walk above meets too seldom to hear out.
     for (int at = 0; at < 14 * 4 * 3; ++at) {
         Memory own;
-        for (int visit = 0; visit < 30; ++visit) {
+        for (int visit = 0; visit < 90; ++visit) {
             Facts f = Random(d);
             f.village = 0x1000 + static_cast<uint64_t>(at % 14);
             f.role = kRoles[at / 14 % 4];
@@ -374,7 +414,7 @@ void Walk() {
     std::printf("walk: %d talks (%d not open yet, %d cut into)\n", talks, refused, cut);
     // Every node of every role that has it, and no other.
     const std::map<Role, std::vector<Node>> want = {
-        {Role::Headman, {Node::Root, Node::Paid, Node::News, Node::Marked, Node::Folk, Node::Failed, Node::Raid, Node::Lost, Node::End}},
+        {Role::Headman, {Node::Root, Node::Paid, Node::Fed, Node::News, Node::Marked, Node::Folk, Node::Failed, Node::Raid, Node::Lost, Node::End}},
         {Role::Recruiter,
          {Node::Root, Node::Hired, Node::Trial, Node::Marked, Node::Folk, Node::Failed, Node::Raid, Node::Lost, Node::Shut, Node::End}},
         {Role::Smith, {Node::Root, Node::Folk, Node::Failed, Node::Raid, Node::Lost, Node::Shut, Node::End}},
@@ -391,7 +431,7 @@ void Walk() {
         }
     }
     Check("walk: and no other", met.size() == count);
-    Check("walk: every request asked for", asked.size() == 3 + 2 + 1 + 1);  // Collect News Mark, Hire Mark, OpenSmith, Trade
+    Check("walk: every request asked for", asked.size() == 4 + 2 + 1 + 1);  // Collect Feed News Mark, Hire Mark, OpenSmith, Trade
     int unsaid = 0;
     for (const Line& l : kLines) {
         const bool said = linesSaid.count(HashText(l.text)) != 0;
@@ -589,7 +629,7 @@ void HireAndTrial() {
     Conversation c;
     c.Open(f, &m);
     Request r;
-    Check("hire: what it takes", c.Choose("hire", &r) && r.ask == Ask::Hire && r.pay[Material::Supplies] == 60 && r.pay[Material::Bamboo] == 2);
+    Check("hire: what it takes: Food and nothing else", c.Choose("hire", &r) && r.ask == Ask::Hire && r.food == 10 && r.pay.Empty());
     Pay(&f, r);
     c.Update(f);
     c.Resolve(r.seq, Ok());
@@ -597,12 +637,31 @@ void HireAndTrial() {
     const Answer* more = Find(c.view(), "hire");
     Check("hire: as many as may follow", more && !more->enabled && more->why == "no one more will follow");
     f.party = 1;
-    f.purse.have[0] = 26;
+    f.food = 6;
     c.Update(f);
     more = Find(c.view(), "hire");
-    Check("hire: short, by how much", more && !more->enabled && more->why == "34 Supplies short");
+    Check("hire: short, by how much", more && !more->enabled && more->why == "4 Food short");
     f.warband = true;
-    Check("hire: the Warband's discount", HireCost(f)[Material::Supplies] == 45 && HireCost(f)[Material::Bamboo] == 2);
+    Check("hire: the Warband's discount", HirePrice(f) == 8);
+    f.warband = false;
+    // By how the village is: loyal people ask less and more of them come; a worn one has one to give.
+    f.food = 40;
+    People(&f, 90, 20);
+    Check("hire: loyal", HirePrice(f) == 6 && f.hiresLeft == 4);
+    People(&f, 28, 20, 1);
+    c.Update(f);
+    more = Find(c.view(), "hire");
+    Check("hire: worn, and its one is with you", HirePrice(f) == 12 && more && more->why == "nobody else is willing yet");
+    People(&f, 90, 20, 4);
+    c.Update(f);
+    more = Find(c.view(), "hire");
+    Check("hire: loyal, and all of them are", more && more->why == "everyone who can has gone");
+    f.party = -1;
+    c.Update(f);
+    more = Find(c.view(), "hire");
+    Check("hire: greyed until there are followers", more && !more->enabled && more->why == "nobody to send yet");
+    f.party = 1;
+    f.folk = false;
     c.Open(f, &m);
     Check("trial: not offered while closed", !Find(c.view(), "trial"));
     f.trialOpen = true;
@@ -612,6 +671,62 @@ void HireAndTrial() {
     Check("trial: offered once open", c.Choose("trial", &r) && r.ask == Ask::None && c.view().node == Node::Trial &&
                                           c.view().text.find("Kaneda") != std::string::npos);
     Check("trial: its fortress is marked", c.Choose("mark", &r) && r.ask == Ask::MarkCamp && r.place == 0x3333);
+}
+
+void FeedTalk() {
+    Memory m;
+    Facts f = Village(Role::Headman, Phase::Freed);
+    f.plan.trade = ec::Trade::Mine;
+    m.Of(SpeakerKey(f))->visits = 1;
+    m.Of(SpeakerKey(f))->lastMs = f.nowMs - ec::kHourMs;
+    People(&f, 40, 0);
+    Conversation c;
+    c.Open(f, &m);
+    const auto needs = [](const std::string& text, Bits bit) {
+        for (const Line& l : kLines) {
+            if ((l.need & bit) && text == l.text) return true;
+        }
+        return false;
+    };
+    Check("feed: the hungry say so first", needs(c.view().text, kHungry));
+    Request r;
+    Check("feed: ten at most", c.Choose("feed", &r) && r.ask == Ask::Feed && r.food == 10 && Refusal(r, f).empty());
+    Result res = Ok();
+    res.food = r.food;
+    f.food -= 10;
+    People(&f, 40, 10);
+    c.Update(f);
+    Check("feed: given", c.Resolve(r.seq, res) && c.view().node == Node::Fed && c.view().gotFood == -10);
+    const ig::PageContent p = Page(c.view(), f);
+    Check("feed: the page shows it leave", p.grid.size() == 1 && p.grid[0].icon == "food" && p.grid[0].badge == "-10");
+    Check("feed: how they are, a word and four needs", p.sideTitle == "Wary" && p.sideNotes.size() == 4 && p.sideNotes[0].text == "Food: plenty" &&
+                                                          p.sideNotes[0].tone == 0 && ig::SideNotesFit(p));
+    // Nothing carried: greyed while they need it, gone when they do not.
+    f.food = 0;
+    People(&f, 40, 0);
+    c.Open(f, &m);
+    Check("feed: greyed with nothing to give", Find(c.view(), "feed") && Find(c.view(), "feed")->why == "you carry no Food");
+    People(&f, 40, 20);
+    c.Update(f);
+    Check("feed: not asked for by the fed", !Find(c.view(), "feed"));
+    f.folk = false;
+    f.food = 9;
+    c.Update(f);
+    Check("feed: not offered when nothing is known", !Find(c.view(), "feed"));
+    // The fed and the hungry do not talk alike: no greeting of one state is ever said in the other.
+    for (const Line& l : kLines) {
+        for (const bool hungry : {false, true}) {
+            Facts g = Village(Role::Recruiter, Phase::Restored);
+            g.plan.trade = ec::Trade::Mine;
+            People(&g, 40, hungry ? 0 : 20, hungry ? 3 : 0);
+            const Bits now = BitsOf(g, Person{});
+            Check("feed: hungry and fed are never both", !((now & kHungry) && (now & kFed)) && ((now & kHungry) != 0) == hungry);
+            if (l.need & (hungry ? kFed : kHungry)) Check("feed: not said in the other state", (l.need & ~now) != 0);
+        }
+    }
+    int about = 0;
+    for (const Line& l : kLines) about += (l.need & (kHungry | kFed | kFoul | kRoofless | kBare | kWorn | kSteady | kLoyal | kTheirs | kNoneLeft)) != 0;
+    std::printf("words: %d lines about how they live\n", about);
 }
 
 void SmithTalk() {
@@ -933,6 +1048,7 @@ int main(int argc, char** argv) {
     News();
     Collect();
     HireAndTrial();
+    FeedTalk();
     SmithTalk();
     Trades();
     War();

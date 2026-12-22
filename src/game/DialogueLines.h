@@ -13,6 +13,9 @@
 //     No clan or temple is named, and no custom is stated as doctrine.
 //   - Nothing the player can look at and find false ("the red gate"). Say what people did instead.
 //
+// Food is one count in the mod and rice when people speak of it, whatever is in the pot.
+// The fed and the unfed do not talk alike: the hungry are short, and look at what you carry.
+//
 // Tokens: {village} {region} {near} {far} {dir} {held} {raids} {days} {fallen} {goods} {works}
 // {trial}. A capital first letter ({Raids}) capitalises the word. Limits and tone are checked by
 // tests/dialogue_selftest.cpp.
@@ -75,10 +78,24 @@ enum Is : Bits {
     kNoSteel = 1ull << 46,
     kNotRice = 1ull << 47,     // the trade makes something besides Supplies
     kShelf = 1ull << 48,       // the trader's shelf has all its three goods
+    kHungry = 1ull << 49,      // the village's needs (Morale.h), each only when known: no food; food met
+    kFed = 1ull << 50,
+    kFoul = 1ull << 51,        // the well is not clean yet
+    kRoofless = 1ull << 52,    // no shelter
+    kBare = 1ull << 53,        // the store is empty
+    kWorn = 1ull << 54,        // how they are: the lowest morale, the highest
+    kSteady = 1ull << 55,
+    kLoyal = 1ull << 56,
+    kTheirs = 1ull << 57,      // fighters from here follow the player
+    kNoneLeft = 1ull << 58,    // nobody more will hire on from here now
+    kCarry = 1ull << 59,       // the player carries Food; none
+    kNoFood = 1ull << 60,
+    kPlenty = 1ull << 61,      // the larder holds more than they need; just enough (kFed too, both)
+    kGettingBy = 1ull << 62,
 };
 
 enum class Slot : uint8_t {
-    Greet, Else, Paid, News, Marked, Folk, Hired, Trial, Buy, Bought, Swap, SwapFor, Swapped, Failed, Raid, Lost, Shut, Bye, Count
+    Greet, Else, Paid, Fed, News, Marked, Folk, Hired, Trial, Buy, Bought, Swap, SwapFor, Swapped, Failed, Raid, Lost, Shut, Bye, Count
 };
 inline constexpr int kSlots = static_cast<int>(Slot::Count);
 
@@ -130,6 +147,23 @@ inline constexpr Line kLines[] = {
     {kH, Slot::Greet, kFull, 0, "The store is full. Take it, or the mice will."},
     {kH, Slot::Greet, kFull | kBlunt, 0, "Full to the door. Nobody works until you empty it."},
     {kH, Slot::Greet, kAgain | kNoStock, 0, "Nothing is ready yet. You cannot shout at {goods}."},
+    // --- how they live (Morale.h)
+    {kH, Slot::Greet, kHungry, 0, "The pot is on. It is mostly water. Sit anyway."},
+    {kH, Slot::Greet, kHungry, 0, "Nobody is shouting. That is how you know they are hungry."},
+    {kH, Slot::Greet, kHungry | kNoFood, 0, "They look at your hands before they look at you. Do not mind it."},
+    {kH, Slot::Greet, kHungry | kCarry, 0, "I can smell rice on you. So can everyone behind that door."},
+    {kH, Slot::Greet, kHungry | kDry, 0, "We boiled the saddle straps yesterday. They were good straps."},
+    {kH, Slot::Greet, kHungry | kTheirs, 0, "You feed ours out there. Ask me who feeds the ones in here."},
+    {kH, Slot::Greet, kFed, 0, "There was rice left in the pot last night. We all stood and looked at it."},
+    {kH, Slot::Greet, kGettingBy, 0, "There is enough. Nobody here has seen more than enough for a while."},
+    {kH, Slot::Greet, kPlenty, 0, "Somebody gave a stranger a bowl today and did not come to ask me first."},
+    {kH, Slot::Greet, kFoul, 0, "Do not drink here yet. They left a horse in the well."},
+    {kH, Slot::Greet, kRoofless, 0, "When it rains, it rains on all of us alike. That is one kind of fair."},
+    {kH, Slot::Greet, kBare | kAgain, 0, "The store is swept clean. You can hear yourself in there."},
+    {kH, Slot::Greet, kWorn, 0, "Nobody left today. I have started counting that as good news."},
+    {kH, Slot::Greet, kSteady, 0, "They heard you coming and nobody hid. I noticed that before they did."},
+    {kH, Slot::Greet, kLoyal, 0, "Someone swept the road before you came. Nobody will say who."},
+    {kH, Slot::Greet, kLoyal, 0, "Ask for anything. They told me to say that. I told them to be careful."},
     // --- when they were last here, the hour, who is with them
     {kH, Slot::Greet, kSoon, 0, "Back already. Nothing has changed but the light."},
     {kH, Slot::Greet, kLong, 0, "You were gone long enough that people asked. I had no answer for them."},
@@ -167,6 +201,9 @@ inline constexpr Line kLines[] = {
     {kH, Slot::Paid, 0, 0, "It is counted. Count it again if you like."},
     {kH, Slot::Paid, 0, 0, "Off my list and onto your back. Mind the knots."},
     {kH, Slot::Paid, kFull, 0, "That was the whole store. I can see the back wall again."},
+    {kH, Slot::Paid, kHungry, 0, "That was supper. I only mention it."},
+    {kH, Slot::Paid, kHungry | kBlunt, 0, "Take it. They are watching you take it."},
+    {kH, Slot::Paid, kLoyal, 0, "They packed it themselves. Someone put in more than I wrote down."},
     {kH, Slot::Paid, kFreed, 0, "It is not much. It was not easy to agree on."},
     {kH, Slot::Paid, kRestored, 0, "Take it. We kept our share this time."},
     {kH, Slot::Paid, kThriving, 0, "There will be more. I like being able to say that."},
@@ -182,6 +219,15 @@ inline constexpr Line kLines[] = {
     {kH, Slot::Paid, kSilk, 0, "Silk. It lay under a floor with three children. All of it came out well."},
     {kH, Slot::Paid, kMint, 0, "Silver, by weight. Nobody here strikes coin."},
     {kH, Slot::Paid, kTimber, 0, "Split along the grain, with wedges. Slow, but it lasts."},
+
+    // --- Fed: the player gave them Food
+    {kH, Slot::Fed, 0, 0, "Put it down there. No. Nearer the pot."},
+    {kH, Slot::Fed, 0, 0, "I will write it down as a loan. Nobody will believe me."},
+    {kH, Slot::Fed, 0, 0, "The small ones first. Then the ones who carry water. Then we see."},
+    {kH, Slot::Fed, kHungry, 0, "They will eat it standing up. Do not take it badly."},
+    {kH, Slot::Fed, kHungry, 0, "Listen. That is everyone chewing. I had forgotten the sound."},
+    {kH, Slot::Fed, kDry, 0, "I had a speech for this. It was about dignity. Give me the sack."},
+    {kH, Slot::Fed, kTheirs, 0, "Good. I will tell the families that theirs eat as well. Do they?"},
 
     // --- News: what feeds the raids here
     {kH, Slot::News, kHeldNone, 0, "Nobody left near enough to reach us by dark. That is the whole report."},
@@ -208,6 +254,14 @@ inline constexpr Line kLines[] = {
     {kH, Slot::Marked, kNight, 0, "Marked. It is dark enough to go now. I am not telling you to."},
 
     // --- People
+    {kH, Slot::Folk, kHungry, 0, "A child asked me what rice was like. I said white."},
+    {kH, Slot::Folk, kHungry, 0, "Two of them fought over a radish. Then they cut it in half and sat down together."},
+    {kH, Slot::Folk, kFed, 0, "Someone burned the rice and they all complained. I let them. It was good to hear."},
+    {kH, Slot::Folk, kFoul, 0, "We carry water from the stream. Everyone has a sore shoulder and an opinion."},
+    {kH, Slot::Folk, kRoofless, 0, "Six families in one house. They agree on everything but the snoring."},
+    {kH, Slot::Folk, kWorn, 0, "They have stopped asking when it ends. I liked it better when they asked."},
+    {kH, Slot::Folk, kLoyal, 0, "They argue over who gets to hold your horse. I settle it with straws."},
+    {kH, Slot::Folk, kTheirs, 0, "The families ask me where you are taking them. I say, forward."},
     {kH, Slot::Folk, 0, 0, "The children play Mongols and villagers. Nobody wants to be the villagers."},
     {kH, Slot::Folk, kAgain, 0, "Some leave a bowl of rice out for you by the road. I do not stop them."},
     {kH, Slot::Folk, kLostBefore, 0, "The ones who ran a second time came back thinner. They came back."},
@@ -229,6 +283,7 @@ inline constexpr Line kLines[] = {
     {kH, Slot::Bye, 0, 0, "If you see smoke here, it should be from cooking."},
     {kH, Slot::Bye, 0, 0, "I will not say be careful. You would only nod."},
     {kH, Slot::Bye, kParty, 0, "Bring back the number you left with."},
+    {kH, Slot::Bye, kHungry, 0, "If you pass a rice store, you know where we are."},
     {kH, Slot::Bye, kThriving, 0, "Shut the gate behind you. It works now."},
 
     // ===== The recruiter ==============================================================================
@@ -236,6 +291,7 @@ inline constexpr Line kLines[] = {
     {kR, Slot::Greet, kFirst | kDry, 0, "They are fishers and woodcutters. They are angry. That is most of it."},
     {kR, Slot::Greet, kFirst | kBlunt, 0, "You want spears. I have people who have held one since the new moon."},
     {kR, Slot::Greet, kFirst | kTired, 0, "I used to hire for the harvest. It is the same walk, door to door."},
+    {kR, Slot::Greet, kFirst, 0, "They will fight for rice. So would you, if you had sat where they sat."},
     {kR, Slot::Greet, kFallenNew, 0, "I heard. I wrote it down before you came."},
     {kR, Slot::Greet, kFallenNew | kFallenOne, 0, "One did not come back. The family knows. You do not have to do that part."},
     {kR, Slot::Greet, kFallenNew | kFallenMany, 0, "{Fallen} did not come back. Do not tell me how. Tell me it was for something."},
@@ -245,7 +301,16 @@ inline constexpr Line kLines[] = {
     {kR, Slot::Greet, kParty, 0, "They say you walk in front. That is why anyone still asks me."},
     {kR, Slot::Greet, kParty | kBlunt, 0, "Feed them at night. A hungry spear drops."},
     {kR, Slot::Greet, kAlone | kAgain, 0, "Alone again. It is quieter. It is not better."},
-    {kR, Slot::Greet, kShort, kPartyFull, "They have families. I cannot send them off for nothing."},
+    {kR, Slot::Greet, kShort, kPartyFull | kNoneLeft, "You came without enough rice. They can tell from the way the sack hangs."},
+    {kR, Slot::Greet, kShort | kNoFood, kPartyFull | kNoneLeft, "Steel will not do. Cloth will not do. A bowl does it."},
+    {kR, Slot::Greet, kNoneLeft, kLoyal, "Nobody else from here yet. Feed the ones who stayed, then ask me again."},
+    {kR, Slot::Greet, kNoneLeft | kLoyal, 0, "That is everyone who can walk and hold a spear. I counted twice."},
+    {kR, Slot::Greet, kHungry, 0, "They are hungry. It makes them quick to say yes and slow on a hill."},
+    {kR, Slot::Greet, kHungry | kDry, 0, "One of them asked if the rice comes before the fighting. I said it had better."},
+    {kR, Slot::Greet, kFed, 0, "They have eaten. Now they ask where you are going before they say yes. Be glad."},
+    {kR, Slot::Greet, kWorn, 0, "One might go. The rest look at the ground when I ask."},
+    {kR, Slot::Greet, kLoyal, 0, "They came to me this time. I had to make them stand in a line."},
+    {kR, Slot::Greet, kTheirs, 0, "Their people ask what you feed them. I say, the same as you eat. Is that true?"},
     {kR, Slot::Greet, kNight, 0, "They sleep in their sandals. You can have them now, if you must."},
     {kR, Slot::Greet, kSoon, 0, "That was quick. Did you lose them or find them?"},
     {kR, Slot::Greet, kLong, 0, "They stopped asking when you would come. Then they started again."},
@@ -258,7 +323,8 @@ inline constexpr Line kLines[] = {
     {kR, Slot::Greet, kTired, 0, "I know every door here now. I know which ones not to knock on."},
     {kR, Slot::Greet, kDry, 0, "Straw hats, straw sandals, one spear each. Try to look impressed."},
 
-    {kR, Slot::Hired, 0, 0, "Paid. The Supplies go to the family, not the fighter."},
+    {kR, Slot::Hired, 0, 0, "The rice goes to the family first. That was the bargain."},
+    {kR, Slot::Hired, kHungry, 0, "Half of that is eaten already. Give it until the bend in the road."},
     {kR, Slot::Hired, 0, 0, "Walk slowly past the houses. People will want to look."},
     {kR, Slot::Hired, 0, 0, "Learn the name before the first fight. Not after."},
     {kR, Slot::Hired, kDry, 0, "If this one runs, let it happen. They all come back here to me."},
@@ -277,6 +343,11 @@ inline constexpr Line kLines[] = {
     {kR, Slot::Folk, 0, 0, "The young ones want to ride. We have no horses. It saves me an argument."},
     {kR, Slot::Folk, 0, 0, "If they have small children, I say the list is full. The list is never full."},
     {kR, Slot::Folk, 0, 0, "They do not ask what you are. They ask if you win."},
+    {kR, Slot::Folk, 0, 0, "Some of them wore a straw hat and carried a sword once. They sold the sword."},
+    {kR, Slot::Folk, 0, 0, "The pay stopped and the ronin walked. Here the pay is a bowl. So far it has not stopped."},
+    {kR, Slot::Folk, 0, 0, "One came to me from a burned village, still carrying the ladle. I gave out a spear."},
+    {kR, Slot::Folk, 0, 0, "A bowl a day. That is the whole bargain. People with banners have offered less."},
+    {kR, Slot::Folk, kHungry, 0, "I do not ask if they are brave. I ask when they last ate. It is the better question."},
     {kR, Slot::Folk, kIzuhara, 0, "The divers make good fighters. They know how long they can wait."},
 
     {kR, Slot::Bye, 0, 0, "I will keep asking. Quietly."},
@@ -295,6 +366,7 @@ inline constexpr Line kLines[] = {
     {kS, Slot::Greet, kSoon, 0, "Again? It was sharp when you left."},
     {kS, Slot::Greet, kLong, 0, "I thought someone else had your blade by now. Let me see it."},
     {kS, Slot::Greet, kNight, 0, "Good hour for it. You can only read the colour of the steel in the dark."},
+    {kS, Slot::Greet, kHungry, 0, "My arms want a bowl before they want a hammer. I will do what I can."},
     {kS, Slot::Greet, kForge, 0, "The whole village smells of my trade now. Nobody has complained to me."},
     {kS, Slot::Greet, kTannery, 0, "They cure hides here. It is the only place I am not the worst smell."},
     {kS, Slot::Greet, kAgain, 0, "You brought it back whole. Most do not."},
@@ -332,6 +404,8 @@ inline constexpr Line kLines[] = {
     {kT, Slot::Greet, kHeldMany, 0, "{Held} of their camps on my roads. I walk at night and pay in sandals."},
     {kT, Slot::Greet, kHeldNone, 0, "The roads are open. I slept on the cart the whole way here."},
     {kT, Slot::Greet, kRegionFree, 0, "With {region} clear I can hear my own cart. It needs grease."},
+    {kT, Slot::Greet, kHungry, 0, "I brought pots to a place with nothing to put in them. I have done worse, but not lately."},
+    {kT, Slot::Greet, kFed, 0, "They are buying pots again. Nobody buys a pot to look at."},
     {kT, Slot::Greet, kNotRice, 0, "No {goods} on my shelf. They make it here. Ask the headman."},
     {kT, Slot::Greet, kParty, 0, "Your people have been picking things up. They have also been putting them back."},
     {kT, Slot::Greet, kAgain, 0, "Nothing here is new. Some of it is older."},
@@ -379,7 +453,7 @@ inline constexpr Line kLines[] = {
     // --- Failed: the game side could not carry it out, and nothing changed hands
     {kH, Slot::Failed, 0, 0, "The store is not how I left it. Ask me again."},
     {kH, Slot::Failed, 0, 0, "I gave you a number I cannot fill. Nothing has left the store."},
-    {kR, Slot::Failed, 0, 0, "Nobody at the gate. Keep your Supplies and try me again."},
+    {kR, Slot::Failed, 0, 0, "Nobody at the gate. Keep your rice and try me again."},
     {kR, Slot::Failed, 0, 0, "They changed their mind. It happens. You owe nothing."},
     {kS, Slot::Failed, 0, 0, "The fire is down. Give it a moment and ask again."},
     {kS, Slot::Failed, 0, 0, "Not now. The block is not ready for you."},

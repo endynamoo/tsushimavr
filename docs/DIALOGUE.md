@@ -5,7 +5,8 @@ The owner, 2026-12-18: "dialogue systems (traders, smiths, recruiters) to spend 
 (v2) are [DIALOGUE-VOICE-RESEARCH.md](DIALOGUE-VOICE-RESEARCH.md).
 
 **State (2026-12-22):** the rules, the words and the page are built and self-tested. **Nothing in the game
-uses them yet**: no hook, no switch file, nothing seen in a headset.
+opens a talk yet**: no hook, no switch file, nothing seen in a headset. What the talk is about is real: the stock,
+the Food and how the people live are the running economy's ([MORALE.md](MORALE.md)).
 
 | File | What it is |
 |---|---|
@@ -16,11 +17,12 @@ uses them yet**: no hook, no switch file, nothing seen in a headset.
 
 ## The graph
 
-One graph for the four roles; each answer is one word, four at most. An answer in **bold** asks the game side
+One graph for the four roles; each answer is one word, four at most besides Leave. An answer in **bold** asks the game side
 for something and moves on only when it was done.
 
 ```
 Headman    root --**Collect**--> paid --**News**--> news --**Mark**--> marked
+                 --**Feed**-----> fed --**Feed**--> fed ...
                  --**News**-----> news
                  --People-------> folk
 Recruiter  root --**Hire**--> hired --**Hire**--> hired ...
@@ -38,7 +40,8 @@ Everyone   Back to root, Leave to the end; a request refused --> failed (nothing
 
 - **Who is there:** the headman from Freed, the recruiter from Restored, the smith and the trader at Thriving
   (`RoleOpens`). `Open` returns false for a village the Mongols hold. During a raid they answer in one line.
-- **Greyed or not there:** an answer that could work later is greyed and says why ("Hire: 34 Supplies short").
+- **Greyed or not there:** an answer that could work later is greyed and says why ("Hire: 6 Food short", "Hire:
+  nobody else is willing yet"). Feed is there whenever the village could be fed, greyed with nothing to give.
   One that says what is already so (Mark, when it is marked) or that this build cannot do is left out.
 - **A second visit to the root** in one talk says "What else?", never another greeting.
 - **A raid in the middle** takes the page at once. A payment still out is answered as usual: refused, nothing
@@ -48,7 +51,8 @@ Everyone   Back to root, Leave to the end; a request refused --> failed (nothing
 ## Which line is said
 
 1. Only lines that are **true**: every bit in `need` holds, none in `bar`. A fact that is not known sets no bit,
-   so nobody guesses (raids -1: nobody mentions raids).
+   so nobody guesses (raids -1: nobody mentions raids). How they live (hungry, fed, foul water, no roof, worn,
+   loyal) is such a fact: the hungry and the fed do not say the same things.
 2. Not one **this person** said in the last 6 talks, and rather not one **anyone** said in the last 4.
 3. Of those, the one most **about now**: the first meeting, then a raid or a death since last time, then the
    particular (a full store, a camp near), then the usual (phase, region, temper). What this person has told
@@ -81,11 +85,12 @@ A changed text counts as a new line in the memory, so nothing needs a version.
 
 ## Prices: a proposal, all [guess]
 
-The plan left the trader open. `Prices` and `kGoods` in `Dialogue.h`:
+The plan left the trader open. `Prices` and `kGoods` in `Dialogue.h`; the hire price is `Morale.h`'s:
 
 | Rule | Value |
 |---|---|
-| Hire | 60 Supplies + 2 Bamboo (the plan's); a quarter off after a clear that lost nobody (Warband) |
+| Hire | **Food only** (the owner, 2026-12-22): 12, 10, 8 or 6 each by the village's morale; a quarter off after a clear that lost nobody (Warband). How many will come goes by morale too (1 to 4) |
+| Feed | up to 10 Food at a time, nothing asked back |
 | The shelf | 3 goods, changing every 2 h of play. Steel is always one; the others turn. Never what the village makes itself |
 | Bamboo | 3 for 15 Supplies |
 | Cloth, Linen, Ore, Leather | 2 for 20 |
@@ -113,6 +118,8 @@ Not built. In the order a talk needs them:
    | phase, name, timesLost | the territory book (`PhaseOf`) |
    | plan, waiting, perHour, full | `FillEconomy(stockMs, villages::PlanOf(...), fortresses freed, Plunder)` |
    | purse | the craft bank or the ledger, whichever pays |
+   | food, needs, mood, feedLot, foodEach, hiresLeft, fighters | `economy::PeopleOf` and `FoodCarried` (EconomyGame.h), through `FillFolk` |
+   | waitingFood, foodPerHour | `FillEconomy`, with the rest of the stock |
    | chapter, regionFree, trialOpen | `campaign::Update` |
    | heldNear, nearName, nearDir, nearM, nearFort | the raids' threat reach (`raids.txt threat`), nearest first |
    | raids | raids beaten **at this village** since it was freed: the book does not count these yet; leave -1 |
@@ -128,7 +135,8 @@ Not built. In the order a talk needs them:
    |---|---|---|
    | Collect | `economy::Collect` in one step with the book's stock, then pay it in | `got`: what was paid |
    | Trade | take `pay`, give `get`, both or neither | |
-   | Hire | take `pay`, spawn one follower (WP6); give it back if the spawn fails | |
+   | Feed | `FeedVillage(id, &given)` | `food`: what was given |
+   | Hire | `HireFrom(id, request.food)`, spawn one follower (WP6); `FighterGone` and `GiveFood` if the spawn fails | |
    | OpenSmith | open the Equipment page's smith view | ends the talk |
    | MarkCamp | mark `place` on the map and the War page | |
    | News | read the held places near again | |
@@ -157,7 +165,13 @@ page's own first draft; there was no Talk page before. Looking at that draft cha
 | The shelf said "20 Sup." | "for 20", and the lit one in full: "2 Leather for 20 Supplies. You have 0." |
 | Cloth and Linen were the same picture | Each its own |
 
+**How they live** stands under the answers at the headman and the recruiter: the mood in one word, then the four
+needs, each with an icon and a word (dimmed when missing). It is not shown in a raid or in a lost village.
+
+![A village just freed, nobody has eaten](menus/menu-talk-hungry.png)
+![After Feed](menus/menu-talk-fed.png)
+
 The words are the page's largest running text (0.86 degrees high, the other pages' lines 0.72). Not yet read in a
 headset. Pictures of every turn: `menus/menu-talk-*.png`. The four portraits, the header, and the bamboo, linen,
-leather, silk, silver and gold icons are painted by `tools/menu_art_bake.py`; its new `--add NAME` paints only the
+leather, silk, silver, gold, food, water, shelter, store and people icons are painted by `tools/menu_art_bake.py`; its new `--add NAME` paints only the
 named pictures and keeps the rest.

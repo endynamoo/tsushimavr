@@ -250,6 +250,14 @@ inline void DrawOld(dp::Canvas* c, const Machine& m, const Hand hands[2], bool p
         for (size_t i = 0; i < speech.size() && i < kSpeechRows; ++i, linesTop += kLineH) {
             c->Text(40, linesTop, FitText(speech[i], 2, right - 40), c->Pack(vm::kNote), 2, right);
         }
+        if (SideNotesFit(m.content())) {
+            c->Text(kSideX0, kSideNotesTop, m.content().sideTitle, c->Pack(vm::kNote), 3, kSideX1);
+            const auto& notes = m.content().sideNotes;
+            for (size_t i = 0; i < notes.size() && i < kSideNotesMost; ++i) {
+                c->Text(kSideX0, kSideNotesTop + kSideNoteTitleH + static_cast<int>(i) * kSideNoteH, notes[i].text,
+                        c->Pack(vm::kPaper), 2, kSideX1);
+            }
+        }
         for (size_t i = 0; i < shown; ++i) {
             c->Text(40, linesTop + static_cast<int>(i) * kLineH, FitText(lines[i], 2, right - 40), c->Pack(vm::kPaper), 2,
                     right);
@@ -312,6 +320,8 @@ inline uint64_t StateKey(const Machine& m, bool paused, const dp::Canvas* toast)
     const PageContent& c = m.content();
     k.Add(c.title).Add(static_cast<int64_t>(c.side));
     for (const std::string& l : c.lines) k.Add(l);
+    k.Add(c.sideTitle);
+    for (const SideNote& n : c.sideNotes) k.Add(n.icon).Add(n.text).Add(static_cast<int64_t>(n.tone));
     k.Add(static_cast<int64_t>(c.speech.size()));
     for (const std::string& l : c.speech) k.Add(l);
     k.Add(c.art).Add(static_cast<int64_t>(c.artFrame)).Add(c.artCaption).Add(c.artNote);
@@ -397,6 +407,7 @@ inline constexpr int kHeaderArtRight = 930;
 inline constexpr int kSceneX = 40, kSceneY = 382;
 // A plate (PageContent::art) on a side page: under the lines, above Back (540) or the status (506).
 inline constexpr int kPlateMost = 96, kPlateLeast = 56;
+inline constexpr dp::Rgba kSideBad{238, 128, 104, 255};  // a side note that is bad news
 inline constexpr int kLineIcon = 24;  // a line's picture
 inline constexpr int kTileMost = 64, kTileLeast = 40;  // a strip's tiles
 inline constexpr int kLineIconGap = 8;
@@ -560,6 +571,19 @@ inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused
                 mi::Words(c, x, base, content.artNote, mi::Face::Title, mm.titleCap, mm.navMinCap, right - x, mi::kGold);
             }
             if (!content.artSub.empty()) line(base + 14, content.artSub, right, mi::kDim, tx);
+        }
+        // How they are, under the rows: a word, then a picture and its words for each need.
+        if (SideNotesFit(content)) {
+            const int x0 = kSideX0 + 4;
+            mi::Words(c, x0, kSideNotesTop + mm.navCap, content.sideTitle, mi::Face::Title, mm.navCap, mm.navMinCap,
+                      kSideX1 - x0, mi::kGold);
+            for (size_t i = 0; i < content.sideNotes.size() && i < kSideNotesMost; ++i) {
+                const SideNote& n = content.sideNotes[i];
+                const int top = kSideNotesTop + kSideNoteTitleH + static_cast<int>(i) * kSideNoteH;
+                ma::Draw(c, art, n.icon, x0, top, kSideNoteIcon, kSideNoteIcon, n.tone >= 2 ? ma::kGrey : ma::kPlain);
+                line(top + (kSideNoteIcon - mm.lineCap) / 2, n.text, kSideX1,
+                     n.tone >= 2 ? kSideBad : n.tone == 1 ? mi::kGold : mi::kPaper, x0 + kSideNoteIcon + 10);
+            }
         }
         // The words someone says: larger than the lines, on their own (no picture beside them).
         for (size_t i = 0; plan.speechTop && i < content.speech.size() && i < kSpeechRows; ++i) {

@@ -14,6 +14,7 @@
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 #include "game/GameMenuGame.h"
+#include "game/EconomyGame.h"
 #include "game/GearGame.h"
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
@@ -280,6 +281,7 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
     in.forge = in.gearOn && gear::PerksOn();
     in.purseKnown = in.gearOn && gear::MenuPurse(&in.purse, &in.bank);
     in.gearCap = gear::GearCap();
+    in.food = tsv::economy::FoodCarried();
     return in;
 }
 

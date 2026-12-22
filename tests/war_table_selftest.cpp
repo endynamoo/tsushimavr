@@ -320,15 +320,17 @@ void TestPage() {
         // Their lines: first under the title, one more line on the page, the raided place still listed.
         xi.extraLines = {{"Chapter 1: Izuhara. 3 of 6 places free. Gear cap 120.", "map"},
                          {"Azamo: 34 Supplies waiting", "supplies"},
+                         {"Azamo: Wary. Water cloudy", "folk"},
                          {"one too many", ""}};
         for (const bool dev : {false, true}) {
             for (const bool journal : {false, true}) {
                 xi.fortDev = dev;
                 xi.journal.on = journal;
                 const im::PageContent lm = MapPage(xi);
-                Check("map: the other parts' lines first, two at most",
+                Check("map: the other parts' lines first, three at most",
                       lm.lines[0] == xi.extraLines[0].text && lm.lines[1] == xi.extraLines[1].text &&
-                          lm.lineIcons[0] == "map" && lm.lineIcons[1] == "supplies" && lm.lines[2].rfind("Mongols:", 0) == 0);
+                          lm.lineIcons[0] == "map" && lm.lineIcons[1] == "supplies" && lm.lines[2] == xi.extraLines[2].text &&
+                          lm.lineIcons[2] == "folk" && lm.lines[3].rfind("Mongols:", 0) == 0);
                 Check("map: with them the page is as long as the panel draws",
                       lm.lines.size() == kMapLinesMost && lm.lines.size() <= static_cast<size_t>(im::kMaxLines) &&
                           lm.lines.back() == kLegend);

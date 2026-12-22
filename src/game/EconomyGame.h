@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+
+#include "game/Morale.h"
 
 namespace tsv::feature {
 class Feature;
@@ -24,6 +27,25 @@ void ReadSwitch(const std::wstring& dir);
 
 // Every image of the main view, the game's thread, after the territory book's loop.
 void NoteImage(bool gameplay, bool menu);
+
+// --- The villages' people (Morale.h, docs/MORALE.md) and the Food carried ---------------------------
+//
+// Kept beside each of the book's files (<slot>.folk), so a load takes both back together.
+//
+// The Food the player carries; -1 with the economy off. Any thread.
+int FoodCarried();
+// Food given to village `id` by the onryō standing in it (the headman's Feed; the War page has its own
+// row). "" when it was (`given`: how much), else why not. The game's thread.
+std::string FeedVillage(uint64_t id, int* given);
+// How a village's people are, as of the last step; false when it is not the onryō's, or morale is off.
+// Any thread. (Dialogue.h FillFolk takes both.)
+bool PeopleOf(uint64_t id, morale::Folk* folk, morale::Sight* sight);
+// WP6's side of a hire: the Food taken and one fighter counted at the village (one mouth more), both or
+// neither: ask before spawning, and FighterGone if the spawn fails, the fighter dies or is sent home
+// (a failed spawn's Food is WP6's to give back with GiveFood). The game's thread.
+bool HireFrom(uint64_t id, int price);
+void FighterGone(uint64_t id);
+void GiveFood(int n);
 
 // The feature table's row (src/feature/Features.cpp).
 feature::Feature& TableRow();

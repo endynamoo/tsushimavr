@@ -348,7 +348,23 @@ void TalkShots(const std::string& dir, const char* prefix) {
         f.nearM = 926;
         f.nearFort = 2;
         f.party = 1;
+        f.food = 14;
         return f;
+    };
+    // How its people are (docs/MORALE.md).
+    const auto people = [](dl::Facts* f, int morale, int larder, int fighters, bool foul, uint64_t stockMs) {
+        tsv::morale::Folk folk;
+        folk.moraleMs = static_cast<int64_t>(morale) * static_cast<int64_t>(tsv::economy::kHourMs);
+        folk.larderMs = static_cast<int64_t>(larder) * static_cast<int64_t>(tsv::economy::kHourMs);
+        folk.fighters = fighters;
+        if (foul) tsv::morale::Fouled(&folk);
+        tsv::morale::Sight s;
+        s.phase = f->phase;
+        s.restore = f->phase == tsv::territory::Phase::Thriving ? 3 : f->phase == tsv::territory::Phase::Restored ? 2 : 0;
+        s.stockMs = stockMs;
+        s.ratePermille = tsv::economy::RatePermille(f->phase, 0);
+        s.trade = f->plan.trade;
+        dl::FillFolk(f, folk, s, f->food);
     };
     using tsv::economy::Trade;
     using tsv::territory::Phase;
@@ -360,12 +376,15 @@ void TalkShots(const std::string& dir, const char* prefix) {
         dl::Conversation c;
         dl::Facts f = village(dl::Role::Headman, Phase::Restored, Trade::Weavers);
         m.Of(dl::SpeakerKey(f))->visits = 2;  // met before, the raids since
+        people(&f, 62, 9, 1, true, tsv::economy::kHourMs);
         c.Open(f, &m);
         shoot("talk-headman", c.view(), f, 0);
         c.Choose("collect", &r);
         ok.got = r.get;
+        ok.food = r.foodGet;
         for (int i = 0; i < tsv::gear::kMaterials; ++i) f.purse.have[i] += r.get.n[i];
         f.waiting = {};
+        people(&f, 62, 9, 1, true, 0);
         c.Update(f);
         c.Resolve(r.seq, ok);
         shoot("talk-paid", c.view(), f, 0);
@@ -386,12 +405,36 @@ void TalkShots(const std::string& dir, const char* prefix) {
         f.trialOpen = true;
         f.trialId = 0x99;
         f.trial = "Kaneda";
-        f.purse.have[0] = 26;
+        f.food = 6;
+        people(&f, 30, 0, 2, false, 0);
+        f.fighters = 0;
+        f.hiresLeft = 1;
         c.Open(f, &m);
         shoot("talk-recruiter-short", c.view(), f, 1);
-        f.purse.have[0] = 340;
-        c.Update(f);
+        f.food = 34;
+        people(&f, 86, 14, 1, false, tsv::economy::kHourMs);
+        dl::Memory other;
+        c.Open(f, &other);
         shoot("talk-recruiter", c.view(), f, 0);
+    }
+    {
+        // A village just freed: nobody has eaten; then the player gives what there is.
+        dl::Memory m;
+        dl::Conversation c;
+        dl::Facts f = village(dl::Role::Headman, Phase::Freed, Trade::Mine);
+        f.raids = 0;
+        f.heldNear = 1;
+        m.Of(dl::SpeakerKey(f))->visits = 1;
+        people(&f, 38, 0, 0, true, tsv::economy::kHourMs / 8);
+        c.Open(f, &m);
+        shoot("talk-hungry", c.view(), f, 1);
+        c.Choose("feed", &r);
+        ok.food = r.food;
+        f.food -= r.food;
+        people(&f, 38, r.food, 0, true, tsv::economy::kHourMs / 8);
+        c.Update(f);
+        c.Resolve(r.seq, ok);
+        shoot("talk-fed", c.view(), f, 0);
     }
     {
         dl::Memory m;
@@ -485,6 +528,7 @@ void QualityShots(const std::string& dir, const char* prefix) {
         st.view = eq::View::Ammo;
         shoot("equipment-gadgets", ig::kPageEquipment, eq::Build(st, in), 0);
         st.view = eq::View::Materials;
+        in.food = 14;
         shoot("equipment-materials", ig::kPageEquipment, eq::Build(st, in), 0);
         st.view = eq::View::Game;
         shoot("equipment-gear", ig::kPageEquipment, eq::Build(st, in), 0);
@@ -519,8 +563,10 @@ void QualityShots(const std::string& dir, const char* prefix) {
     }
     war.you.known = true;
     war.extraLines = {{"Chapter 1: Izuhara. 3 of 6 places free. Gear cap 120.", ""},
-                      {"Ride to Komatsu, 1.2 km north: 40 items", "supplies"}};
+                      {"Azamo: 36 Supplies, 12 Food waiting", "supplies"},
+                      {"Azamo: Hungry. Food none, water cloudy", "folk"}};
     war.extraRows.push_back({"economy:collect", "Collect", true, false, false, false, "", "supplies"});
+    war.extraRows.push_back({"economy:feed", "Feed", true, false, false, false, "", "food", "14"});
     war.journal.quests = {MakeQuest(1, tsv::quests::Kind::Raid, "Komatsu Forge", 0, tsv::quests::State::Active, 30000, 40000)};
     shoot("war", ig::kPageWar, tsv::war::MapPage(war), 0);
     shoot("war-loadouts", ig::kPageWar, tsv::war::LoadoutPage(war), 0);
@@ -854,9 +900,11 @@ void Rows() {
         const int whole = ig::kMapX0 - 16 - 40;  // the chapter's has no picture
         for (const char* l : {"Chapter 1: Izuhara. 12 of 14 places free, 2 retaken. Gear cap 120.",
                               "Chapter 4: the Khan. Every region free. Gear cap 120.",
-                              "Ride to Komatsu Forge, 12.4 km north-east: 1134 items",
-                              "Defend Komatsu first: 135 Supplies, 13 Cloth, 13 Linen",
-                              "Komatsu: 135 Supplies, 13 Cloth, 13 Linen waiting, full"}) {
+                              "Ride to Komatsu Forge, 900 m north-east: 6 items, 9 Food",  // 56 letters: the most (kRideChars)
+                              "Ride to Komatsu Forge, north-east: 161 items, 54 Food",
+                              "Defend Komatsu first: 30 Supplies, 6 Leather, 2 Food",
+                              "Komatsu Forge: 161 items, 54 Food waiting, full",
+                              "Komatsu Forge: Hungry. Supplies none, shelter patched"}) {
             const int width = l[0] == 'C' ? whole : whole - ig::kLineIcon - ig::kLineIconGap;
             const int w = mi::Width(mi::Face::Body, l, mm.lineMinCap);
             if (w > width) std::printf("  %d px of %d: \"%s\"\n", w, width, l);

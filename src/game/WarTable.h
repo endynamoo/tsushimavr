@@ -65,17 +65,18 @@ struct TableIn {
     // WP4), before Loadouts.
     std::vector<im::PageRow> extraRows;
     // And their lines, first under the title: the campaign's chapter, then what the village near you has
-    // waiting (kExtraLines at most).
+    // waiting, then how its people are (kExtraLines at most).
     std::vector<MapLine> extraLines;
 };
 
 // The map view's lines: kMapLines, so its two rows sit under the map's box. The last is the
 // map's legend (kLegend).
 inline constexpr size_t kMapLines = 9;
-// With lines of other packages the page is one longer (all the panel draws, InGameMenu.h kMaxLines), so
-// the places under threat keep theirs.
+// With lines of other packages the page is one longer (all the panel draws, InGameMenu.h kMaxLines), and
+// with all three of them the Loadout line gives its place (its own page says what is worn), so the places
+// under threat keep theirs.
 inline constexpr size_t kMapLinesMost = im::kMaxLines;
-inline constexpr size_t kExtraLines = 2;
+inline constexpr size_t kExtraLines = 3;
 // The rows that fit under either (tight, two columns: InGameMenu.h RowsLayout).
 inline constexpr size_t kMapRows = 4;
 inline constexpr const char* kLegend = "N up  big=town  white=you  green=free  red=held";
@@ -232,8 +233,10 @@ inline im::PageContent MapPage(const TableIn& in) {
         page.lines.push_back(b);
     }
     icon("fortify");
-    page.lines.push_back(std::string("Loadout: ") + ClassTitle(in.worn) + (in.sw.buffs ? "" : " (no_buffs)"));
-    icon("loadouts");
+    if (in.extraLines.size() < kExtraLines) {
+        page.lines.push_back(std::string("Loadout: ") + ClassTitle(in.worn) + (in.sw.buffs ? "" : " (no_buffs)"));
+        icon("loadouts");
+    }
     if (t.known == 0) {
         page.lines.push_back("No places known yet: freeing camps");
         icon("map");
@@ -281,9 +284,9 @@ inline im::PageContent MapPage(const TableIn& in) {
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
     if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here
-    // Five rows (the two test rows with Collect) would leave the last one off the page, and that is a
-    // player's: the test row Fortify gives way.
-    if (page.rows.size() > kMapRows && in.fortDev && page.rows.front().id == "fort:level") page.rows.erase(page.rows.begin());
+    // More rows than fit (the two test rows with Collect, and Feed while the onryō is at a village) would
+    // leave the last off the page, and that is a player's: the test rows give way, Fortify first.
+    while (page.rows.size() > kMapRows && page.rows.front().id.rfind("fort:", 0) == 0) page.rows.erase(page.rows.begin());
     page.dots = Dots(in.places, in.you);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;
