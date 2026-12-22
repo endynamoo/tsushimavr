@@ -781,27 +781,81 @@ int main(int argc, char** argv) {
                                              SoundsAfterBodyChange(Body::Heroine, Body::Hero, kSoundsHunter) == kSoundsHunter);
     Check("voice: none chosen on her stays none", SoundsAfterBodyChange(Body::Heroine, Body::Heroine, kSoundsNone) == kSoundsNone);
     {
-        // The owner, 2026-12-18: choosing the Woman gives the Hunter's voice whatever was chosen; the
-        // player may change it after; the Man again gives back the pick from before her.
-        SoundsMemory m;
-        Check("voice: choosing her gives the Hunter's over a class (Assassin)",
-              SoundsAfterChoice(true, 4, &m) == kSoundsHunter && m.before == 4 && m.given == kSoundsHunter);
-        Check("voice: the Man again gives back the class from before her",
-              SoundsAfterChoice(false, kSoundsHunter, &m) == 4 && m.before == -1 && m.given == -1);
-        SoundsMemory n;
-        SoundsAfterChoice(true, kSoundsNone, &n);
-        Check("voice: a pick changed after her stays with the Man (Ronin)", SoundsAfterChoice(false, 3, &n) == 3);
-        SoundsMemory o;
-        Check("voice: choosing her over none gives the Hunter's too", SoundsAfterChoice(true, kSoundsNone, &o) == kSoundsHunter);
-        Check("voice: the Man again gives back none", SoundsAfterChoice(false, kSoundsHunter, &o) == kSoundsNone);
-        SoundsMemory p;
-        Check("voice: the Man with nothing remembered (another run) keeps the pick",
-              SoundsAfterChoice(false, kSoundsHunter, &p) == kSoundsHunter && SoundsAfterChoice(false, 1, &p) == 1);
-        SoundsMemory q;
-        SoundsAfterChoice(true, 1, &q);
-        SoundsAfterChoice(false, kSoundsHunter, &q);
-        Check("voice: once per choice: her, him, her again remembers the new pick",
-              SoundsAfterChoice(true, 1, &q) == kSoundsHunter && q.before == 1);
+        // Each body its own look and voice (HeroineLooks.h MoveToBody, Saved::other).
+        const auto set = [](creator::Look* l, Row r, const char* key) {
+            const int at = creator::ClassOption(*l, r, key);
+            l->pick[static_cast<int>(r)] = at;
+            return at > 0;
+        };
+        creator::Saved s;
+        s.current.want = "heroine";
+        s.current.cls = "kagero";
+        Check("bodies: his look set", set(&s.current, Row::Hair, "kitsune") && set(&s.current, Row::Look, "assassin") &&
+                                          set(&s.current, Row::Mask, "kitsune") && set(&s.current, Row::Sounds, "assassin"));
+        const creator::Look his = s.current;
+        bool known = true;
+        Check("bodies: the first time hers", MoveToBody(&s, Body::Heroine, true, &known) && !known && s.hasOther &&
+                                                 s.other == his && s.current.body == "heroine");
+        Check("bodies: the Hunter's voice over a class (the owner's rule)", s.current.at(Row::Sounds) == kSoundsHunter);
+        Check("bodies: the class and its own set on her", s.current.cls == "kagero" &&
+                                                              s.current.at(Row::Look) == HerOptionIndex(Row::Look, "samurai_ink"));
+        Check("bodies: a hair she has not is the game's", s.current.at(Row::Hair) == 0);
+        Check("bodies: the body chosen stays", s.current.want == "heroine");
+        Check("bodies: the same body again does nothing", !MoveToBody(&s, Body::Heroine, true));
+        Check("bodies: her look set", set(&s.current, Row::Hair, "hair_7") && set(&s.current, Row::Beard, "brows_6") &&
+                                          set(&s.current, Row::Look, "samurai_blood"));
+        const creator::Look hers = s.current;
+        // Every start passed through his model once (bout 408, 19:10:15): both looks come back whole.
+        Check("bodies: a start through his model brings his look back",
+              MoveToBody(&s, Body::Hero, true, &known) && known && s.current == his);
+        Check("bodies: and hers after it, hair and brows too",
+              MoveToBody(&s, Body::Heroine, true, &known) && known && s.current == hers);
+        // Through the file, current and slot.
+        creator::SlotWritten(&s, "auto.sav");
+        creator::Saved back;
+        std::string error;
+        int skipped = 0;
+        Check("bodies: the file keeps both", creator::FromJson(creator::ToJson(s), &back, &error, &skipped) && skipped == 0 &&
+                                                 back.current == hers && back.hasOther && back.other == his &&
+                                                 back.slots.size() == 1 && creator::SameAs(back, back.slots[0]));
+        Check("bodies: a slot unchanged writes nothing", !creator::SlotWritten(&back, "auto.sav"));
+        creator::Saved fresh;
+        Check("bodies: a slot read brings both", creator::SlotRead(&back, "auto.sav") == false &&
+                                                     (fresh.slots = back.slots, creator::SlotRead(&fresh, "auto.sav")) &&
+                                                     fresh.current == hers && fresh.hasOther && fresh.other == his);
+        creator::Saved wrong;
+        Check("bodies: an \"other\" of the same body is left out",
+              creator::FromJson("{ \"version\": 1, \"current\": { \"body\": \"hero\", \"other\": { \"body\": \"hero\" } } }",
+                                &wrong, &error, &skipped) && !wrong.hasOther && skipped == 1);
+        // A voice picked on her stays hers; his stays his.
+        s.current.pick[static_cast<int>(Row::Sounds)] = 3;
+        MoveToBody(&s, Body::Hero, true);
+        Check("bodies: his voice from before her", s.current.at(Row::Sounds) == 4);
+        // A class picked on him meanwhile: her set follows it only where the old class had put it.
+        creator::PickClass(&s.current, classes::Class::Yaiba, true);
+        MoveToBody(&s, Body::Heroine, true);
+        Check("bodies: a voice and a look of her own stay through a class change",
+              s.current.cls == "yaiba" && s.current.at(Row::Sounds) == 3 &&
+                  s.current.at(Row::Look) == HerOptionIndex(Row::Look, "samurai_blood"));
+        creator::PickClass(&s.current, classes::Class::Raika, true);
+        Check("bodies: a class picked on her keeps a woman's voice", FemaleVoice(s.current.at(Row::Sounds)));
+        creator::PickClass(&s.current, classes::Class::Yaiba, true);
+        Check("bodies: Yaiba on her too (bout 407 gave the Samurai's)", FemaleVoice(s.current.at(Row::Sounds)));
+        MoveToBody(&s, Body::Hero, true);
+        creator::PickClass(&s.current, classes::Class::Kannagi, true);
+        MoveToBody(&s, Body::Heroine, true);
+        Check("bodies: the class's set follows the class", s.current.at(Row::Look) == HerOptionIndex(Row::Look, "guardian"));
+        // A save from before: only hers, the Hunter's voice it was given.
+        creator::Saved old;
+        old.current.body = "heroine";
+        old.current.pick[static_cast<int>(Row::Sounds)] = kSoundsHunter;
+        creator::Saved oldClass = old;
+        oldClass.current.cls = "yaiba";
+        MoveToBody(&old, Body::Hero, true);
+        MoveToBody(&oldClass, Body::Hero, true);
+        Check("bodies: an old save's Man is not left with her voice",
+              old.current.at(Row::Sounds) == kSoundsNone &&
+                  oldClass.current.at(Row::Sounds) == creator::ClassOption(oldClass.current, Row::Sounds, "samurai"));
     }
     {
         bool all = true;

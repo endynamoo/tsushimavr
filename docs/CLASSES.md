@@ -190,7 +190,7 @@ where it has.
   nothing more to give.`; no tree: `Every art is yours already: nothing to give.` The percentages
   are `classes.txt`'s cost and power; `other` above 1 adds `Other schools' jutsu: 25% more Ki.`
 - **The look and voice:** a click sets the Look row to the class's set and the Sounds row to its
-  voice (`classes.txt look off`: the class alone). Reset (the looks') keeps the class; a body change
+  voice; on the heroine's body the voice stays a woman's, the Hunter's (`classes.txt look off`: the class alone). Reset (the looks') keeps the class; a body change
   keeps it.
 - **The save:** in `tsushimavr_look.json`, beside the look: `"class": "yaiba"` in `current` and in
   each slot's record (still version 1; an older build ignores the key). So a class follows the save

@@ -16,6 +16,7 @@
 #include "game/InGameMenu.h"
 #include "game/MenuArt.h"
 #include "game/SamuraiCreator.h"
+#include "game/SpiritCreator.h"
 
 namespace {
 
@@ -270,8 +271,19 @@ void Page() {
         if (r.id == cr::kClassRow) cls = &r;
     }
     Check("page: the Class row", cls && cls->label == "Class: Raika" && cls->icon == "school_elements");
-    Check("page: second, after Head", p.rows.size() >= 2 && p.rows[1].id == cr::kClassRow);
-    Check("page: rows fit", p.rows.size() + 1 <= static_cast<size_t>(tsv::ingamemenu::kSideRows));  // + Rise
+    Check("page: third, after Body and Head", p.rows.size() >= 3 && p.rows[0].id == cr::kBodyRow &&
+                                                  p.rows[2].id == cr::kClassRow);
+    Check("page: rows fit", p.rows.size() <= static_cast<size_t>(tsv::ingamemenu::kSideRows));
+    {
+        // The column is full with Body on it (2026-12-22): at the spirit start Rise takes the last place,
+        // and the only row that gives way is Reset (nothing to reset on a samurai being made).
+        tsv::ingamemenu::PageContent rise = p;
+        tsv::spiritcreator::Decorate(&rise);
+        const size_t most = static_cast<size_t>(tsv::ingamemenu::kSideRows);
+        Check("page: at the spirit start only Reset gives way to Rise",
+              rise.rows.size() == most + 1 && rise.rows[most - 1].id == tsv::spiritcreator::kRiseRow &&
+                  rise.rows[most].id == cr::kResetRow);
+    }
     bool line = false;
     for (const std::string& s : p.lines) line |= s.find("Class: Raika") == 0;
     Check("page: the Class line", line);

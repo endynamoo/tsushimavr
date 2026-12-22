@@ -346,6 +346,26 @@ void RigMapChecks() {
         Check("names: a repeat is not a rig", !rigmap::NamesLookValid(bad.data(), rigmap::kJin));
         Check("names: none is not a rig", !rigmap::NamesLookValid(nullptr, 0));
     }
+    {
+        // tsushimavr_rig.txt: his names kept between starts.
+        const std::vector<uint64_t> his(r.his.begin(), r.his.end());
+        const uint64_t exe = 0x6630C1D402A50000ull;
+        const std::string text = rigmap::RigFileText(his, exe);
+        std::vector<uint64_t> got;
+        const char* why = "";
+        Check("rig file: read back", rigmap::RigFileRead(text, exe, &got, &why) && got == his);
+        Check("rig file: another build's is not used", !rigmap::RigFileRead(text, exe + 1, &got, &why) && got.empty() && *why);
+        std::string cut = text.substr(0, text.size() / 2);
+        Check("rig file: cut short", !rigmap::RigFileRead(cut, exe, &got, &why));
+        std::string changed = text;
+        changed[text.size() / 2] = changed[text.size() / 2] == '1' ? '2' : '1';
+        Check("rig file: changed", !rigmap::RigFileRead(changed, exe, &got, &why));
+        Check("rig file: empty or something else", !rigmap::RigFileRead("", exe, &got, &why) &&
+                                                       !rigmap::RigFileRead("hello", exe, &got, &why));
+        std::vector<uint64_t> twice = his;
+        twice[5] = twice[6];
+        Check("rig file: names that are not a rig's", !rigmap::RigFileRead(rigmap::RigFileText(twice, exe), exe, &got, &why));
+    }
     Check("map: her R hand at his number", m.fromJin[561] == 582 && m.toJin[582] == 561);
     Check("map: her face follows her head", m.follows[17] == 16 && m.follows[84] == 16 && m.follows[16] == -1);
     Check("map: his own stand-ins are shared joints", m.fromJin[m.standIn[20]] >= 0 && m.standIn[18] == 18);

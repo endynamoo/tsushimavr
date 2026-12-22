@@ -356,7 +356,7 @@ the game: every look below is a guess from the names until stage 2's group log.
   would miss 11: her face, 6 brows, the hairband, 3 blindfolds); the eye offset on her is the
   player's `eye_offset.txt` plus (-1.04, -2.14); the auto calibration's eye height 167.5; the
   head's joint block 15..530; the camera's head joint 16.
-- **Her voice**: the Sounds row defaults to the Hunter's (`yuna`) when the body becomes hers and
+- **Her voice** (since 2026-12-22 each body keeps its own: section 8.2): the Sounds row defaults to the Hunter's (`yuna`) when the body becomes hers and
   the row is on none (a none chosen later stays); every class stays offered; the page names the
   class, never a gender. **Masako**: creator.txt `masako_probe` logs, once a line, whether
   `<line>~masako` resolves for 17 effort lines (the 9 the Hunter's voice answered, the 8 that
@@ -438,6 +438,98 @@ and the binary search (ours and the game's FindGroup `+0x58D4E0`, the same searc
 left piece's empty row. The left piece is part 736 of the costume's 736..820 (the right 737, 1294
 triangles each), so AddGroup on the costume shows it. The line now reads the twin with the parts
 ("(its twin row)").
+
+## 8. Choosing her: one choice, one change (`feat/woman-flow`, 2026-12-22; untested in the headset)
+
+v0.4.0's README: "The woman samurai works, but choosing her will be more streamlined next week."
+
+### 8.1 What choosing her took before [live: the logs of 2026-12-18]
+
+**A. A start with the Woman saved** (bouts 398, 403, 405, 406, 407, 409: every start):
+
+| # | Step | Log | Verdict |
+|---|---|---|---|
+| 1 | The first hero of the start is the Man | 403 17:54:59.476 `BODY REFUSED: the heroine's model NOT given (the hero's own rig not seen yet in this run ...)`; before it `rigmap: ... does not read as his rig (... -1 joints)` | **extra**: her rig is mapped by his joint names, never read early |
+| 2 | Her look is moved onto his lists, and saved | 408 19:10:15.521 `BODY CHANGE (the model worn): ... hair game, beard game ... (was hair hair_7, brows brows_6 ...)` | **her hair and brows lost at every start** |
+| 3 | The bridge asks the game's autosave after 2 s | 403 17:55:08.285 `SWAP to the Woman: calm 2.0 s; the game's autosave asked` | a second dark load |
+| 4 | The Samurai page opens over it (the spirit start's page, or the player's); the menu's pause keeps the game from saving | 403 17:55:14.290, 406 18:26:15.021, 407 18:31:02.556, 409 19:17:10.209 `REFUSED: the game did not write auto.sav in 6 s` | **silently ignored**: the row says Woman, the Man is worn, nothing tries again |
+| 5 | The row clicked twice (Man, Woman), the menu closed by hand | 403 17:55:16.084 and .761, then `SWAPPED` at 17:55:25.401; 407 and 409 the same | **extra**; in 406 it was not done: the Man all session, with her voice |
+
+**B. An existing save, from the Samurai page:** Samurai, then Head (**a page deeper**), then Body; the
+voice changes at the click, on the Man (**half applied**); close the menu by hand; 2 s, the dark load
+(about 3 s: 403, 407, 409); open the menu again for her hair and look (**a second trip**). Her first
+look keeps only the keys both bodies have, and **his own look is lost** (403 17:55:25.773: `was hair
+kitsune, beard hidden, look assassin_fire`).
+
+**C. A new save through the spirit start:** the page's Woman closed nothing, Rise closed the menu and
+the wake smoke played, then the screen went dark for the swap [code read: no log has a real spirit
+start with this page; `test` opened it in all of the above].
+
+**D. Back to the Man:** as B; hair, beard and armour gone, and her voice stayed on him unless it was
+the same run.
+
+**E. A class picked on her** gave her a man's voice (407 18:33:18.604 `CLASS: Yaiba (the look Samurai
+Blood, the voice Samurai; ...) ... (body heroine)`).
+
+Death, a loaded save and fast travel already gave the body chosen (the model pick `+0x79C140`; 407
+18:35:40, 409 19:19:23).
+
+### 8.2 Now
+
+**One click on Body** (Man / Woman), first on the Samurai page's first view (and still on the Head
+view). The page stays 1.2 s (time to click back), closes, the screen goes dark for the game's own
+respawn, and **the page opens again on the new body**. The engine gives a model only to a new hero
+(research 13.1), so the dark load itself cannot be avoided.
+
+| State (`BodyBridge.h`) | The page says (first line) |
+|---|---|
+| asked | "Woman: a moment of dark, then back here."; or what is in the way: "once the fight is over.", "once you are off the horse.", "once you are back on your feet.", "when this menu closes.", "the game is still loading that body." |
+| loading | "Woman: changing now." |
+| applied | nothing |
+| held | "Woman: can't save here. At the next load."; "the game said no. Click again."; "that did not work. Click again."; "not in this version of the game." |
+
+- **Interrupted is not refused:** a menu, a death, a cutscene or another load between the click and
+  the load puts the change back to waiting; it goes on by itself. A save the game does not write is
+  asked twice, then held; a load or a death gives the body anyway. A model pick that says no is held
+  at once (each try is a dark screen).
+- **Body, look, voice, hands and class outfit change together, when the body does.** Nothing changes at the
+  click. (The hands and arms are part of each look's groups, and the VR body's joints follow the rig.)
+- **Each body keeps its own look and voice** (`"other"` in tsushimavr_look.json, per save slot;
+  `HeroineLooks.h MoveToBody`). The first time a body is worn its look comes from the other's by key;
+  hers starts with the Hunter's voice. An option that body does not have is the game's own.
+- **A class on her** sets her set and the Hunter's voice; the Sounds row still offers all four.
+- **The first hero of a start can be hers:** the mod keeps his rig's name hashes in
+  `tsushimavr_rig.txt` (made on the player's machine, with the exe's stamp; not shipped, not needed).
+  A start that ended before a hero was in the world is not repeated: the next one goes the old way.
+- **The spirit start's page** stays open over the change: the wake smoke waits, Rise after it.
+- A death right after the click keeps the choice (it is written into auto.sav's record at the click).
+- A save loaded by the player meanwhile is never moved to the old spot.
+
+### 8.3 What to look for in the log
+
+```
+creator: row "body:next": Body: Woman (worn now: Man)
+creator: body bridge: ASKED: the Woman chosen, the Man worn: ...
+creator: body bridge: the Samurai page closes for the swap, and opens again after it
+creator: body bridge: SWAP to the Woman (try 1): calm 0.6 s; the game's autosave asked (...)
+creator: body bridge: LOADING: the look is kept with auto.sav: ...
+creator: body bridge: APPLIED: the Woman worn after 3.0 s (...)
+creator: BODY CHANGE (...): the Woman worn, its own look brought back: ...; the voice Hunter (`yuna`); kept for the other body: ...
+creator: body bridge: the Samurai page opens again
+rigmap: his rig's names kept in tsushimavr_rig.txt: the next start's first hero can be the Woman
+rigmap: his rig's 655 names read from tsushimavr_rig.txt (...)      <- the next start, then BODY: ... given instead
+```
+
+`INTERRUPTED`, `NOT YET` and `HELD` name what stopped it.
+
+### 8.4 Not known until the headset
+
+- Whether the game allows its autosave on the spirit start's shore, and what the shore looks like
+  after that load.
+- Whether her model is registered at the very first pick of a start (else `BODY REFUSED: ... not loaded`
+  and the bridge swaps as before), and whether anything else wants the Man first.
+- Whether 0.6 s after the menu closes is enough for the game to write (the logs wrote 27 to 59 ms
+  after an ask at 2 s); a miss is asked again.
 
 ## Addresses and offsets (build v1053.9.1110.1020)
 

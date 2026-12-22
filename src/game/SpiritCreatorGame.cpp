@@ -11,6 +11,7 @@
 #include "feature/Feature.h"
 #include "game/DeadSamuraiGame.h"
 #include "game/InGameMenuGame.h"
+#include "game/SamuraiCreatorGame.h"
 #include "game/SpiritCreator.h"
 #include "game/StoryStampGame.h"
 
@@ -111,6 +112,7 @@ void ReadSwitch(const std::wstring& dir) {
     s.panelShown = ingamemenu::Shown();
     s.pageShown = ingamemenu::PageShown(ingamemenu::kPageSamurai);
     s.pause = ingamemenu::Current().pause;
+    s.bodySwap = creator::BodyChanging();
     Act a;
     Edges e;
     {

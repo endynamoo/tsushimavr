@@ -88,6 +88,8 @@ $names = @(
     'tsushimavr_skills.json', 'tsushimavr_skills.json.bak', 'tsushimavr_skills.json.bad', 'tsushimavr_skills.json.tmp', 'tsushimavr_skills.json.bak.tmp', 'tsushimavr_skills.json.bad.tmp',
     # creator.txt's look, the samurai creator's (game/SamuraiCreator.h): the same three
     'tsushimavr_look.json', 'tsushimavr_look.json.tmp', 'tsushimavr_look.json.bad',
+    # the rig's joint names kept between starts, for the body chosen (game/RigMap.h kRigFileName)
+    'tsushimavr_rig.txt', 'tsushimavr_rig.txt.tmp', 'tsushimavr_rig.try',
     # where the game's saves are (game/ModSave.h): the switch only; the saves in 'TsushimaVR Save' stay (below)
     'save.txt', 'tutorials.txt', 'progression.txt', 'item_banner.txt', 'items.txt',
     # the mod's pipelines it leaves out (after a crash in the driver's shader compiler, or by hand)

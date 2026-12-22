@@ -26,6 +26,8 @@ beyond what the cited pages already hold. Player text: "the onryō", "your samur
    per slot. A line "Create your samurai, then Rise." and a **Rise** row are added to the page while
    the moment is open; Rise (or closing the menu any other way) ends it. The spirit's wake smoke
    (the Legends spawn-in on the shore) waits for Rise, so the onryō rises when the samurai is made.
+   A Man / Woman choice closes the page for a dark load and opens it again; the moment stays open over
+   it (2026-12-22, untested; FEMALE-SAMURAI.md 8).
 2. **The dead samurai** (the old Jin in his own armour, lying near): there is **no known way today to
    make a second body of the hero's model**. Every candidate is listed below with its cost; the
    cheapest real ones are (a) the game's own samurai corpse props (`corpse_samurai_a/b_*`, resident,

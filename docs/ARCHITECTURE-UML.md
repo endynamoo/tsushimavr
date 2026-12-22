@@ -973,7 +973,8 @@ flowchart LR
     CL["Classes: the school's cost and power, a passive"] --> KI["Ki"]
     CL --> JG
     JG --> FX["Bolt, Flame, Paper, IaiFx: drawn by the mod"]
-    SC["SamuraiCreator: Body row"] --> BBR["BodyBridge: calm, autosave, reload"]
+    SC["SamuraiCreator: Body row"] --> BBR["BodyBridge: asked, loading, applied or held"]
+    BBR --> ML["HeroineLooks: each body's own look and voice"]
     BBR --> RM["RigMap: the 658-joint rig mapped by name"]
     RM --> WJ["WeaponJoint: her bones for the blades"]
     SPC["SpiritCreator: the spirit start"] --> DS["DeadSamurai: the fallen samurai"]
