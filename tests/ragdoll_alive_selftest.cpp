@@ -8,6 +8,7 @@
 // 5. Touch: the contact, the pushes (hand, blade, body on body), the wake rule, the corpse's cut.
 // 6. A sleeping corpse woken by a hand's push, and not by a hand resting on him.
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -340,9 +341,59 @@ void TestWakeOnTouch() {
     Check("wake: and he sleeps again", rd.asleep());
 }
 
+// Fourteen corpses in one heap (six ordinary ones and eight in pieces): the ball round each leaves out no contact, and
+// what a pass over all of them costs.
+void TestHeap() {
+    constexpr int kMen = kMostLive;
+    static Shape shape[kMen][kBodies];
+    uint32_t seed = 7;
+    const auto next = [&](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    for (auto& man : shape) {
+        const Vec3 at = V3(next(-1.2f, 1.2f), next(-1.2f, 1.2f), next(0.0f, 0.4f));
+        for (Shape& s : man) {
+            s.a = at + V3(next(-0.8f, 0.8f), next(-0.8f, 0.8f), next(0.0f, 0.3f));
+            s.b = s.a + V3(next(-0.3f, 0.3f), next(-0.3f, 0.3f), next(-0.1f, 0.1f));
+            s.radius = next(0.04f, 0.14f);
+        }
+    }
+    int met[2] = {}, asked[2] = {};
+    double us[2] = {};
+    for (int way = 0; way < 2; ++way) {
+        const auto t = std::chrono::steady_clock::now();
+        for (int round = 0; round < 50; ++round) {
+            Ball ball[kMen];
+            for (int i = 0; i < kMen; ++i) ball[i] = BallOf(shape[i], kBodies);
+            for (int i = 0; i < kMen; ++i) {
+                for (int k = i + 1; k < kMen; ++k) {
+                    for (int bi = 0; bi < kBodies; ++bi) {
+                        if (way == 1 && !MayMeet(shape[i][bi], ball[k])) continue;
+                        for (int bk = 0; bk < kBodies; ++bk) {
+                            ++asked[way];
+                            met[way] += Meet(shape[i][bi], shape[k][bk]).met ? 1 : 0;
+                        }
+                    }
+                }
+            }
+        }
+        us[way] = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count() / 50.0;
+    }
+    std::printf("heap: %d corpses within 1.2 m, all awake: %d pairs of shapes in %.0f us; with the ball %d in %.0f us; %d met\n", kMen,
+                asked[0] / 50, us[0], asked[1] / 50, us[1], met[0] / 50);
+    Check("heap: the ball leaves out no contact", met[0] == met[1] && met[0] > 0 && asked[1] <= asked[0]);
+    const Ball far_ = BallOf(shape[0], kBodies);
+    Shape away;
+    away.a = away.b = far_.centre + V3(far_.radius + 0.2f, 0, 0);
+    away.radius = 0.1f;
+    Check("heap: one that does not reach him is not asked", !MayMeet(away, far_));
+}
+
 }  // namespace
 
 int main() {
+    TestHeap();
     TestWords();
     TestKick();
     TestDramaticFall();

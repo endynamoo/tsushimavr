@@ -340,6 +340,8 @@ void InstallRun(const std::string& dir, const std::string& dump, int only, mc::S
             total += (OwnMs() - t);
         }
         std::printf("  ten in a row: %d cut, %zu pieces, %u triangles, %.1f ms a cut\n", done, b.pieces.size(), b.Triangles(), total / 10);
+        std::printf("  memory: %.1f MB whole, %.1f MB after the ten; the scratch %.1f MB\n", static_cast<double>(mc::Held(whole)) / 1048576.0,
+                    static_cast<double>(mc::Held(b)) / 1048576.0, static_cast<double>(s->Bytes()) / 1048576.0);
         Check("install: ten in a row", done == 10);
     }
 }

@@ -44,12 +44,13 @@ using ragdoll::Vec3;
 
 // --- slice.txt `kill` ----------------------------------------------------------------------------------
 
-inline constexpr int kMostBodies = 4;  // as SliceDrawGame.cpp's slots
+inline constexpr int kMostBodies = 4;                        // men who take cuts at once: each holds his meshes in CPU memory
+inline constexpr int kMostInPieces = slicedraw::kMostDrawn;  // and with those who settled
 
 struct Words {
     bool there = false;       // the word `kill` is in the file
     bool on = false;          // and not `kill off`
-    int bodies = kMostBodies; // men in pieces at once
+    int bodies = kMostBodies; // men who take cuts at once
     float thrown = 0.33f;     // a man the killing stroke cuts keeps this share of the death's throw
     bool blood = true;        // the game's blood at each cut
     bool gravitySet = false;  // else ragdoll.txt's
@@ -99,6 +100,95 @@ inline Words ParseWords(const std::string& text) {
     pieces::Bound(&w.tuning);
     return w;
 }
+
+// --- Room ------------------------------------------------------------------------------------------------
+//
+// Four men take cuts at once. A body in pieces is never handed back whole while there is another way, and the game
+// keeps it for long, so a new kill makes one SETTLE: it lies in its pieces, drawn, takes no more cuts and gives its
+// meshes' memory back. Eight in all; past that the settled one the player sees least is let go.
+
+struct Seat {
+    bool used = false;
+    bool cut = false;      // in pieces (else open, and no stroke has gone through him yet)
+    bool settled = false;
+    bool asleep = false;   // every piece lies still
+    bool idle = false;     // no cut of his is on its way: he can settle now
+    bool behind = false;   // the player looks the other way
+    double start = 0.0;    // his death
+    double lastCut = 0.0;
+    float distance = NAN;  // cm from the camera; NAN: not known, taken as near
+};
+enum class Do : uint8_t { Open, Settle, GiveUp, LetGo, Wait };
+struct Move {
+    Do what = Do::Wait;
+    int who = -1;  // Wait: the one longest without a cut (-1: none is in pieces)
+};
+inline constexpr float kNearCm = 1000.0f;
+// What makes room for one more man, one thing at a time: ask again after each until Open or Wait.
+inline Move MakeRoom(const Seat* s, int n, int mostOpen, int mostAll) {
+    int open = 0, all = 0;
+    for (int i = 0; i < n; ++i) {
+        all += s[i].used ? 1 : 0;
+        open += s[i].used && !s[i].settled ? 1 : 0;
+    }
+    if (open >= mostOpen) {
+        int still = -1, whole = -1, longest = -1;
+        for (int i = 0; i < n; ++i) {
+            if (!s[i].used || s[i].settled) continue;
+            if (!s[i].cut) {
+                if (whole < 0 || s[i].start < s[whole].start) whole = i;
+                continue;
+            }
+            if (s[i].asleep && s[i].idle && (still < 0 || s[i].start < s[still].start)) still = i;
+            if (longest < 0 || s[i].lastCut < s[longest].lastCut) longest = i;
+        }
+        if (still >= 0) return {Do::Settle, still};
+        if (whole >= 0) return {Do::GiveUp, whole};  // nobody has cut him: he is an ordinary corpse again
+        return {Do::Wait, longest};
+    }
+    if (all < mostAll) return {Do::Open, -1};
+    int best = -1;
+    const auto near_ = [&](int i) { return !(s[i].distance > kNearCm); };
+    for (int i = 0; i < n; ++i) {
+        if (!s[i].used || !s[i].settled) continue;
+        if (best < 0) {
+            best = i;
+        } else if (near_(i) != near_(best)) {
+            if (!near_(i)) best = i;
+        } else if (s[i].behind != s[best].behind) {
+            if (s[i].behind) best = i;
+        } else if (s[i].distance > s[best].distance) {
+            best = i;
+        }
+    }
+    return best >= 0 ? Move{Do::LetGo, best} : Move{Do::Wait, -1};
+}
+inline constexpr double kWaitForRoomS = 10.0;  // a kill waits this long for a body to come to rest
+
+// A man's place in the pool: his again only when he was let go AND nothing holds him (SliceDraw.h Hold). A job that
+// copies his meshes may take longer than any time one would wait.
+class Place {
+public:
+    std::atomic<int> holds{0};
+    bool Free() const { return !used_; }
+    bool In() const { return used_ && !ended_; }
+    void Take() {
+        used_ = true;
+        ended_ = false;
+    }
+    bool End() {  // false: he was let go already
+        if (!In()) return false;
+        return ended_ = true;
+    }
+    bool Sweep() {  // true once: nobody can read him any more
+        if (!used_ || !ended_ || holds.load(std::memory_order_acquire) != 0) return false;
+        used_ = false;
+        return true;
+    }
+
+private:
+    bool used_ = false, ended_ = false;  // the camera's
+};
 
 // --- Rows (three of four floats: posed_i = row_i.xyz . bind + row_i.w) -----------------------------------
 
@@ -473,10 +563,17 @@ public:
     static constexpr uint32_t kVerticesSafe = 56000;  // of a part's 65,535
     bool (*cancelled)(void*) = nullptr;
     void* cancelledArg = nullptr;
+    meshcut::Scratch* scratch = nullptr;  // the worker's one for all men, set before Build; null: its own
 
     bool built() const { return !classes_.empty(); }
     bool full() const { return full_; }
     int classes() const { return static_cast<int>(classes_.size()); }
+    // The memory it has taken, without a shared scratch's.
+    size_t Bytes() const {
+        size_t n = meshcut::Held(classes_) + own_.Bytes();
+        for (const Class& c : classes_) n += meshcut::Held(c.part) + meshcut::Held(c.body) + meshcut::Held(c.capPart) + meshcut::Held(c.capFrom);
+        return n;
+    }
 
     // Every class's body, whole, its only piece `whole`.
     bool Build(slicedraw::Body* b, int joints, uint32_t whole, const char** why) {
@@ -524,7 +621,7 @@ public:
                 c.part.push_back(static_cast<int>(i));
             }
             if (!meshcut::BuildBody(views.data(), static_cast<int>(views.size()), static_cast<uint32_t>(joints), options_,
-                                    &scratch_, &c.body, why)) {
+                                    &Scratch(), &c.body, why)) {
                 classes_.clear();
                 return false;
             }
@@ -649,6 +746,8 @@ private:
     using Key = std::pair<uint32_t, uint32_t>;  // mesh, submesh
     using Soup = std::map<Key, std::vector<uint32_t>>;
 
+    meshcut::Scratch& Scratch() { return scratch ? *scratch : own_; }
+
     static std::vector<uint32_t>& IndexOf(slicedraw::CutMesh* c, uint32_t id) {
         for (auto& p : c->pieces) {
             if (p.id == id) return p.index;
@@ -732,7 +831,7 @@ private:
         const meshcut::Status st = body.pieces[at].index.empty()
                                        ? meshcut::Status::Missed
                                        : meshcut::Cut(&body, mine, meshcut::Plane{point, n}, palette.data(), static_cast<uint32_t>(rig.joints),
-                                                      options_, &scratch_, &cut);
+                                                      options_, &Scratch(), &cut);
         if (st == meshcut::Status::Cancelled) return false;
         std::vector<std::pair<uint32_t, int>> parts;  // its pieces now, each with its side (-1: both)
         if (st == meshcut::Status::Cut) {
@@ -923,7 +1022,7 @@ private:
 
     std::vector<Class> classes_;
     std::map<uint32_t, size_t> rows_;  // by piece: the joints it uses
-    meshcut::Scratch scratch_;
+    meshcut::Scratch own_;
     meshcut::Options options_;
     bool full_ = false;
 };

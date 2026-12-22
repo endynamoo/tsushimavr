@@ -195,6 +195,32 @@ inline Contact Meet(const Shape& src, const Shape& body) {
     return c;
 }
 
+// A ball round all of a body's shapes: one that does not reach it meets none of them (fourteen corpses in a heap are 91
+// pairs of 144 shapes).
+struct Ball {
+    Vec3 centre;
+    float radius = 0.0f;
+};
+inline Ball BallOf(const Shape* s, int n) {
+    Vec3 lo = V3(1e9f, 1e9f, 1e9f), hi = -lo;
+    float most = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        for (const Vec3& p : {s[i].a, s[i].b}) {
+            lo = V3(std::fmin(lo.x, p.x), std::fmin(lo.y, p.y), std::fmin(lo.z, p.z));
+            hi = V3(std::fmax(hi.x, p.x), std::fmax(hi.y, p.y), std::fmax(hi.z, p.z));
+        }
+        most = std::fmax(most, s[i].radius);
+    }
+    Ball b;
+    b.centre = (lo + hi) * 0.5f;
+    b.radius = Length(hi - lo) * 0.5f + most;
+    return b;
+}
+inline bool MayMeet(const Shape& s, const Ball& b) {
+    const float reach = Length(s.b - s.a) * 0.5f + s.radius + b.radius;
+    return !(Length(Lerp(s.a, s.b, 0.5f) - b.centre) > reach);  // not a number: ask Meet
+}
+
 inline constexpr float kLeastClosing = 0.4f;  // m/s: slower is resting on him, no push
 inline constexpr float kBladeShare = 0.35f;   // a blade cuts more than it shoves
 inline constexpr float kMostTouch = 40.0f;    // N s at once (about 0.5 m/s on the whole man)

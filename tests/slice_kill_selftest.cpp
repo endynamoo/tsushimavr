@@ -6,7 +6,10 @@
 
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
+#include <mutex>
 #include <memory>
 #include <set>
 #include <thread>
@@ -273,11 +276,20 @@ struct Loaded {
     slicedraw::Body body;
 };
 // Two detail classes: the same parts again.
+void AddClass(Loaded* l, int c, const std::vector<testbody::Source>& parts);
 std::unique_ptr<Loaded> LoadBody(int classes) {
     auto l = std::make_unique<Loaded>();
     l->source = testbody::Make();
-    for (int c = 0; c < classes; ++c) {
-        for (const auto& s : l->source) {
+    for (int c = 0; c < classes; ++c) AddClass(l.get(), c, l->source);
+    int lost = 0;
+    slicedraw::Rebind(&l->body.parts, &lost);
+    l->body.living = {0};
+    l->body.joints = kAll;
+    return l;
+}
+void AddClass(Loaded* l, int c, const std::vector<testbody::Source>& parts) {
+    {
+        for (const auto& s : parts) {
             slicedraw::RawMesh r;
             const char* why = nullptr;
             testbody::Load(s, &r, &why);
@@ -290,11 +302,6 @@ std::unique_ptr<Loaded> LoadBody(int classes) {
             l->body.parts.push_back(std::move(d));
         }
     }
-    int lost = 0;
-    slicedraw::Rebind(&l->body.parts, &lost);
-    l->body.living = {0};
-    l->body.joints = kAll;
-    return l;
 }
 void Corner(const slicedraw::Body& b, size_t part, uint32_t v, const float* rows, float q[3]) {
     const slicedraw::Decoded& d = b.parts[part];
@@ -581,9 +588,246 @@ void TestImages() {
     Check("images: the stroke that killed him, from its beginning, cuts him where he stands in the world", cuts >= 1 && s->sliced());
 }
 
+// --- Room ---
+
+Seat Lying(double start, double lastCut, float distance, bool behind = false) {
+    Seat s;
+    s.used = s.cut = s.asleep = s.idle = true;
+    s.start = start;
+    s.lastCut = lastCut;
+    s.distance = distance;
+    s.behind = behind;
+    return s;
+}
+void TestRoom() {
+    constexpr int kN = 14;
+    Seat s[kN];
+    const auto ask = [&](int open = kMostBodies) { return MakeRoom(s, kN, open, kMostInPieces); };
+    Check("room: an empty field opens", ask().what == Do::Open);
+    for (int i = 0; i < 4; ++i) s[i] = Lying(10.0 - i, 20.0 + i, 300.0f);
+    Move m = ask();
+    Check("room: four are open: the oldest that lies still settles", m.what == Do::Settle && m.who == 3);
+    s[3].idle = false;
+    Check("room: not one with a cut on its way", ask().what == Do::Settle && ask().who == 2);
+    s[3].idle = true;
+    s[1].cut = s[1].asleep = false;
+    Check("room: a sleeper in pieces before one nobody has cut", ask().what == Do::Settle && ask().who == 3);
+    for (Seat& e : s) e.asleep = false;
+    Check("room: none lies still: the one nobody has cut gives his place up", ask().what == Do::GiveUp && ask().who == 1);
+    s[1].cut = true;
+    m = ask();
+    Check("room: all in pieces and moving: it waits for the one longest without a cut", m.what == Do::Wait && m.who == 0);
+    s[2].asleep = true;
+    Check("room: the first to come to rest ends the wait", ask().what == Do::Settle && ask().who == 2);
+    Check("room: fewer places in the file: they settle until it fits", ask(2).what == Do::Settle);
+
+    // Eight: three open, five settled.
+    for (Seat& e : s) e = Seat{};
+    for (int i = 0; i < 8; ++i) s[i] = Lying(i, i, 400.0f + 10.0f * static_cast<float>(i), i == 3);
+    for (int i = 0; i < 5; ++i) s[i].settled = true;
+    Check("room: eight in all: one that settled is let go; all near: the one behind him", ask().what == Do::LetGo && ask().who == 3);
+    s[1].distance = 1500.0f;
+    Check("room: never one within 10 m while another is farther", ask().who == 1);
+    s[2].distance = 4000.0f;
+    Check("room: the farthest", ask().who == 2);
+    s[0].distance = 1100.0f;
+    s[0].behind = true;
+    Check("room: one behind the player before a farther one in his sight", ask().who == 0);
+    s[0].distance = NAN;
+    Check("room: a place nobody knows counts as near", ask().who == 2);
+    s[7].distance = 9000.0f;
+    Check("room: an open one is never let go", ask().who == 2);
+
+    // A long fight: every kill is cut, comes to rest, and one more comes.
+    for (Seat& e : s) e = Seat{};
+    int mostOpen = 0, mostAll = 0, opened = 0, letGo = 0;
+    for (int kill = 0; kill < 40; ++kill) {
+        for (int step = 0; step < 30; ++step) {
+            const Move w = ask();
+            if (w.what == Do::Settle) s[w.who].settled = true;
+            if (w.what == Do::LetGo) s[w.who] = Seat{}, ++letGo;
+            if (w.what == Do::Open || w.what == Do::Wait) {
+                opened += w.what == Do::Open;
+                break;
+            }
+        }
+        for (Seat& e : s) {
+            if (e.used) continue;
+            e = Lying(kill, kill, 500.0f + 100.0f * static_cast<float>(kill % 7));
+            break;
+        }
+        int open = 0, all = 0;
+        for (const Seat& e : s) open += e.used && !e.settled, all += e.used;
+        mostOpen = std::max(mostOpen, open);
+        mostAll = std::max(mostAll, all);
+    }
+    Check("room: forty kills, every one opened, never over four open or eight in all",
+          opened == 40 && mostOpen == kMostBodies && mostAll == kMostInPieces && letGo == 40 - kMostInPieces);
+}
+
+// A man is let go while our worker copies his meshes: his place is not used again before the worker is done with him.
+void TestPlace() {
+    struct Man2 {
+        Place place;
+        std::atomic<int> self{0};  // whose place it is
+    } man;
+    const auto useOf = [&] {
+        slicedraw::Use u;
+        u.context = &man;
+        u.hold = slicedraw::Hold(&man.place.holds);
+        return u;
+    };
+    Check("place: free at first", man.place.Free() && !man.place.In() && !man.place.Sweep());
+    man.place.Take();
+    man.self = 1;
+    slicedraw::Use slot = useOf();  // the draw's
+    Check("place: the draw holds him", man.place.holds == 1 && man.place.In());
+    {
+        slicedraw::Use copy = slot, other;
+        other = copy;
+        const slicedraw::Use moved = std::move(copy);
+        Check("place: each copy counts once, a moved one is not two", man.place.holds == 3 && moved.context == &man);
+    }
+    Check("place: and none stays", man.place.holds == 1);
+
+    std::mutex lock;
+    std::condition_variable wake;
+    std::deque<slicedraw::Hold> jobs;
+    std::atomic<bool> copying{false}, copied{false}, stop{false};
+    std::atomic<int> saw{0};
+    std::thread worker([&] {
+        for (;;) {
+            slicedraw::Hold job;
+            {
+                std::unique_lock l(lock);
+                wake.wait(l, [&] { return stop || !jobs.empty(); });
+                if (stop) return;
+                job = std::move(jobs.front());
+                jobs.pop_front();
+            }
+            copying = true;
+            while (!copied) std::this_thread::yield();  // the copy, as long as it likes
+            saw = man.self.load();                      // prepare
+            copying = false;
+        }
+    });
+    {
+        std::lock_guard l(lock);
+        jobs.push_back(slot.hold);
+    }
+    wake.notify_one();
+    while (!copying) std::this_thread::yield();
+    Check("place: he is let go once", man.place.End() && !man.place.End() && !man.place.In());
+    slot = slicedraw::Use{};  // Drop
+    bool early = false;
+    for (int i = 0; i < 1000; ++i) early = early || man.place.Sweep() || man.place.Free();
+    Check("place: not used again while the copy runs, however long", !early && man.place.holds == 1);
+    copied = true;
+    while (man.place.holds != 0) std::this_thread::yield();
+    Check("place: the worker still had the right man", saw == 1);
+    Check("place: then it is free, once", man.place.Sweep() && man.place.Free() && !man.place.Sweep());
+    {
+        std::lock_guard l(lock);
+        stop = true;
+    }
+    wake.notify_one();
+    worker.join();
+    // A job nobody ran.
+    man.place.Take();
+    jobs.push_back(slicedraw::Hold(&man.place.holds));
+    man.place.End();
+    Check("place: a job that waits holds him", !man.place.Sweep());
+    jobs.clear();
+    Check("place: one thrown away does not", man.place.Sweep());
+}
+
+// A body as large as the game's (the doc's four had 118,000 vertices and more in the finest class): what one open
+// man's meshes hold in memory, and what giving them back costs.
+void TestMemory() {
+    const auto dense = [](int k) {
+        std::vector<testbody::Source> body(6);
+        const auto tube = [&](size_t i, float x, float y, float z, float x2, float y2, float z2, float r, const std::vector<int>& along, int around, int rings) {
+            const float a[3] = {x, y, z}, b[3] = {x2, y2, z2};
+            testbody::Tube(&body[i], a, b, r, along, around / k, rings / k);
+        };
+        tube(0, 0, 0, 80, 0, 0, 150, 17, {0, 1, 2}, 192, 200);
+        tube(1, 0, 0, 152, 0, 0, 178, 9, {2, 3, 3}, 128, 120);
+        for (int side = 0; side < 2; ++side) {
+            const float y = side ? -1.0f : 1.0f;
+            tube(2, 0, y * 22, 142, 0, y * 78, 138, 5, side ? std::vector<int>{7, 8, 9} : std::vector<int>{4, 5, 6}, 96, 120);
+            tube(3, 0, y * 9, 79, 0, y * 11, 4, 7, {side ? 11 : 10, side ? 11 : 10}, 96, 120);
+        }
+        tube(4, 0, 0, 84, 0, 0, 120, 20, {0, 1}, 192, 80);
+        tube(5, 0, 0, 60, 0, 0, 100, 23, {0, 1}, 192, 80);
+        return body;
+    };
+    Cutting c(1);
+    c.l = std::make_unique<Loaded>();
+    std::vector<std::vector<testbody::Source>> classes = {dense(1), dense(2), dense(4)};
+    for (auto& parts : classes) {
+        for (auto& s : parts) s.Table();  // where its bytes are now
+    }
+    for (int k = 0; k < 3; ++k) AddClass(c.l.get(), k, classes[static_cast<size_t>(k)]);
+    int lost = 0;
+    slicedraw::Rebind(&c.l->body.parts, &lost);
+    c.l->body.living = {0};
+    c.l->body.joints = kAll;
+    size_t vertices[3] = {}, triangles = 0, gpu = 0;
+    for (size_t i = 0; i < c.l->body.parts.size(); ++i) {
+        vertices[c.l->body.cls[i]] += c.l->body.parts[i].Vertices();
+        triangles += c.l->body.raw[i].index.size() / 3;
+    }
+    meshcut::Scratch shared;
+    auto cutter = std::make_shared<Cutter>();
+    cutter->scratch = &shared;
+    const char* why = "";
+    double t = Now();
+    const bool built = cutter->Build(&c.l->body, kAll, c.s->at(0).id, &why);
+    const double build = Now() - t;
+    if (!Check("memory: a body of the game's size is built", built)) return (void)std::printf("  %s\n", why);
+    const double mb = 1.0 / 1048576.0;
+    const double meshes0 = static_cast<double>(slicedraw::Held(c.l->body)) * mb, cutter0 = static_cast<double>(cutter->Bytes()) * mb;
+    Pose at;
+    c.r->GetPose(&at);
+    Report rep;
+    t = Now();
+    for (const float up : {0.05f, 0.30f}) {
+        for (const Order& o : c.Stroke(at.bone[ragdoll::kAbdomen].p + V3(0, 0, up), V3(0, 0.1f, 0.995f))) {
+            Check("memory: cut", cutter->Apply(c.l->body, o, c.rig, &rep));
+        }
+        cutter->Emit(&c.l->body);
+    }
+    const double cut = (Now() - t) * 0.5;
+    slicedraw::RowTable rows(4096);
+    rows.Keep(c.l->body.living);
+    for (const uint32_t id : c.l->body.living) {
+        if (!rows.Find(id)) rows.Add(id, slicedraw::JointsOf(id, c.l->body.parts, c.l->body.cuts));
+    }
+    for (size_t i = 0; i < c.l->body.parts.size(); ++i) {
+        slicedraw::Packed p;
+        if (slicedraw::Pack(c.l->body.raw[i], c.l->body.parts[i], c.l->body.cuts[i], rows, &p, &why)) gpu += p.Bytes();
+    }
+    const double meshes = static_cast<double>(slicedraw::Held(c.l->body)) * mb, cutters = static_cast<double>(cutter->Bytes()) * mb,
+                 scratch = static_cast<double>(shared.Bytes()) * mb;
+    auto body = std::make_shared<slicedraw::Body>(std::move(c.l->body));
+    t = Now();
+    cutter.reset();
+    body.reset();
+    const double freed = Now() - t;
+    std::printf("  memory: %zu/%zu/%zu vertices in three classes, %zu triangles: opened %.1f MB (the draw's %.1f, the cutter's %.1f); after two "
+                "strokes %.1f MB (%.1f, %.1f); the worker's scratch, one for all, %.1f MB; the GPU %.1f MB; built in %.0f ms, %.0f ms a "
+                "stroke; giving it back takes %.1f ms\n",
+                vertices[0], vertices[1], vertices[2], triangles, meshes0 + cutter0, meshes0, cutter0, meshes + cutters, meshes, cutters, scratch,
+                static_cast<double>(gpu) * mb, build, cut, freed);
+    Check("memory: what is counted is there", meshes0 > 10.0 && cutter0 > 10.0 && meshes + cutters >= meshes0 + cutter0 - 1.0 && scratch > 1.0);
+}
+
 }  // namespace
 
 int main() {
+    TestRoom();
+    TestPlace();
+    TestMemory();
     TestWords();
     TestRig();
     TestFrames();

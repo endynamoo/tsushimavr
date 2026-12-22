@@ -277,6 +277,20 @@ struct Body {
 
 // --- Small tools ------------------------------------------------------------------------------------------------
 
+// The memory a list has taken, used or not.
+template <typename T>
+inline size_t Held(const std::vector<T>& v) {
+    return v.capacity() * sizeof(T);
+}
+inline size_t Held(const Body& b) {
+    size_t n = Held(b.meshes) + Held(b.welds) + Held(b.pieces) + Held(b.jointArea);
+    for (const Mesh& m : b.meshes) {
+        n += Held(m.lanes) + Held(m.position) + Held(m.joint) + Held(m.weight) + Held(m.attribute) + Held(m.weld) + Held(m.material);
+    }
+    for (const Piece& p : b.pieces) n += Held(p.index) + Held(p.ranges) + Held(p.joints);
+    return n;
+}
+
 namespace detail {
 
 struct D3 {
@@ -326,6 +340,7 @@ public:
         }
         return kNone;
     }
+    size_t Bytes() const { return Held(key_) + Held(value_) + Held(stamp_); }
 
 private:
     static size_t Mix(uint64_t k) {
@@ -976,6 +991,21 @@ struct Scratch {
     std::vector<uint32_t> mark, subMesh, sumOf;
     std::vector<float> share;
     std::vector<uint64_t> touched;
+
+    // All of it but `cdt`'s, which is a cap's (a few KB).
+    size_t Bytes() const {
+        size_t n = Held(localOf) + Held(localStamp) + Held(global) + Held(posed) + Held(dist) + Held(sign) + Held(palette) +
+                   Held(before.up) + Held(onPlane) + Held(contour) + Held(loopEdge) + Held(outFirst) + Held(outEdge) + Held(degree) +
+                   Held(used) + Held(uv) + Held(loops) + Held(order) + Held(cdtPlace) + Held(capEdge) + Held(jointAcc) + Held(jointHit) +
+                   Held(contacts) + Held(acc) + Held(count) + Held(next) + Held(flag) + Held(sums) + Held(mark) + Held(subMesh) +
+                   Held(sumOf) + Held(share) + Held(touched);
+        for (int k = 0; k < 2; ++k) {
+            n += Held(side[k].up) + Held(tri[k]) + Held(triSub[k]) + Held(capVertex[k]) + Held(shellOf[k]) + Held(shells[k]);
+        }
+        for (const auto& d : depth) n += Held(d);
+        for (const detail::Map64* m : {&edgeWeld, &edgeVertex, &contactOf, &grid}) n += m->Bytes();
+        return n;
+    }
 };
 
 // --- The build --------------------------------------------------------------------------------------------------

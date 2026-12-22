@@ -121,7 +121,8 @@ game is not measured; the draws and the materials are the same, the caps are new
 | A resolution change | nothing of ours depends on it |
 | Device lost | the game does not recover either |
 | A fault in any call or read | everyone is drawn whole, no more cuts until the game restarts, one line |
-| Five bodies | four at once; the fifth is refused (the caller may `Drop` the oldest) |
+| Nine bodies | eight at once (`kMostDrawn`); the ninth is refused. Who makes room is the caller's: "Room" in R2 |
+| His cutter's own data (`Use::context`) | good as long as a copy of the `Use` is there: the slot's (Open or Cut to Drop), each posted job's, the worker's while it runs one. `Hold` counts them; the owner frees it at 0. No time is waited for |
 
 ## The interface (src/render/SlicePieces.h, src/game/SliceDraw.h)
 
@@ -187,14 +188,37 @@ The rules are in `src/game/SliceKill.h` (pure), the game's side in `SliceKillGam
 **Fail safe:** whatever is refused before his first cut is on the screen (no palette hooks, his meshes not in CPU memory, a joint with no bind, a cut the mesh cannot take) ends the slicing of that man with one line, and his death goes on as it was.
 A LATER cut that cannot be drawn: he stays in the pieces he is in, those it would have parted move as one, and he is cut no more.
 
-**Limits:** 4 men (`bodies`), and always one ragdoll slot less than `ragdoll.txt most`; a fifth kill takes the place of the oldest nobody has cut. 32 cuts and 32 pieces a man, 72 pieces in all. No more cuts past 3,200 of the palette's 4,096 rows or 56,000 of a mesh's 65,535 vertices.
+**Limits:** 4 men take cuts at once (`bodies`), 8 lie in pieces in all ("Room" below). 32 cuts and 32 pieces a man, 72 pieces of those who take cuts. No more cuts past 3,200 of the palette's 4,096 rows or 56,000 of a mesh's 65,535 vertices.
+
+### Room
+
+The game keeps a body until it is 70 m away and unseen, and one in pieces is not handed back, so a camp would fill every place. The rule is `MakeRoom` (SliceKill.h, pure):
+
+1. Four take cuts already: the oldest in pieces that **lies still** SETTLES. He stays drawn in his pieces, takes no more cuts, and gives his meshes' and the cutter's CPU memory back (freed on our worker: it takes about 5 ms).
+2. None lies still: the oldest one **nobody has cut** is an ordinary corpse again.
+3. Neither: the kill waits up to 10 s, and the first that comes to rest settles. He is a ragdoll meanwhile and can be cut from then on; the stroke that killed him is not read any more. After 10 s his death is as before.
+4. Eight in all: one that settled is LET GO, drawn whole by the game again. Never one within 10 m of the camera while another is farther; then one behind the player; then the farthest.
+
+A settled body that sleeps has no physics step: its last skeleton is written, its rows are filled as every frame. A kick can still wake it.
+**Ordinary ragdolls keep their six places** (`ragdoll.txt max`): bodies in pieces are not counted, and have eight slots of their own (`kMostLive` 14). The touch pass has more pairs for it: 14 corpses in one heap, all awake, 0.21 ms (0.28 without the ball round each); two that sleep are not compared.
+
+**Memory** (made-up body of 131,664 + 33,200 + 8,448 vertices in three classes, about a real one's size; **not measured in the game**):
+
+| | CPU | GPU |
+|---|---|---|
+| Open, no stroke yet | 64 MB (his meshes 29, the cutter's 35) | 0.4 MB (palettes) |
+| After two strokes | 81 MB (32 and 50) | 7.8 MB, and the palettes |
+| Settled | about 1 MB (rows) | the same |
+| Our worker's scratch, one for all, freed when nobody is open | 46 MB | |
+
+The samurai's own meshes (`mesh_cut_selftest --install`, one class, up to 25,000 triangles a mesh): the cutter's part 7 to 14 MB, 8 to 16 after ten cuts, the scratch 20 to 23.
 
 **Who owns what:** the head or the arm the killing blow took is the flying piece's (`PartTaken`), and stays. Once he is opened, a blade in his neck or arm is a stroke like any other; the dismemberment is not asked again. The shaped deaths (KillShape.h) play until the cut is on.
 A dismemberment that left his joints with no shape makes the opening refuse (`a role's matrix is not a pose`).
 
 **Not done:** the cut faces have the skin's own colour, not flesh (R3). A small loose piece is cut by a blade but not kicked (only each limb's heaviest solid is). A detail class loaded later is drawn whole beside the pieces (R5). There is no sound of its own at a cut (corpse_hits.txt's plays).
 
-**Words** after `kill`: `off`, `bodies <1-4>`, `thrown <0-1>`, `blood on|off`, and BodyPieces.h's tuning (`speed`, `cover`, `apart`, `slip`, `stand`, `hold`, ...). Read live, except that `kill` must be there at the start.
+**Words** after `kill`: `off`, `bodies <1-4>` (how many take cuts at once), `thrown <0-1>`, `blood on|off`, and BodyPieces.h's tuning (`speed`, `cover`, `apart`, `slip`, `stand`, `hold`, ...). Read live, except that `kill` must be there at the start.
 
 ### The headset test (5 steps)
 
@@ -202,7 +226,7 @@ A dismemberment that left his joints with no shape makes the opening refuse (`a 
 2. Kill one swordsman in daylight with one hard level stroke through the belly. Look for two halves within about a quarter of a second, **no jump or whole man for an image** when they part, the same in both eyes, two shadows.
 3. Cut him again while he falls and when he lies: a leg, the chest, a piece already cut. Do two quick strokes one after the other: both must show.
 4. Look at the cut faces, his weapon and hat (they must stay with a piece), and the pieces at rest: nothing trembling, nothing in the ground. Kick one.
-5. Kill four more and cut each once, then walk 100 m away and come back, then load a save. Nothing may hang in the air, no crash.
+5. A camp: kill and cut ten in a row. Every one must open (some a few seconds late), the ordinary deaths must look as before, and the ones lying must stay as they lie. Then walk 100 m away and come back, then load a save. Nothing may hang in the air, no crash.
 
 | Line | Means |
 |---|---|
@@ -214,6 +238,10 @@ A dismemberment that left his joints with no shape makes the opening refuse (`a 
 | `slice draw: X DRAWN AS 2 PIECES ...: main view A, shadows B` | both above 0 |
 | `slice kill: X a stroke did NOT cut piece 9: not through (4.0 m/s, through 41% of it)` | why a stroke did nothing |
 | `slice kill: X no longer cut: ...; his death goes on as before` | the fail safe, with its reason |
+| `slice kill: X is open: he holds 64.1 MB of CPU memory (...) and 0.4 MB of the GPU's; all: 1 open, 0 settled, ...` | **bring back**: the real sizes; also at the first cut and at each settling |
+| `slice kill: X SETTLES (a new kill needs his place, ...)` | room was made; he must look the same |
+| `slice kill: X killed by the player's blade: NOT opened yet, he waits up to 10 s ...`, then `X waited 2.1 s for a place: his body is opened for cuts now` | four are open and all still move |
+| `slice kill: X is LET GO, he is drawn whole again: ... N cm from the camera, behind the player` | the ninth body; you should not see it |
 | `slice draw: X no longer cut: the game took him out of the world (its own notice)` | the ordinary end |
 
 ## The live proof: `slice.txt` with `halves`

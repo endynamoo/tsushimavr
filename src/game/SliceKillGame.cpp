@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <memory>
 
 #include "common/Log.h"
 #include "game/GroundRay.h"
@@ -14,14 +15,14 @@ namespace tsv::slicekill {
 namespace {
 
 constexpr const char* kName = "slice kill";
-constexpr int kPool = 8;        // four in use, and those a worker or a frame may still read
-constexpr double kKeepS = 1.5;  // SliceDraw.h Use::context: 1 s after Drop
+constexpr int kPool = kMostInPieces + 4;  // and those our worker still has (Place)
 constexpr int kRaysAnUpdate = 5;
 constexpr float kRayAbove = 150.0f, kRayBelow = 400.0f;                    // cm, as the ragdoll's
 constexpr uintptr_t kDef = 0x2F8, kDefSkin = 0x660, kInverseBinds = 0xA8;  // DecapFragmentGame.cpp BindOf
 
 Man g_men[kPool];
-std::atomic<int> g_open{0};
+meshcut::Scratch g_scratch;  // our worker's, for all men: 30 bytes and more a vertex, once
+std::atomic<size_t> g_scratchBytes{0};
 std::atomic<bool> g_installed{false}, g_on{false};
 std::mutex g_wordsLock;
 Words g_words;       // g_wordsLock
@@ -50,17 +51,34 @@ double Seconds() {
     return static_cast<double>(now.QuadPart) * period;
 }
 
-struct Working {
-    Man& m;
-    explicit Working(Man& man) : m(man) { m.working.store(true, std::memory_order_release); }
-    ~Working() { m.working.store(false, std::memory_order_release); }
-};
+double Mb(size_t bytes) { return static_cast<double>(bytes) / 1048576.0; }
+void Weigh(Man& m) {  // our worker
+    m.cutterBytes.store(m.cutter.Bytes(), std::memory_order_relaxed);
+    g_scratchBytes.store(g_scratch.Bytes(), std::memory_order_relaxed);
+}
+// What he holds and what all of them do, for a line of the log.
+void Holds(const Man& m, const slicedraw::State& st, char* out, size_t size) {
+    int open = 0, settled = 0;
+    size_t cpu = g_scratchBytes.load(std::memory_order_relaxed), gpu = 0;
+    for (const Man& o : g_men) {
+        if (!o.place.In()) continue;
+        (o.settled.load(std::memory_order_relaxed) ? settled : open) += 1;
+        const slicedraw::State s = slicedraw::Look(o.person);
+        cpu += s.cpu + o.cutterBytes.load(std::memory_order_relaxed);
+        gpu += s.gpu;
+    }
+    const size_t cutter = m.cutterBytes.load(std::memory_order_relaxed);
+    std::snprintf(out, size,
+                  "he holds %.1f MB of CPU memory (his meshes %.1f, the cutter's %.1f) and %.1f MB of the GPU's; all: %d open, "
+                  "%d settled, %.1f MB (the worker's own %.1f in it) and %.1f MB",
+                  Mb(st.cpu + cutter), Mb(st.cpu), Mb(cutter), Mb(st.gpu), open, settled, Mb(cpu),
+                  Mb(g_scratchBytes.load(std::memory_order_relaxed)), Mb(gpu));
+}
 bool Cancelled(void* m) { return static_cast<Man*>(m)->cancel.load(std::memory_order_relaxed); }
 
 // Our worker, once: who goes with whom, and a body to cut for each detail class.
 bool Prepare(void* context, slicedraw::Body& body, const float* rows, char* why, size_t size) {
     Man& m = *static_cast<Man*>(context);
-    const Working working(m);
     const char* no = "";
     if (body.joints != static_cast<int>(m.owner.size())) no = "his skin has another count of joints than his skeleton";
     if (no[0] || !m.rig.Make(rows, m.binds.data(), body.joints, m.owner.data(), m.roleJoint, &no)) {
@@ -70,10 +88,12 @@ bool Prepare(void* context, slicedraw::Body& body, const float* rows, char* why,
     m.posing.rig = m.rig;
     m.cutter.cancelled = Cancelled;
     m.cutter.cancelledArg = &m;
+    m.cutter.scratch = &g_scratch;
     if (!m.cutter.Build(&body, body.joints, m.first, &no)) {
         std::snprintf(why, size, "%s", no);
         return false;
     }
+    Weigh(m);
     std::snprintf(why, size, "%d detail classes, %d joints (%d of them given to the nearest limb)", m.cutter.classes(), m.rig.joints,
                   m.rig.adopted);
     return true;
@@ -82,7 +102,6 @@ bool Prepare(void* context, slicedraw::Body& body, const float* rows, char* why,
 // Our worker: every order that is not done yet, each in the pose it was cut in.
 bool CutBody(void* context, slicedraw::Body& body, uint32_t, const float*, char* why, size_t size) {
     Man& m = *static_cast<Man*>(context);
-    const Working working(m);
     if (!m.cutter.built()) {
         std::snprintf(why, size, "his meshes are not prepared");
         return false;
@@ -113,6 +132,7 @@ bool CutBody(void* context, slicedraw::Body& body, uint32_t, const float*, char*
         return false;
     }
     m.cutter.Emit(&body);
+    Weigh(m);
     if (m.cutter.full()) m.full.store(true, std::memory_order_release);
     std::snprintf(why, size, "%d cut(s) at once, %d lines capped, %d left open", cuts, closed, open);
     return true;
@@ -133,13 +153,14 @@ slicedraw::Use UseOf(Man& m) {
     u.pose = PoseOf;
     u.parent = ParentOf;
     u.context = &m;
+    u.hold = slicedraw::Hold(&m.place.holds);
     return u;
 }
 
 void SayWords(const Words& w) {
-    Log("%s: slice.txt `kill` %s: at most %d men in pieces at once; the death's throw x%.2f when the killing stroke cuts; a stroke "
+    Log("%s: slice.txt `kill` %s: at most %d men take cuts at once, %d lie in pieces; the death's throw x%.2f when the killing stroke cuts; a stroke "
         "cuts from %.1f m/s, through %.0f%% of what it crosses; blood %s%s%s",
-        kName, w.on ? "ON" : "off", w.bodies, w.thrown, w.tuning.speed, w.tuning.cover * 100.0f, w.blood ? "on" : "off",
+        kName, w.on ? "ON" : "off", w.bodies, kMostInPieces, w.thrown, w.tuning.speed, w.tuning.cover * 100.0f, w.blood ? "on" : "off",
         w.unknown[0] ? "; NOT understood: " : "", w.unknown);
 }
 
@@ -206,24 +227,59 @@ bool Blade(int blade, Vec3* hilt, Vec3* tip) {
     return true;
 }
 
-int Open() { return g_open.load(std::memory_order_relaxed); }
-int MostOpen(int most) { return std::max(0, std::min(Now().bodies, most - 1)); }
+int Open() {
+    int n = 0;
+    for (const Man& m : g_men) n += m.place.In() && !m.settled.load(std::memory_order_relaxed) ? 1 : 0;
+    return n;
+}
+int MostOpen() { return Now().bodies; }
 
-Man* Claim(uintptr_t person, int most, char* why, size_t size) {
-    if (Open() >= MostOpen(most)) {
-        std::snprintf(why, size, "%d men are in pieces already", Open());
-        return nullptr;
+void SeatOf(Man& m, Seat* s) {
+    s->used = m.place.In();
+    s->settled = m.settled.load(std::memory_order_relaxed);
+    s->lastCut = m.lastCut;
+    size_t waiting = 0;
+    {
+        std::lock_guard guard(m.orderLock);
+        waiting = m.orders.size() - m.done;
     }
+    const slicedraw::State st = slicedraw::Look(m.person);
+    // One hold: the draw's own. No job of his waits or runs, and only the camera's thread (this one) posts another.
+    s->idle = st.there && st.ready && st.on && (waiting == 0 || m.closed.load(std::memory_order_relaxed)) &&
+              m.place.holds.load(std::memory_order_acquire) == 1;
+}
+bool Settle(Man& m, const char* why) {
+    Seat s;
+    SeatOf(m, &s);
+    if (!s.idle || s.settled || !slicedraw::Settle(m.person)) return false;
+    const size_t had = m.cutterBytes.exchange(0, std::memory_order_relaxed);
+    m.closed.store(true, std::memory_order_release);
+    m.settled.store(true, std::memory_order_release);
+    m.pieces.store(0, std::memory_order_relaxed);  // of those the physics has to move
+    slicedraw::Discard(std::make_shared<Cutter>(std::move(m.cutter)));
+    m.cutter = Cutter{};
+    char holds[320];
+    Holds(m, slicedraw::Look(m.person), holds, sizeof(holds));
+    Log("%s: %llX SETTLES (%s): he lies as he is, in his pieces, and takes no more cuts; the cutter's %.1f MB and his meshes' given "
+        "back; %s",
+        kName, static_cast<unsigned long long>(m.person), why, Mb(had), holds);
+    return true;
+}
+
+Man* Claim(uintptr_t person, bool late, char* why, size_t size) {
     for (Man& m : g_men) {
-        if (m.used) continue;
-        m.used = true;
+        if (!m.place.Free()) continue;
+        m.place.Take();
         m.person = person;
-        m.begun = m.apart = m.readKill = false;
-        m.opened = m.saidShown = m.saidFull = false;
+        m.begun = m.apart = false;
+        m.readKill = late;
+        m.resting = false;
+        m.opened = m.saidOpen = m.saidShown = m.saidFull = false;
         m.reader = pieces::StrokeReader{};
         m.first = 0;
         m.records = m.refusals = 0;
-        m.beganAt = m.cutAt = m.lastNo = 0.0;
+        m.beganAt = m.lastNo = -1e9;
+        m.cutAt = m.lastCut = 0.0;
         for (int& h : m.heavy) h = -1;
         m.grid = Man::Grid{};
         m.posing.frames.Clear();
@@ -237,9 +293,10 @@ Man* Claim(uintptr_t person, int most, char* why, size_t size) {
         m.closed.store(false, std::memory_order_relaxed);
         m.full.store(false, std::memory_order_relaxed);
         m.cancel.store(false, std::memory_order_relaxed);
+        m.settled.store(false, std::memory_order_relaxed);
         m.pieces.store(1, std::memory_order_relaxed);
         m.awake.store(0, std::memory_order_relaxed);
-        g_open.fetch_add(1, std::memory_order_relaxed);
+        m.cutterBytes.store(0, std::memory_order_relaxed);
         return &m;
     }
     std::snprintf(why, size, "the last ones are still being let go");
@@ -251,7 +308,7 @@ int Strokes(Man& m, double now, pieces::Verdict* out, int most) {
     const Words w = Now();
     // Room for one stroke through many pieces: a record is never written over.
     int others = 0;
-    for (const Man& o : g_men) others += o.used && &o != &m ? o.pieces.load(std::memory_order_relaxed) : 0;
+    for (const Man& o : g_men) others += o.place.In() && &o != &m ? o.pieces.load(std::memory_order_relaxed) : 0;
     pieces::Tuning t = w.tuning;
     if (!w.gravitySet) t.gravity = m.body.tuning().gravity;
     t.most = std::min(t.most, std::max(m.body.Pieces(), t.mostAll - others));
@@ -276,6 +333,7 @@ int Strokes(Man& m, double now, pieces::Verdict* out, int most) {
         const pieces::CutResult& r = out[i].result;
         for (int k = 0; k < r.count; ++k) m.posing.line.Add(r.piece[k], r.parent);
         if (m.cutAt == 0.0) m.cutAt = now;
+        m.lastCut = now;
     }
     if (m.body.Records() > m.records) {
         std::lock_guard guard(m.orderLock);
@@ -305,6 +363,13 @@ const char* Follow(Man& m) {
         return m.posing.shown.load(std::memory_order_acquire) ? "his pieces are no longer drawn"
                                                               : "the draw refused him (its own line says why)";
     }
+    if (st.settled) return nullptr;
+    if (st.ready && !m.saidOpen) {
+        m.saidOpen = true;
+        char holds[320];
+        Holds(m, st, holds, sizeof(holds));
+        Log("%s: %llX is open: %s", kName, static_cast<unsigned long long>(m.person), holds);
+    }
     if (st.refusals > m.refusals) {  // a later cut; a refused first one has no `there`
         m.refusals = st.refusals;
         m.closed.store(true, std::memory_order_release);
@@ -314,8 +379,10 @@ const char* Follow(Man& m) {
     }
     if (st.on && !m.saidShown) {
         m.saidShown = true;
-        Log("%s: %llX his first cut is ON THE SCREEN %.0f ms after it was made", kName, static_cast<unsigned long long>(m.person),
-            (Seconds() - m.cutAt) * 1000.0);
+        char holds[320];
+        Holds(m, st, holds, sizeof(holds));
+        Log("%s: %llX his first cut is ON THE SCREEN %.0f ms after it was made; %s", kName, static_cast<unsigned long long>(m.person),
+            (Seconds() - m.cutAt) * 1000.0, holds);
     }
     if (m.full.load(std::memory_order_acquire) && !m.saidFull) {
         m.saidFull = true;
@@ -374,23 +441,26 @@ void Ground(Man& m, std::mutex& slot, uintptr_t ignore) {
 }
 
 void End(Man* m, const char* why) {
-    if (!m || !m->used || m->freeAt > 0.0) return;
+    if (!m || !m->place.End()) return;
     m->closed.store(true, std::memory_order_relaxed);
     m->cancel.store(true, std::memory_order_relaxed);
     if (m->opened) slicedraw::Drop(m->person, why);
     m->pieces.store(0, std::memory_order_relaxed);
     m->awake.store(0, std::memory_order_relaxed);
-    m->freeAt = Seconds() + kKeepS;
-    g_open.fetch_sub(1, std::memory_order_relaxed);
 }
 
 void Sweep() {
     for (Man& m : g_men) {
-        if (!m.used || m.freeAt == 0.0 || Seconds() < m.freeAt || m.working.load(std::memory_order_acquire)) continue;
+        if (!m.place.Sweep()) continue;
+        if (m.cutter.built()) slicedraw::Discard(std::make_shared<Cutter>(std::move(m.cutter)));
         m.cutter = Cutter{};
+        m.cutterBytes.store(0, std::memory_order_relaxed);
         m.body.End();
-        m.freeAt = 0.0;
-        m.used = false;
+    }
+    // Nobody can be cut: our worker's scratch goes too. The worker itself frees it, between two jobs.
+    if (g_scratchBytes.load(std::memory_order_relaxed) && Open() == 0) {
+        g_scratchBytes.store(0, std::memory_order_relaxed);
+        slicedraw::Discard(std::shared_ptr<void>(&g_scratch, [](void*) { g_scratch = meshcut::Scratch{}; }));
     }
 }
 

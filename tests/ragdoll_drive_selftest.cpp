@@ -649,6 +649,8 @@ void TestFreeing() {
     v[2].asleep = false;
     Check("free: awake at 21 m stays", !ReleaseFar(v[2]));
     Check("free: the cap is 6 by default", ParseSwitch(true, "on").most == 6 && kMostLive >= 6);
+    Check("free: bodies in pieces have eight places more, and `max` cannot ask for them",
+          kMostLive == kMostOrdinary + 8 && ParseSwitch(true, "on max 6").most == 6 && ParseSwitch(true, "on max 7").most == 6);
 }
 
 

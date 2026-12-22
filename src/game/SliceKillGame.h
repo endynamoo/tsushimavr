@@ -10,12 +10,14 @@
 //                   Follow           his meshes are copied and prepared (SliceDraw.h Open), then cut (Cut)
 //   the cut is on   GoApart          from here the ragdoll stands still and the pieces move by themselves
 //                   StepApart, Compose, Show
+//                   Settle           a new kill needs his place: he lies there, drawn, and takes no more cuts
 //   he leaves       End
 //
 // Whatever fails before his first cut is on the screen ends the Man, and he dies as he did before this was there.
 //
 // Threads: "slot": the ragdoll slot's lock is held (a pose job or the camera). The bone worker reads only `posing`,
-// which has no lock; our worker reads only `cutter`, `rig` and the orders under `orderLock`.
+// which has no lock; our worker reads only `cutter`, `rig` and the orders under `orderLock`. Both reach him through a
+// slicedraw::Use, and each Use counts in `place.holds`: his place is used again only when none is left.
 
 #include <atomic>
 #include <cstddef>
@@ -37,13 +39,16 @@ struct Man {
     int records = 0;        // of body's, made into orders
     double beganAt = 0.0;   // real s: the killing stroke was read
     double cutAt = 0.0;     // his first cut; 0: none yet
+    double lastCut = 0.0;   // and his last
     int heavy[ragdoll::kBodies] = {};  // each body's heaviest solid now (StepApart)
+    bool resting = false;   // settled, every piece asleep and the last job's skeleton written: `rest` is it
+    Pose rest;
 
     Posing posing;  // the bone worker's
 
     // The camera's.
     uintptr_t person = 0;
-    bool opened = false, saidShown = false, saidFull = false;
+    bool opened = false, saidOpen = false, saidShown = false, saidFull = false;
     int refusals = 0;
     double lastNo = 0.0;  // when a stroke that did not cut was last said
     struct Grid {
@@ -66,11 +71,11 @@ struct Man {
 
     std::atomic<bool> closed{false};  // no more cuts
     std::atomic<bool> full{false};    // the palette or a mesh has no room for more
-    std::atomic<bool> cancel{false}, working{false};
+    std::atomic<bool> settled{false};
+    std::atomic<bool> cancel{false};
     std::atomic<int> pieces{0}, awake{0};
-    // The pool's.
-    bool used = false;
-    double freeAt = 0.0;
+    std::atomic<size_t> cutterBytes{0};  // the cutter's memory (our worker says it)
+    Place place;
 };
 
 // slice.txt at the mod's start (SliceProbe.cpp Init), before the hooks: with `kill` (and not `kill off`) the draw's
@@ -82,10 +87,15 @@ Words Now();
 
 // --- The camera update ---
 void NoteBlades(double now);  // each image, before everything else here
-// A new Man for a corpse, or null with why. `most`: the ragdoll's own limit.
-Man* Claim(uintptr_t person, int most, char* why, size_t size);
-int Open();  // how many there are
-int MostOpen(int most);
+// A new Man for a corpse, or null with why (SliceKill.h MakeRoom first). `late`: he waited for his place, so the stroke
+// that killed him is over and is not read.
+Man* Claim(uintptr_t person, bool late, char* why, size_t size);
+int Open();  // men who take cuts
+int MostOpen();
+// What MakeRoom needs of him that is not the ragdoll's to say.
+void SeatOf(Man& m, Seat* s);
+// He takes no more cuts and gives his meshes' memory back. False: a cut is still on its way (SeatOf's `idle`).
+bool Settle(Man& m, const char* why);
 // (slot) This image's strokes against his pieces. Returns the verdicts written; the ones that cut are orders already.
 int Strokes(Man& m, double now, pieces::Verdict* out, int most);
 // The blade in the last image (world m), for the blood.
