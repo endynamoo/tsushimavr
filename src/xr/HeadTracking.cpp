@@ -7201,9 +7201,10 @@ void NoteGestureOwners(const float grip[2], const float trigger[2]) {
     // signs; the clap, a seal or the whistle hold it off (the pose job reads it, HornHeldOffBy).
     const uint64_t hornAt = g_hornHandsAt.load(std::memory_order_acquire);
     const uint8_t horn = hornAt && now >= hornAt && now - hornAt <= 300 ? g_hornHands.load(std::memory_order_relaxed) : 0;
-    g_gestureGuard.Note(gg::Owner::Horn, horn, now);
+    const int thumbs[2] = {ThumbDown(0), ThumbDown(1)};
+    g_gestureGuard.Note(gg::Owner::Horn, gg::HornOwns(horn, thumbs), now);
     g_hornHeldBy.store(static_cast<int>(GuardOwner(gg::Gesture::Horn, -1, now)), std::memory_order_relaxed);
-    for (int side = 0; side < 2; ++side) g_hornThumb[side].store(ThumbDown(side), std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) g_hornThumb[side].store(thumbs[side], std::memory_order_relaxed);
     int counts[gg::kGestures] = {};
     if (g_gestureGuard.Summary(now, counts)) {
         int total = 0;

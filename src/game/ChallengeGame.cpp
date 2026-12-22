@@ -382,6 +382,7 @@ void HornStep(const Gesture& g, const Settings& s) {
     pose.heldOff = heldBy >= 0 && heldBy < gestureguard::kOwners;
     NoHorn why = NoHorn::None;
     in.hand = in.on ? HornHand(pose, &why, g_horn.holding()) : -1;
+    in.thumb = in.hand >= 0 && pose.thumbDown[in.hand];
     xr::NoteHornHands(in.hand >= 0 ? gestureguard::HandBit(in.hand) : 0);
     // A hand at the lips kept from the horn by the gesture guard: told once a hold.
     static bool toldHeldOff = false;
@@ -405,8 +406,9 @@ void HornStep(const Gesture& g, const Settings& s) {
                 (kBlowHoldMs - out.heldMs) / 1000.0);
             break;
         case HornEvent::Lapsed:
-            Log("%s: the war horn: the %s hand lowered after %.2f s at the lips (%.1f s blows it): not blown",
-                kName, side, out.heldMs / 1000.0, kBlowHoldMs / 1000.0);
+            Log("%s: the war horn: the %s %s after %.2f s at the lips (%.1f s blows it): not blown", kName, side,
+                out.thumb ? "thumb went down (the horse call's)" : "hand lowered", out.heldMs / 1000.0,
+                kBlowHoldMs / 1000.0);
             break;
         case HornEvent::TooSoon:
             xr::CuePulse(0.3f, 50);

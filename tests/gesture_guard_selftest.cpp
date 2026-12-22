@@ -1,11 +1,15 @@
 // Offline checks for the gesture guard (GestureGuard.h) with the gestures it guards: the horse
 // call's whistle (HorseCall.h) and the map scroll's take (MapScroll.h). The timelines are the
 // owner's, from the logs (docs/GESTURES.md). Run: build\bin\gesture_guard_selftest.exe
+#include <cmath>
 #include <cstdio>
+#include <string>
 
+#include "game/ChallengeOverhaul.h"
 #include "game/GestureGuard.h"
 #include "game/HorseCall.h"
 #include "game/MapScroll.h"
+#include "game/TorsoGadgets.h"
 
 namespace {
 int g_failed = 0;
@@ -343,8 +347,14 @@ void TestHorn() {
     Check("horn: ... not the map, a gadget or the focus grip",
           h.HeldOff(gg::Gesture::MapScroll, 0, 1010) == kNone && h.HeldOff(gg::Gesture::Gadget, 0, 1010) == kNone &&
               h.HeldOff(gg::Gesture::FocusGrip, 0, 1010) == kNone);
-    h.Note(gg::Owner::Horn, 0, 1100);
-    Check("horn: lowered, the horse call is free at once", h.HeldOff(gg::Gesture::HorseCall, -1, 1100) == kNone);
+    // The pose job's note is an image old: the thumb going down frees the hand in the same input frame
+    // (the note itself still says the left hand; this test once cleared it by hand and missed that).
+    const int thumbDown[2] = {1, 0}, thumbUp[2] = {0, 0}, otherThumb[2] = {0, 1}, noSensor[2] = {-1, -1};
+    h.Note(gg::Owner::Horn, gg::HornOwns(gg::HandBit(0), thumbDown), 1100);
+    Check("horn: the thumb down, the horse call is free at once", h.HeldOff(gg::Gesture::HorseCall, -1, 1100) == kNone);
+    Check("horn: ... the other hand's thumb, or no sensor, leaves the horn its hand",
+          gg::HornOwns(gg::HandBit(0), thumbUp) == gg::HandBit(0) && gg::HornOwns(gg::HandBit(0), otherThumb) == gg::HandBit(0) &&
+              gg::HornOwns(gg::HandBit(0), noSensor) == gg::HandBit(0));
     Check("horn: free fists and Mushin's stance never hold it", [] {
         gg::Guard f;
         f.Note(gg::Owner::Fists, gg::kBoth, 1000);
@@ -359,6 +369,143 @@ void TestHorn() {
     Check("horn: the guard off holds nothing", off.HeldOff(gg::Gesture::Horn, -1, 1010) == kNone);
 }
 
+// The horn and the horse call together, in the mod's own order: each input frame UpdateThumbSense,
+// NoteGestureOwners, then PlayHorseCall (HeadTracking.cpp); each pose image HornStep
+// (ChallengeGame.cpp), on its own thread and pace, reading what the last input frame published.
+// The left hand comes to the mouth at `handAt`; its thumb is down from `thumbAt` to `thumbUpAt`.
+struct Mouth {
+    int calls = 0, refused = 0, blown = 0, armed = 0, lapsed = 0;
+    uint64_t calledAt = 0, blownAt = 0;
+};
+Mouth AtTheMouth(uint64_t handAt, uint64_t thumbAt, uint64_t thumbUpAt, uint64_t endAt, uint64_t inputMs, uint64_t poseMs,
+                 uint64_t posePhase) {
+    namespace ch = tsv::challenge;
+    const float head[3] = {0.0f, 1.6f, 0.0f}, q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float mouth[3];
+    tsv::torsogadgets::MouthPoint(head, q, mouth);
+    gg::Guard guard;
+    hc::Caller caller;
+    const hc::Config config;
+    ch::WarHorn horn;
+    uint8_t hornHands = 0;         // xr::NoteHornHands
+    int heldBy = gg::kOwners;      // xr::HornHeldOffBy
+    bool thumbPublished = false;   // xr::HornThumbDown
+    Mouth m;
+    for (uint64_t now = 1000; now < endAt; ++now) {
+        const bool at = now >= handAt, thumb = now >= thumbAt && now < thumbUpAt;
+        float hand[2][3] = {{-0.25f, 1.0f, -0.2f}, {0.3f, 0.9f, -0.2f}};
+        if (at) {
+            hand[0][0] = mouth[0];
+            hand[0][1] = mouth[1] - 0.03f;
+            hand[0][2] = mouth[2] - 0.03f;
+        }
+        if (now % inputMs == 0) {
+            const int thumbs[2] = {thumb ? 1 : 0, 0};
+            guard.Note(gg::Owner::Horn, gg::HornOwns(hornHands, thumbs), now);
+            heldBy = static_cast<int>(guard.HeldOff(gg::Gesture::Horn, -1, now));
+            thumbPublished = thumb;
+            hc::Hand hands[2];
+            hands[0].rest = thumb;
+            for (int k = 0; k < 2; ++k) {
+                float d = 0.0f;
+                for (int i = 0; i < 3; ++i) d += (hand[k][i] - mouth[i]) * (hand[k][i] - mouth[i]);
+                hands[k].mouth = 100.0f * std::sqrt(d);
+            }
+            if (caller.Update(config, hands, now, guard.HeldOff(gg::Gesture::HorseCall, -1, now) != kNone)) {
+                ++m.calls;
+                m.calledAt = now;
+            }
+            m.refused += caller.refused() ? 1 : 0;
+            uint8_t whistle = caller.whistling();
+            if (caller.Pressed(now)) whistle |= gg::HandBit(caller.side());
+            guard.Note(gg::Owner::Whistle, whistle, now);
+        }
+        if ((now + posePhase) % poseMs == 0) {
+            ch::HornPose p;
+            p.headKnown = p.known[0] = p.known[1] = true;
+            for (int i = 0; i < 3; ++i) {
+                p.head[i] = head[i];
+                p.hand[0][i] = hand[0][i];
+                p.hand[1][i] = hand[1][i];
+            }
+            p.thumbDown[0] = thumbPublished;
+            p.heldOff = heldBy >= 0 && heldBy < gg::kOwners;
+            ch::HornInput in;
+            in.now = now;
+            in.hand = ch::HornHand(p, nullptr, horn.holding());
+            in.thumb = in.hand >= 0 && p.thumbDown[in.hand];
+            hornHands = in.hand >= 0 ? gg::HandBit(in.hand) : 0;
+            const ch::HornOutput out = horn.Update(in);
+            m.armed += out.event == ch::HornEvent::Armed ? 1 : 0;
+            m.lapsed += out.event == ch::HornEvent::Lapsed ? 1 : 0;
+            if (out.event == ch::HornEvent::Blown) {
+                ++m.blown;
+                m.blownAt = now;
+            }
+        }
+    }
+    return m;
+}
+
+void TestHornAndWhistle() {
+    constexpr uint64_t kNever = ~0ull;
+    Check("mouth: a touch that calls the horse outlasts the horn's, by two slow images",
+          tsv::challenge::kThumbTouchMs + 25 <= hc::kDwellMs);
+    // The thumb first, then with the hand, 100, 400 and 900 ms after it: one call, no horn, at every
+    // pace of the pose job (90, 45 and 36 images a second) and every phase between the two threads.
+    const uint64_t hand = 2000;
+    struct Late {
+        const char* name;
+        uint64_t thumbAt;
+    };
+    for (const Late& late : {Late{"first", 1500}, Late{"with the hand", hand}, Late{"100 ms late", hand + 100},
+                             Late{"400 ms late", hand + 400}, Late{"900 ms late", hand + 900}}) {
+        bool one = true, prompt = true, silent = true;
+        for (const uint64_t poseMs : {11ull, 22ull, 28ull}) {
+            for (uint64_t phase = 0; phase < poseMs; ++phase) {
+                const Mouth m = AtTheMouth(hand, late.thumbAt, kNever, hand + 4000, 11, poseMs, phase);
+                one = one && m.calls == 1 && m.refused == 0;
+                const uint64_t from = late.thumbAt > hand ? late.thumbAt : hand;
+                prompt = prompt && m.calledAt >= from && m.calledAt - from <= hc::kDwellMs + 22;
+                silent = silent && m.blown == 0;
+            }
+        }
+        Check((std::string("mouth: the thumb ") + late.name + ": the horse is called once").c_str(), one);
+        Check((std::string("mouth: ... after the whistle's own dwell (") + late.name + ")").c_str(), prompt);
+        Check((std::string("mouth: ... and no horn blows (") + late.name + ")").c_str(), silent);
+    }
+    // A horn really held: a brush of the thumb, whenever it comes, neither ends it nor calls the horse.
+    bool blew = true, quiet = true, onTime = true;
+    for (const uint64_t brushAt : {50ull, 300ull, 600ull, 940ull}) {
+        for (const uint64_t brushMs : {15ull, 30ull, 45ull}) {
+            for (const uint64_t poseMs : {11ull, 22ull, 28ull}) {
+                for (uint64_t phase = 0; phase < poseMs; ++phase) {
+                    const Mouth m = AtTheMouth(hand, hand + brushAt, hand + brushAt + brushMs, hand + 1300, 11, poseMs, phase);
+                    blew = blew && m.blown == 1 && m.armed == 1 && m.lapsed == 0;
+                    quiet = quiet && m.calls == 0;
+                    onTime = onTime && m.blownAt - hand <= tsv::challenge::kBlowHoldMs + 100;
+                }
+            }
+        }
+    }
+    Check("mouth: a held horn blows through a brush of the thumb", blew);
+    Check("mouth: ... which calls no horse", quiet);
+    Check("mouth: ... and hardly later (0.1 s at most)", onTime);
+    // Never both from one touch, whatever its length (a lapse with no call is the worst of it).
+    bool both = false;
+    for (uint64_t touch = 5; touch <= 200; touch += 5) {
+        for (const uint64_t poseMs : {11ull, 22ull}) {
+            for (uint64_t phase = 0; phase < poseMs; ++phase) {
+                const Mouth m = AtTheMouth(hand, hand + 500, hand + 500 + touch, hand + 1300, 11, poseMs, phase);
+                both = both || (m.calls > 0 && m.blown > 0);
+            }
+        }
+    }
+    Check("mouth: no touch both calls the horse and blows the horn", !both);
+    const Mouth held = AtTheMouth(hand, kNever, kNever, hand + 1300, 11, 11, 0);
+    Check("mouth: no thumb at all: the horn blows, no horse", held.blown == 1 && held.calls == 0);
+}
+
 int main() {
     TestRules();
     TestBlade();
@@ -367,6 +514,7 @@ int main() {
     TestIbukiAndMap();
     TestNormalUse();
     TestHorn();
+    TestHornAndWhistle();
     std::printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed ? 1 : 0;
 }
