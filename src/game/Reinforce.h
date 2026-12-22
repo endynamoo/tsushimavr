@@ -18,7 +18,8 @@
 //      from the samurai's approach, then alarmed. The kinds are always the donor roster's own.
 //   5. When the place falls: the verdicts (Judge) Unseen (nobody SPOTTED the samurai), Swift (it
 //      fell before the first relief arrived) and Unbroken (no death in the attempt). Relief arrives
-//      when its first member appears in the world (NoteAppeared), not on a timer.
+//      when its first member appears in the world, or the first of a pulled place's people stands in
+//      the contested one (NoteAppeared, PulledRosters), not on a timer.
 //
 // For the territory package (WP1, FortressReact.h): ArrivalAlarm is the alarm a dug-in place
 // raises when the samurai comes near (level 2: Normal, so stealth stays possible; level 3:
@@ -367,6 +368,38 @@ inline bool NoteAppeared(Attempt& a, int appeared, uint64_t nowMs) {
     return true;
 }
 
+// The rosters of the held places pulled this attempt (a: no body is made, so no Appeared note ever
+// comes for them). They arrive when one of their people stands within `camp` m of the contested
+// place. A roster with somebody there already when it is pulled is left out: who of it stands there
+// later says nothing.
+struct PulledRosters {
+    static constexpr int kMost = 32;
+    uintptr_t roster[kMost] = {};
+    int count = 0;
+    bool Has(uintptr_t r) const {
+        for (int i = 0; i < count; ++i) {
+            if (roster[i] == r) return true;
+        }
+        return false;
+    }
+    // True when it is followed from now on. `here`: the rosters with somebody at the place now.
+    bool Add(uintptr_t r, const uintptr_t* here, int hereCount) {
+        if (!r || Has(r) || count >= kMost) return false;
+        for (int i = 0; i < hereCount; ++i) {
+            if (here[i] == r) return false;
+        }
+        roster[count++] = r;
+        return true;
+    }
+};
+
+// How many of the rosters with somebody at the place now (`here`) are pulled ones.
+inline int PulledHere(const PulledRosters& p, const uintptr_t* here, int hereCount) {
+    int n = 0;
+    for (int i = 0; i < hereCount; ++i) n += here[i] && p.Has(here[i]) ? 1 : 0;
+    return n;
+}
+
 // --- The verdicts when the place falls --------------------------------------------------------------
 
 struct Verdict {
@@ -378,7 +411,7 @@ struct Verdict {
 inline Verdict Judge(const Attempt& a, uint64_t fellMs, const Settings& /*s*/) {
     Verdict v;
     v.unseen = a.spotted == 0;
-    // Swift: the alarm was raised and the place fell before any relief member appeared.
+    // Swift: the alarm was raised and the place fell before any relief arrived (NoteAppeared).
     v.swift = a.clock && (a.arrivedMs == 0 || fellMs < a.arrivedMs);
     v.unbroken = !a.died;
     return v;

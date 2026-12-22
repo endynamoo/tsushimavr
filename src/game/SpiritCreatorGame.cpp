@@ -72,8 +72,7 @@ void ReadSwitch(const std::wstring& dir) {
     Seen s;
     s.now = now;
     s.spiritDone = storystamp::SpiritStartDone();
-    const uint64_t play = g_playAt.load(std::memory_order_relaxed);
-    s.play = play && now >= play && now - play < kPlayFreshMs;
+    s.play = PlayUp();
     Config c;
     bool said = false;
     {
@@ -143,6 +142,11 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 bool HoldsWake() { return g_hold.load(std::memory_order_relaxed); }
+
+bool PlayUp() {
+    const uint64_t play = g_playAt.load(std::memory_order_relaxed), now = GetTickCount64();
+    return play && (now < play || now - play < kPlayFreshMs);
+}
 
 void DecoratePage(ingamemenu::PageContent* page) {
     if (page && g_rise.load(std::memory_order_relaxed)) Decorate(page);

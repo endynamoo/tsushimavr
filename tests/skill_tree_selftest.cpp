@@ -513,6 +513,10 @@ void TestClassGift() {
     }
     State first = With(0.0);
     FirstRun(&first, s);
+    Check("class gift: not at the title (no slot read, no spirit start)", !GiftMoment(false, true, false) && !GiftMoment(false, true, true));
+    Check("class gift: not behind a load's black (the slot read, no play yet)", !GiftMoment(true, true, false));
+    Check("class gift: in the save, in play", GiftMoment(true, true, true));
+    Check("class gift: the slots not seen (no hook): play alone", GiftMoment(false, false, true) && !GiftMoment(false, false, false));
     Check("class gift: the first run's gift is not a class's", !ClassGiftOf(first, nullptr));
     // A new game's spirit start on the last save's state: the carried gift (and its rank) taken off, the
     // first run's kept; the new save's own then given.
@@ -526,9 +530,38 @@ void TestClassGift() {
                                                                      !ClassGiftOf(carried, nullptr) &&
                                                                      RankOf(carried, s, "urami") == 1 &&
                                                                      HasWord(carried.gifts, kGiftFirstRun));
-        Check("class gift: nothing carried, nothing taken", ClearClassGift(&carried).empty());
+        double none = -1.0;
+        Check("class gift: nothing carried, nothing taken", ClearClassGift(&carried, &none).empty() && Near(none, 0.0));
         Check("class gift: the new save's own", GiveClassGift(&carried, s, "raika", "ikazuchi", 2) == GiftHow::Given &&
                                                      RankOf(carried, s, "ikazuchi") == 2);
+    }
+    // The III bought over a given II, then a new game: what was paid comes back, no more and no less.
+    {
+        const double three = CostOf(*NodeOf("urami"), 3);
+        auto paid = [&](double tama) {  // the first run's, `tama` left, the II given and the III bought
+            State st;
+            st.gifts.push_back(kGiftFirstRun);
+            st.gifts.push_back(RankGiftWord("yaiba", "urami", 2));
+            st.learned["urami"] = 3;
+            st.learned["hara"] = 1;
+            st.tama = tama;
+            st.earned = tama + three + CostOf(*NodeOf("hara"), 1);
+            return st;
+        };
+        auto whole = [](const State& st) { return Near(st.tama + Spent(st), st.earned); };
+        State st = paid(1.25);
+        Check("new game: all earned is held or spent", whole(st) && Near(Spent(st), three + 1.0));
+        double back = 0.0;
+        Check("new game: the III's own price comes back", !ClearClassGift(&st, &back).empty() && Near(back, three) &&
+                                                              Near(st.tama, 1.25 + three) && whole(st));
+        Check("new game: Urami as at the start, Hara kept", RankOf(st, s, "urami") == 1 && RankOf(st, s, "hara") == 1);
+        Respec(&st);
+        Check("new game: a respec then makes no Tama and takes none", Near(st.tama, st.earned) && whole(st));
+        // The gift given again, the III bought again: the same price, no other.
+        State again = paid(0.0);
+        ClearClassGift(&again);
+        GiveClassGift(&again, s, "yaiba", "urami", 2);
+        Check("new game: the same class again: the III still paid for once", whole(again) && Near(again.tama, three));
     }
     Registry(false);
 }

@@ -68,7 +68,7 @@ void CutOver(uintptr_t target, bool landed, bool killed);
 // The game's thread, each image of the main view: the alert asked by a start (the encounters'
 // alarm, FortressGame.h RaiseAlarmFor), the war horn's alarm, the Oni wave's call
 // (fortressreact::CallOniWave) and the terror's Stumbles (knockdown::RequestStumble).
-void GameThreadStep();
+void GameThreadStep(bool inPlay);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // the alert's step, every image.

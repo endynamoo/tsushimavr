@@ -236,7 +236,7 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Combat states can get confused,** and an enemy sometimes blocks by itself. We're looking into it.
 - **Choosing the woman samurai** is new: one click on Body on the Samurai page, a moment of dark, and the page comes
   back with body, look, voice and class outfit changed together; each body keeps its own look. It hasn't been tried in the headset yet.
-- **The game can hang while it starts,** before the headset view comes up. Close it and start it again; we're tracing it.
+- **The game could hang while it started,** before the headset view came up. This build has a fix for the cause we found, but it hasn't been tried in the headset yet. If it still hangs, close it, start it again and send us the log.
 - **Freed villages** don't get their villagers back yet. That comes with the Big Bang update.
 - **Some kill animations** turn the samurai a long way, so the view can feel off as it comes back.
 - **The war horn** is new: hold a free hand to your lips for a second to blow it. It now sounds and calls the camps near, but it hasn't been tried in the headset yet.

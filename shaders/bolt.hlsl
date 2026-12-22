@@ -74,6 +74,13 @@ float Noise1(float x) {
     return lerp(Hash1(i), Hash1(i + 1.0), f);
 }
 
+// The distance (cm) `t` of the way along a line in the image, from its ends' distances. Along the
+// image 1/distance runs straight, not the distance: a straight blend put the middle of a line that
+// points away too far off (45 -> 80 cm: 62.5 instead of 57.6), and what the game draws there hid it.
+float AlongCm(float nearEnd, float farEnd, float t) {
+    return nearEnd * farEnd / max(lerp(farEnd, nearEnd, t), 1e-3);
+}
+
 // One segment's light at `p` (into `light`) and its light on the game's surface there (`onScene`).
 // `scene` the surface's place (cm: right, up, ahead), `sceneCm` how far ahead it is.
 void Segment(float2 p, float3 scene, float sceneCm, float4 s, float4 lk, float4 e, inout float3 light,
@@ -114,7 +121,7 @@ void Segment(float2 p, float3 scene, float sceneCm, float4 s, float4 lk, float4 
 
     // In the world: the tube's front surface against the game's (soft over its radius), its glow
     // over a wider fade, so it wraps round what it strikes.
-    float cm = lerp(e.x, e.y, t);
+    float cm = AlongCm(e.x, e.y, t);
     float rcm = max(e.w, 0.3);
     float front = cm - rcm * sqrt(saturate(1.0 - d));
     float keepCore = saturate((sceneCm - front) / max(2.0 * rcm, 3.0) + 0.5);

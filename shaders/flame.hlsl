@@ -93,6 +93,13 @@ float LightAt(float3 scene, float2 at, float cm, float rcm, float reach) {
     return (r * r / (r * r + dist2)) * fall * fall;
 }
 
+// The distance (cm) `t` of the way along a line in the image, from its ends' distances. Along the
+// image 1/distance runs straight, not the distance: a straight blend put the middle of a line that
+// points away too far off (45 -> 80 cm: 62.5 instead of 57.6), and what the game draws there hid it.
+float AlongCm(float nearEnd, float farEnd, float t) {
+    return nearEnd * farEnd / max(lerp(farEnd, nearEnd, t), 1e-3);
+}
+
 // One tongue: its light at `p`, how much of the world it hides, and its light on the surface there.
 void Tongue(float2 p, float3 scene, float sceneCm, float4 seg, float4 tl, float2 cms, float time, inout float3 light,
             inout float hide, inout float3 onScene) {
@@ -155,7 +162,7 @@ void Tongue(float2 p, float3 scene, float sceneCm, float4 seg, float4 tl, float2
 
     // In the world: its front surface (cm) against the game's, softly over about its radius; the
     // glow and the embers over a wider fade.
-    float cm = lerp(cms.x, cms.y, tc);
+    float cm = AlongCm(cms.x, cms.y, tc);
     float rcm = r * cm * middle.w;
     float front = cm - rcm * width * chord;
     float keepBody = saturate((sceneCm - front) / max(1.5 * rcm, 3.0) + 0.5);
@@ -182,7 +189,7 @@ void Core(float2 p, float3 scene, float sceneCm, float time, inout float3 light,
     float d = dot(off, off) / (r * r);
     float pulse = 0.8 + 0.2 * sin(time * 9.0 - t * 12.0);
     float3 hot = saturate(edge.rgb + max(middle.rgb, 0.0) + 0.5 * max(heart.rgb, 0.0));
-    float cm = lerp(coreLook.z, coreLook.w, t);
+    float cm = AlongCm(coreLook.z, coreLook.w, t);
     float rcm = r * cm * middle.w;
     float keep = saturate((sceneCm - (cm - rcm * sqrt(saturate(1.0 - d)))) / max(2.0 * rcm, 2.0) + 0.5);
     float keepGlow = saturate((sceneCm - cm) / (6.0 * rcm + 10.0) + 0.7);

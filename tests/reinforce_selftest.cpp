@@ -240,6 +240,31 @@ void TestArrival() {
     cleared.clock = true;
     cleared.firstWaveMs = 40000;
     Check("arrival: cleared first: Swift", Judge(cleared, 90000, s).swift && cleared.arrivedMs == 0);
+    // A wave filled by the alarm pull alone: nobody is made, so nothing ever appears. Its people arrive
+    // when one of them stands at the place.
+    const int eight[] = {8};
+    const Plan pull = Split(8, eight, 1, true, true, s);
+    Check("pulled: a wave of 8 from a held place of 8 makes nobody", pull.pulled == 8 && pull.add == 0 && pull.fromFar == 0);
+    Attempt pulled = Fresh();
+    pulled.active = true;
+    pulled.clock = true;
+    pulled.firstWaveMs = 40000;
+    const uintptr_t garrison[] = {0x1000, 0x2000, 0x3000};  // 0x3000: the held place's too, partly here already
+    PulledRosters p;
+    Check("pulled: its rosters are followed, each once", p.Add(0xA000, garrison, 3) && p.Add(0xB000, garrison, 3) &&
+                                                             !p.Add(0xA000, garrison, 3) && p.count == 2);
+    Check("pulled: a roster with somebody here already is not", !p.Add(0x3000, garrison, 3) && !p.Add(0, garrison, 3) && p.count == 2);
+    Check("pulled: still on the road: not arrived", !NoteAppeared(pulled, PulledHere(p, garrison, 3), 600000) &&
+                                                        Judge(pulled, 600000, s).swift);
+    const uintptr_t came[] = {0x1000, 0xB000};
+    Check("pulled: the first of them at the place: arrived, once", NoteAppeared(pulled, PulledHere(p, came, 2), 610000) &&
+                                                                       pulled.arrivedMs == 610000 &&
+                                                                       !NoteAppeared(pulled, PulledHere(p, came, 2), 620000));
+    Check("pulled: Swift lost from then", !Judge(pulled, 610000, s).swift && Judge(pulled, 609999, s).swift);
+    PulledRosters full;
+    int added = 0;
+    for (uintptr_t r = 1; r <= 40; ++r) added += full.Add(r * 0x1000, nullptr, 0) ? 1 : 0;
+    Check("pulled: no more than its table holds", added == PulledRosters::kMost && full.count == PulledRosters::kMost);
 }
 
 void TestCaller() {

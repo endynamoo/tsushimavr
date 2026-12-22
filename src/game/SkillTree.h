@@ -882,11 +882,30 @@ inline const char* GiftHowName(GiftHow h) {
     return "?";
 }
 
+// The ranks of `n` bought over rank `free` (one that cost nothing) given back for what they cost, and
+// the node back to what it was before any was bought. Returns the Tama given back.
+inline double PayBack(State* st, const Node& n, int free) {
+    double back = 0.0;
+    for (int i = free + 1; i <= Stored(*st, n); ++i) back += CostOf(n, i);
+    st->learned.erase(n.id);
+    st->tama += back;
+    if (st->tama > kMostTama) st->tama = kMostTama;
+    return back;
+}
+
 // A new save begun (a new game's spirit start) on a state carried from the last one: its class gift is
 // taken off (the rank with it), so the new save's own comes with its class. Returns what was taken
-// ("" none).
-inline std::string ClearClassGift(State* st) {
+// ("" none). A rank bought over the given one goes back too, for what it cost: kept, it would count
+// the given rank as bought, and a respec would pay Tama nobody spent. `*back`: the Tama given back.
+inline std::string ClearClassGift(State* st, double* back = nullptr) {
     std::string gone;
+    double sum = 0.0;
+    RankGift g;
+    for (const std::string& w : st->gifts) {
+        const Node* n = ParseRankGift(w, &g) ? NodeOf(g.id) : nullptr;
+        if (n && Stored(*st, *n) > GivenRank(*st, *n)) sum += PayBack(st, *n, GivenRank(*st, *n));
+    }
+    if (back) *back = sum;
     for (size_t i = 0; i < st->gifts.size();) {
         if (ParseRankGift(st->gifts[i], nullptr)) {
             gone += (gone.empty() ? "" : ", ") + st->gifts[i];
@@ -897,6 +916,12 @@ inline std::string ClearClassGift(State* st) {
     }
     return gone;
 }
+
+// Whether the class's starting jutsu may be given now: a save is in play (`saveKnown`: the game read
+// or wrote a slot, or a new game's spirit start came; `feedSeen` false: the slots cannot be seen, so
+// play alone says so) and the play view is up. At the start the class is the last look's and the state
+// the last save's: given there, the banner and the chime came at the title, then again after the load.
+inline bool GiftMoment(bool saveKnown, bool feedSeen, bool play) { return play && (saveKnown || !feedSeen); }
 
 // What giving class `from` its starting jutsu (`id` at `rank`) would do now; `*before` the save's
 // gift when it was given already.

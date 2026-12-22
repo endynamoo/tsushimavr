@@ -274,8 +274,15 @@ struct Order {
 inline constexpr uint64_t kPlunge = 0x0F2E4D09AEDED8E2ull;       // dfa_light
 inline constexpr uint64_t kPlungeHeavy = 0x0F2E4D0995CFB51Full;  // dfa_heavy
 
+// The game takes the ask, plays the samurai's half and the blow never lands: the enemy lives and the
+// player's killing cut is gone. Bouts 350 to 409, 59 kills asked: this one landed 0 of 4, the
+// rest 51 of 55. The other two standoff strikes were never asked, so
+// they stay. Kept in the table for its name in the log.
+inline constexpr uint64_t kNeverLands = 0xD7CBEA709BDF3A9Cull;  // standoff_attack_1
+
 // Whether a kill may be asked here at all.
 inline bool Eligible(const Kill& k, const Context& c, Blade blade) {
+    if (k.key == kNeverLands) return false;
     if (!(k.with & (blade == Blade::Katana ? kWithKatana : kWithTanto))) return false;
     if (c.air) {
         if (k.key == kPlunge) return true;

@@ -842,6 +842,25 @@ void HeroineWiring() {
           FromJson("{ \"version\": 1, \"current\": { \"body\": \"heroine\", \"hair\": \"ronin\" } }", &back, &error,
                    &skipped) &&
               skipped == 1 && back.current.at(Row::Hair) == 0 && back.current.body == "heroine");
+    // v0.4.0's Ronin look on the woman's body (a hat alone, gone now): the Kannagi's becomes its Guardian,
+    // once (it is saved as that), in the slots too; every other class keeps the armour worn.
+    const std::string her = "{ \"body\": \"heroine\", \"class\": \"kannagi\", \"look\": \"ronin\" }";
+    Check("wire: the Kannagi's old Ronin look on her is the Guardian",
+          FromJson("{ \"version\": 1, \"current\": " + her + ", \"slots\": { \"auto.sav\": " + her + " } }", &back, &error, &skipped) &&
+              skipped == 0 && back.current.at(Row::Look) == hn::HerOptionIndex(Row::Look, "guardian") &&
+              back.current.at(Row::Look) > 0 && back.slots.size() == 1 && back.slots[0].look == back.current &&
+              ToJson(back).find("\"look\": \"guardian\"") != std::string::npos && ToJson(back).find("ronin") == std::string::npos);
+    for (const char* cls : {"", "yaiba", "raika", "kagero"}) {
+        Check((std::string("wire: the old Ronin look on her, class \"") + cls + "\": the armour worn").c_str(),
+              FromJson(std::string("{ \"version\": 1, \"current\": { \"body\": \"heroine\", \"class\": \"") + cls +
+                           "\", \"look\": \"ronin\" } }",
+                       &back, &error, &skipped) &&
+                  back.current.at(Row::Look) == 0);
+    }
+    Check("wire: his Ronin look stays the Ronin's",
+          FromJson("{ \"version\": 1, \"current\": { \"body\": \"hero\", \"class\": \"kannagi\", \"look\": \"ronin\" } }", &back, &error,
+                   &skipped) &&
+              skipped == 0 && back.current.at(Row::Look) == OptionIndex(Row::Look, "ronin"));
     Check("wire: an old save with no body is the hero's",
           FromJson("{ \"version\": 1, \"current\": { \"hair\": \"ronin\" } }", &back, &error, &skipped) &&
               back.current.body == "hero" && back.current.at(Row::Hair) == OptionIndex(Row::Hair, "ronin"));
