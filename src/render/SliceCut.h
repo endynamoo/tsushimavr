@@ -56,6 +56,13 @@ struct Config {
     Tell tell = Tell::Address;   // how his D3D12 draws are told apart (stage 0's verdict)
     bool later = false;          // a word of a later stage was read (not used yet)
     bool unknown = false;        // a word not understood
+    // `halves [n]` (2026-12-22): none of the above; the next enemy a blade kills is drawn as n pieces (2 to 8), split
+    // at level planes, `apart` cm from each other (src/game/SliceDraw.h).
+    bool halves = false;
+    int pieces = 2;
+    float apart = 30.0f;
+    bool caps = true;            // `cap off`: the cut faces stay open
+    bool heightSet = false;      // `height` was given
 };
 
 inline bool Active(const Config& c) {
@@ -117,6 +124,19 @@ inline Config ParseConfig(const std::string& text) {
             c.mode = Mode::Probe;
         } else if (word == "on") {
             c.mode = Mode::On;
+        } else if (word == "halves") {
+            c.mode = Mode::Off;
+            c.halves = true;
+            if (number) {
+                c.pieces = value < 2.0f ? 2 : value > 8.0f ? 8 : static_cast<int>(value);
+                ++i;
+            }
+        } else if (c.halves && word == "apart" && number) {
+            c.apart = value < 0.0f ? 0.0f : value > 200.0f ? 200.0f : value;
+            ++i;
+        } else if (c.halves && word == "cap" && onOff) {
+            c.caps = next == "on";
+            ++i;
         } else if (word == "fixed") {
             c.mode = Mode::On;
             c.fixed = true;
@@ -140,7 +160,10 @@ inline Config ParseConfig(const std::string& text) {
             if (word == "power") c.power = value;
             if (word == "mushin_power") c.mushinPower = value;
             if (word == "across") c.across = value;
-            if (word == "height") c.height = value;
+            if (word == "height") {
+                c.height = value;
+                c.heightSet = true;
+            }
             if (word == "time") c.timeS = value;
             if (word == "gap") c.gapMs = value > 0.0f ? static_cast<uint32_t>(value) : 0u;
             if (word == "torso_low") c.torsoLow = value;

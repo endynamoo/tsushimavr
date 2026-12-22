@@ -98,6 +98,16 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
           int* hideCount, char* text, size_t size);
 // The camera update: the checks (each head drawn from its palette, else hidden), the landings.
 void Step(uint64_t now);
+
+// For whole-body slicing (SliceDraw.h), whose pieces read a palette of their own by the same hooks: whether they
+// are made; a palette of `rows` made as the game makes one (kept for good), a holder's index in the descriptor heap,
+// and rows put in it with the frame's copies. False (or -1) on a fault. And whether `part` of `binding` is a flying
+// head's or its cap's already.
+bool PaletteReady();
+bool MakePalette(Holder* h, int32_t rows);
+int32_t PaletteIndex(Holder* h);
+bool UploadRows(const void* rows, uint32_t bytes, const Holder& to);
+bool PartTaken(uintptr_t binding, int part);
 // Headwear's draw sites A/B, for each record while a head flies (any render thread): its binding,
 // part and pass (1 main, 2 shadow, 3 other, 0 unknown). The main view's census (Decap.h Census).
 void NoteSiteRecord(uintptr_t binding, uintptr_t part, int pass);

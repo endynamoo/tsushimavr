@@ -24,6 +24,7 @@
 #include "game/BodyViewGame.h"
 #include "game/BowViewGame.h"
 #include "game/DecapGame.h"  // the flying head's main-view census
+#include "game/SliceDraw.h"
 #include "platform/SliceProbe.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
@@ -388,18 +389,47 @@ void NoteSite(uintptr_t record, uintptr_t listSlot) {
 void OnSiteA(SafetyHookContext& ctx) {
     if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.rdi, Slot(ctx, kListA));
     if (sliceprobe::Probing()) sliceprobe::OnSite(0, ctx.rdi, Slot(ctx, kListA), MainCameraAt());
-    if (!g_active.load(std::memory_order_relaxed)) return;
-    if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
-    if (Decide(0, ctx.rdi, Slot(ctx, kListA))) ctx.rflags |= kZeroFlag;
+    if (g_active.load(std::memory_order_relaxed)) {
+        if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
+        if (Decide(0, ctx.rdi, Slot(ctx, kListA))) {
+            ctx.rflags |= kZeroFlag;
+            return;
+        }
+    }
+    // A cut man's part (SliceDraw.h): his pieces' mesh in its place, by this thread's copy of the record.
+    if (!slicedraw::Active()) return;
+    slicedraw::Swapped to;
+    const slicedraw::Swap swap = slicedraw::OnSite(ctx.rdi, &to);
+    if (swap == slicedraw::Swap::Empty) ctx.rflags |= kZeroFlag;
+    if (swap != slicedraw::Swap::Mesh) return;
+    ctx.rdi = to.record;
+    ctx.r15 = to.part;
+    ctx.r13 = to.mesh;
+    ctx.rflags &= ~static_cast<uintptr_t>(kZeroFlag);
 }
 
 // B: the record r15 (binding r13, part rdi, mesh rax), the list at [rbp-0x80].
 void OnSiteB(SafetyHookContext& ctx) {
     if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.r15, Slot(ctx, kListB));
     if (sliceprobe::Probing()) sliceprobe::OnSite(1, ctx.r15, Slot(ctx, kListB), MainCameraAt());
-    if (!g_active.load(std::memory_order_relaxed)) return;
-    if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
-    if (Decide(1, ctx.r15, Slot(ctx, kListB))) ctx.rflags |= kZeroFlag;
+    if (g_active.load(std::memory_order_relaxed)) {
+        if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
+        if (Decide(1, ctx.r15, Slot(ctx, kListB))) {
+            ctx.rflags |= kZeroFlag;
+            return;
+        }
+    }
+    // As at A; the site has kept the part at [rbp-0x70] and the mesh at [rsp+0x78] too.
+    if (!slicedraw::Active()) return;
+    slicedraw::Swapped to;
+    const slicedraw::Swap swap = slicedraw::OnSite(ctx.r15, &to);
+    if (swap == slicedraw::Swap::Empty) ctx.rflags |= kZeroFlag;
+    if (swap != slicedraw::Swap::Mesh) return;
+    if (!slicedraw::SiteBKeeps(ctx.rbp, ctx.rsp, ctx.rdi, ctx.rax, to)) return;
+    ctx.r15 = to.record;
+    ctx.rdi = to.part;
+    ctx.rax = to.mesh;
+    ctx.rflags &= ~static_cast<uintptr_t>(kZeroFlag);
 }
 
 // AI and BI, the instanced twins (Headwear.h kSiteAI): only the bow on the back is ever skipped, so
@@ -879,7 +909,7 @@ void Poll(const std::wstring& dir) {
     }
     const bool installed = g_installed.load(std::memory_order_acquire);
     const bool bodies = bodyview::HideWanted();  // other people's hide needs the skips too
-    if (next.active() || bodies || sliceprobe::Wanted()) MakeHooks(next);
+    if (next.active() || bodies || sliceprobe::Wanted() || slicedraw::Wanted()) MakeHooks(next);
     sliceprobe::Poll(MainCameraAt());
     g_probe.store(next.probe && installed, std::memory_order_relaxed);
     g_active.store((next.active() || bodies) && installed, std::memory_order_relaxed);
