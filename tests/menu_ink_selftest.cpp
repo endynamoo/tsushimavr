@@ -24,6 +24,7 @@
 #include "game/ControlsCard.h"
 #include "game/InGameMenuInventory.h"
 #include "game/InGameMenuPanel.h"
+#include "game/InGameMenuTalk.h"
 #include "game/SamuraiArt.h"
 #include "game/SamuraiCreator.h"
 #include "game/SkillTree.h"
@@ -304,6 +305,116 @@ tsv::gameinv::Snapshot MakeSnapshot() {
     return s;
 }
 
+// docs/DIALOGUE.md: the Talk page, each of the four people and the talk's turns (made-up villages).
+void TalkShots(const std::string& dir, const char* prefix) {
+    namespace dl = tsv::dialogue;
+    using tsv::gear::Material;
+    const auto shoot = [&](const std::string& name, const dl::View& v, const dl::Facts& f, size_t hover) {
+        std::vector<std::string> pages = Pages();
+        pages.push_back(ig::kPageTalk);
+        ig::Machine m;
+        m.Open(pages);
+        m.ShowPage(static_cast<int>(pages.size()) - 1);
+        m.SetContent(dl::Page(v, f));
+        ig::Hand hands[2];
+        Hover(&m, hands, hover);
+        tsv::menuink::Painter painter;
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        ig::Draw(&c, m, hands, true, nullptr, &painter);
+        Dump(dir, std::string(prefix) + name, c);
+    };
+    const auto village = [](dl::Role role, tsv::territory::Phase phase, tsv::economy::Trade trade) {
+        dl::Facts f;
+        f.nowMs = 9 * tsv::economy::kHourMs;
+        f.village = 0x51;
+        f.name = "Azamo";
+        f.role = role;
+        f.phase = phase;
+        tsv::economy::VillagePlan plan;
+        plan.trade = trade;
+        dl::FillEconomy(&f, tsv::economy::kHourMs, plan, 0, 0.0f);
+        const struct {
+            Material m;
+            int n;
+        } kHave[] = {{Material::Supplies, 340}, {Material::Bamboo, 18}, {Material::Ore, 7}, {Material::Steel, 3}, {Material::Cloth, 12}, {Material::Linen, 9}};
+        for (const auto& h : kHave) f.purse.have[static_cast<int>(h.m)] = h.n;
+        f.raids = 2;
+        f.daysFree = 3;
+        f.heldNear = 3;
+        f.nearId = 0x77;
+        f.nearName = "Farmstead";
+        f.nearDir = "north-east";
+        f.nearM = 926;
+        f.nearFort = 2;
+        f.party = 1;
+        return f;
+    };
+    using tsv::economy::Trade;
+    using tsv::territory::Phase;
+    dl::Request r;
+    dl::Result ok;
+    ok.ok = true;
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        dl::Facts f = village(dl::Role::Headman, Phase::Restored, Trade::Weavers);
+        m.Of(dl::SpeakerKey(f))->visits = 2;  // met before, the raids since
+        c.Open(f, &m);
+        shoot("talk-headman", c.view(), f, 0);
+        c.Choose("collect", &r);
+        ok.got = r.get;
+        for (int i = 0; i < tsv::gear::kMaterials; ++i) f.purse.have[i] += r.get.n[i];
+        f.waiting = {};
+        c.Update(f);
+        c.Resolve(r.seq, ok);
+        shoot("talk-paid", c.view(), f, 0);
+        c.Choose("news", &r);
+        c.Resolve(r.seq, ok);
+        shoot("talk-news", c.view(), f, 0);
+        c.Choose("back", &r);
+        c.Choose("folk", &r);
+        shoot("talk-people", c.view(), f, 0);
+        f.phase = Phase::UnderThreat;
+        c.Update(f);
+        shoot("talk-raid", c.view(), f, 0);
+    }
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        dl::Facts f = village(dl::Role::Recruiter, Phase::Restored, Trade::Weavers);
+        f.trialOpen = true;
+        f.trialId = 0x99;
+        f.trial = "Kaneda";
+        f.purse.have[0] = 26;
+        c.Open(f, &m);
+        shoot("talk-recruiter-short", c.view(), f, 1);
+        f.purse.have[0] = 340;
+        c.Update(f);
+        shoot("talk-recruiter", c.view(), f, 0);
+    }
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        const dl::Facts f = village(dl::Role::Smith, Phase::Thriving, Trade::Forge);
+        c.Open(f, &m);
+        shoot("talk-smith", c.view(), f, 0);
+    }
+    {
+        dl::Memory m;
+        dl::Conversation c;
+        const dl::Facts f = village(dl::Role::Trader, Phase::Thriving, Trade::Rice);
+        c.Open(f, &m);
+        shoot("talk-trader", c.view(), f, 0);
+        c.Choose("buy", &r);
+        shoot("talk-buy", c.view(), f, 1);
+        c.Choose("back", &r);
+        c.Choose("swap", &r);
+        shoot("talk-swap", c.view(), f, 0);
+        c.Choose(c.view().answers[0].id, &r);
+        shoot("talk-swap-for", c.view(), f, 0);
+    }
+}
+
 // docs/VR-MENU-QUALITY.md: every view of the Equipment page (words and models), the Inventory page's
 // piece with models on, and the War table's map, as the game shows them (models: their icons here).
 void QualityShots(const std::string& dir, const char* prefix) {
@@ -560,6 +671,7 @@ int Preview(const std::string& dir, const char* prefix) {
         shoot("inventory-weapons-models", ig::kPageInventory, ip::Build(weapons, in), 0);
     }
     QualityShots(dir, prefix);
+    TalkShots(dir, prefix);
 #endif
     std::printf("preview written to %s\n", dir.c_str());
     return 0;
@@ -812,7 +924,7 @@ void Art() {
         need(ma::PageIcon(page), "page " + page);
         need(ma::HeaderOf(page), "header " + page);
     }
-    for (const char* name : {"Paused", "Quit"}) need(ma::HeaderOf(name), name);
+    for (const char* name : {"Paused", "Quit", ig::kPageTalk}) need(ma::HeaderOf(name), name);
     for (const char* name : {ma::kResumeIcon, ma::kGameIcon, ma::kMapIcon, ma::kQuitIcon, "previous", "done", "scene_paused"}) {
         need(name, name);
     }
