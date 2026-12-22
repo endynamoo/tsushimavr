@@ -247,6 +247,25 @@ void Slots() {
     Check("prune: the 5 newest kept, the named old one kept", keeps2 && goneOld);
 }
 
+// The game reads a save into one big buffer: its key must still be the key the write gave it.
+void ReadKey() {
+    std::vector<uint8_t> file(322429);
+    for (size_t i = 0; i < file.size(); ++i) file[i] = static_cast<uint8_t>(i * 31 + (i >> 8));
+    const uint32_t length = static_cast<uint32_t>(file.size());
+    std::memcpy(file.data() + 4, &length, 4);
+    const uint64_t wrote = Fnv64(file.data(), file.size());
+    std::vector<uint8_t> buffer = file;
+    buffer.resize(555008);
+    uint32_t word = 0;
+    std::memcpy(&word, buffer.data() + 4, 4);
+    Check("read key: the whole buffer is another key (the bug)", Fnv64(buffer.data(), buffer.size()) != wrote);
+    Check("read key: the file's bytes are the write's key",
+          SaveBytes(word, buffer.size()) == file.size() && Fnv64(buffer.data(), SaveBytes(word, buffer.size())) == wrote);
+    Check("read key: an exact read stays whole", SaveBytes(length, length) == length);
+    Check("read key: a length past the read, none or tiny: all of it",
+          SaveBytes(600000, 555008) == 555008 && SaveBytes(0, 555008) == 555008 && SaveBytes(8, 555008) == 555008);
+}
+
 void Decisions() {
     // No record: the game's own gear.
     Plan none = PlanApply(nullptr, Why::NoRecord);
@@ -291,6 +310,15 @@ void Decisions() {
     Check("walked to: 1.6 m, yes", WalkedTo(d.world[0], at, 250.0f));
     const float under[3] = {1000.0f, 2000.0f, 50.0f + 900.0f};
     Check("walked to: over it on a cliff, no", !WalkedTo(d.world[0], under, 250.0f));
+
+    // What a load puts in force: his own two always on him, nothing of his left lying; the rest kept.
+    Plan kept = d;
+    KeepOwnOnHim(&kept);
+    Check("load: a katana left in the world is on him", kept.kit == Owned{} && kept.world.empty());
+    Check("load: the carried things stay kept", kept.carried.size() == d.carried.size() && kept.next == d.next);
+    Plan bare = PlanApply(&noKatana, Why::Record);
+    KeepOwnOnHim(&bare);
+    Check("load: a record without the katana: on him all the same", bare.kit == Owned{});
 
     // A pending thing from an earlier load keeps its world place through the next save.
     Record pending = Sample();
@@ -390,6 +418,7 @@ int main() {
     Refusals();
     AtomicWrite();
     Slots();
+    ReadKey();
     Decisions();
     BuildNow();
     Switch();

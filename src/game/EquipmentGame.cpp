@@ -340,7 +340,8 @@ void Loaded(const std::string& slot, uint64_t key, uint64_t size) {
         }
     }
     ReadIndexLocked(folder);
-    const Plan plan = PlanApply(found == Why::Record ? &r : nullptr, found);
+    Plan plan = PlanApply(found == Why::Record ? &r : nullptr, found);
+    KeepOwnOnHim(&plan);
     if (found == Why::Record) {
         Log("equipment: the game read %s (%llu bytes, key %s): record found (saved %s from %s): %s", slot.c_str(),
             static_cast<unsigned long long>(size), KeyText(key).c_str(), r.time.c_str(), r.slot.c_str(),
@@ -454,6 +455,11 @@ int OnRead(void* self, const char* name, void* buffer, uint64_t size, uint64_t* 
     if (static_cast<Mode>(g_mode.load(std::memory_order_relaxed)) == Mode::Off) return result;
     uint64_t got = size;
     if (read && (!ReadU64Safe(read, &got) || got > size)) got = size;
+    // The file, without the zeros of the game's buffer after it: the key the write gave it.
+    uint64_t head = 0;
+    if (got > 8 && ReadU64Safe(static_cast<const uint64_t*>(buffer), &head)) {
+        got = SaveBytes(static_cast<uint32_t>(head >> 32), got);
+    }
     uint64_t key = 0;
     if (got == 0 || got > kMostSave || !HashSafe(buffer, got, &key)) {
         Log("equipment: the game read %s (%llu bytes) but it could not be hashed: no record used", slot,

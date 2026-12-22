@@ -39,6 +39,20 @@ returns the exact bytes of the whole file: FNV-1a 64 of those bytes is the same 
 at the load, whatever the file is called by then (rotated, copied by hand, carried from
 Documents). A save the mod never wrote has no record, by construction: nothing is guessed.
 
+**Corrected 2026-12-22.** The read does NOT hand back only the file: the game reads into one
+555008-byte buffer and reports all of it, zeros after the file's end. The read's key was made of the
+whole buffer, so no record was ever found (0 of 113 reads, bouts to 409; 78 of the 78 that could be
+checked differ from the write's key by exactly those zeros). The save's second 32-bit word is the
+file's length (63 of 63 of the owner's saves): `Equipment.h SaveBytes` cuts the read there.
+
+**So nothing below that needs a record had run before this date.** Restoring the gear inventory is
+now live. The katana and the tanto are NOT taken off him by a record (`KeepOwnOnHim`): the game
+saves as the onryo dies, so a sword dropped in that fight would be gone from the belt and, not being
+shown where it lies (3.5), nowhere to be seen. Sections 3.4 and 3.5 wait for that.
+
+Not known: whether the load list reads a save it only shows. The gear inventory follows a save as it
+is read (GearGame.cpp LoadForRecord), without waiting for the load. All 114 logged reads were auto.sav.
+
 ## 2. What is stored
 
 `<the player's save folder>\TsushimaVR Equipment\` (with `save.txt` carry or fresh:
