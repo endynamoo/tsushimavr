@@ -43,6 +43,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [GRASS-TOUCH.md](GRASS-TOUCH.md): grass that bends away from Jin's body and hands.
 - [GAME-DEPTH-PLAN.md](GAME-DEPTH-PLAN.md): the game's depth for the mod's meshes.
 - [GADGET-RENDER-PLAN.md](GADGET-RENDER-PLAN.md): plan: gadgets shaded by the game.
+- [MESH-CUT.md](MESH-CUT.md): whole-body slicing, the geometry: a skinned body split by a plane, caps, pieces.
 - [XR-PIPELINE.md](XR-PIPELINE.md): historical: the first OpenXR session.
 
 ## Camera and view
