@@ -154,6 +154,7 @@ inline constexpr AllowedPrim kAllowedPrims[] = {
     {"src/game/HeapNetGame.cpp", "Write", "HOOK-OUTPUT: the faulting context's heap bin"},
     {"src/game/ModSaveGame.cpp", "CopyTo", "HOOK-OUTPUT: ctx.rsp buffer"},
     {"src/game/KanashibariGame.cpp", "CopyOut", "HOOK-OUTPUT: palette / the damage hook's hit"},
+    {"src/game/SliceDrawGame.cpp", "SiteBKeeps", "HOOK-OUTPUT: draw site B's own stack slots ([rbp-0x70] the part, [rsp+0x78] the mesh), only while they hold what the registers do"},
     {"src/game/PadInjectGame.cpp", "WriteSlot", "STATIC: NxInput vtable slots (.rdata)"},
     {"src/game/PadInjectGame.cpp", "Inject", "STATIC: the pad in the exe's pad manager (hook arg == PadAt)"},
     {"src/game/QuestsGame.cpp", "CallPost", "FRESH (the new item) + REMEMBERED, pinned (g_heldItem, our count)"},
