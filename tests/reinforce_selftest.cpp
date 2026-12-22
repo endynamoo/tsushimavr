@@ -454,6 +454,53 @@ void TestAlarmHold() {
 
 }  // namespace
 
+// One held alarm per place, shared (AlarmHold.h PlaceAlarm): the director at 0.5 s and the territory
+// at 1.5 s read the same state.
+void TestPlaceAlarm() {
+    using tsv::alarmhold::PlaceAlarm;
+    {
+        PlaceAlarm p;
+        Check("place: nothing known, a read due", p.Held() == -1 && !p.known && p.ReadDue(500));
+        p.Note(1, 500);
+        Check("place: normal counts at once", p.known && p.Held() == 1 && !p.ReadDue(800) && p.ReadDue(900));
+        p.Note(2, 1000);
+        p.Note(1, 1500);
+        Check("place: bout 407's blip does not count, once a flap", p.Held() == 1 && p.flaps == 1 && p.flapLevel == 2 &&
+                                                                        p.flapMs == 500);
+    }
+    {
+        PlaceAlarm p;  // the first read after a load is up
+        p.Note(2, 500);
+        Check("place: a first read up is not known yet", !p.known && p.Held() == -1);
+        p.Note(1, 1000);
+        Check("place: and back down: normal", p.known && p.Held() == 1 && p.flaps == 1);
+        PlaceAlarm q;
+        for (uint64_t t = 500; t <= 2000; t += 500) q.Note(3, t);
+        Check("place: a first read up that holds", q.known && q.Held() == 3 && q.flaps == 0);
+    }
+    {
+        PlaceAlarm p;  // the territory alone: a read each 1.5 s
+        p.Note(1, 1500);
+        p.Note(2, 3000);
+        Check("place: slow reads: not on the first", p.Held() == 1);
+        p.Note(2, 4500);
+        Check("place: slow reads: on the second", p.Held() == 2);
+    }
+    {
+        PlaceAlarm p;  // nobody asked for a while
+        p.Note(1, 1000);
+        p.Note(2, 1500);
+        p.Note(2, 6000);
+        Check("place: a gap is not time held", p.Held() == 1);
+        p.Note(2, 7500);
+        Check("place: held after the gap", p.Held() == 2);
+        p.Note(1, 60000);
+        Check("place: long unread: what is read now", p.known && p.Held() == 1);
+        p.Note(2, 90000);
+        Check("place: long unread and up: has to hold", !p.known && p.Held() == -1);
+    }
+}
+
 int main() {
     TestParse();
     TestSizes();
@@ -466,6 +513,7 @@ int main() {
     TestStealthClear();
     TestLoudAssault();
     TestAlarmHold();
+    TestPlaceAlarm();
     std::printf("reinforce_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

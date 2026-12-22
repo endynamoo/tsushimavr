@@ -486,7 +486,7 @@ so does the enemy". A Legend counts twice. Followers on **Hide** add nothing unt
 | No waves while unseen | waves are timers (`Counter`, `WaveDue`) | Relief only after Alarmed (3.2.1) |
 | Assassinations always work | `ki_levels`: "a stealth kill always kills" (finishers and assassinations are never scaled) | Keep. It is what makes a Kamiagata camp sneakable at low Ki |
 | A quiet kill does not raise them | `Rescue.h` `SendsRescuers`: a quiet kill nobody is aware of sends nobody | Heat uses the same rule (an open kill only) |
-| Dug-in places should not ruin stealth | `fortress_react` raises a level-2 place's alarm at once within 60 m | Level 2 raises it to **Normal (1)** with doubled patrols. Only level 3 starts Alarmed. A Stronghold is meant to be stormed or out-thought, not slipped through freely |
+| Dug-in places should not ruin stealth | `fortress_react` raises a level-2 place's alarm at once within 60 m | Level 2 raises it to **Normal (1)** with doubled patrols. Only level 3 is Alarmed on sight (since 2026-12-22 really on sight: one of its fighters knows of you for a second). A Stronghold is meant to be stormed or out-thought, not slipped through freely |
 | Tools | notice scale by posture and gait, cover x0.5, Sumigakure ink (`SuppressNoticeUntil`), smoke bombs | Quiet and Muffled perks (4.3); the Ki-sense marks show who to avoid (focus grip) |
 | Read the room | the haptic tell at meter 0.25 | A heat line on the War page's place view after the fight; the **Unseen** banner at the fall |
 

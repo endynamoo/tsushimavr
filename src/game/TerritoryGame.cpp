@@ -463,7 +463,8 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
             if (!a.open) lib::BeginStint(a, now);  // a place the book loaded mid-fight
             const float at[3] = {p.x, p.y, p.z};
             const int was = a.maxAlarm;
-            lib::NoteAlarm(a, fortress::AlarmNear(at, g_now.campM * 100.0f), now);
+            // The held alarm (AlarmHold.h): a level the game puts back at once costs nobody Unseen.
+            lib::NoteAlarm(a, fortress::HeldAlarm(p.id, at, g_now.campM * 100.0f).held, now);
             if (was < 2 && a.maxAlarm >= 2) {
                 char b[240];
                 std::snprintf(b, sizeof(b),

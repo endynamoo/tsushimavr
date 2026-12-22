@@ -111,6 +111,16 @@ inline const char* AlarmName(int32_t a) {
 
 inline bool Alarmed(int32_t a) { return a >= 2; }
 
+// What an encounter's alarm and member list read as. NotStarted: alarm -1, what both constructors
+// write (+0xA3C616, +0xA3C750) and what the encounter's first update turns into 0 (+0xA63301), so an
+// encounter that is made but has never run [static]. It holds nobody and is not a wrong read: until
+// 12-22 it was counted as one ("67 of 157 encounters do not read as expected", 67 in every bout).
+enum class EncounterRead { Ok, NotStarted, Odd };
+inline EncounterRead JudgeEncounter(int32_t alarm, int32_t count, bool listOk, int most) {
+    if (alarm < -1 || alarm > 3 || count < 0 || count > most || (count > 0 && !listOk)) return EncounterRead::Odd;
+    return alarm == -1 ? EncounterRead::NotStarted : EncounterRead::Ok;
+}
+
 // The raw task state (Occupation.h's TaskState).
 inline const char* TaskStateName(int32_t s) {
     switch (s) {

@@ -518,7 +518,21 @@ void TestRecord() {
 
 }  // namespace
 
+// An encounter's read: -1 is one that has never run (its constructor's value), not a wrong read.
+void TestEncounterRead() {
+    Check("encounter: -1 is not started", JudgeEncounter(-1, 0, false, 256) == EncounterRead::NotStarted &&
+                                              JudgeEncounter(-1, 12, true, 256) == EncounterRead::NotStarted);
+    Check("encounter: 0..3 read", JudgeEncounter(0, 0, false, 256) == EncounterRead::Ok &&
+                                      JudgeEncounter(3, 100, true, 256) == EncounterRead::Ok);
+    Check("encounter: odd", JudgeEncounter(4, 0, false, 256) == EncounterRead::Odd &&
+                                JudgeEncounter(-100, -1, false, 256) == EncounterRead::Odd &&
+                                JudgeEncounter(1, 257, true, 256) == EncounterRead::Odd &&
+                                JudgeEncounter(1, 3, false, 256) == EncounterRead::Odd &&
+                                JudgeEncounter(-1, 3, false, 256) == EncounterRead::Odd);
+}
+
 int main() {
+    TestEncounterRead();
     TestKinds();
     TestParse();
     TestLiberation();
