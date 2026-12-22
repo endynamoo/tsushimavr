@@ -36,6 +36,7 @@
 #include "game/Dismember.h"    // kHeadJoint, HeadKindOf
 #include "game/OniMasks.h"     // MaskGroupName (the log)
 #include "game/RagdollDrive.h" // Clock
+#include "game/SliceDraw.h"    // whole-body slicing: the pieces' palette by the same hooks
 #include "safetyhook.hpp"
 
 namespace tsv::decap::fragment {
@@ -135,9 +136,9 @@ bool CallUpload(uintptr_t rows, uint32_t bytes, uintptr_t buffer, uint32_t offse
 
 // One of the head's buffers made as the game makes a palette's, its index taken. False on a fault or
 // when the game handed none back.
-bool MakeBuffer(Holder* h) {
+bool MakeBuffer(Holder* h, uint32_t rows = static_cast<uint32_t>(kOwnRows)) {
     __try {
-        g_make(h, kRowBytes, static_cast<uint32_t>(kOwnRows), kMakeR9, kMakeFlags, kMakeHeap);
+        g_make(h, kRowBytes, rows, kMakeR9, kMakeFlags, kMakeHeap);
         return h->buffer >= 0x10000 && g_index(h) >= 0 && h->srv >= 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -350,6 +351,7 @@ bool MakeOwn(Slot& s) {
 // 1. His palette is made for this frame (once a frame, before his draws are recorded): rbx the
 // binding, rsi the person. The head's buffers change places; his own size is left as it is.
 void OnSize(SafetyHookContext& ctx) {
+    if (slicedraw::Active()) slicedraw::OnSize(ctx.rbx, ctx.rsi);
     if (g_active.load(std::memory_order_relaxed) == 0) return;
     const int i = SlotOf(ctx.rbx);
     if (i < 0) return;
@@ -521,15 +523,21 @@ void Fill(uintptr_t binding, uintptr_t rows, int32_t workerJoints, const float c
 // 2a. The first worker: rdx his joints with the root (its upload is rdx - 1 rows), r10 the rows,
 // rbx the binding, xmm6 the camera. The game's upload is left as it is.
 void OnFillA(SafetyHookContext& ctx) {
-    if (g_active.load(std::memory_order_relaxed) == 0) return;
+    const bool sliced = slicedraw::Active();
+    if (!sliced && g_active.load(std::memory_order_relaxed) == 0) return;
     const float cam[3] = {ctx.xmm6.f32[0], ctx.xmm6.f32[1], ctx.xmm6.f32[2]};
+    if (sliced) slicedraw::OnFill(ctx.rbx, ctx.r10, static_cast<int32_t>(ctx.rdx) - 1, cam);
+    if (g_active.load(std::memory_order_relaxed) == 0) return;
     Fill(ctx.rbx, ctx.r10, static_cast<int32_t>(ctx.rdx) - 1, cam);
 }
 
 // 2b. The second worker: r9 the rows it uploads, r11 the rows, rbx the binding, xmm14 the camera.
 void OnFillB(SafetyHookContext& ctx) {
-    if (g_active.load(std::memory_order_relaxed) == 0) return;
+    const bool sliced = slicedraw::Active();
+    if (!sliced && g_active.load(std::memory_order_relaxed) == 0) return;
     const float cam[3] = {ctx.xmm14.f32[0], ctx.xmm14.f32[1], ctx.xmm14.f32[2]};
+    if (sliced) slicedraw::OnFill(ctx.rbx, ctx.r11, static_cast<int32_t>(ctx.r9), cam);
+    if (g_active.load(std::memory_order_relaxed) == 0) return;
     Fill(ctx.rbx, ctx.r11, static_cast<int32_t>(ctx.r9), cam);
 }
 
@@ -633,6 +641,10 @@ Slot* DrawOf(const SafetyHookContext& ctx) {
 
 // 3b. The palette the draw reads (its index in the descriptor heap, eax): the head's own.
 void OnPalette(SafetyHookContext& ctx) {
+    if (uint32_t index = 0; slicedraw::Active() && slicedraw::PaletteOf(ctx.r15, false, &index)) {
+        ctx.rax = index;
+        return;
+    }
     Slot* s = DrawOf(ctx);
     if (!s) return;
     ctx.rax = static_cast<uint32_t>(s->own[s->now.load(std::memory_order_acquire)].srv);
@@ -650,6 +662,10 @@ void OnPalette(SafetyHookContext& ctx) {
 // 3c. The last frame's palette (eax), for the motion vectors: the head's own last one once it has the
 // head's rows, else what the game picked (his last palette: the head was on his shoulders then).
 void OnLastPalette(SafetyHookContext& ctx) {
+    if (uint32_t index = 0; slicedraw::Active() && slicedraw::PaletteOf(ctx.r15, true, &index)) {
+        ctx.rax = index;
+        return;
+    }
     Slot* s = DrawOf(ctx);
     if (!s) return;
     uintptr_t palette = 0, holder = 0;
@@ -767,6 +783,7 @@ void Install(uintptr_t base) {
         }
     }
     g_ready.store(all, std::memory_order_release);
+    slicedraw::Install(base);  // slice.txt `halves`: it draws with the same palettes
     char sites[520];
     int used = 0;
     sites[0] = '\0';
@@ -781,6 +798,7 @@ void Install(uintptr_t base) {
 }
 
 void Remove() {
+    slicedraw::Remove();
     for (int i = 0; i < kSlots; ++i) Free(i);
     g_ready.store(false, std::memory_order_release);
     for (auto& h : g_hooks) h = {};
@@ -1126,8 +1144,32 @@ void UseCap(uintptr_t person, int arm, int use) {
     s->caps[arm].use.store(use, std::memory_order_release);
 }
 
+bool PaletteReady() { return g_ready.load(std::memory_order_acquire); }
+bool MakePalette(Holder* h, int32_t rows) { return PaletteReady() && MakeBuffer(h, static_cast<uint32_t>(rows)); }
+int32_t PaletteIndex(Holder* h) {
+    __try {
+        return g_index(h);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+bool UploadRows(const void* rows, uint32_t bytes, const Holder& to) {
+    int32_t count = 0, stride = 0;
+    if (!ReadValue(to.buffer + kBufferCount, &count) || !ReadValue(to.buffer + kBufferStride, &stride) || count <= 0 ||
+        stride <= 0 || bytes > static_cast<uint64_t>(count) * static_cast<uint64_t>(stride)) {
+        return false;
+    }
+    return CallUpload(reinterpret_cast<uintptr_t>(rows), bytes, to.buffer, 0);
+}
+bool PartTaken(uintptr_t binding, int part) {
+    if (g_active.load(std::memory_order_relaxed) == 0) return false;
+    const int i = SlotOf(binding);
+    return i >= 0 && (g_slots[i].parts.Has(part) || CapOf(g_slots[i], static_cast<uintptr_t>(part)) >= 0);
+}
+
 void Step(uint64_t now) {
-    headwear::WatchDraws(g_active.load(std::memory_order_relaxed) > 0);
+    slicedraw::Step(now);
+    headwear::WatchDraws(g_active.load(std::memory_order_relaxed) > 0 || slicedraw::Active());
     if (g_active.load(std::memory_order_relaxed) == 0) return;
     for (int i = 0; i < kSlots; ++i) {
         Slot& s = g_slots[i];

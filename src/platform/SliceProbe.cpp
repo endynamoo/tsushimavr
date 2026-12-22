@@ -6,6 +6,8 @@
 
 #include "platform/SliceProbe.h"
 
+#include "game/SliceDraw.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -1430,6 +1432,19 @@ void Init(const std::wstring& dir) {
     const std::string text = switches::SwitchText(dir, L"slice.txt", &there);
     if (!there) return;
     g_config = slice::ParseConfig(text);
+    if (g_config.halves) {
+        // Whole-body slicing's proof (SliceDraw.h): none of this file's hooks.
+        slicedraw::ProofWords w;
+        w.on = true;
+        w.pieces = g_config.pieces;
+        w.apart = g_config.apart;
+        w.caps = g_config.caps;
+        if (g_config.heightSet) w.height = g_config.height;
+        slicedraw::Configure(w);
+        Log("slice draw: slice.txt `halves`: the next enemy a blade kills is drawn as %d pieces, %.0f cm apart, caps %s%s", w.pieces,
+            w.apart, w.caps ? "on" : "off", g_config.unknown ? "; a word of slice.txt NOT understood" : "");
+        return;
+    }
     if (g_config.mode == slice::Mode::Off) {
         Log("slice probe: slice.txt says off");
         return;
@@ -1786,6 +1801,7 @@ constexpr uint32_t kMostBlowLines = 300;
 }  // namespace
 
 void NoteBlow(const dismember::Blow& b, bool twoHands, float peak, float swept) {
+    if (slicedraw::Wanted() && b.killed && b.target && !b.ally && !b.horse && !b.animal) slicedraw::NoteKill(b.target, b.archetype);
     if (!g_stage1 || !b.target || !b.killed || !g_on.load(std::memory_order_relaxed)) return;
     slice::HitFacts f;
     f.killed = b.killed;
