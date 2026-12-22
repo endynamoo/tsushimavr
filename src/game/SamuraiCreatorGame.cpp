@@ -52,7 +52,6 @@ bool g_read = false;       // creator.txt read once
 std::string g_configText;  // as last read ("\x01": no file)
 std::wstring g_dir;        // the game folder
 Saved g_saved;             // tsushimavr_look.json
-heroine::SoundsMemory g_soundsMemory;  // the Sounds pick before the Woman was chosen (this run)
 bool g_loaded = false;     // the save read (or found missing)
 bool g_pageAdded = false;
 std::atomic<bool> g_soundHooked{false};
@@ -99,6 +98,11 @@ std::atomic<bool> g_wornKnown{false};    // a model has been read in this run (g
 std::atomic<bool> g_heroineWanted{false};  // the Body row's Woman, or creator.txt `body heroine`
 std::atomic<uintptr_t> g_wornPawn{0};      // the hero object whose model g_heroineWorn describes
 std::atomic<bool> g_bodyLive{false};       // creator.txt `body_live` (the body bridge, BodyBridge.h)
+std::atomic<uint32_t> g_bodyClicks{0};     // Body row clicks, counted after g_heroineWanted is set
+// The bridge's state for the page and the spirit start (BodyBridge.h Status, packed; the game's thread
+// writes it): phase, wait, fail and closing, a byte each.
+std::atomic<uint32_t> g_bridgeStatus{0};
+std::atomic<bool> g_bridgeBusy{false};
 void HookPick();  // the game's model pick (below)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
@@ -125,36 +129,11 @@ void Replan() {
 bool UpdateWantedLocked(const char* why) {
     const bool her = g_config.on && WantsHer(g_saved.current, g_config.heroine);
     if (g_heroineWanted.exchange(her) != her) {
-        Log("%s: BODY CHOSEN (%s): %s (the %s); the game gives it at its next model pick (a load: a death or a "
-            "loaded save), the VR body on its rig by name",
+        Log("%s: BODY CHOSEN (%s): %s (the %s); the game gives it at its next model pick (the body bridge's own "
+            "load, a death or a loaded save), with that body's look and voice",
             kName, why, BodyLabel(her), g_saved.current.want.empty() ? "creator.txt `body`" : "Body row");
     }
     return her;
-}
-
-// Under g_mu: the body CHOSEN became hers (`her`) or his: the Body row, or creator.txt's `body` edited
-// while the game runs (HeroineVoice.h SoundsAfterChoice; the owner, 2026-12-18: "if you pick woman body
-// the hunter voice is the default voice so it matches but players can change it if they want"). Hers:
-// the Hunter's voice whatever the row was on; his: the pick from before hers if the Hunter's voice is
-// still the pick. The caller saves and applies the voice.
-void ChoiceSoundsLocked(bool her, const char* why) {
-    if (!g_config.sounds) return;  // no Sounds row (creator.txt): nothing chosen there
-    const int row = static_cast<int>(creator::Row::Sounds);
-    const int was = g_saved.current.pick[row];
-    const int now = heroine::SoundsAfterChoice(her, was, &g_soundsMemory);
-    const char* speaker = now >= 0 && now < herovoice::kClassCount ? herovoice::kClassSpeakers[now] : "?";
-    if (now == was) {
-        Log("%s: BODY CHOSEN (%s): the Sounds row stays on %s (`%s`)", kName, why,
-            PickedOption(g_saved.current, creator::Row::Sounds).label, speaker);
-        return;
-    }
-    const char* before = PickedOption(g_saved.current, creator::Row::Sounds).label;
-    g_saved.current.pick[row] = now;
-    Log("%s: BODY CHOSEN (%s): the Sounds row from %s to %s (`%s`; %s, HeroineVoice.h; the row can be "
-        "changed after, and that stays)",
-        kName, why, before, PickedOption(g_saved.current, creator::Row::Sounds).label, speaker,
-        her ? "the Woman's voice" : "the pick from before the Woman, the Hunter's voice unchanged since");
-    Replan();
 }
 
 // Not under g_mu: the voice to the line resolver's hook (it logs only a change).
@@ -195,31 +174,24 @@ void FlushSave() {
     }
 }
 
-// Under g_mu: the look moved to the body worn (docs/FEMALE-SAMURAI.md 7.4), once the game's thread
-// has read a model in this run (before that the saved body stays, so a save made on her is not
-// re-picked on his lists at the boot). Each row re-picked by its key in the other body's list, the
-// Sounds row by HeroineVoice.h (hers with none: the Hunter's voice). True when it changed (the
-// caller flushes the save and the voice outside g_mu).
+// Under g_mu: the body worn's own look, voice included, brought back (HeroineLooks.h MoveToBody), once
+// the game's thread has read a model in this run (before that the saved body stays). The other
+// body's is kept in the save beside it, so a start or a swap loses nothing. Nothing of the look
+// changes at the click: it all follows the body, or the body did not come and nothing did. True when
+// it changed (the caller flushes the save and the voice outside g_mu).
 bool SyncBodyLocked(const char* why) {
     if (!g_wornKnown.load(std::memory_order_relaxed)) return false;
     const heroine::Body worn =
         g_heroineWorn.load(std::memory_order_relaxed) ? heroine::Body::Heroine : heroine::Body::Hero;
     const Look before = g_saved.current;
-    if (!heroine::ChangeBody(&g_saved.current, worn)) return false;
-    if (classes::On() && KeepClassLook(before, &g_saved.current, classes::SettingsNow().look)) {
-        Log("%s: BODY CHANGE: the class %s keeps its own look on this body: %s", kName,
-            classes::NameOf(ClassOf(g_saved.current)), PickedOption(g_saved.current, creator::Row::Look).label);
-    }
-    Log("%s: BODY CHANGE (%s): the look moved to the %s model's lists, each row by its key (a key that "
-        "body has not: the game's own): %s (was %s)",
-        kName, why, worn == heroine::Body::Heroine ? "Legends heroine's" : "hero's",
-        Describe(g_saved.current).c_str(), Describe(before).c_str());
-    if (before.at(creator::Row::Sounds) != g_saved.current.at(creator::Row::Sounds)) {
-        Log("%s: BODY CHANGE: the Sounds row from none to the %s's voice (`%s`; her body's default, "
-            "HeroineVoice.h)",
-            kName, PickedOption(g_saved.current, creator::Row::Sounds).label,
-            herovoice::kClassSpeakers[g_saved.current.at(creator::Row::Sounds)]);
-    }
+    bool known = false;
+    if (!heroine::MoveToBody(&g_saved, worn, classes::On() && classes::SettingsNow().look, &known)) return false;
+    const int sounds = g_saved.current.at(creator::Row::Sounds);
+    Log("%s: BODY CHANGE (%s): the %s worn, %s: %s; the voice %s (`%s`); kept for the other body: %s", kName, why,
+        worn == heroine::Body::Heroine ? "Woman" : "Man",
+        known ? "its own look brought back" : "its first look made from the other's, each row by its key",
+        Describe(g_saved.current).c_str(), PickedOption(g_saved.current, creator::Row::Sounds).label,
+        sounds >= 0 && sounds < herovoice::kClassCount ? herovoice::kClassSpeakers[sounds] : "?", Describe(before).c_str());
     Replan();
     SaveLocked("the body changed");
     return true;
@@ -287,6 +259,19 @@ void FollowSlotsLocked() {
     }
 }
 
+// The page's line for the body change ("" when the bridge has nothing to say).
+std::string BridgeLine() {
+    const uint32_t packed = g_bridgeStatus.load(std::memory_order_relaxed);
+    bodybridge::Status s;
+    s.phase = static_cast<bodybridge::Phase>(packed & 0xFF);
+    s.wait = static_cast<bodybridge::Wait>(packed >> 8 & 0xFF);
+    s.fail = static_cast<bodybridge::Fail>(packed >> 16 & 0xFF);
+    s.closing = (packed >> 24) != 0;
+    // Off or idle: the page's own rule (the choice against the body worn).
+    if (s.phase == bodybridge::Phase::Off || s.phase == bodybridge::Phase::Idle) return std::string();
+    return bodybridge::StatusLine(g_heroineWanted.load(std::memory_order_relaxed), s);
+}
+
 ingamemenu::PageContent Content() {
     // The class's starting jutsu as the skill tree has it (its lock never with this one held).
     classes::Class cls = classes::Class::None;
@@ -305,6 +290,7 @@ ingamemenu::PageContent Content() {
     s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
     s.headHidden = headwear::SkipsReady();  // the head left out of the player's own view
     s.heroine = g_heroineWorn.load(std::memory_order_relaxed);
+    s.bodyLine = BridgeLine();
     s.classes = classes::On();  // classes.txt: the Class row (Classes.h)
     s.classSettings = classes::SettingsNow();
     s.classGift = gift;
@@ -343,15 +329,14 @@ bool Row(const std::string& id, std::string* status) {
             g_classFocus = false;
             Log("%s: row \"%s\": %s (worn now: %s)", kName, id.c_str(), BodyRowLabel(g_saved.current, g_config.heroine).c_str(),
                 g_heroineWorn.load(std::memory_order_relaxed) ? "Woman" : "Man");
-            const bool herBefore = g_heroineWanted.load();
             wantsHer = UpdateWantedLocked("the Body row");
-            if (wantsHer != herBefore) ChoiceSoundsLocked(wantsHer, "the Body row");
+            KeepChoice(&g_saved);  // a death before the next autosave keeps it
             SaveLocked("the Body row");
         }
     }
     if (bodyClicked) {
         if (wantsHer) HookPick();
-        ApplyVoice();  // the Sounds row the choice gave (ChoiceSoundsLocked)
+        g_bodyClicks.fetch_add(1);  // after the choice and the hook: the bridge starts on it
         FlushSave();
         return true;
     }
@@ -1304,9 +1289,6 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mu);
         g_dir = dir;
         if (!g_read || key != g_configText) {
-            // creator.txt's `body` edited while the game runs (no Body row choice): a choice of the body.
-            const bool reread = g_read;
-            const bool herBefore = WantsHer(g_saved.current, g_config.heroine);
             g_read = true;
             g_configText = key;
             g_config = ParseConfig(text, present);
@@ -1328,10 +1310,6 @@ void ReadSwitch(const std::wstring& dir) {
             LoadLocked();
             Replan();
             if (g_config.on && g_config.sounds) Log("%s: the Sounds row: %s", kName, kSoundsWhy);
-            if (reread && g_config.on && WantsHer(g_saved.current, g_config.heroine) != herBefore) {
-                ChoiceSoundsLocked(!herBefore, "creator.txt's `body`");
-                SaveLocked("creator.txt's body");
-            }
         }
         if (g_config.on && !g_pageAdded) {
             g_pageAdded = true;
@@ -1348,6 +1326,7 @@ void ReadSwitch(const std::wstring& dir) {
         g_previewOrbit.store(g_config.orbitDeg);
     }
     if (g_heroineWanted.load()) HookPick();
+    rigmap::KeepHisRig(dir, g_heroineWanted.load(), g_wornKnown.load());  // the first hero of a start hers too
     bool probe = false;
     {
         std::lock_guard lock(g_mu);
@@ -1425,9 +1404,17 @@ bool AskAutoSave(std::string* why) {
 bool AutoKept() {
     std::lock_guard lock(g_mu);
     for (const SlotLook& sl : g_saved.slots) {
-        if (sl.slot == "auto.sav") return sl.look == g_saved.current;
+        if (sl.slot == "auto.sav") return SameAs(g_saved, sl);
     }
     return false;
+}
+
+void PublishBridge() {
+    const bodybridge::Status s = g_bridge.Now();
+    g_bridgeStatus.store(static_cast<uint32_t>(s.phase) | static_cast<uint32_t>(s.wait) << 8 |
+                             static_cast<uint32_t>(s.fail) << 16 | (s.closing ? 1u << 24 : 0u),
+                         std::memory_order_relaxed);
+    g_bridgeBusy.store(g_bridge.Busy(), std::memory_order_relaxed);
 }
 
 void BridgeTick(const feature::ImageCtx& c) {
@@ -1435,6 +1422,7 @@ void BridgeTick(const feature::ImageCtx& c) {
     in.now = c.nowMs;
     in.live = g_bodyLive.load(std::memory_order_relaxed);
     if (!in.live && g_bridge.phase() == bodybridge::Phase::Off) return;
+    in.clicks = g_bodyClicks.load();  // before the choice: a click seen has its choice set
     const bodybridge::Phase phase = g_bridge.phase();
     in.hero = c.jin;
     in.wantHer = g_heroineWanted.load(std::memory_order_relaxed);
@@ -1444,10 +1432,12 @@ void BridgeTick(const feature::ImageCtx& c) {
     const bool differs = in.wornKnown && in.wantHer != in.wornHer;
     if (phase == bodybridge::Phase::Idle && !differs) {
         (void)g_bridge.Tick(in);  // nothing to do: no reads of the game
+        PublishBridge();
         return;
     }
     if (in.wantHer && differs) {
         const char* why = "";
+        in.herNever = g_pickState.load() == 0;  // the pick is not as expected: another game build
         in.herReady = g_pickState.load() == 1 && rigmap::SwapReady(&why) &&
                       appearance::ModelRegistered(appearance::kHeroinePackage);
         in.herWhy = g_pickState.load() != 1                                       ? "the game's model pick is not hooked"
@@ -1472,7 +1462,7 @@ void BridgeTick(const feature::ImageCtx& c) {
     in.gameMenu = mainmenu::GameMenuUp();
     in.down = realhit::JinIsDead() || realhit::JinIsDowned();
     in.placing = placejin::Busy();
-    if (phase == bodybridge::Phase::Waiting) {
+    if (phase == bodybridge::Phase::Waiting || phase == bodybridge::Phase::Saving || phase == bodybridge::Phase::Keeping) {
         static uint64_t looked = 0;
         static bool fight = false;
         if (c.nowMs - looked >= kFightLookMs) {
@@ -1484,12 +1474,14 @@ void BridgeTick(const feature::ImageCtx& c) {
         }
         in.fight = fight;
     }
-    if (phase == bodybridge::Phase::Waiting || phase == bodybridge::Phase::Saving) {
+    if (phase == bodybridge::Phase::Waiting || phase == bodybridge::Phase::Saving || phase == bodybridge::Phase::Keeping ||
+        phase == bodybridge::Phase::Loading) {
         static uint32_t autoWrites = 0;
         const equipment::SlotFeed feed = equipment::SlotFeedNow();
         if (feed.lastWritten == "auto.sav") autoWrites = feed.writes;
         in.autoWrites = autoWrites;
         in.saveWatched = feed.hooked;
+        in.otherSlot = !feed.lastRead.empty() && feed.lastRead != "auto.sav";
     }
     if (phase == bodybridge::Phase::Keeping) in.kept = AutoKept();
     const bodybridge::Out o = g_bridge.Tick(in);
@@ -1512,9 +1504,17 @@ void BridgeTick(const feature::ImageCtx& c) {
         case bodybridge::Act::PlaceBack:
             placejin::Request(o.placeAt[0], o.placeAt[1], o.placeAt[2], o.placeYawDeg, true, "the body bridge");
             break;
+        case bodybridge::Act::CloseMenu:
+            PublishBridge();  // busy before the menu is gone: the spirit start's moment stays open
+            ingamemenu::Close("the body chosen on the Samurai page: a moment of dark, then the page again");
+            break;
+        case bodybridge::Act::OpenPage:
+            ingamemenu::OpenPage(kPageName, "the body change is over");
+            break;
         default:
             break;
     }
+    PublishBridge();
 }
 
 class TableRowFeature final : public feature::Feature {
@@ -1589,6 +1589,8 @@ bool PreviewView(uintptr_t jin, const float root[3], float front, const float ce
     g_previewTick.store(now);
     return true;
 }
+
+bool BodyChanging() { return g_bridgeBusy.load(std::memory_order_relaxed); }
 
 bool PreviewActive() {
     const uint64_t tick = g_previewTick.load(std::memory_order_relaxed);

@@ -1006,7 +1006,7 @@ void Grids() {
     };
     const int before = goldUnder(c, 1);
     ig::Input in;
-    Point(&in.hand[1], m.Buttons(), 2);  // the Mask row
+    Point(&in.hand[1], m.Buttons(), 3);  // the Mask row (Body, Head, Look, Mask)
     m.Update(in);
     const auto t1 = std::chrono::steady_clock::now();
     ig::Draw(&c, m, hands, true, nullptr, &painter);

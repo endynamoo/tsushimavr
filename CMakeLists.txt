@@ -4224,6 +4224,10 @@ tsv_selftest(war_table_selftest)
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
 target_compile_definitions(samurai_creator_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)  # Sneak.h sscanf (Classes.h)
+# The Man / Woman choice as one transaction (src/game/BodyBridge.h, docs/FEMALE-SAMURAI.md 8): one click,
+# a menu over the save, two quick clicks, deaths, other saves, failures, and any order of them.
+#   build\bin\body_bridge_selftest.exe
+tsv_selftest(body_bridge_selftest)
 # The onryō's paths, four classes on the jutsu schools (src/game/Classes.h, docs/CLASSES.md): the table,
 # classes.txt, the costs, the power, the passives' Ki and sneak words.
 #   build\bin\classes_selftest.exe

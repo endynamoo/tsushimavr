@@ -654,4 +654,56 @@ inline bool ChangeBody(creator::Look* l, Body to) {
     return true;
 }
 
+// The worn model became `to`: that body's own look comes back, voice included, and the one before is
+// kept (creator::Saved::other). The body chosen and the class are the player's, the same on both.
+// Never worn with this save: its look is made from the one before (ChangeBody), and its voice:
+//   - hers: the Hunter's whatever the row was on (the owner, 2026-12-18: "if you pick woman body the
+//     hunter voice is the default voice so it matches but players can change it if they want"); a pick
+//     made on her after that is hers and stays;
+//   - his: a save from before each body kept its own look has only hers, with the Hunter's voice it was
+//     given: the class's voice, or none (what he starts with), never hers by accident.
+// `classLook`: classes.txt lets a class set its look (a class picked on the other body meanwhile puts
+// its look and voice on this one, unless the player had chosen another there). `known` (if given): the
+// body had a look of its own. False: already that body (nothing changed).
+inline bool MoveToBody(creator::Saved* s, Body to, bool classLook, bool* known = nullptr) {
+    const Body from = BodyOf(s->current.body);
+    if (known) *known = false;
+    if (from == to) return false;
+    const creator::Look before = s->current;
+    creator::Look next = before;
+    const int look = static_cast<int>(Row::Look), sounds = static_cast<int>(Row::Sounds);
+    const classes::Class cls = creator::ClassOf(before);
+    if (s->hasOther && BodyOf(s->other.body) == to) {
+        if (known) *known = true;
+        next = s->other;
+        const classes::Class was = creator::ClassOf(next);
+        if (classLook && cls != was && cls != classes::Class::None) {
+            // What the class before it had set here (or nothing chosen) follows the class now.
+            creator::Look old = next, now = next;
+            creator::PickClass(&old, was, true);
+            creator::PickClass(&now, cls, true);
+            const bool lookFollows = next.pick[look] == 0 || (was != classes::Class::None && next.pick[look] == old.pick[look]);
+            const bool voiceFollows =
+                next.pick[sounds] == kSoundsNone || (was != classes::Class::None && next.pick[sounds] == old.pick[sounds]);
+            if (lookFollows) next.pick[look] = now.pick[look];
+            if (voiceFollows) next.pick[sounds] = now.pick[sounds];
+        }
+    } else {
+        ChangeBody(&next, to);
+        creator::KeepClassLook(before, &next, classLook);
+        if (to == Body::Heroine) {
+            next.pick[sounds] = kSoundsHunter;
+        } else if (next.pick[sounds] == kSoundsHunter) {
+            const int voice = creator::ClassOption(next, Row::Sounds, classes::InfoOf(cls).voice);
+            next.pick[sounds] = voice > 0 ? voice : kSoundsNone;
+        }
+    }
+    next.want = before.want;
+    next.cls = before.cls;
+    s->other = before;
+    s->hasOther = true;
+    s->current = next;
+    return true;
+}
+
 }  // namespace tsv::heroine
