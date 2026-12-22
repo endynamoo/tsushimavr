@@ -131,6 +131,17 @@ inline bool BothFreeFists(const float grip[2], const float trigger[2], const boo
     return true;
 }
 
+// The Horn owner's hands from the pose job's note (`hands`), as of this input frame: never a hand whose
+// thumb is down now (`thumb` per hand: 1 down, 0 up, -1 not known). The note is an image old, so a
+// thumb going down at the mouth (the horse call) met the horn still noted, and HorseCall.h drops a call
+// held off once until its whole pose is left: the horse never came (the release review, 2026-12-22).
+inline uint8_t HornOwns(uint8_t hands, const int thumb[2]) {
+    for (int side = 0; side < 2; ++side) {
+        if (thumb[side] == 1) hands &= static_cast<uint8_t>(~HandBit(side));
+    }
+    return hands & kBoth;
+}
+
 struct Settings {
     bool on = true;
     bool operator==(const Settings& o) const { return on == o.on; }

@@ -54,6 +54,11 @@ inline constexpr float kLipsSideCm = 12.0f;
 inline constexpr float kApartCm = 30.0f;        // the other hand at least this far: no two-handed grip
 inline constexpr uint64_t kLipsSettleMs = 200;  // a swing passes the mouth in well under this
 inline constexpr uint64_t kBlowHoldMs = 1000;   // at the mouth this long (from the first image): blown
+// The holding hand's thumb brushing its rest or stick: shorter than this the horn stays (it neither arms
+// nor blows meanwhile); longer, it is the horse call's whistle and the horn ends. Two slow images under
+// the whistle's own dwell (HorseCall.h kDwellMs), so a touch long enough to call the horse always ends
+// the horn first and one gesture never does both.
+inline constexpr uint64_t kThumbTouchMs = 75;
 
 // Where a hand is against the head, in the head's frame (cm): x right, y up, z forward.
 // `hand` and `head` stage metres (y up), `q` the head's orientation (x, y, z, w; OpenXR).
@@ -121,7 +126,8 @@ inline const char* NoHornName(NoHorn n) {
 // both hands and the head tracked, a hand at the mouth that is not the katana's, holds nothing and
 // has its thumb off the rest, the other hand kApartCm away or more, and the gesture guard not
 // holding it off. `holding`: the hand already holding the horn (WarHorn::holding()): the guard
-// never takes it away (whichever began first keeps the hands).
+// never takes it away (whichever began first keeps the hands), and its thumb going down is
+// WarHorn's to judge (HornInput::thumb).
 inline int HornHand(const HornPose& p, NoHorn* why = nullptr, int holding = -1) {
     NoHorn no = NoHorn::NotAtLips;
     int hand = -1;
@@ -138,7 +144,7 @@ inline int HornHand(const HornPose& p, NoHorn* why = nullptr, int holding = -1) 
                 no = NoHorn::HandsTogether;
             } else if (!p.free[k]) {
                 no = NoHorn::Holding;
-            } else if (p.thumbDown[k]) {
+            } else if (p.thumbDown[k] && k != holding) {  // held already: WarHorn's to judge (kThumbTouchMs)
                 no = NoHorn::ThumbDown;
             } else if (p.heldOff && k != holding) {
                 no = NoHorn::HeldOff;
@@ -157,6 +163,7 @@ struct HornInput {
     bool on = true;        // `horn` not off
     uint64_t everyMs = kHornEveryDefaultMs;
     int hand = -1;         // HornHand's: the hand at the lips this image, -1 none
+    bool thumb = false;    // that hand's thumb is down (its rest or its stick)
 };
 
 enum class HornEvent : uint8_t { None, Armed, Blown, TooSoon, Lapsed };
@@ -177,6 +184,7 @@ struct HornOutput {
     int hand = -1;         // the hand at the lips
     uint64_t heldMs = 0;   // how long it was held there
     uint64_t waitMs = 0;   // with TooSoon: how long until the next horn
+    bool thumb = false;    // with Lapsed: the thumb went down (the horse call), not the hand
 };
 
 class WarHorn {
@@ -188,24 +196,35 @@ public:
             return out;
         }
         const bool at = in.hand == 0 || in.hand == 1;
-        if (!at || (lipsAt_ && in.hand != hand_)) {
+        const bool same = at && lipsAt_ && in.hand == hand_;
+        // The thumb down: a brush leaves the horn as it is (not armed, not blown on these images); a
+        // touch that stays is the horse call's, and the horn ends.
+        if (!same || !in.thumb) {
+            thumbAt_ = 0;
+        } else if (!thumbAt_) {
+            thumbAt_ = in.now ? in.now : 1;
+        }
+        const bool whistle = thumbAt_ && in.now - thumbAt_ >= kThumbTouchMs;
+        if (!at || whistle || (lipsAt_ && in.hand != hand_)) {
             // Lowered (or the other hand now): a hold armed and not blown lapses.
             if (armed_ && !spent_) {
                 out.event = HornEvent::Lapsed;
                 out.hand = hand_;
                 out.heldMs = lastAt_ - lipsAt_;
+                out.thumb = whistle;
             }
             lipsAt_ = 0;
+            thumbAt_ = 0;
             armed_ = spent_ = false;
             hand_ = -1;
-            if (!at) return out;
+            if (!at || whistle) return out;
         }
         if (!lipsAt_) {
             lipsAt_ = in.now ? in.now : 1;
             hand_ = in.hand;
         }
         lastAt_ = in.now;
-        if (spent_) return out;
+        if (spent_ || thumbAt_) return out;
         const uint64_t held = in.now - lipsAt_;
         if (!armed_ && held >= kLipsSettleMs) {
             armed_ = true;
@@ -236,6 +255,7 @@ private:
     uint64_t lipsAt_ = 0;
     uint64_t lastAt_ = 0;
     uint64_t blownAt_ = 0;
+    uint64_t thumbAt_ = 0;  // the holding hand's thumb down since, 0 up
     int hand_ = -1;
     bool armed_ = false;
     bool spent_ = false;
@@ -246,14 +266,33 @@ private:
 // later). So after a blow the horn writes it again every kHornHoldEveryMs for kHornHearMs (as long
 // as the forced spotting), and says how often it had fallen back. The game's thread asks Due each
 // image; End is true once, on the first image after the hold.
+//
+// The hold is the fight's it was blown in (2026-12-22): Stops ends it when the world changes (a death,
+// the respawn, a load, the title: core/GameWrite.h's world generation) or play is left (a cutscene, a
+// menu) for kHornAwayMs, so nothing is alarmed at the respawn or in the next save. Under that nothing
+// is written either: a finisher's camera is out of play for a moment and must not end it.
 inline constexpr uint64_t kHornHoldEveryMs = 1000;
+inline constexpr uint64_t kHornAwayMs = 1500;
+enum class HornStop : uint8_t { None, World, Away };
 
 class HornHold {
 public:
-    void Start(uint64_t now) {
+    void Start(uint64_t now, uint32_t world = 0) {
         startAt_ = now ? now : 1;
         lastAt_ = startAt_;
+        playAt_ = startAt_;
+        world_ = world;
         ended_ = false;
+    }
+    // Each image, before Due and End: whether the hold ends now (told once), and why. `inPlay`: a play
+    // image; `world`: the world's generation now.
+    HornStop Stops(uint64_t now, bool inPlay, uint32_t world) {
+        if (!startAt_ || ended_) return HornStop::None;
+        const bool away = now - playAt_ >= kHornAwayMs;  // a gap in the images counts too
+        if (inPlay) playAt_ = now;
+        const HornStop why = world != world_ ? HornStop::World : away ? HornStop::Away : HornStop::None;
+        if (why != HornStop::None) ended_ = true;
+        return why;
     }
     bool Holding(uint64_t now) const { return startAt_ && !ended_ && now - startAt_ <= kHornHearMs; }
     // A write is due on this image.
@@ -272,6 +311,8 @@ public:
 private:
     uint64_t startAt_ = 0;
     uint64_t lastAt_ = 0;
+    uint64_t playAt_ = 0;  // the last play image
+    uint32_t world_ = 0;   // the world it was blown in
     bool ended_ = false;
 };
 

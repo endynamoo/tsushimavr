@@ -1099,6 +1099,28 @@ void TestHornHold() {
     Check("horn hold: it ended", ended && !h.Holding(1000 + kHornHearMs + 5000));
     h.Start(100000);
     Check("horn hold: a new blow holds again", h.Holding(100500) && h.Due(101000) && !h.End(110000));
+
+    // The fight it was blown in is gone: a death, the respawn, a load (the world's generation moved).
+    HornHold d;
+    d.Start(1000, 7);
+    Check("horn hold: the same world, in play: it goes on", d.Stops(1011, true, 7) == HornStop::None && d.Due(2000));
+    Check("horn hold: a death or a load ends it", d.Stops(2011, true, 8) == HornStop::World);
+    Check("horn hold: ... told once, and nothing is written after it",
+          d.Stops(2022, true, 8) == HornStop::None && !d.Holding(3000) && !d.Due(5000) && !d.End(60000));
+    d.Start(70000, 8);
+    Check("horn hold: a new blow in the new world holds", d.Stops(70011, true, 8) == HornStop::None && d.Due(71000));
+    // Out of play: a finisher's camera (0.8 s) does not end it, a cutscene or a menu does.
+    HornHold c;
+    c.Start(1000, 7);
+    bool stopped = false;
+    for (uint64_t t = 1011; t < 1800; t += 11) stopped = stopped || c.Stops(t, false, 7) != HornStop::None;
+    Check("horn hold: 0.8 s of another camera keeps it", !stopped && c.Stops(1800, true, 7) == HornStop::None && c.Due(2000));
+    uint64_t endedAt = 0;
+    for (uint64_t t = 2011; t < 6000 && !endedAt; t += 11) endedAt = c.Stops(t, false, 7) == HornStop::Away ? t : 0;
+    Check("horn hold: play left for 1.5 s ends it", endedAt >= 1800 + kHornAwayMs && endedAt < 1800 + kHornAwayMs + 30);
+    HornHold g;
+    g.Start(1000, 7);
+    Check("horn hold: no image for 3 s (a load) ends it", g.Stops(4000, true, 7) == HornStop::Away);
 }
 
 void TestOniWave() {

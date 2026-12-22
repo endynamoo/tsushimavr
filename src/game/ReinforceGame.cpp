@@ -191,6 +191,7 @@ struct Run {
     uint64_t pulled[kMostPulled] = {};
     int pulledCount = 0;
     int pulledPeople = 0;
+    PulledRosters pulledRosters;     // their rosters, followed until one's people stand at the place
     int pendAdd = 0, pendFar = 0;    // members still to make (b, c)
     int madeAdd = 0, madeFar = 0;
     int failed = 0;                  // members the game would not make
@@ -390,6 +391,25 @@ void MakePending(float campM) {
     }
 }
 
+// The rosters with a hostile person of the game's standing within `campM` m of `at`.
+constexpr int kMostHere = 32;
+int RostersAt(const float at[3], float campM, uintptr_t* out) {
+    static enemies::HostileRoster found[kMostHere];
+    const int n = enemies::HostileRostersNear(at, campM * 100.0f, found, kMostHere);
+    for (int i = 0; i < n; ++i) out[i] = found[i].roster;
+    return n;
+}
+
+// A held place pulled: its rosters followed to the contested one. Returns how many.
+int FollowPulled(const float from[3], float campM) {
+    uintptr_t theirs[kMostHere] = {}, here[kMostHere] = {};
+    const int n = RostersAt(from, campM, theirs);
+    const int h = RostersAt(g_run.at, campM, here);
+    int followed = 0;
+    for (int i = 0; i < n; ++i) followed += g_run.pulledRosters.Add(theirs[i], here, h) ? 1 : 0;
+    return followed;
+}
+
 void SendWave(const Decision& d, float campM) {
     const Spot* held[kMostHeld] = {};
     int alive[kMostHeld] = {};
@@ -410,6 +430,13 @@ void SendWave(const Decision& d, float campM) {
             const fortress::AlarmResult r = fortress::RaiseAlarmNear(held[i]->at, campM * 100.0f, kAlarmed);
             raised += r.raised;
             already += r.already;
+            if (r.raised + r.already > 0) {
+                const int followed = FollowPulled(held[i]->at, campM);
+                Log("%s: %s: %s is pulled: %d of its roster(s) followed (relief arrives when one of their people stands "
+                    "within %.0f m of the place)%s",
+                    kTag, g_run.name, nm, followed, static_cast<double>(campM),
+                    followed ? "" : ": its people stand there already, or were not read: their arrival cannot be told");
+            }
         }
     }
     g_run.pulledPeople += p.pulled;
@@ -456,7 +483,7 @@ void Fell(uint64_t now) {
         std::snprintf(arrived, sizeof(arrived), "relief arrived %.0f s before the fall",
                       g_playMs > g_run.a.arrivedMs ? (g_playMs - g_run.a.arrivedMs) / 1000.0 : 0.0);
     } else {
-        std::snprintf(arrived, sizeof(arrived), "no relief member appeared");
+        std::snprintf(arrived, sizeof(arrived), "no relief arrived");
     }
     Log("%s: %s FREED: %s (spotted %d time(s); %d wave(s), the first %s, %s; %s); heat peak %.0f; %d relief still on "
         "the road released, %d near left to the fight",
@@ -591,6 +618,19 @@ void StepAll(uint64_t now, uint64_t dtMs) {
     in.alarm = g_run.alarm;
     if (g_playMs >= g_nextAlarmMs) {
         g_nextAlarmMs = g_playMs + 500;
+        // The pulled places' people (no body of ours, so no Appeared note): arrived once one stands here.
+        if (!g_run.a.arrivedMs && g_run.pulledRosters.count > 0) {
+            uintptr_t here[kMostHere] = {};
+            const int n = PulledHere(g_run.pulledRosters, here, RostersAt(g_run.at, ls.campM, here));
+            if (NoteAppeared(g_run.a, n, g_playMs)) {
+                g_run.arrivalNoted = true;
+                territory::NoteReliefArrived(g_run.a.id);
+                Log("%s: relief: the first of the pulled people stands within %.0f m of %s, %.0f s after the first wave: "
+                    "relief arrived, Swift is lost",
+                    kTag, static_cast<double>(ls.campM), g_run.name,
+                    g_playMs > g_run.a.firstWaveMs ? (g_playMs - g_run.a.firstWaveMs) / 1000.0 : 0.0);
+            }
+        }
         const int read = fortress::AlarmNear(g_run.at, ls.campM * 100.0f);
         const uint64_t readMs = g_playMs > 0 ? g_playMs : 1;
         const AlarmStep st = HoldAlarm(g_run.alarmHold, read, readMs);

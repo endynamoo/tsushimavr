@@ -12,6 +12,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "core/GameWrite.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
@@ -382,6 +383,7 @@ void HornStep(const Gesture& g, const Settings& s) {
     pose.heldOff = heldBy >= 0 && heldBy < gestureguard::kOwners;
     NoHorn why = NoHorn::None;
     in.hand = in.on ? HornHand(pose, &why, g_horn.holding()) : -1;
+    in.thumb = in.hand >= 0 && pose.thumbDown[in.hand];
     xr::NoteHornHands(in.hand >= 0 ? gestureguard::HandBit(in.hand) : 0);
     // A hand at the lips kept from the horn by the gesture guard: told once a hold.
     static bool toldHeldOff = false;
@@ -405,8 +407,9 @@ void HornStep(const Gesture& g, const Settings& s) {
                 (kBlowHoldMs - out.heldMs) / 1000.0);
             break;
         case HornEvent::Lapsed:
-            Log("%s: the war horn: the %s hand lowered after %.2f s at the lips (%.1f s blows it): not blown",
-                kName, side, out.heldMs / 1000.0, kBlowHoldMs / 1000.0);
+            Log("%s: the war horn: the %s %s after %.2f s at the lips (%.1f s blows it): not blown", kName, side,
+                out.thumb ? "thumb went down (the horse call's)" : "hand lowered", out.heldMs / 1000.0,
+                kBlowHoldMs / 1000.0);
             break;
         case HornEvent::TooSoon:
             xr::CuePulse(0.3f, 50);
@@ -792,7 +795,7 @@ bool JinAt(float at[3]) {
 }
 
 // The overhaul's game-thread work: the horn's alarm, the Oni wave's call, the terror's stumbles.
-void OverhaulStep() {
+void OverhaulStep(bool inPlay) {
     const Settings s = Current();
     if (g_hornWaiting.exchange(false, std::memory_order_acq_rel)) {
         float at[3] = {};
@@ -806,7 +809,7 @@ void OverhaulStep() {
                     r.why, kHornHearMs / 1000.0);
             } else {
                 for (int i = 0; i < 3; ++i) g_hornAt[i] = at[i];
-                g_hornHold.Start(GetTickCount64());
+                g_hornHold.Start(GetTickCount64(), game::Generation());
                 g_hornRewrites = 0;
                 Log("%s: the war horn HEARD: the game's alarm critical on %d encounter(s) within %.0f m (%d "
                     "already alarmed); their camps come at the onryō; the spotting forced and the alarm held "
@@ -819,7 +822,13 @@ void OverhaulStep() {
     // nobody there is aware of the onryō (bout 407), so it is written again while the horn holds.
     {
         const uint64_t now = GetTickCount64();
-        if (g_hornHold.Due(now)) {
+        const HornStop stop = g_hornHold.Stops(now, inPlay, game::Generation());
+        if (stop != HornStop::None) {
+            sneak::EndForcedNotice();
+            Log("%s: the war horn's hold ENDS early (%s): no alarm raised again, the spotting no longer forced", kName,
+                stop == HornStop::World ? "a death, a load or the title" : "out of play");
+        }
+        if (inPlay && g_hornHold.Due(now)) {
             const fortress::AlarmResult r = fortress::RaiseAlarmNear(g_hornAt, s.hornM * 100.0f, 3);
             if (r.ready && r.raised > 0) {
                 ++g_hornRewrites;
@@ -876,8 +885,8 @@ void OverhaulStep() {
 
 }  // namespace
 
-void GameThreadStep() {
-    OverhaulStep();
+void GameThreadStep(bool inPlay) {
+    OverhaulStep(inPlay);
     uintptr_t people[kMostFoes];
     int n = 0;
     {
@@ -905,8 +914,8 @@ class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "challenge"; }
     std::wstring_view Switch() const override { return L"challenge.txt"; }
-    void OnImage(const feature::ImageCtx&) override {
-        challenge::GameThreadStep();
+    void OnImage(const feature::ImageCtx& c) override {
+        challenge::GameThreadStep(c.gameplay);
     }
     // The control thread's reads of this feature's files (P7), at its points (Features.cpp
     // `.reads`), moved from the hub as they were.

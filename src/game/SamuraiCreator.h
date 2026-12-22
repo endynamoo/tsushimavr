@@ -1590,6 +1590,11 @@ inline Look LookOf(const json::Value& v, int* skipped) {
         const json::Value& x = v[RowKey(r)];
         if (!x.IsString()) continue;
         int at = OptionIndexFor(l.body, r, x.text);
+        // v0.4.0's Ronin look on her was a hat alone and is no look now (HeroineLooks.h): the Kannagi, whose
+        // look it was, wears its class's own; any other keeps the armour worn.
+        if (her && at < 0 && r == Row::Look && x.text == "ronin" && l.cls == classes::IdOf(classes::Class::Kannagi)) {
+            at = OptionIndexFor(l.body, r, classes::InfoOf(classes::Class::Kannagi).lookHer);
+        }
         if (her && at < 0 && x.text == "game") at = 0;  // a row she has no list for, written as the game's
         // A band chosen in the Helmet row before 2026-12-18: now the Band row's, with the helmet
         // hidden (as that choice hid every other head piece), unless the save has a band of its own.

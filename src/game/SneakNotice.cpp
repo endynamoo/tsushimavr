@@ -314,6 +314,8 @@ void ForceNoticeUntil(uint64_t untilMs) {
         static_cast<unsigned long long>(before));
 }
 
+void EndForcedNotice() { g_forceUntil.store(0, std::memory_order_relaxed); }
+
 uint32_t SuppressNoticeUntil(uint64_t untilMs, float scale, float nearCm) {
     g_suppressScale.store(scale, std::memory_order_relaxed);
     g_suppressNear.store(nearCm, std::memory_order_relaxed);
