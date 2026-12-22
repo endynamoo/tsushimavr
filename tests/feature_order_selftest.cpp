@@ -593,7 +593,7 @@ const std::vector<std::string> kRows = {
     "ghostclones::TableRow", "jutsu::TableRow", "sneak::TableRow", "systemicdump::TableRow",
     "jinbuffs::TableRow", "bigjump::TableRow", "wartable::TableRow", "gameinv::TableRow", "storyprobe::TableRow", "storystamp::TableRow", "tutorials::TableRow",
     "placejin::TableRow", "spirit::TableRow", "gamesound::TableRow", "combatfxprobe::TableRow", "itembanner::TableRow", "attacklunge::TableRow",
-    "appearance::TableRow", "creator::TableRow", "spiritcreator::TableRow", "reinforce::TableRow", "villages::TableRow", "villagescapture::TableRow", "craftbank::TableRow", "followerprobe::TableRow", "campaign::TableRow", "economy::TableRow",
+    "appearance::TableRow", "creator::TableRow", "spiritcreator::TableRow", "reinforce::TableRow", "villages::TableRow", "villagescapture::TableRow", "craftbank::TableRow", "followerprobe::TableRow", "corpseprobe::TableRow", "campaign::TableRow", "economy::TableRow",
     "seamless::XrRow", "fade::TableRow", "xr::debugpanellayer::TableRow"};
 
 void TestTable(const std::string& root) {
@@ -734,6 +734,7 @@ std::string RowFile(const std::string& row) {
         {"villagescapture::TableRow", "game/VillagesCaptureGame"},
         {"craftbank::TableRow", "game/CraftBank"},
         {"followerprobe::TableRow", "game/FollowerProbe"},
+        {"corpseprobe::TableRow", "game/CorpseProbeGame"},
         {"campaign::TableRow", "game/CampaignGame"},
         {"economy::TableRow", "game/EconomyGame"},
         {"seamless::XrRow", "game/SeamlessBootGame"},
@@ -920,6 +921,7 @@ const std::vector<std::string> kStartBefore = {
     "migrate::LogLine(r)",
     "spawnzones::Install(base, dir)",  // zones.txt (SpawnZonesGame.cpp, 2026-12-14): its state-6 hooks
     "craftbank::Install(base)", "followerprobe::Install(base)",  // the macro loop's two probes (docs/MACRO-PROBES.md)
+    "corpseprobe::Install(base)",  // corpse_probe.txt (docs/CORPSE-LIFETIME.md): checks the game's bytes, hooks nothing
     "safetyhook::create_mid(base + kSetPose, &OnSetPose)",
     "safetyhook::create_mid(base + kSetFov, &OnSetFov)",
     "safetyhook::create_mid(base + kRebuildProjection, &OnRebuildProjection)",
@@ -1023,6 +1025,7 @@ const std::vector<std::string> kStopBefore = {
     "jinbuffs::Remove()",
     "systemicdump::Remove()",
     "combatfxprobe::Remove()",
+    "corpseprobe::Remove()",  // corpse_probe.txt (docs/CORPSE-LIFETIME.md): lets go of the bodies it follows
     "spirit::Remove()",
 };
 
@@ -1059,6 +1062,7 @@ const std::vector<std::string> kStopAfter = {
     "chihomura::Remove()",
     "noglints::Remove()",
     "infiniteresolve::Remove()",
+    "corpseprobe::Remove()",  // corpse_probe.txt (docs/CORPSE-LIFETIME.md): lets go of the bodies it follows
     "combatfxprobe::Remove()",
     "jinbuffs::Remove()",
     "systemicdump::Remove()",
@@ -1155,7 +1159,7 @@ void TestEffective(const std::string& root) {
           "storyprobe::ReadSwitch(dir)",
           "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
           "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)",
-          "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "spiritcreator::ReadSwitch(dir)", "reinforce::ReadSwitch(dir)", "villages::ReadSwitch(dir)", "villagescapture::ReadSwitch(dir)", "craftbank::ReadSwitch(dir)", "followerprobe::ReadSwitch(dir)", "campaign::ReadSwitch(dir)", "economy::ReadSwitch(dir)"});
+          "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "spiritcreator::ReadSwitch(dir)", "reinforce::ReadSwitch(dir)", "villages::ReadSwitch(dir)", "villagescapture::ReadSwitch(dir)", "craftbank::ReadSwitch(dir)", "followerprobe::ReadSwitch(dir)", "corpseprobe::ReadSwitch(dir)", "campaign::ReadSwitch(dir)", "economy::ReadSwitch(dir)"});
 
     // Each image: before P2, the hub's own lines, with `kind == CameraKind::Player` as gameplay,
     // `Scripted && site == kMenuReturn` as menu and `Scripted && site != kMenuReturn` as
@@ -1174,7 +1178,7 @@ void TestEffective(const std::string& root) {
           "legendsworld::NoteImage(gameplay, menu)", "fightblur::NoteImage(gameplay, menu)",
           "challenge::GameThreadStep(gameplay)", "rescue::OnImage(ctx)", "systemicdump::NoteImage(gameplay, menu)", "bigjump::NoteImage(jin, gameplay)", "gameinv::OnImage(ctx)", "storyprobe::NoteImage()",
           "storystamp::NoteImage()", "tutorials::NoteImage()", "placejin::NoteImage(gameplay)", "spirit::NoteImage(c)", "gamesound::Tick()",
-          "combatfxprobe::NoteImage(gameplay)", "reinforce::NoteImage(gameplay, menu)", "villagescapture::NoteImage(gameplay, menu)", "craftbank::NoteImage(gameplay, menu)", "followerprobe::NoteImage(gameplay, menu)", "campaign::NoteImage(gameplay, menu)", "economy::NoteImage(gameplay, menu)"});
+          "combatfxprobe::NoteImage(gameplay)", "reinforce::NoteImage(gameplay, menu)", "villagescapture::NoteImage(gameplay, menu)", "craftbank::NoteImage(gameplay, menu)", "followerprobe::NoteImage(gameplay, menu)", "corpseprobe::NoteImage()", "campaign::NoteImage(gameplay, menu)", "economy::NoteImage(gameplay, menu)"});
 
     // The blend: before P4, the hub's own lines in order, with its own two calls between (they
     // stay); the table's call after them had no blend row. `xr::Active()` and `steady::` are the
@@ -1415,7 +1419,7 @@ const std::vector<std::string> kControlBefore = {
     "gear::ReadSwitch(dir)", "systemicdump::ReadSwitch(dir)", "jinbuffs::ReadSwitch(dir)", "bigjump::ReadSwitch(dir)", "wartable::ReadSwitch(dir)", "gameinv::ReadSwitch(dir)",
     "storyprobe::ReadSwitch(dir)",
     "storystamp::ReadSwitch(dir)", "tutorials::ReadSwitch(dir)", "placejin::ReadSwitch(dir)", "spirit::ReadSwitch(dir)",
-    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "spiritcreator::ReadSwitch(dir)", "reinforce::ReadSwitch(dir)", "villages::ReadSwitch(dir)", "villagescapture::ReadSwitch(dir)", "craftbank::ReadSwitch(dir)", "followerprobe::ReadSwitch(dir)", "campaign::ReadSwitch(dir)", "economy::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
+    "combatfxprobe::ReadSwitch(dir)", "itembanner::ReadSwitch(dir)", "attacklunge::ReadSwitch(dir)", "appearance::ReadSwitch(dir)", "creator::ReadSwitch(dir)", "spiritcreator::ReadSwitch(dir)", "reinforce::ReadSwitch(dir)", "villages::ReadSwitch(dir)", "villagescapture::ReadSwitch(dir)", "craftbank::ReadSwitch(dir)", "followerprobe::ReadSwitch(dir)", "corpseprobe::ReadSwitch(dir)", "campaign::ReadSwitch(dir)", "economy::ReadSwitch(dir)", "cutscene_arms.txt", "show_head.txt", "no_view_fill.txt", "pose_latency.txt",
 };
 
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
@@ -1507,6 +1511,7 @@ const std::vector<std::string> kControlWho = {
     "AfterViewNear villagescapture::TableRow: villagescapture::ReadSwitch(dir)",
     "AfterViewNear craftbank::TableRow: craftbank::ReadSwitch(dir)",
     "AfterViewNear followerprobe::TableRow: followerprobe::ReadSwitch(dir)",
+    "AfterViewNear corpseprobe::TableRow: corpseprobe::ReadSwitch(dir)",
     "AfterViewNear campaign::TableRow: campaign::ReadSwitch(dir)",
     "AfterViewNear economy::TableRow: economy::ReadSwitch(dir)",
 };
