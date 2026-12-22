@@ -177,4 +177,4 @@ and by the editor's own test page, so the two can't drift.
   Registered in `LauncherCore.h` (DevSwitches: listed read only, never written) and `tools/uninstall.ps1`.
 - **Reload**: `src/game/VillagesGame.cpp`, a feature-table row on the control thread: the file's time and
   size are looked at every 2 s, and a change reads it again and logs the summary and each problem.
-  `villages::Current()` gives the last table to any thread. Nothing in play uses it yet.
+  `villages::Current()` gives the last table to any thread. The economy plays by it (MACRO-LOOP.md 5.4).

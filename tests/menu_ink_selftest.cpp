@@ -57,6 +57,7 @@ namespace {
 
 int g_checks = 0;
 int g_failures = 0;
+bool g_systemFonts = false;  // main's second round
 
 void Check(const char* name, bool ok) {
     ++g_checks;
@@ -406,6 +407,9 @@ void QualityShots(const std::string& dir, const char* prefix) {
         war.places.push_back(p);
     }
     war.you.known = true;
+    war.extraLines = {{"Chapter 1: Izuhara. 3 of 6 places free. Gear cap 120.", ""},
+                      {"Ride to Komatsu, 1.2 km north: 40 items", "supplies"}};
+    war.extraRows.push_back({"economy:collect", "Collect", true, false, false, false, "", "supplies"});
     war.journal.quests = {MakeQuest(1, tsv::quests::Kind::Raid, "Komatsu Forge", 0, tsv::quests::State::Active, 30000, 40000)};
     shoot("war", ig::kPageWar, tsv::war::MapPage(war), 0);
     shoot("war-loadouts", ig::kPageWar, tsv::war::LoadoutPage(war), 0);
@@ -730,6 +734,23 @@ void Rows() {
     ig::Machine mapm = OnPage(ig::kPageWar, tsv::war::MapPage(in));
     dp::Canvas mc(ig::kWidth, ig::kHeight, false);
     ig::Draw(&mc, mapm, hands, true);
+    // The campaign's and the economy's lines (WarTable.h extraLines), at their longest: whole left of the
+    // map, shrunk at most to the lines' least size, never cut. With the headset's fonts: the built-in
+    // letters without them are wider (no line of 48 letters fits in those).
+    if (g_systemFonts) {
+        const mi::Metrics mm = mi::MenuMetrics();
+        const int whole = ig::kMapX0 - 16 - 40;  // the chapter's has no picture
+        for (const char* l : {"Chapter 1: Izuhara. 12 of 14 places free, 2 retaken. Gear cap 120.",
+                              "Chapter 4: the Khan. Every region free. Gear cap 120.",
+                              "Ride to Komatsu Forge, 12.4 km north-east: 1134 items",
+                              "Defend Komatsu first: 135 Supplies, 13 Cloth, 13 Linen",
+                              "Komatsu: 135 Supplies, 13 Cloth, 13 Linen waiting, full"}) {
+            const int width = l[0] == 'C' ? whole : whole - ig::kLineIcon - ig::kLineIconGap;
+            const int w = mi::Width(mi::Face::Body, l, mm.lineMinCap);
+            if (w > width) std::printf("  %d px of %d: \"%s\"\n", w, width, l);
+            Check("lines: the War page's other parts' lines fit", w <= width);
+        }
+    }
     Check("rows: the war map's box", Alpha(At(mc, (ig::kMapX0 + ig::kMapX1) / 2, ig::kMapY0 + 6)) > 200);
     ButtonsDrawn("rows: every button of the War page drawn", mc, mapm.Buttons());
     // The quit question.
@@ -1056,6 +1077,7 @@ int main(int argc, char** argv) {
     Grids();
     // With the system's fonts: the same checks hold (the menus draw with them in the headset).
     dp::wideglyphs::Install();
+    g_systemFonts = true;
     {
         const bannerart::FaceGlyphFn fn = bannerart::FaceSource().load();
         if (fn && fn(mi::Face::Seal, 0x6226, 30)) {

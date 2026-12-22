@@ -383,6 +383,26 @@ A pure `Economy.h`. Each freed village (the book's Town and MajorHub kinds, 14 o
 - **Fallback:** a mod-owned ledger (`tsushimavr_economy.ini` per game slot, `economy 1`, unknown
   lines kept, like the equipment records). It is shown on the Materials page beside the game's counts.
 
+### 5.4 As built (2026-12-22, untested in the headset)
+
+`src/game/Economy.h` (the rules), `EconomyPlay.h` (how the game runs them, pure), `EconomyGame.cpp` (the wiring,
+`economy.txt`, shipped on), `CampaignGame.cpp` (the chapter of section 1.1; no switch of its own).
+
+- **Production** runs on time played only (no pause, menu, cutscene or load), one step a second, for each
+  freed village of the book, by `villages.txt`'s plan.
+- **Collect** is a row on the War page's map view, with a line above it: "Azamo: 34 Supplies waiting", "Ride
+  to Azamo, 1.2 km north: 34 Supplies" or "Defend Azamo first: 34 Supplies". The menu stops the game, so the
+  payment is made as the menu closes, when everything is checked again.
+- **At once:** a raid beaten pays its village's stock x1.5; a camp or fortress that falls pays its cache by its
+  verdicts. A raid that fizzled or that a load cut short pays nothing. A retaken village loses its stock.
+- **Where it goes:** `gear::GiveMaterials`, the smith's purse. That is the mod's ledger (the gear save) until a
+  craft bank is set with `gear::SetForgeBank`; then both the smith and the villages use it, with no other change.
+- **Reloads:** the book goes back with the save, the ledger does not when the save has no gear file. A
+  payment made after the save that is read is remembered for the session (`PaidMemory`), and that village
+  starts empty instead of paying the same stock again.
+- **The chapter** is kept beside each of the book's files (`<slot>.campaign`) and only moves forward. The caps
+  are not approved: the smith's cap stays 120.
+
 ---
 
 ## 6. Dialogue: the people of a freed village

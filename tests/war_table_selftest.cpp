@@ -317,6 +317,36 @@ void TestPage() {
         Check("map: another part's row, before Loadouts", collect >= 0 && loadouts == collect + 1 &&
                                                             im::RowsShown(xm.lines.size(), xm.rows.size()) == xm.rows.size());
         Check("map: its id is not the table's", AskOf("econ:collect").what == RowAsk::What::Nothing);
+        // Their lines: first under the title, one more line on the page, the raided place still listed.
+        xi.extraLines = {{"Chapter 1: Izuhara. 3 of 6 places free. Gear cap 120.", "map"},
+                         {"Azamo: 34 Supplies waiting", "supplies"},
+                         {"one too many", ""}};
+        for (const bool dev : {false, true}) {
+            for (const bool journal : {false, true}) {
+                xi.fortDev = dev;
+                xi.journal.on = journal;
+                const im::PageContent lm = MapPage(xi);
+                Check("map: the other parts' lines first, two at most",
+                      lm.lines[0] == xi.extraLines[0].text && lm.lines[1] == xi.extraLines[1].text &&
+                          lm.lineIcons[0] == "map" && lm.lineIcons[1] == "supplies" && lm.lines[2].rfind("Mongols:", 0) == 0);
+                Check("map: with them the page is as long as the panel draws",
+                      lm.lines.size() == kMapLinesMost && lm.lines.size() <= static_cast<size_t>(im::kMaxLines) &&
+                          lm.lines.back() == kLegend);
+                bool raided = false, loads = false, win = false, coll = false, tales = false, mark = false;
+                for (const std::string& l : lm.lines) raided = raided || l == "! place 1: Under threat 3 min";
+                Check("map: the place under threat keeps its line", raided);
+                for (const im::PageRow& r : lm.rows) {
+                    loads = loads || r.id == "view:loadouts";
+                    win = win || r.id == "fort:won";
+                    coll = coll || r.id == "econ:collect";
+                    tales = tales || r.id == "view:tales";
+                    mark = mark || r.id == "zone:mark";
+                }
+                Check("map: every player's row is there, and drawn",
+                      loads && coll && (journal ? tales : mark) && win == dev &&
+                          im::RowsShown(lm.lines.size(), lm.rows.size()) == lm.rows.size());
+            }
+        }
     }
     Check("map: the phase label of a retaken place has its minutes",
           [] {

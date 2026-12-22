@@ -6,6 +6,7 @@
 #include "game/BigJumpGame.h"
 #include "game/BlockHit.h"
 #include "game/BloodGame.h"
+#include "game/CampaignGame.h"
 #include "game/ChallengeGame.h"
 #include "game/ChiHomuraGame.h"
 #include "game/CombatArbiter.h"
@@ -15,6 +16,7 @@
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
 #include "game/DodgeWindowGame.h"
+#include "game/EconomyGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyReactionGame.h"
@@ -293,8 +295,13 @@ void Build(Registry& r) {
     // Not shipped until its headset pass.
     r.Add(&reinforce::TableRow(), {{"liberation", "fortress_react"}});
     // The village table (villages.txt, Villages.h, docs/VILLAGES.md): read at the start and again when
-    // the file changes (every 2 s on this thread), logged; the economy's game side will read it.
+    // the file changes (every 2 s on this thread), logged; the economy reads it.
     r.Add(&villages::TableRow());
+    // The campaign's chapter, then the economy (CampaignGame.h, EconomyGame.h, docs/MACRO-LOOP.md 5): after
+    // the book's loop, whose loads, moves and falls they follow, and the raids', whose holds pay. Their
+    // lines stand on the War page in this order.
+    r.Add(&campaign::TableRow(), {{"liberation"}});
+    r.Add(&economy::TableRow(), {{"raids", "liberation", "villages"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

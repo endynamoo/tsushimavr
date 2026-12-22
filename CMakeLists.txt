@@ -76,6 +76,8 @@ add_library(tsushimavr SHARED
     src/game/DeadSamuraiGame.cpp
     src/game/ReinforceGame.cpp
     src/game/VillagesGame.cpp
+    src/game/CampaignGame.cpp
+    src/game/EconomyGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp

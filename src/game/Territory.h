@@ -310,6 +310,33 @@ public:
         if (p->stockMs != stockMs) { p->stockMs = stockMs; ++revision_; }
         return true;
     }
+    // The economy's hold on a place's stock (Economy.h; docs/MACRO-LOOP.md 5.2): `take` gets the place
+    // and its stock and may change the stock, all in one locked step, so what it decides (from the
+    // phase) and what it takes can never be two different moments: a retake or a raid that lands
+    // meanwhile comes wholly before or wholly after it. It runs with the book's lock held, so it must
+    // not call the book. False: unknown place.
+    template <typename Take>
+    bool TakeStock(uint64_t id, Take&& take) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        const uint64_t before = p->stockMs;
+        take(static_cast<const Place&>(*p), &p->stockMs);
+        if (p->stockMs != before) ++revision_;
+        return true;
+    }
+    // The same for production, about once a second for each freed village: like the visit's clock it is
+    // no change of the war's record (no revision bump). A bump every second would keep the book's write
+    // from ever coming (it waits for 2 s of quiet) and wake everything that follows the revision. The
+    // stock is written with the next change, and with every slot the game writes.
+    template <typename Grow>
+    bool GrowStock(uint64_t id, Grow&& grow) {
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        grow(static_cast<const Place&>(*p), &p->stockMs);
+        return true;
+    }
     bool SetHeat(uint64_t id, int heatMilli) {
         std::lock_guard<std::mutex> lock(mu_);
         Place* p = FindLocked(id);
