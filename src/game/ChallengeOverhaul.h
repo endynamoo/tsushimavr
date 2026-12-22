@@ -266,14 +266,33 @@ private:
 // later). So after a blow the horn writes it again every kHornHoldEveryMs for kHornHearMs (as long
 // as the forced spotting), and says how often it had fallen back. The game's thread asks Due each
 // image; End is true once, on the first image after the hold.
+//
+// The hold is the fight's it was blown in (2026-12-22): Stops ends it when the world changes (a death,
+// the respawn, a load, the title: core/GameWrite.h's world generation) or play is left (a cutscene, a
+// menu) for kHornAwayMs, so nothing is alarmed at the respawn or in the next save. Under that nothing
+// is written either: a finisher's camera is out of play for a moment and must not end it.
 inline constexpr uint64_t kHornHoldEveryMs = 1000;
+inline constexpr uint64_t kHornAwayMs = 1500;
+enum class HornStop : uint8_t { None, World, Away };
 
 class HornHold {
 public:
-    void Start(uint64_t now) {
+    void Start(uint64_t now, uint32_t world = 0) {
         startAt_ = now ? now : 1;
         lastAt_ = startAt_;
+        playAt_ = startAt_;
+        world_ = world;
         ended_ = false;
+    }
+    // Each image, before Due and End: whether the hold ends now (told once), and why. `inPlay`: a play
+    // image; `world`: the world's generation now.
+    HornStop Stops(uint64_t now, bool inPlay, uint32_t world) {
+        if (!startAt_ || ended_) return HornStop::None;
+        const bool away = now - playAt_ >= kHornAwayMs;  // a gap in the images counts too
+        if (inPlay) playAt_ = now;
+        const HornStop why = world != world_ ? HornStop::World : away ? HornStop::Away : HornStop::None;
+        if (why != HornStop::None) ended_ = true;
+        return why;
     }
     bool Holding(uint64_t now) const { return startAt_ && !ended_ && now - startAt_ <= kHornHearMs; }
     // A write is due on this image.
@@ -292,6 +311,8 @@ public:
 private:
     uint64_t startAt_ = 0;
     uint64_t lastAt_ = 0;
+    uint64_t playAt_ = 0;  // the last play image
+    uint32_t world_ = 0;   // the world it was blown in
     bool ended_ = false;
 };
 
