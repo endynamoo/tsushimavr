@@ -99,7 +99,7 @@ void NoteWorn(uintptr_t def, bool wanted) {
             std::vector<uint64_t> worn(kJin, 0);
             const bool same = Read(hashes, worn.data(), kJin * sizeof(uint64_t)) && worn == g_his;
             (same ? g_hisWorn : g_hisWrong).store(true);
-            Log("%s: the hero's own rig worn now: its names %s the early read's (tsushimavr_rig.txt or his "
+            Log("%s: the hero's own rig worn now: its names %s the early read's (tsushimavr_rig.ini or his "
                 "registered model)", kName,
                 same ? "ARE" : "are NOT (the early read is wrong: report it)");
         }

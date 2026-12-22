@@ -347,7 +347,7 @@ void RigMapChecks() {
         Check("names: none is not a rig", !rigmap::NamesLookValid(nullptr, 0));
     }
     {
-        // tsushimavr_rig.txt: his names kept between starts.
+        // tsushimavr_rig.ini: his names kept between starts.
         const std::vector<uint64_t> his(r.his.begin(), r.his.end());
         const uint64_t exe = 0x6630C1D402A50000ull;
         const std::string text = rigmap::RigFileText(his, exe);

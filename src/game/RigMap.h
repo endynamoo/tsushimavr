@@ -52,7 +52,7 @@ inline bool NamesLookValid(const uint64_t* names, uint32_t count) {
     return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
 }
 
-// --- tsushimavr_rig.txt: his rig's names kept between starts ---------------------------------------
+// --- tsushimavr_rig.ini: his rig's names kept between starts ---------------------------------------
 // The first hero of a start could never be the heroine: her rig is mapped by his joint names, and
 // those were read only from his model worn (the early read from his registered model found no rig in
 // any log: bouts 398, 403, 405, 406, 407, 409, "-1 joints"). So every start showed the Man first and
@@ -60,7 +60,7 @@ inline bool NamesLookValid(const uint64_t* names, uint32_t count) {
 // mod keeps the hashes it read in the game folder and reads them back: made by the mod on the
 // player's own machine, never shipped, never needed (without it the start is as before). Kept with
 // the exe's stamp: another build's file is not used.
-inline constexpr const char* kRigFileName = "tsushimavr_rig.txt";
+inline constexpr const char* kRigFileName = "tsushimavr_rig.ini";
 inline constexpr const char* kRigFileHead = "tsushimavr rig 1";
 
 inline uint64_t RigSum(const uint64_t* names, uint32_t count) {

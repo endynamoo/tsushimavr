@@ -24,7 +24,7 @@ const Map* Armed(uint32_t count);
 // his own model is worn later, NoteWorn compares and logs whether the names were the same.
 bool NoteHisRigEarly(uintptr_t def);
 
-// tsushimavr_rig.txt in `dir` (RigMap.h kRigFileName): his names from an earlier start, so the first
+// tsushimavr_rig.ini in `dir` (RigMap.h kRigFileName): his names from an earlier start, so the first
 // hero of this one can already be hers. The control thread, twice a second:
 //   - the first call that wants her (`wantHer`) before any model was read, reads it;
 //   - once his names were read from his own model worn, writes it if it is not there or not the same;

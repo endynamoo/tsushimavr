@@ -499,7 +499,7 @@ respawn, and **the page opens again on the new body**. The engine gives a model 
   hers starts with the Hunter's voice. An option that body does not have is the game's own.
 - **A class on her** sets her set and the Hunter's voice; the Sounds row still offers all four.
 - **The first hero of a start can be hers:** the mod keeps his rig's name hashes in
-  `tsushimavr_rig.txt` (made on the player's machine, with the exe's stamp; not shipped, not needed).
+  `tsushimavr_rig.ini` (made on the player's machine, with the exe's stamp; not shipped, not needed).
   A start that ended before a hero was in the world is not repeated: the next one goes the old way.
 - **The spirit start's page** stays open over the change: the wake smoke waits, Rise after it.
 - A death right after the click keeps the choice (it is written into auto.sav's record at the click).
@@ -516,8 +516,8 @@ creator: body bridge: LOADING: the look is kept with auto.sav: ...
 creator: body bridge: APPLIED: the Woman worn after 3.0 s (...)
 creator: BODY CHANGE (...): the Woman worn, its own look brought back: ...; the voice Hunter (`yuna`); kept for the other body: ...
 creator: body bridge: the Samurai page opens again
-rigmap: his rig's names kept in tsushimavr_rig.txt: the next start's first hero can be the Woman
-rigmap: his rig's 655 names read from tsushimavr_rig.txt (...)      <- the next start, then BODY: ... given instead
+rigmap: his rig's names kept in tsushimavr_rig.ini: the next start's first hero can be the Woman
+rigmap: his rig's 655 names read from tsushimavr_rig.ini (...)      <- the next start, then BODY: ... given instead
 ```
 
 `INTERRUPTED`, `NOT YET` and `HELD` name what stopped it.
