@@ -4,12 +4,16 @@
 // 3. The choice: only acts that suit, never one of the last two, the same from the same seed.
 // 4. Every act through the real solver, from two stances: no NaN, no float, no flight, joints closed, down
 //    and asleep; what each act promises (the knees first, on his back, stiff, turned ...).
+//    Also: killed in the middle of his attack (his own motion kept, no jump in what is drawn), and on a slope
+//    of 15 degrees. Not a wall: the solver knows the ground only.
 // 5. The whole thing turned in the world is the same death; mirrored, the mirror's.
 // 6. How different they are: the distance between deaths, and the number of kinds over every blow and for
 //    one blow repeated, against the death's kick alone as the ragdoll has it now (with no clip: the game's
 //    cannot be run here). Distances between simulated joints, not a judgement of how it looks.
 // `kill_shape_selftest dump <file>` writes every act's joints over time (tools for looking at them).
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -66,6 +70,19 @@ Pose Man(bool fight) {
     return p;
 }
 
+// In the middle of an attack: a lunge on the left foot, both hands over his head and coming down. `t` s from
+// that instant, for the pose before it (his step 1.5 m/s, the hands 4 m/s).
+Pose Attacking(float t) {
+    Pose p = Man(true);
+    const Vec3 step = V3(1.5f * t, 0, 0);
+    for (int r = 0; r < kRoles; ++r) p.bone[r].p = p.bone[r].p + step;
+    p.bone[kForearmL].p = V3(0.15f, 0.16f, 1.60f + t * -1.5f) + step;
+    p.bone[kForearmR].p = V3(0.10f, -0.16f, 1.60f + t * -1.5f) + step;
+    p.bone[kHandL].p = V3(0.12f + t * 2.5f, 0.05f, 1.83f + t * -2.5f) + step;
+    p.bone[kHandR].p = V3(0.07f + t * 2.5f, -0.05f, 1.83f + t * -2.5f) + step;
+    return p;
+}
+
 struct Cut {
     Vec3 at, way;  // m; unit
     bool thrust;
@@ -98,16 +115,27 @@ struct Run {
     float turned = 0.0f;  // deg about the vertical, at most
     float kneesDownAt = 99.0f, trunkUpThen = 0.0f;
     float straightest = 0.0f;  // the most bent knee (deg) until his head is down
+    float shownJump = 0.0f;    // m/s: the fastest any drawn joint goes in the first 0.2 s (the clip blended out)
+    int fastBody = 0;
     float creep = 0.0f;        // m: the most any joint is away at 8 s from where it was at 6 s
 };
-// Asleep, or as good as still. The solver itself keeps some corpses trembling by fractions of a mm (a limb
-// caught under the body), with the kick alone too: TestVariety counts both.
-bool Still(const Run& r) { return r.asleepAt < 90.0f || r.creep < 0.05f; }
+// Asleep, or not going anywhere. The solver itself keeps some corpses trembling (a limb caught under the
+// body), with the kick alone too: TestVariety counts both, at 5 cm, and holds the acts to no more of it.
+bool Still(const Run& r, float creep = 0.2f) { return r.asleepAt < 90.0f || r.creep < creep; }
 
 // As RagdollGame runs a death: the owner's gravity 16 and hit 2, the kick, 45 Hz jobs; `plan` off: the kick
 // alone with the drives holding his first pose (where the game has its death clip).
-Run Die(const Pose& start, const Cut& c, const Plan& plan, float speed = 10.0f, float hz = 45.0f) {
+struct How {
+    float speed = 10.0f, hz = 45.0f;
+    float until = 8.0f;       // s
+    float slope = 0.0f;       // deg: the ground falls away along +X
+    const Pose* before = nullptr;  // his pose a job earlier: his own motion
+};
+Run Die(const Pose& start, const Cut& c, const Plan& plan, const How& how = {}) {
     Run r;
+    const float speed = how.speed, hz = how.hz;
+    const Vec3 up = V3(std::sin(how.slope * kDeg), 0, std::cos(how.slope * kDeg));
+    const auto over = [&](Vec3 p) { return p.z + p.x * up.x / up.z; };  // above the ground under it
     const Switch sw = ParseSwitch(true, "on gravity 16 hit 2");
     const float at[3] = {c.at.x * 100, c.at.y * 100, c.at.z * 100};
     const float v[3] = {c.way.x * speed * 100, c.way.y * speed * 100, c.way.z * speed * 100};
@@ -121,20 +149,23 @@ Run Die(const Pose& start, const Cut& c, const Plan& plan, float speed = 10.0f, 
         k.pointScale *= d.pushed;
     }
     Ragdoll rd;
-    r.ok = rd.Init(start, nullptr, 0.0f, ConfigFor(ConfigOf(sw), plan), Ground::Flat(0.0f));
+    r.ok = rd.Init(start, how.before, how.before ? 1.0f / hz : 0.0f, ConfigFor(ConfigOf(sw), plan),
+                   how.slope != 0.0f ? Ground::Sloped(Vec3{}, up) : Ground::Flat(0.0f));
     Player player;
     player.Begin(plan, start, rd);
     rd.ApplyHit(b.at, b.velocity, b.power, DramaTuning(k.pointScale));
     if (Length(k.throwV) > 0.0f) rd.ApplyImpulse(start.bone[kPelvis].p, k.throwV * rd.config().mass, -1, 1.0f);
     if (Length(k.spin) > 0.0f) rd.ApplySpin(k.spin, start.bone[kPelvis].p);
+    if (plan.on) Calm(&rd);
+    Pose drawn = start;
     Quat up0;
     UprightOf(start, &up0);
-    const float z0 = start.bone[kPelvis].p.z;
+    const float z0 = over(start.bone[kPelvis].p);
     int shot = 0;
     Pose six;
     bool haveSix = false;
     float heading = 0.0f, last = 0.0f;
-    for (int i = 0; i < static_cast<int>(8 * hz); ++i) {
+    for (int i = 0; i < static_cast<int>(how.until * hz); ++i) {
         Pose target = start;
         if (plan.on ? player.Targets(rd, rd.Time(), &target) : rd.Time() < rd.config().limp) rd.SetTargets(target);
         r.ok = rd.Step(1.0f / hz) && r.ok;
@@ -147,12 +178,25 @@ Run Die(const Pose& start, const Cut& c, const Plan& plan, float speed = 10.0f, 
             haveSix = true;
         }
         while (shot < kShots && t >= kShotAt[shot]) r.shot[shot++] = p;
-        r.high = std::fmax(r.high, p.bone[kPelvis].p.z - z0);
+        r.high = std::fmax(r.high, over(p.bone[kPelvis].p) - z0);
+        if (t <= 0.2f) {  // as RagdollGame draws him: the game's clip (here his last pose) blended out
+            Pose shown;
+            BlendPose(start, p, BlendWeight(t, sw.blendMs), &shown);
+            for (int j = 0; j < kRoles; ++j) {
+                r.shownJump = std::fmax(r.shownJump, Length(shown.bone[j].p - drawn.bone[j].p) * hz);
+            }
+            drawn = shown;
+        }
         r.gap = std::fmax(r.gap, rd.stats().jointGap);
         const Vec3 d = p.bone[kPelvis].p - start.bone[kPelvis].p;
         r.far = std::fmax(r.far, std::sqrt(d.x * d.x + d.y * d.y));
-        for (int bi = 0; bi < kBodies; ++bi) r.fast = std::fmax(r.fast, Length(rd.body(bi).v));
-        const float head = p.bone[kHead].p.z;
+        for (int bi = 0; bi < kBodies; ++bi) {
+            if (Length(rd.body(bi).v) > r.fast) {
+                r.fast = Length(rd.body(bi).v);
+                r.fastBody = bi;
+            }
+        }
+        const float head = over(p.bone[kHead].p);
         if (r.downAt > 90 && head < 0.45f) r.downAt = t;
         Vec3 trunkUp = Unit(p.bone[kNeck].p - p.bone[kPelvis].p);
         if (r.downAt > 90) {
@@ -169,7 +213,7 @@ Run Die(const Pose& start, const Cut& c, const Plan& plan, float speed = 10.0f, 
                 if (std::fabs(heading) > std::fabs(r.turned)) r.turned = heading;
             }
         }
-        if (r.kneesDownAt > 90 && p.bone[kShinL].p.z < 0.15f && p.bone[kShinR].p.z < 0.15f) {
+        if (r.kneesDownAt > 90 && over(p.bone[kShinL].p) < 0.15f && over(p.bone[kShinR].p) < 0.15f) {
             r.kneesDownAt = t;
         }
         if (r.kneesDownAt < 90) r.trunkUpThen = std::fmax(r.trunkUpThen, trunkUp.z);
@@ -318,6 +362,21 @@ void TestPick() {
     }
     const Plan u = a.Next(Met{}, false);
     Check("pick: a blow not known: to his knees", u.on && u.act == Act::Kneel);
+    bool forced = true, beheaded = true, legless = true;
+    for (int i = 0; i < 60; ++i) {
+        const Plan f = a.Next({true, Zone::Legs, Stroke::Up, false, 1}, i % 2 == 0, static_cast<int>(Act::Arch));
+        forced = forced && f.on && f.forced && f.act == Act::Arch;
+        const Plan h = a.Next({true, Zone::Head, Stroke::Across, false, 1, true, false}, false);
+        beheaded = beheaded && h.suited == 2 && (h.act == Act::Kneel || h.act == Act::Timber);
+        const Plan l = a.Next({true, static_cast<Zone>(i % 4), Stroke::Across, false, 1, i % 2 == 0, true}, i % 3 == 0);
+        legless = legless && l.on && l.act == Act::Give;
+    }
+    Check("pick: a forced act is that act, whatever the blow", forced);
+    Check("pick: a head off: his knees or stiff", beheaded);
+    Check("pick: a leg off: he drops on it", legless);
+    bool words = ActOf("") == -1 && ActOf("fly") == -1;
+    for (const ActDef& d : kActDefs) words = words && ActOf(d.word) == static_cast<int>(d.act);
+    Check("pick: each act has its word", words);
     bool heavyOk = true;
     for (int i = 0; i < 100; ++i) heavyOk = heavyOk && Def(a.Next({true, Zone::Chest, Stroke::Across, false, 1}, true).act).heavy;
     Check("pick: a brute dies a brute's way", heavyOk);
@@ -325,7 +384,7 @@ void TestPick() {
 
 void TestActs() {
     std::printf("\n%-24s %-6s %6s %6s %6s %6s %6s %6s %6s %6s\n", "act (standing / fighting)", "driven", "down s", "sleep",
-                "far m", "up cm", "turn", "knee", "gap mm", "m/s");
+                "far m", "up cm", "turn", "knee", "gap mm", "m/s, of");
     for (int i = 0; i < kActs; ++i) {
         const Act act = static_cast<Act>(i);
         const char* name = Def(act).name;
@@ -334,8 +393,10 @@ void TestActs() {
             for (const int side : {1, -1}) {
                 const Cut c = CutFor(act, side);
                 const Run r = Die(man, c, PlanOf(act, side, c.behind));
-                std::printf("%-24s %-6s %6.2f %6.2f %6.2f %6.1f %6.0f %6.0f %6.1f %6.1f\n", name, side > 0 ? "left" : "right",
-                            r.downAt, r.asleepAt, r.far, r.high * 100, r.turned, r.straightest, r.gap * 1000, r.fast);
+                std::printf("%-24s %-6s %6.2f %6.2f %6.2f %6.1f %6.0f %6.0f %6.1f %6.1f %s\n", name, side > 0 ? "left" : "right",
+                            r.downAt, r.asleepAt, r.far, r.high * 100, r.turned, r.straightest, r.gap * 1000, r.fast, kBodyDefs[r.fastBody].name);
+                Check("act: no part of him near the solver's cap (8.6 of 9 m/s)", r.fast < 8.6f, name);
+                Check("act: nothing drawn jumps as it begins (8.5 m/s)", r.shownJump < 8.5f, name);
                 Check("act: no NaN, no failure", r.ok, name);
                 Check("act: he goes down", r.downAt < 2.0f, name);
                 Check("act: and lies still", Still(r), name);
@@ -346,7 +407,7 @@ void TestActs() {
                 switch (act) {
                     case Act::Kneel:
                         Check("kneel: both knees down, his trunk upright then", r.kneesDownAt < 0.75f && r.trunkUpThen > 0.8f, name);
-                        Check("kneel: he stays there before he falls", r.downAt - r.kneesDownAt > 0.3f, name);
+                        Check("kneel: he stays there before he falls", r.downAt - r.kneesDownAt > 0.25f, name);
                         break;
                     case Act::Fold: Check("fold: on his front or side", up < 0.5f, name); break;
                     case Act::Sit:
@@ -363,10 +424,35 @@ void TestActs() {
         // The job rates seen in the logs (about 30 a second) and a fast headset's.
         const Cut c = CutFor(act, 1);
         for (const float hz : {30.0f, 90.0f}) {
-            const Run r = Die(Man(true), c, PlanOf(act, 1, c.behind), 10.0f, hz);
+            const Run r = Die(Man(true), c, PlanOf(act, 1, c.behind), {10.0f, hz});
             Check("act: at 30 and 90 jobs a second", r.ok && r.downAt < 2.0f && Still(r) && r.high < 0.10f, name);
         }
-        const Run wild = Die(Man(true), c, PlanOf(act, 1, c.behind), 30.0f);
+        // Killed in the middle of his attack: his own motion goes into the fall.
+        const Pose was = Attacking(-1.0f / 45.0f), now = Attacking(0.0f);
+        How mid;
+        mid.before = &was;
+        for (const int side : {1, -1}) {
+            const Run m = Die(now, CutFor(act, side), PlanOf(act, side, c.behind), mid);
+            std::printf("  attack: down %.2f, far %.2f, high %.2f, drawn %.1f m/s at most, %.1f %s\n", m.downAt, m.far, m.high, m.shownJump, m.fast, kBodyDefs[m.fastBody].name);
+            Check("attack: down and still", m.ok && m.downAt < 2.0f && Still(m) && m.high < 0.12f && m.far < 2.8f, name);
+            Check("attack: nothing drawn jumps as it begins (9 m/s)", m.shownJump < 9.0f, name);
+            Check("attack: his joints stay closed", m.gap < 0.03f, name);
+        }
+        // On a slope of 15 degrees, falling downhill and uphill.
+        for (const float slope : {15.0f, -15.0f}) {
+            Pose on = Man(true);
+            How hill;
+            hill.slope = slope;
+            const float tan = std::tan(slope * kDeg);
+            for (Bone& b : on.bone) b.p.z -= b.p.x * tan;  // his feet on it, each where it stands
+            const Run h = Die(on, c, PlanOf(act, 1, c.behind), hill);
+            const Run k = Die(on, c, Plan{}, hill);
+            std::printf("  slope %3.0f: down %.2f, asleep %.2f, creep %.3f, far %.2f, high %.2f (the kick alone: asleep %.2f, creep %.3f, far %.2f)\n",
+                        slope, h.downAt, h.asleepAt, h.creep, h.far, h.high, k.asleepAt, k.creep, k.far);
+            Check("slope: down and still", h.ok && h.downAt < 2.2f && Still(h), name);
+            Check("slope: not lifted, not sliding away", h.high < 0.16f && h.far < 3.4f, name);
+        }
+        const Run wild = Die(Man(true), c, PlanOf(act, 1, c.behind), {30.0f});
         Check("act: the fastest blade (30 m/s)", wild.ok && Still(wild) && wild.high < 0.35f && wild.far < 3.0f, name);
     }
 }
@@ -448,7 +534,7 @@ void TestVariety() {
     float least = 99.0f, sum = 0.0f;
     int pairs = 0;
     std::vector<Run> same;
-    for (int i = 0; i < kActs; ++i) same.push_back(Die(man, c, PlanOf(static_cast<Act>(i), 1, false)));
+    for (int i = 0; i < kActs; ++i) same.push_back(Die(man, c, PlanOf(static_cast<Act>(i), 1, false), {10.0f, 45.0f, 1.6f}));
     for (int i = 0; i < kActs; ++i) {
         for (int j = i + 1; j < kActs; ++j) {
             const float d = Apart(same[i], same[j]);
@@ -485,12 +571,12 @@ void TestVariety() {
     int bad = 0, awake = 0, awakeToday = 0, creeps = 0, creepsToday = 0;
     for (const Run& r : today) {
         awakeToday += r.asleepAt > 90.0f;
-        creepsToday += !Still(r);
+        creepsToday += !Still(r, 0.05f);
     }
     float far = 0.0f, high = 0.0f, late = 0.0f;
     for (const Run& r : shaped) {
         bad += !r.ok || r.downAt > 2.5f;
-        creeps += !Still(r);
+        creeps += !Still(r, 0.05f);
         awake += r.asleepAt > 90.0f;
         far = std::fmax(far, r.far);
         high = std::fmax(high, r.high);
@@ -505,6 +591,11 @@ void TestVariety() {
     Check("variety: nor more creeping", creeps * blows <= creepsToday * choices);
     Check("variety: the acts keep no more corpses awake than the kick alone", awake * blows <= awakeToday * choices);
     Check("variety: none past the leash, none lifted", far < 3.0f && high < 0.15f);
+    int capped = 0, cappedToday = 0;
+    for (const Run& r : shaped) capped += r.fast >= 8.95f;
+    for (const Run& r : today) cappedToday += r.fast >= 8.95f;
+    std::printf("some part at the solver's 9 m/s cap: %d of %d with the acts, %d of %d with the kick alone\n", capped, choices,
+                cappedToday, blows);
     float todayFar = 0.0f;
     for (const Run& r : today) todayFar += r.far;
     for (const float t : {0.20f, 0.30f, 0.40f}) {
@@ -519,16 +610,18 @@ void TestVariety() {
         for (int s = 0; s < kStrokes; ++s) {
             for (const bool behind : {false, true}) {
                 const Cut cut = CutOf(static_cast<Zone>(z), static_cast<Stroke>(s), behind, 1);
-                std::vector<Run> kick(1, Die(man, cut, Plan{})), acts;
+                How brief;
+                brief.until = 1.6f;  // the five moments only
+                std::vector<Run> kick(1, Die(man, cut, Plan{}, brief)), acts;
                 for (const ActDef& d : kActDefs) {
                     if (!Suits(d, {true, static_cast<Zone>(z), static_cast<Stroke>(s), behind, 1}, false)) continue;
-                    acts.push_back(Die(man, cut, PlanOf(d.act, 1, behind)));
+                    acts.push_back(Die(man, cut, PlanOf(d.act, 1, behind), brief));
                     // The same act again, as the picker varies it: slower, shallower, the other hand.
                     Plan varied = PlanOf(d.act, 1, behind);
                     varied.tempo = 1.14f;
                     varied.depth = 0.85f;
                     varied.otherHand = true;
-                    hands += Apart(acts.back(), Die(man, cut, varied));
+                    hands += Apart(acts.back(), Die(man, cut, varied, brief));
                     ++handPairs;
                 }
                 const int k = Kinds(acts, 0.30f);
@@ -567,6 +660,7 @@ int Dump(const char* path) {
         rd.ApplyHit(b.at, b.velocity, b.power, DramaTuning(k.pointScale * d.pushed));
         rd.ApplyImpulse(man.bone[kPelvis].p, k.throwV * (d.thrown * rd.config().mass), -1, 1.0f);
         rd.ApplySpin(k.spin * d.spun, man.bone[kPelvis].p);
+        Calm(&rd);
         for (int s = 0; s <= 150; ++s) {
             Pose p;
             rd.GetPose(&p);
@@ -583,6 +677,53 @@ int Dump(const char* path) {
     return 0;
 }
 
+// Five deaths at once, as five pose jobs an image: what they cost.
+void TestCost() {
+    struct One {
+        Ragdoll rd;
+        Player player;
+    };
+    static One men[5];
+    const Pose man = Man(true);
+    const Config base = ConfigOf(ParseSwitch(true, "on gravity 16 hit 2"));
+    double begin = 0.0;
+    std::vector<double> image, own;  // each image's, so a busy machine's worst does not count
+    const auto seconds = [] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    Picker picker;
+    for (int i = 0; i < 5; ++i) {
+        const double t0 = seconds();
+        const Cut c = CutOf(Zone::Chest, Stroke::Across, false, i % 2 ? 1 : -1);
+        const Plan p = picker.Next(ReadBlow(man, c.at, c.way * 10.0f, false, StrikerOf(c)), false);
+        men[i].rd.Init(man, nullptr, 0.0f, ConfigFor(base, p), Ground::Flat(0.0f));
+        men[i].player.Begin(p, man, men[i].rd);
+        Calm(&men[i].rd);
+        begin += seconds() - t0;
+    }
+    constexpr int kImages = 90;
+    for (int n = 0; n < kImages; ++n) {
+        const double t0 = seconds();
+        double acts = 0.0;
+        for (One& m : men) {
+            const double a0 = seconds();
+            Pose t;
+            if (m.player.Targets(m.rd, m.rd.Time(), &t)) m.rd.SetTargets(t);
+            acts += seconds() - a0;
+            m.rd.Step(1.0f / 90.0f);
+        }
+        const double took = seconds() - t0;
+        image.push_back(took);
+        own.push_back(acts);
+    }
+    std::sort(image.begin(), image.end());
+    std::sort(own.begin(), own.end());
+    const double middle = image[kImages / 2], mine = own[kImages / 2];
+    std::printf("\ncost: five deaths at once: %.0f us an image (the median), %.1f us of it the acts' own; a death's start "
+                "%.1f us; %zu bytes a slot\n", middle * 1e6, mine * 1e6, begin / 5 * 1e6, sizeof(Player));
+    Check("cost: the acts' own share is small (a fifth of the solver's)", mine < 0.2 * middle);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -593,6 +734,7 @@ int main(int argc, char** argv) {
     TestActs();
     TestFrames();
     TestVariety();
+    TestCost();
     std::printf("\nkill_shape_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

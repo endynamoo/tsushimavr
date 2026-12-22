@@ -102,6 +102,9 @@ struct CutOff {
 };
 int PiecesOf(uintptr_t person, CutOff* out, int most);
 int HeadOf(uintptr_t person);
+// Whether that part of him is off (the game's piece or the mod's own head), whichever side: the shaped death
+// (KillShape.h) asks as it takes him, just after this feature's Step. The camera update only.
+bool PartOff(uintptr_t person, Part part);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();

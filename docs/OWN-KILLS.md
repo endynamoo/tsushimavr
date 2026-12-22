@@ -1,7 +1,7 @@
 # Our own kills: more deaths than the game's list (research, 2026-12-22)
 
-> **Status:** research. Stage 1's rules are built and tested offline (`src/game/KillShape.h`,
-> `kill_shape_selftest`). **Nothing is wired into the game and nothing here has been seen in the headset.**
+> **Status (2026-12-22):** 🧪 **stage 1 is wired in and on by default** (`ragdoll.txt` `acts`): a man killed by the
+> player's own blade dies one of eight acts. Tested offline (`kill_shape_selftest`). **Not yet seen in the headset.**
 
 The owner, 2026-12-17: perfect parry and perfect dodge kills should vary, "alot of different ones". The beta
 shuffles the game's own paired kills ([KATANA-FINISHERS.md](KATANA-FINISHERS.md)). "After beta we have to
@@ -135,24 +135,41 @@ Measured on (a) [test], as the mean distance between two deaths' joints at five 
 
 - **One blow, repeated from one stance: 1.0 kind today, 3.2 with the acts** (a kind is 30 cm or more from the
   others), over 32 blows. No blow has fewer than two. This is what the player meets: the same swing, a different death.
-- One blow played with all 8 acts: 68 cm apart on average, 36 cm for the two most alike. The same act varied by the
-  picker (tempo, depth, which hand goes to the wound): 19 cm.
-- **Over all 128 different blows the acts add little:** 72 kinds against 64. With his travel taken out they add
-  nothing clear (21 against 19 at 30 cm; 42 against 52 at 20 cm). Swings from every direction already scatter a
-  ragdoll. The gain is a different answer to the *same* swing and a death that reads as something, not more end poses.
+- One blow played with all 8 acts: 62 cm apart on average, 36 cm for the two most alike. The same act varied by the
+  picker (tempo, depth, which hand goes to the wound): 18 cm.
+- **Over all 128 different blows the acts add nothing clear:** 66 kinds against 64, and by posture alone 19 against 19
+  (at 20 cm 42 against 52). Swings from every direction already scatter a ragdoll. The gain is a different answer to the
+  *same* swing and a death that reads as something, not more end poses.
 - Limits: "today" here has no game clip (it cannot be run offline), and centimetres are not how it looks.
 
-## 4. What is built: `KillShape.h`
+## 4. What is built
 
-Pure; no change to the solver or to any game file.
+`src/game/KillShape.h` (pure; the solver is unchanged):
 
 - `ReadBlow`: the part, the stroke, the way he is driven, front or behind, from his pose and the blade.
 - `kActDefs`: the eight acts. Each has the blows it suits, two or three poses as angles from standing straight, how
   fast each part's strength fades, and its share of the throw, the spin and the push.
 - `Picker`: an act that suits, never one of the last two; tempo, depth and hand vary. A brute gets the heavy ones.
-- `Player`: starts from however he stood and gives the ragdoll its targets. **His place is never driven, only a
-  fading turn, so an act cannot float him.** Once it is over the target is the pose he has: without that, the last of
-  the turning force kept some corpses trembling (27 of 404 before, 17 after).
+- `Player`: starts from however he stood and gives the ragdoll its targets, no joint turning faster than `MostTurn`.
+  **His place is never driven, only a fading turn, so an act cannot float him.**
+- `Calm`: after the blow no part of him moves faster than 3.5 m/s against his hips.
+
+`RagdollGame.cpp` plays it:
+
+- **Which deaths:** the player's own blade as the killing hit, on a standing man (life 0 to 3): real swings, the Iai
+  Flash, and a perfect parry's or dodge's kill when no paired kill of the game's plays.
+- **Never:** a paired kill's victim (taken after it, lying), a man already downed, animals, allies, punches.
+- **A part cut off by the same blow:** the dismemberment runs just before, so it is known. A head off: his knees or
+  stiff, the two that read as a beheading. A leg off: he drops on it, always. An arm off: nothing changes.
+- **Any doubt** (no contact, no left and right, the player's place not read): he dies as before, and one line says why.
+- The choice is made on the job that starts his ragdoll, under a lock; the camera update writes the line. No
+  allocation in the job.
+
+**The Iai Flash's cut is now read.** Its dash-kill took the blade's motion at the flash, when the blade had only just
+left the scabbard: all 32 said "the blade not read" [log], and the cut was the dash's own line at a fixed speed. The
+swing comes during the dash (bout 403: the flash at 17:56:18.785, the blade at 2,545 cm/s at 17:56:19.010), so the fastest image
+until the strike is taken, with the samurai's own motion subtracted (`iai::BetterCut`, `g_tipOwn`). **This also reaches
+the wound and the dismemberment**, which now judge the flash by the player's real angle. Its log lines name the flash.
 
 ![The eight acts, 0.15 s apart, from a fighting stance](own-kills/acts.png)
 
@@ -169,28 +186,25 @@ Pure; no change to the solver or to any game file.
 | Reaches out and falls | from behind |
 | Drops on the struck leg | legs, belly |
 
-**[test]** 1,125 checks. All 404 pairs of a blow and an act it suits end with him down: none thrown past 1.9 m, none
-lifted over 8 cm. Trembling after 8 s: 17 of 404 (4 %), against 18 of 128 (14 %) for the ragdoll as it is.
+**[test]** 1,274 checks. All 404 pairs of a blow and an act it suits end with him down: none thrown past 1.8 m, none
+lifted over 7 cm, none at the solver's 9 m/s cap (2 of 128 with the kick alone). Trembling after 8 s: 31 of 404 (8 %), against
+18 of 128 (14 %). Killed in the middle of an attack: nothing drawn moves faster than 9 m/s as the act begins, though a
+falling forearm still touches the cap in some of them. On a slope of 15 degrees he goes down and stays, at most 3.1 m from where he stood.
+Five at once cost 425 us an image on a busy machine, 9 us of it the acts' own; the rest is the ragdoll as it was.
 
 ## 5. The staged plan
 
-### Stage 1: the smallest thing worth trying (about one session)
+### Stage 1: the eight acts on our own kills (built, to be tried)
 
-Wire the eight acts into deaths by **the mod's own hit** (real swings, the Iai Flash, a counter that kills by itself).
-The flash is the easiest place to judge them: it is the most common of these kills and the most uniform.
+`ragdoll.txt` words: `acts on|off` (on), and `act kneel|fold|sit|arch|timber|turn|reach|give` to force one.
 
-- `RagdollGame.cpp`: at `Init`, `ReadBlow` and the `Picker` choose; `ConfigFor` replaces the tuning; the throw, spin
-  and push take the act's shares; `SetTargets` gets `Player::Targets` on every job (the clip is given only until `limp`
-  today). The slot needs three more facts: thrust, heavy, where the player stands. The picker is not thread-safe, so
-  roll it on the game's thread or lock it.
-- Not for: a kill by the game's move, a man who was downed first, a corpse taken late, a blow not known.
-- `ragdoll.txt`: `acts on|off`, and `act <name>` to force one, so each can be judged by itself.
-- One log line a death: `ragdoll: X dies: sinks to his knees (a cut across, the chest, driven to his left, from the
-  front; 5 acts suit)`. Then the write check that is there already.
+The log, one line a death: `ragdoll: X dies: sinks to his knees (the Iai Flash's dash-kill: the chest, a cut across,
+driven to his left, from the front; tempo x1.02, depth x0.93, hands as made; 5 act(s) suit it); of the blow's throw ...`,
+then `the write STICKS`. Or `ragdoll: X dies as before, no act (...): why`.
 
-**In the headset:** force each act once on a plain enemy, then ten normal kills with `acts on`. Three questions: did
-he answer your swing? Did any look wrong, and which? Better than being knocked away? **If the kneel does not look
-right, stop and tune before anything else:** it is the slowest and the most exposed.
+**In the headset:** force each act once on a plain enemy, then ten normal kills with the word taken out. Three
+questions: did he answer your swing? Did any look wrong, and which? Better than being knocked away? **If the kneel does
+not look right, tune it before anything else:** it is the slowest and the most exposed.
 
 ### Stage 2: the perfect counters
 
@@ -209,8 +223,8 @@ right, stop and tune before anything else:** it is the slowest and the most expo
 
 ## 6. With the kill-view work
 
-Another branch is changing the camera and the turn of the body during the game's kills. The two do not meet: a shaped
-death starts no game move, so `realhit::Finishing()` is false and none of that code should run. Two things to keep so:
+The view and the body's turn during the game's kills were changed the same day (`KillReturn.h`). The two do not meet: a shaped
+death starts no game move, and kill-view keys on the game's move (`KillReturn.h`). Two things to keep so:
 
 - Kill-view must key on the game's move, never on "an enemy just died" or on a perfect counter alone.
 - In stage 2 the choice between the game's kill and ours has to be made in `CounterFinisher`, before the view is told
@@ -221,10 +235,10 @@ Anything it wins for the game's kills stays useful: they remain half of the mix.
 ## 7. Open
 
 - How any of it looks on a real, armoured body; the skirts and shoulder plates follow the bones rigidly.
-- The hand-over from his live pose in the first 0.15 s, when he dies in the middle of an attack.
-- Slopes, walls and bodies under him: tested on flat ground only. The ragdoll knows no walls.
+- The game's own death clip in the first 0.15 s, which the offline test replaces by his last pose.
+- Walls: the ragdoll knows only the ground, so he falls through one, as before. Not testable offline.
 - Pose jobs came about 30 a second in these bouts [log]. The acts hold up at 30, 45 and 90 [test].
-- A few parts reach the solver's 9 m/s cap in the arch, the turn and the reach. They may look too violent.
+- Whether the flash's cut is read well: the line `Iai: kill effects: the swing put on him ...` says what it took.
 
 Seen for design only, no detail used:
 [Master of the Katana (Zimmerman, GDC)](https://gdcvault.com/play/1027019/Master-of-the-Katana-Melee). More on hit

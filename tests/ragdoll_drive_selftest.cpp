@@ -115,6 +115,20 @@ void TestWords() {
                                              bad.gravity == 13.0f && bad.stall == 0.25f);
     const Config c = ConfigOf(s);
     Check("words: the solver's config", c.substeps == 4 && c.gravity.z == -12.0f);
+    // `acts` and `act` (KillShape.h): on by default; a word after them that is not theirs is its own.
+    const Switch shipped = ParseSwitch(true, "on\nlive\nhit 2\ngravity 16\n");
+    Check("words: the shipped file: acts on, none forced", shipped.acts && shipped.act == -1);
+    Check("words: acts off leaves the ragdoll on", !ParseSwitch(true, "on acts off").acts &&
+                                                        ParseSwitch(true, "on acts off").mode == Mode::On);
+    Check("words: acts on after acts off", ParseSwitch(true, "on acts off acts on").acts);
+    const Switch forced = ParseSwitch(true, "on act timber gravity 16");
+    Check("words: act timber", forced.act == static_cast<int>(tsv::killshape::Act::Timber) && forced.acts &&
+                                   forced.gravity == 16.0f);
+    const Switch odd = ParseSwitch(true, "on act fly acts gravity 16 act");
+    Check("words: an unknown act, acts with no value, act at the end: ignored",
+          odd.act == -1 && odd.acts && odd.gravity == 16.0f && odd.mode == Mode::On);
+    char said[900];
+    Check("words: said", DescribeSwitch(forced, said, sizeof(said)) > 0 && std::strstr(said, "forced: timber") != nullptr);
     char text[320];
     Check("words: described", DescribeSwitch(s, text, sizeof(text)) > 0 && std::strstr(text, "ON") != nullptr);
 }

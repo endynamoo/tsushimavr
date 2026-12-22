@@ -592,6 +592,16 @@ inline float SlowScale(uint64_t ms, float slowS, float depth) {
     return depth + (1.0f - depth) * static_cast<float>(ms - hold) / static_cast<float>(back);
 }
 
+// The flash's cut, for the wound, the dismemberment and the way he falls: the fastest image of the blade from
+// the flash until the strike, once it moves like a cut. `known`, `speed`: the cut held so far (cm/s, the hand's
+// own motion, the dash taken out).
+inline constexpr float kCutLeast = 300.0f;    // cm/s
+inline constexpr float kCutMost = 6000.0f;    // faster is a jump of the pose, not a hand
+inline bool BetterCut(bool known, float speed, bool nowKnown, float nowSpeed) {
+    if (!nowKnown || !(nowSpeed >= kCutLeast) || !(nowSpeed <= kCutMost)) return false;
+    return !known || !(speed >= nowSpeed);
+}
+
 // A kill by the flash: does it pay its Ki and slow the world (the chain's link)? `free`: Ki costs
 // nothing now (ki.txt free, or `cost iai 0`). With less than the cost: no charge and no slow motion
 // (the cut killed all the same).

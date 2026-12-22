@@ -4,8 +4,9 @@
 // on the perfect parry's and dodge's kills: they should vary, "alot of different ones", and later "we have
 // to research how to make more" than the game's own list.
 //
-// STAGE 1's RULES ONLY: nothing in the game calls this yet. Pure: no game or Windows code
-// (kill_shape_selftest runs every act through the real solver).
+// RagdollGame.cpp plays it on deaths by the player's own blade (ragdoll.txt `acts`, on by default, and
+// `act <word>` to force one). Pure: no game or Windows code (kill_shape_selftest runs every act through the
+// real solver).
 //
 // The idea. A corpse's whole pose is already the mod's to write, for as long as he lies there
 // (RagdollGame.cpp). Today the solver's joint drives follow the game's own death clip while they fade, and
@@ -23,6 +24,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <string>
 
 #include "game/Ragdoll.h"
 
@@ -83,6 +85,9 @@ struct Met {
     Stroke stroke = Stroke::Across;
     bool behind = false;  // the player stands behind him
     int side = 1;         // the way he is driven: 1 to his left, -1 to his right
+    // What the same blow took off him (Dismember.h, before the ragdoll has him).
+    bool headless = false;
+    bool legless = false;
 };
 
 inline constexpr float kSteep = 0.7f;       // the blade's way at least this far down (or up): Down, Up
@@ -164,6 +169,7 @@ inline constexpr uint8_t kFront = 1, kBack = 2;  // the player's place about him
 
 struct ActDef {
     Act act;
+    const char* word;  // ragdoll.txt `act <word>`
     const char* name;
     uint8_t zones, strokes, from;
     bool heavy;            // a brute may die so
@@ -182,53 +188,65 @@ inline constexpr Arm kFlung{55, 50, 0, 20};
 
 inline constexpr ActDef kActDefs[kActs] = {
     // He sinks to his knees, stays there a moment with his head hanging, then goes over forward.
-    {Act::Kneel, "sinks to his knees", 15, kAnyStroke, kFront | kBack, true, 1.35f, 1.6f, 1.6f, 0.5f, 0.4f, 1.6f,
+    {Act::Kneel, "kneel", "sinks to his knees", 15, kAnyStroke, kFront | kBack, true, 1.45f, 1.6f, 1.6f, 0.5f, 0.4f, 1.6f,
      1500, 0.55f, 0.08f, 0.0f, 0.35f, 3,
      {{0.28f, {{4, 0, 0}, {8, 3, 0}, {8, 3, 0}, {15, 0, 0}, kClutch, kSlack, {45, 4, 95}, {30, 4, 85}}},
       {0.60f, {{6, 0, 0}, {10, 0, 0}, {14, 0, 0}, {40, 8, 0}, kClutch, kSlack, {8, 6, 95}, {4, 6, 95}}},
-      {1.30f, {{65, 10, 0}, {25, 0, 0}, {20, 0, 0}, {35, 15, 0}, kSlack, kSlack, {20, 6, 80}, {10, 6, 70}}}}},
+      {1.40f, {{65, 10, 0}, {25, 0, 0}, {20, 0, 0}, {35, 15, 0}, kSlack, kSlack, {20, 6, 80}, {10, 6, 70}}}}},
     // He doubles over the blade, both hands to the wound, and pitches forward.
-    {Act::Fold, "folds over the blow", Bit(Zone::Belly) | Bit(Zone::Chest), Bit(Stroke::Thrust) | Bit(Stroke::Across) | Bit(Stroke::Up),
+    {Act::Fold, "fold", "folds over the blow", Bit(Zone::Belly) | Bit(Zone::Chest), Bit(Stroke::Thrust) | Bit(Stroke::Across) | Bit(Stroke::Up),
      kFront, true, 1.0f, 1.5f, 1.0f, 0.5f, 0.7f, 0.5f, 1800, 0.45f, 0.15f, 0.2f, 0.6f, 2,
-     {{0.20f, {{15, 0, 0}, {38, 0, 0}, {35, 0, 0}, {35, 0, 0}, kClutch, kClutch, {40, 4, 30}, {35, 4, 30}}},
+     {{0.25f, {{15, 0, 0}, {38, 0, 0}, {35, 0, 0}, {35, 0, 0}, kClutch, kClutch, {40, 4, 30}, {35, 4, 30}}},
       {0.80f, {{75, 12, 0}, {38, 5, 0}, {35, 5, 0}, {30, 0, 0}, kClutch, kClutch, {80, 4, 85}, {65, 4, 75}}}}},
     // His legs go from under him: he sits down hard and lies back.
-    {Act::Sit, "sits down and lies back", Bit(Zone::Chest) | Bit(Zone::Belly) | Bit(Zone::Head), Bit(Stroke::Thrust) | Bit(Stroke::Down),
+    {Act::Sit, "sit", "sits down and lies back", Bit(Zone::Chest) | Bit(Zone::Belly) | Bit(Zone::Head), Bit(Stroke::Thrust) | Bit(Stroke::Down),
      kFront, true, 0.95f, 1.4f, 0.8f, 0.4f, 0.3f, 0.7f, 1600, 0.40f, 0.35f, 0.2f, 0.5f, 2,
      {{0.32f, {{-12, 0, 0}, {25, 0, 0}, {15, 0, 0}, {25, 0, 0}, kClutch, {-15, 25, 0, 20}, {90, 10, 85}, {80, 10, 70}}},
       {0.85f, {{-70, 10, 0}, {0, 0, 0}, {0, 0, 0}, {-10, 25, 0}, {20, 40, 0, 30}, {10, 50, 0, 20}, {60, 15, 70}, {15, 15, 20}}}}},
     // His chest is driven up and back, his arms fly out, and he goes down on his back.
-    {Act::Arch, "arches back", Bit(Zone::Chest) | Bit(Zone::Head) | Bit(Zone::Belly), Bit(Stroke::Up) | Bit(Stroke::Thrust) | Bit(Stroke::Across),
-     kFront, false, 0.75f, 1.5f, 0.7f, 0.4f, 0.4f, 0.4f, 2200, 0.35f, 0.75f, 0.4f, 1.0f, 2,
-     {{0.16f, {{-20, 6, 8}, {-18, 0, 6}, {-18, 0, 8}, {-38, 0, 0}, kFlung, kFlung, {-5, 6, 20}, {15, 6, 35}}},
+    {Act::Arch, "arch", "arches back", Bit(Zone::Chest) | Bit(Zone::Head) | Bit(Zone::Belly), Bit(Stroke::Up) | Bit(Stroke::Thrust) | Bit(Stroke::Across),
+     kFront, false, 0.75f, 1.5f, 0.7f, 0.4f, 0.4f, 0.4f, 2200, 0.35f, 0.60f, 0.4f, 0.7f, 2,
+     {{0.22f, {{-20, 6, 8}, {-18, 0, 6}, {-18, 0, 8}, {-38, 0, 0}, kFlung, kFlung, {-5, 6, 20}, {15, 6, 35}}},
       {0.60f, {{-80, 10, 15}, {-12, 0, 0}, {-12, 0, 0}, {-20, 0, 0}, {80, 60, 0, 25}, {60, 60, 0, 30}, {25, 10, 50}, {5, 10, 20}}}}},
     // Dead on his feet: he goes over stiff, away from the blow.
-    {Act::Timber, "goes over stiff", Bit(Zone::Head), kAnyStroke, kFront | kBack, true, 0.95f, 2.2f, 1.5f, 0.6f, 0.9f, 1.5f,
+    {Act::Timber, "timber", "goes over stiff", Bit(Zone::Head), kAnyStroke, kFront | kBack, true, 0.95f, 2.2f, 1.5f, 0.6f, 0.9f, 1.5f,
      2600, 0.60f, 0.12f, 0.1f, 0.3f, 2,
      {{0.18f, {{-4, 2, 0}, {0, 0, 0}, {0, 0, 0}, {-15, 6, 0}, {4, 8, 0, 25}, {4, 8, 0, 25}, {0, 3, 4}, {0, 3, 4}}},
       {0.95f, {{-88, 10, 0}, {0, 0, 0}, {0, 0, 0}, {-10, 10, 0}, {4, 12, 0, 20}, {4, 12, 0, 20}, {0, 4, 4}, {0, 4, 6}}}}},
     // The cut takes him round: he turns with it, his arm flung out, and falls across himself.
-    {Act::Turn, "turns with the cut", Bit(Zone::Chest) | Bit(Zone::Head) | Bit(Zone::Belly), Bit(Stroke::Across) | Bit(Stroke::Down),
-     kFront | kBack, false, 0.95f, 1.4f, 0.9f, 0.5f, 0.5f, 0.5f, 1900, 0.45f, 0.30f, 1.3f, 0.7f, 3,
-     {{0.18f, {{5, 8, 45}, {0, 0, 18}, {0, 0, 18}, {0, 0, 40}, {30, 70, 0, 15}, kClutch, {10, 5, 25}, {5, 5, 25}}},
-      {0.48f, {{12, 14, 125}, {5, 8, 15}, {5, 8, 15}, {15, 15, 20}, {40, 70, 0, 20}, kClutch, {30, 5, 55}, {5, 5, 50}}},
+    {Act::Turn, "turn", "turns with the cut", Bit(Zone::Chest) | Bit(Zone::Head) | Bit(Zone::Belly), Bit(Stroke::Across) | Bit(Stroke::Down),
+     kFront | kBack, false, 0.95f, 1.4f, 0.9f, 0.5f, 0.5f, 0.5f, 1400, 0.45f, 0.30f, 0.7f, 0.4f, 3,
+     {{0.26f, {{5, 8, 40}, {0, 0, 12}, {0, 0, 12}, {0, 0, 35}, {25, 35, 0, 35}, kClutch, {10, 5, 25}, {5, 5, 25}}},
+      {0.55f, {{12, 14, 125}, {5, 8, 15}, {5, 8, 15}, {15, 15, 20}, {30, 40, 0, 35}, kClutch, {30, 5, 55}, {5, 5, 50}}},
       {0.90f, {{70, 25, 170}, {10, 8, 0}, {10, 8, 0}, {15, 20, 0}, kSlack, kClutch, {30, 5, 60}, {15, 5, 50}}}}},
-    // Struck from behind: his chest is thrown forward, his hands reach out, his knees go, he falls on his face.
-    {Act::Reach, "reaches out and falls", Bit(Zone::Chest) | Bit(Zone::Belly) | Bit(Zone::Head), kAnyStroke, kBack, false, 0.95f, 1.5f,
-     0.9f, 0.4f, 0.6f, 0.6f, 1700, 0.45f, 0.35f, 0.3f, 0.8f, 2,
-     {{0.20f, {{-6, 0, 6}, {-18, 0, 5}, {-18, 0, 5}, {-30, 0, 0}, {70, 25, 0, 35}, {45, 30, 0, 60}, {15, 4, 35}, {-5, 4, 30}}},
-      {0.80f, {{80, 5, 10}, {0, 0, 0}, {0, 0, 0}, {-10, 20, 0}, {130, 20, 0, 25}, {90, 25, 0, 45}, {15, 5, 50}, {0, 5, 35}}}}},
+    // Struck from behind: his chest is thrown forward, his hands reach out, his knees go, he falls on his
+    // hands (arms held out over his head would be the end of a 2 m rod: the ground met them at 10 m/s).
+    {Act::Reach, "reach", "reaches out and falls", Bit(Zone::Chest) | Bit(Zone::Belly) | Bit(Zone::Head), kAnyStroke, kBack, false, 0.95f, 1.5f,
+     0.9f, 0.4f, 0.6f, 0.6f, 1300, 0.45f, 0.22f, 0.3f, 0.35f, 2,
+     {{0.20f, {{-6, 0, 6}, {-18, 0, 5}, {-18, 0, 5}, {-30, 0, 0}, {80, 20, 0, 35}, {60, 25, 0, 55}, {22, 4, 50}, {-2, 4, 42}}},
+      {0.90f, {{75, 5, 10}, {0, 0, 0}, {0, 0, 0}, {-10, 20, 0}, {50, 20, 0, 80}, {40, 25, 0, 85}, {18, 5, 62}, {0, 5, 48}}}}},
     // The struck leg gives: he drops to that knee and rolls over that side, an arm out to catch himself.
-    {Act::Give, "drops on the struck leg", Bit(Zone::Legs) | Bit(Zone::Belly), kAnyStroke, kFront | kBack, true, 1.0f, 1.4f, 0.9f, 0.5f,
+    {Act::Give, "give", "drops on the struck leg", Bit(Zone::Legs) | Bit(Zone::Belly), kAnyStroke, kFront | kBack, true, 1.0f, 1.4f, 0.9f, 0.5f,
      0.6f, 0.8f, 1500, 0.45f, 0.12f, 0.3f, 0.7f, 2,
      {{0.26f, {{12, 14, 0}, {15, -6, 0}, {10, -6, 0}, {10, -10, 0}, {25, 45, 0, 25}, kSlack, {25, 5, 110}, {45, 12, 60}}},
       {0.85f, {{30, 75, 0}, {15, 10, 0}, {10, 10, 0}, {10, 15, 0}, {50, 60, 0, 50}, kClutch, {40, 5, 95}, {40, 10, 60}}}}},
 };
 inline const ActDef& Def(Act a) { return kActDefs[static_cast<int>(a)]; }
+// The act of a word, or -1.
+inline int ActOf(const std::string& word) {
+    for (const ActDef& d : kActDefs) {
+        if (word == d.word) return static_cast<int>(d.act);
+    }
+    return -1;
+}
 
 inline bool Suits(const ActDef& d, const Met& m, bool heavy) {
     if (heavy && !d.heavy) return false;
     if (!m.known) return d.act == Act::Kneel;
+    // A lost leg: he cannot kneel on it, spin on it or stand stiff on it; he drops where it was. A lost head:
+    // the two deaths that read as a beheading. A lost arm changes nothing (the arm is not drawn).
+    if (m.legless) return d.act == Act::Give;
+    if (m.headless) return d.act == Act::Kneel || d.act == Act::Timber;
     return (d.zones & Bit(m.zone)) && (d.strokes & Bit(m.stroke)) && (d.from & (m.behind ? kBack : kFront));
 }
 
@@ -243,14 +261,17 @@ struct Plan {
     float tempo = 1.0f;   // the act's times x this
     float depth = 1.0f;   // its angles x this
     bool otherHand = false;  // the arms change places (which hand goes to the wound)
+    int suited = 0;          // how many acts suited the blow (for the log)
+    bool forced = false;     // ragdoll.txt `act`
 };
 
 // The choice: of the acts that suit the blow, one not among the last two (when there are three or more; not
-// the last when there are two). Deterministic from its seed. The mod's kills only, on the game's thread.
+// the last when there are two). Deterministic from its seed. Not thread safe: RagdollGame.cpp locks it (the
+// pose jobs run on several threads). `force`: that act whatever the blow (0 and up; a test session's).
 class Picker {
 public:
     explicit Picker(uint32_t seed = 0x9E3779B9u) : state_(seed ? seed : 1u) {}
-    Plan Next(const Met& m, bool heavy) {
+    Plan Next(const Met& m, bool heavy, int force = -1) {
         int fit[kActs], n = 0;
         for (int i = 0; i < kActs; ++i) {
             if (Suits(kActDefs[i], m, heavy)) fit[n++] = i;
@@ -268,7 +289,10 @@ public:
             }
         }
         p.on = true;
-        p.act = static_cast<Act>(fit[Roll() % static_cast<uint32_t>(left)]);
+        p.suited = n;
+        p.forced = force >= 0 && force < kActs;
+        const uint32_t roll = Roll();
+        p.act = p.forced ? static_cast<Act>(force) : static_cast<Act>(fit[roll % static_cast<uint32_t>(left)]);
         p.side = m.side < 0 ? -1 : 1;
         p.behind = m.behind;
         p.tempo = (heavy ? 1.2f : 1.0f) * (0.88f + 0.26f * Part());
@@ -293,6 +317,24 @@ private:
 
 // --- The solver's side -----------------------------------------------------------------------------------
 
+// The most any part of him moves or spins against his hips when the blow has gone in. The blow's push is
+// made for a whole man: on a head (6 kg) or an arm (2 kg) alone it was 8 m/s and more, the solver's cap.
+inline constexpr float kMostKick = 3.5f;   // m/s
+inline constexpr float kMostTwist = 9.0f;  // rad/s
+
+// Once, after Init and the blow's pushes.
+inline void Calm(Ragdoll* rd) {
+    if (!rd || !rd->ready()) return;
+    const Vec3 hips = rd->body(0).v;
+    for (int b = 0; b < kBodies; ++b) {
+        Ragdoll::Body& body = rd->body(b);
+        const Vec3 v = body.v - hips;
+        const float speed = Length(v), spin = Length(body.w);
+        if (speed > kMostKick) body.v = hips + v * (kMostKick / speed);
+        if (spin > kMostTwist) body.w = body.w * (kMostTwist / spin);
+    }
+}
+
 // The death's tuning with the act's strengths. Give it to Ragdoll::Init.
 inline Config ConfigFor(const Config& base, const Plan& p) {
     Config c = base;
@@ -305,7 +347,7 @@ inline Config ConfigFor(const Config& base, const Plan& p) {
     c.tauArms = d.tauArms * p.tempo;
     c.tauLegs = d.tauLegs * p.tempo;
     c.limp = d.length * p.tempo;
-    c.jointDamping = base.jointDamping * 2.0f;  // muscles, not springs: he does not bounce into the pose
+    c.jointDamping = base.jointDamping * 3.0f;  // muscles, not springs: he does not bounce into the pose
     c.rootStiffness = 0.0f;  // never his place: nothing holds him up
     c.rootTurnStiffness = d.turn;
     c.rootTau = d.turnTau * p.tempo;
@@ -344,6 +386,20 @@ inline Quat LocalOf(const Shape& s, int body) {
         case ragdoll::kBShinL: return AxisAngle(Z, s.legL.knee * kDeg);
         case ragdoll::kBShinR: return AxisAngle(Z, s.legR.knee * kDeg);
         default: return Quat{};
+    }
+}
+
+// How fast the pose he is pulled to may turn a joint (rad/s of the world's clock). A key only says where he
+// ends up: from arms held high the same key asked a forearm to cross half a circle in 0.16 s, which threw it
+// at the solver's 9 m/s cap.
+// The spine's joints are slow ones: they add up (hips, belly, chest), and the arms are whipped at their end.
+inline float MostTurn(int body) {
+    switch (body) {
+        case ragdoll::kBPelvis: return 5.0f;
+        case ragdoll::kBAbdomen:
+        case ragdoll::kBChest: return 2.5f;
+        case ragdoll::kBHead: return 4.0f;
+        default: return kBodyDefs[body].group == ragdoll::Group::Legs ? 7.0f : 3.5f;
     }
 }
 
@@ -387,6 +443,8 @@ public:
         for (int b = 1; b < kBodies; ++b) {
             start_[b] = Normalized(Conj(rd.body(kBodyDefs[b].parent).q) * rd.body(b).q);
         }
+        for (int b = 0; b < kBodies; ++b) now_[b] = start_[b];
+        last_ = 0.0f;
         return true;
     }
     bool on() const { return plan_.on; }
@@ -394,7 +452,7 @@ public:
     bool Over(float t) const { return !plan_.on || !(t < Def(plan_.act).length * plan_.tempo); }
 
     // The pose the drives pull to, `t` s of the world's clock after the death. False: not running, or a bad t.
-    bool Targets(const Ragdoll& rd, float t, Pose* out) const {
+    bool Targets(const Ragdoll& rd, float t, Pose* out) {
         if (!plan_.on || !std::isfinite(t)) return false;
         const ActDef& d = Def(plan_.act);
         const float u = Clamp(t / plan_.tempo, 0.0f, 60.0f);
@@ -409,10 +467,15 @@ public:
             *out = p;
             return true;
         }
+        const float dt = Clamp(t - last_, 0.0f, 0.1f);
+        last_ = t;
         Quat world[kBodies];
         for (int b = 0; b < kBodies; ++b) {
-            const Quat local = Nlerp(k > 0 ? key_[k - 1][b] : start_[b], key_[k][b], w);
-            world[b] = Normalized((b == 0 ? upright_ : world[kBodyDefs[b].parent]) * local);
+            const Quat want = Nlerp(k > 0 ? key_[k - 1][b] : start_[b], key_[k][b], w);
+            const Vec3 turn = ragdoll::RotationVector(Normalized(Conj(now_[b]) * want));
+            const float angle = Length(turn), most = MostTurn(b) * dt;
+            now_[b] = angle > most ? Normalized(now_[b] * AxisAngle(turn, most)) : want;
+            world[b] = Normalized((b == 0 ? upright_ : world[kBodyDefs[b].parent]) * now_[b]);
             p.bone[kBodyDefs[b].joint].q = Normalized(world[b] * Conj(rd.body(b).qOff));
         }
         *out = p;
@@ -423,6 +486,8 @@ private:
     Plan plan_;
     Quat upright_;
     Quat start_[kBodies];
+    Quat now_[kBodies];   // the pose asked last (MostTurn)
+    float last_ = 0.0f;
     Quat key_[3][kBodies];
 };
 
