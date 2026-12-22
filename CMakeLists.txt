@@ -4283,6 +4283,11 @@ target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
 #   build\bin\hero_body_selftest.exe [--install <game dir>]
 tsv_selftest(hero_body_selftest)
 target_compile_definitions(hero_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Whole-body slicing's geometry (src/game/MeshCut.h, docs/MESH-CUT.md): a skinned body split by planes, its caps and
+# parts, on made-up meshes; --picture draws the made-up man cut up; --install cuts the samurai's own meshes.
+#   build\bin\mesh_cut_selftest.exe [--picture <out.bmp> | --install <game dir> [--dump <prefix>] [--look <n>]]
+tsv_selftest(mesh_cut_selftest)
+target_compile_definitions(mesh_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The fallen samurai's ragdoll (src/game/FallenRagdoll.h, docs/SPIRIT-CREATOR.md 6.3): flat ground, a slope,
 # a step, the bones' lengths, the seeds, the ground's grid.
 #   build\bin\fallen_ragdoll_selftest.exe
