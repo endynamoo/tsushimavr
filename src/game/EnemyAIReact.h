@@ -62,6 +62,13 @@ inline constexpr float kDefendDefault = 0.8f;       // an alerted sword, spear o
 inline constexpr float kArcherDefault = 0.4f;       // an alerted bow or bomb man steps back
 inline constexpr uint64_t kDodgeGapDefault = 3000;  // ms between two dodges of his
 inline constexpr float kFirstDefault = 0.0f;        // a normal man defends a swing before he is alerted
+// No answer this soon after the blade landed on him: his hurt plays. The tail of the cut that hit
+// him (or the other hand's blade) is a new swing number, a contact lets it be told at once, and that
+// very contact had made him alerted: bout 405 18:15:06.165 HURT, and 69 ms later "alerted (the blade
+// on him 79 ms ago)", his Blocked reaction started over his hurt. Of the 11 guards the mod raised on
+// 2026-12-18, 4 came 67, 69, 133 and 152 ms after a hit; the next answer to a real second cut came
+// after 308 ms (docs/COMBAT-STATES.md). 0: off.
+inline constexpr uint64_t kHurtHoldMsDefault = 250;
 // His hurt (HurtReact.h, the owner after bout 401): the way the blow drove him, and its sound.
 inline constexpr int kHurtSoundOff = 0, kHurtSoundMissing = 1, kHurtSoundAlways = 2;
 inline constexpr float kFlinchMost = 3.0f;           // `flinch`: up to the most power there is
@@ -81,6 +88,7 @@ struct Settings {
     float archer = kArcherDefault;
     uint64_t dodgeGapMs = kDodgeGapDefault;
     float first = kFirstDefault;
+    uint64_t hurtHoldMs = kHurtHoldMsDefault;  // 0: he may guard the moment after he was hit
     bool hurtWay = true;                  // his Stumble goes the way the blow drove him
     int hurtSound = kHurtSoundMissing;    // the game's flesh cue when none of the game's was heard
     float flinchBelow = 0.0f;             // a blow under this power gets his Flinch (0: never)
@@ -89,6 +97,7 @@ struct Settings {
                chase == o.chase && dodgeCm == o.dodgeCm && safeMs == o.safeMs && front == o.front &&
                reachCm == o.reachCm && alertMs == o.alertMs && defend == o.defend &&
                archer == o.archer && dodgeGapMs == o.dodgeGapMs && first == o.first &&
+               hurtHoldMs == o.hurtHoldMs &&
                hurtWay == o.hurtWay && hurtSound == o.hurtSound && flinchBelow == o.flinchBelow;
     }
 };
@@ -96,7 +105,7 @@ struct Settings {
 // "off" (or "no"); "parry <0..1>", "repeat <0..1>", "most <0..1>", "chase <0..5>",
 // "dodge_cm <0 or 100..600>", "safe <0..1500>", "front yes|no", "reach <0 or 150..600>",
 // "alert <0..15000>", "defend <0..1>", "archer <0..1>", "dodge_gap <0..10000>", "first <0..1>",
-// "hurt_way yes|no", "hurt_sound yes|no|always", "flinch <0..3>" (HurtReact.h).
+// "hurt_hold <0..1000>", "hurt_way yes|no", "hurt_sound yes|no|always", "flinch <0..3>" (HurtReact.h).
 // Anything else is left alone.
 inline Settings Parse(const std::string& text, bool exists) {
     Settings s;
@@ -172,6 +181,8 @@ inline Settings Parse(const std::string& text, bool exists) {
             s.dodgeGapMs = static_cast<uint64_t>(v);
         } else if (w == "first" && v >= 0.0f && v <= 1.0f) {
             s.first = v;
+        } else if (w == "hurt_hold" && v >= 0.0f && v <= 1000.0f) {
+            s.hurtHoldMs = static_cast<uint64_t>(v);
         } else if (w == "flinch" && v >= 0.0f && v <= kFlinchMost) {
             s.flinchBelow = v;
         }
@@ -450,6 +461,12 @@ inline uint64_t LastMet(const Memory& m) {
     return t;
 }
 
+// The blade landed on him moments ago: his hurt plays, so he answers no swing now, and RealHit.cpp's
+// Aim does not tell the game of one either (its own guard for it would cover his hurt just the same).
+inline bool InHurt(const Settings& s, const Memory& m, uint64_t now) {
+    return s.on && s.hurtHoldMs > 0 && m.hits[0] != 0 && now >= m.hits[0] && now - m.hits[0] < s.hurtHoldMs;
+}
+
 // Every enemy met lately (the oldest goes for a new one).
 struct Book {
     static constexpr int kMost = 32;
@@ -515,6 +532,7 @@ struct StartOut {
     bool alerted = false;
     bool chased = false;
     bool outOfReach = false;
+    bool inHurt = false;  // his hurt plays: the game is not told the swing either
     char why[220] = "";
 };
 
@@ -555,6 +573,12 @@ inline StartOut Plan(const Settings& s, Memory& m, const StartIn& in) {
     }
     if (in.broken) {
         say("his guard is broken: he is open");
+        return out;
+    }
+    if (InHurt(s, m, in.now)) {
+        out.inHurt = true;
+        std::snprintf(out.why, sizeof(out.why), "the blade landed on him %llu ms ago: his hurt plays, no "
+                      "guard over it", static_cast<unsigned long long>(in.now - m.hits[0]));
         return out;
     }
     // A reaction the mod started for the last swing (his guard, his parry) is his "move" for a
@@ -828,6 +852,7 @@ struct Tally {
     int unshown = 0;    // a guard or parry of the mod's whose reaction did not start (none instead)
     int outOfReach = 0;
     int dodgeAsked = 0;
+    int inHurt = 0;     // swings not told him: his hurt was playing
     uint64_t since = 0;
     void Add(Outcome o) { ++outcomes[static_cast<int>(o)]; }
     void Ask(Answer a, bool chase, Source src = Source::None) {
@@ -847,10 +872,10 @@ struct Tally {
                       "%d outcome(s): guarded %d, parried %d, dodged %d, hurt %d, staggered %d, "
                       "broken %d, cut through %d; answers at the swing's start: guard %d (%d of them the "
                       "game's own), dodge %d, soft parry %d (%d of them chased), none %d (%d out of "
-                      "reach, %d not shown)",
+                      "reach, %d not shown); not told in his hurt %d",
                       Total(), outcomes[1], outcomes[2], outcomes[3], outcomes[4], outcomes[5],
                       outcomes[6], outcomes[7], answers[1], games, answers[2], answers[3], chased,
-                      answers[0], outOfReach, unshown);
+                      answers[0], outOfReach, unshown, inHurt);
     }
 };
 

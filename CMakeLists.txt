@@ -178,6 +178,7 @@ add_library(tsushimavr SHARED
     src/game/OnibiGame.cpp
     src/game/EnemyAIGame.cpp
     src/game/EnemyAIReactGame.cpp
+    src/game/CombatStatesGame.cpp
     src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
     src/game/SkillTreeGame.cpp
@@ -4506,6 +4507,11 @@ tsv_selftest(enemy_ai_selftest)
 # and one outcome at the blade's contact (EnemyAIReact.h; docs/ENEMY-REACTIONS.md). Run:
 #   build\bin\enemy_react_selftest.exe
 tsv_selftest(enemy_react_selftest)
+
+# Who guards, since when and why: an enemy's guard as an episode (answered, no blade came, by itself)
+# and the samurai's own (CombatStates.h; docs/COMBAT-STATES.md). Run:
+#   build\bin\combat_states_selftest.exe
+tsv_selftest(combat_states_selftest)
 
 # xr_capture.txt: the headset's view for recordings (src/xr/XrCaptureMath.h, src/xr/XrCapture.cpp,
 # shaders/xr_capture.hlsl, docs/XR-CAPTURE.md): the words, pacing, ring, crop and the layers' maths. Run:

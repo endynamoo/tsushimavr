@@ -12,6 +12,7 @@
 
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/CombatStatesGame.h"
 
 namespace tsv::enemyreaction {
 namespace {
@@ -356,6 +357,7 @@ bool Play(uintptr_t person, uintptr_t jin, int code, const char* what) {
         Fail("the launch (+0x9EF590)");
         return false;
     }
+    combatstates::NoteReaction(person, code, what);  // who raised his guard, for the `states:` lines
     char shape[64] = "no sequence (its class takes none)";
     if (segments > 0) {
         std::snprintf(shape, sizeof(shape), "a sequence of %d segment(s) from state %d", segments, first);

@@ -41,6 +41,9 @@ void SetGuard(bool on);
 // fake attack); `sinceMs` gets how long ago it was last seen open (~0 if never).
 inline constexpr uint64_t kGuardMemoryMs = 300;
 int GuardWindow(uintptr_t person, uint64_t* sinceMs = nullptr);
+// The same look (1 open, 0 closed, -1 not known) without the memory: a watcher's look must not make
+// a guard count as "seen open moments ago" for the blade (CombatStatesGame.cpp).
+int PeekGuardWindow(uintptr_t person);
 
 // On the game thread, when the combat arbiter tells enemies of a VR swing (its tip comes toward
 // them, CombatArbiter.h): Jin attacks `foes` (up to kMostFoes) with his ability `key` (a row of
