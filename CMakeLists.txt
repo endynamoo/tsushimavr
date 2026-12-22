@@ -95,6 +95,7 @@ add_library(tsushimavr SHARED
     src/game/DismemberGame.cpp
     src/game/DecapGame.cpp
     src/game/DecapFragmentGame.cpp
+    src/game/SliceDrawGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/WalkupGame.cpp
@@ -1283,6 +1284,27 @@ set_target_properties(slice_gs_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Whole-body slicing's draw: the pure part (src/render/SlicePieces.h, SliceHalve.h, src/game/SliceDraw.h's
+# rules): the game's vertex layouts in and out, the palette of pieces, repeated cuts. With the game's exe as an
+# argument it checks the maker's bytes too. Run:
+#   build\bin\slice_pieces_selftest.exe
+# and on the software device (WARP): a body in the game's layout cut 6 times, its pieces in one draw a part,
+# with a shadow pass, two eyes and motion vectors:
+#   build\bin\slice_pieces_gpu_selftest.exe [folder for pictures]
+add_executable(slice_pieces_selftest tests/slice_pieces_selftest.cpp)
+add_executable(slice_pieces_gpu_selftest tests/slice_pieces_gpu_selftest.cpp)
+target_link_libraries(slice_pieces_gpu_selftest PRIVATE d3d12 d3dcompiler dxgi)
+foreach(t slice_pieces_selftest slice_pieces_gpu_selftest)
+    target_include_directories(${t} PRIVATE src tests)
+    target_compile_definitions(${t} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+    target_compile_options(${t} PRIVATE /permissive- /utf-8 /W3)
+    set_target_properties(${t} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+    )
+endforeach()
 
 # Offline checks for the sword around the horse (header only). Run:
 #   build\bin\horse_sword_selftest.exe

@@ -1,0 +1,191 @@
+#pragma once
+
+// Whole-body slicing, the draw: the game's side (docs/MESH-SLICING.md "2026-12-22: really split, in the game's own
+// draws"; the pure part, and the two interfaces, in render/SlicePieces.h).
+//
+// How the game draws one part of a man [static, build v1053.9.1110.1020; the calls also in draw_trace_4.log]:
+//   - A draw record (0x80 bytes) names a binding (+0x10), a part (+0x18, 0x20 bytes: its mesh +0, its material +8)
+//     and an override (+0x20: streams a compute job skinned before). The two skinned draw loops (sites A +0x647341
+//     and B +0xAAFC74, HeadwearGame.cpp's hooks) bind the material, the palette (+0xAAD940) and call +0xAAE0C0.
+//   - +0xAAE0C0 binds the MESH's streams (+0x68, a Holder of 0x20 bytes each; +0x9C of them are vertex buffers), its
+//     index buffer (+0x78, 16-bit), and calls DrawIndexedInstanced(+0x98 indices, 1, start, 0, 0) at once, on this
+//     thread, on this command list. The joints and weights (+0x9E, the last two streams) are read by the vertex
+//     shader from the descriptor heap at SV_VertexID.
+//   - The mesh is 0xB0 bytes the shaders' constants are also read from: +0x18 its triangles (24 bits; 0 while it is
+//     not streamed in: both loops then skip it), +0x20/+0x2C its box, +0x38 the places' offset, +0x44 their scale,
+//     +0x4D its detail class, +0x50 its key, +0x58 its indices IN CPU MEMORY, +0x60 its stream table (24 bytes each:
+//     data IN CPU MEMORY, format, stride, count), +0x70 how many.
+//   - +0x9D3180(mesh) is the game's own maker: every stream and the index buffer from that CPU memory, uploaded with
+//     the frame's copies. The file it streams stays mapped while that detail class is loaded.
+//
+// So a part cut into pieces is a mesh of ours: a copy of the game's 0xB0 bytes with our streams in its table, made by
+// the game's own maker. At the two sites the record's part is swapped for ours, on this thread's copy of the record,
+// and the palette binder takes the body's palette of pieces (Decap.h's way: a buffer of our own, two of them, the
+// last for the motion vectors). Nothing of the game's is written. No hook is added: Headwear's two sites and Decap's
+// size, fill and palette hooks call in here, each one atomic load while no body is cut.
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "render/SlicePieces.h"
+
+namespace tsv::slicedraw {
+
+// --- What the code reads of the game's (rules only, slice_pieces_selftest) -----------------------------
+
+inline constexpr uintptr_t kMeshSize = 0xB0;
+inline constexpr uintptr_t kMeshTriangles = 0x18;  // the low 24 bits
+inline constexpr uintptr_t kMeshFlags = 0x1C;      // 0x8000: not streamed in
+inline constexpr uintptr_t kMeshOffset = 0x38, kMeshScale = 0x44, kMeshClass = 0x4D, kMeshKeyAt = 0x50;
+inline constexpr uintptr_t kMeshIndices = 0x58, kMeshTable = 0x60, kMeshHolders = 0x68, kMeshStreams = 0x70;
+inline constexpr uintptr_t kMeshIndexHolder = 0x78, kMeshIndexCount = 0x98;
+inline constexpr uintptr_t kMeshInputs = 0x9C, kMeshSkinFirst = 0x9E, kMeshSkinEnd = 0x9F;
+inline constexpr uintptr_t kRecordSize = 0x80, kRecordPart = 0x18, kRecordOverride = 0x20;
+inline constexpr uintptr_t kPartSize = 0x20, kPartFlags = 0x10;  // bit 0: hidden
+
+// The maker (+0x9D3180), and in it the call that lets a holder go (+0x7E23A0). Its bytes, once in .text.
+inline constexpr uint32_t kMakerRva = 0x9D3180;
+inline constexpr char kMakerPattern[] =
+    "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 54 41 56 41 57 48 83 EC 30 8B 71 70 33 ED 48 8B D9 "
+    "8B FD 85 F6 74 53";
+inline constexpr uint32_t kLetGoAt = 0x60;  // from the maker's start
+inline constexpr char kLetGoCall[] = "48 8B 4B 68 48 03 CF E8";
+
+// One part's facts from its mesh's 0xB0 bytes, before its data is copied.
+struct MeshFacts {
+    float offset[3] = {};
+    float scale = 0.0f;
+    uint32_t triangles = 0, indices = 0, streams = 0;
+    int cls = 0, inputs = 0, skinFirst = 0, skinEnd = 0;
+    uint64_t key = 0, indexData = 0, table = 0;
+};
+inline MeshFacts ReadFacts(const uint8_t mesh[kMeshSize]) {
+    MeshFacts f;
+    const auto get = [&](uintptr_t at, auto* to) { std::memcpy(to, mesh + at, sizeof(*to)); };
+    get(kMeshOffset, &f.offset);
+    get(kMeshScale, &f.scale);
+    get(kMeshTriangles, &f.triangles);
+    f.triangles &= 0xFFFFFFu;
+    get(kMeshIndexCount, &f.indices);
+    get(kMeshStreams, &f.streams);
+    f.cls = mesh[kMeshClass];
+    f.inputs = mesh[kMeshInputs];
+    f.skinFirst = mesh[kMeshSkinFirst];
+    f.skinEnd = mesh[kMeshSkinEnd];
+    get(kMeshKeyAt, &f.key);
+    get(kMeshIndices, &f.indexData);
+    get(kMeshTable, &f.table);
+    return f;
+}
+// Why this mesh cannot be cut now, or null.
+inline const char* WhyNot(const MeshFacts& f) {
+    if (f.triangles == 0) return "not streamed in";
+    if (f.skinEnd <= f.skinFirst) return "not skinned";
+    if (f.indexData < 0x10000 || f.table < 0x10000) return "no data in CPU memory";
+    if (f.indices < 3 || f.indices % 3 || f.indices > 3000000 || f.triangles != f.indices / 3) return "its index count";
+    if (f.streams < 3 || f.streams > static_cast<uint32_t>(kMostStreams)) return "its stream count";
+    if (f.inputs != f.skinFirst || f.skinEnd != static_cast<int>(f.streams)) return "its streams' order";
+    if (!std::isfinite(f.offset[0] + f.offset[1] + f.offset[2] + f.scale) || f.scale <= 0.0f) return "its scale";
+    return nullptr;
+}
+
+// The game's mesh bytes made ours: our stream table, holders and counts, and an EMPTY index holder (the copy still
+// has the game's own, which the maker would let go).
+inline void MakeOurs(uint8_t mesh[kMeshSize], const Packed& p, const void* table, void* holders, const uint8_t emptyHolder[0x20]) {
+    const auto put = [&](uintptr_t at, auto v) { std::memcpy(mesh + at, &v, sizeof(v)); };
+    const uint32_t indices = static_cast<uint32_t>(p.index.size());
+    uint32_t word = 0;
+    std::memcpy(&word, mesh + kMeshTriangles, 4);
+    put(kMeshTriangles, (word & 0xFF000000u) | ((indices / 3) & 0xFFFFFFu));
+    std::memcpy(&word, mesh + kMeshFlags, 4);
+    put(kMeshFlags, word & ~0x8000u);
+    put(kMeshIndices, reinterpret_cast<uint64_t>(p.index.data()));
+    put(kMeshTable, reinterpret_cast<uint64_t>(table));
+    put(kMeshHolders, reinterpret_cast<uint64_t>(holders));
+    std::memcpy(mesh + kMeshIndexHolder, emptyHolder, 0x20);
+    put(kMeshIndexCount, indices);
+}
+inline void FillTable(const Packed& p, StreamEntry* table) {
+    for (size_t i = 0; i < p.streams.size(); ++i) {
+        const Stream& s = p.streams[i];
+        const Block& b = p.blocks[static_cast<size_t>(s.block)];
+        table[i] = {reinterpret_cast<uint64_t>(b.bytes.data()) + s.offset, s.format, b.stride, p.vertices, 0};
+    }
+}
+
+// --- The interface to the rest of slicing ----------------------------------------------------------
+
+// What a cut is made from, on the worker: the body's parts as the geometry code wants them. `part[i]` is the
+// game's part of parts[i] and cuts[i]; every detail class that is loaded is there (the same body again, coarser).
+struct Body {
+    std::vector<int> part;
+    std::vector<int> cls;
+    std::vector<RawMesh> raw;
+    std::vector<Decoded> parts;
+    std::vector<CutMesh> cuts;     // as cut so far
+    std::vector<uint32_t> living;  // the pieces' ids; at first {0}
+    int joints = 0;
+};
+// The cutter, on the worker thread, never the game's: changes `cuts` and `living`. `rows`: `piece`'s joints as it lies
+// now, by joint (12 floats each, cm, the world's), for the piece the cut is for. False: nothing is changed.
+using CutFn = bool (*)(void* context, Body& body, uint32_t piece, const float* rows, char* why, size_t size);
+// The piece a new one was cut from (for the motion vectors of the frame of the cut).
+using ParentFn = uint32_t (*)(void* context, uint32_t piece);
+
+struct Use {
+    CutFn cut = nullptr;
+    PoseFn pose = nullptr;      // SlicePieces.h: every frame, on the game's bone worker
+    ParentFn parent = nullptr;
+    void* context = nullptr;    // stays good until Drop, and 1 s after
+};
+
+// The camera update (the game's thread), all of these. `person` is cut for the first time, or again (`piece`: which).
+// False with `why`: he is drawn as he is. A cut is on screen 2 to 4 frames later; until then he is drawn as before.
+bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t size);
+// He is drawn whole again from the next frame, and what was made for him is let go when no frame reads it.
+void Drop(uintptr_t person, const char* why);
+bool Sliced(uintptr_t person);
+
+// --- The game's side -----------------------------------------------------------------------------------
+
+struct ProofWords {
+    bool on = false;
+    int pieces = 2;           // `halves <n>`: level cuts, evenly between his knees and neck; 2: one at `height`
+    float height = 110.0f;    // cm above his feet
+    float apart = 30.0f;      // cm between two pieces
+    bool caps = true;
+    float seconds = 0.0f;     // 0: as long as he is there
+};
+void Configure(const ProofWords& words);  // slice.txt (SliceProbe.cpp Init), before Install
+bool Wanted();
+void Install(uintptr_t base);
+void Remove();
+// A killing blow (SliceProbe.cpp NoteBlow): with `halves`, the proof cuts him.
+void NoteKill(uintptr_t person, const char* archetype);
+void Step(uint64_t now);
+
+inline constexpr int kSiteA = 0, kSiteB = 1;
+// The two draw sites (any render thread), for a record that is drawn: what it draws instead.
+enum class Swap : uint8_t { None, Mesh, Empty };
+struct Swapped {
+    uintptr_t record = 0, part = 0, mesh = 0;  // this thread's copies, good until its next record
+};
+bool Active();  // one atomic load
+Swap OnSite(uintptr_t record, Swapped* out);
+// Site B's two copies on the stack ([rbp-0x70] the part, [rsp+0x78] the mesh) changed to ours, once they are seen to
+// be the ones in the registers. False (nothing written): he is drawn as he is.
+bool SiteBKeeps(uintptr_t rbp, uintptr_t rsp, uintptr_t part, uintptr_t mesh, const Swapped& to);
+
+// Decap's hooks. `binding`'s palette was made for a new frame.
+void OnSize(uintptr_t binding, uintptr_t person);
+// His rows for the frame: `n` of them, relative to the camera.
+void OnFill(uintptr_t binding, uintptr_t rows, int32_t n, const float cam[3]);
+// The palette's index for this draw, when its part is one of ours. `last`: the last frame's. `pass`: Headwear's.
+bool PaletteOf(uintptr_t part, bool last, uint32_t* index);
+// The part of the game's that ours stands for (0: not ours).
+uintptr_t PartBehind(uintptr_t part);
+
+}  // namespace tsv::slicedraw
