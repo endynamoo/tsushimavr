@@ -156,6 +156,7 @@
 #include "game/GadgetKiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
+#include "game/VillagesCaptureGame.h"
 #include "render/GadgetMesh.h"
 #include "render/CalibrationPanel.h"
 #include "render/SkipRing.h"
@@ -7482,6 +7483,7 @@ void PollActions(XrTime time) {
         intentlayer::End(intents::Intent::DebugPanel, intents::Result::Done,
                          "the debug panel shown or hidden; neither click reaches the game");
         debugpanellayer::ToggleShown();
+        villagescapture::NoteChord();  // villages_capture.txt: "here" (nothing without the switch)
         PulseHand(0, 0.4f, 40000000, haptics::Category::Menu);
         PulseHand(1, 0.4f, 40000000, haptics::Category::Menu);
     }

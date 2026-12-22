@@ -76,6 +76,7 @@ add_library(tsushimavr SHARED
     src/game/DeadSamuraiGame.cpp
     src/game/ReinforceGame.cpp
     src/game/VillagesGame.cpp
+    src/game/VillagesCaptureGame.cpp
     src/game/CraftBank.cpp
     src/game/FollowerProbe.cpp
     src/game/CampaignGame.cpp
@@ -4294,6 +4295,14 @@ tsv_selftest(economy_selftest)
 # every fallback, duplicates, the defaults (the economy's hash) and the write that reads back the same.
 #   build\bin\villages_selftest.exe
 tsv_selftest(villages_selftest)
+# The village editor's cases (tests/data/village_cases.json): Villages.h, Economy.h, the territory book and
+# the capture's lines against the same table tools/villages.html?test runs, so the two can't drift.
+#   build\bin\village_cases_selftest.exe
+tsv_selftest(village_cases_selftest SOURCE_DIR)
+# The village capture's file (src/game/VillagesCapture.h): its lines, a second session added to a first
+# with nothing lost, a drifted marker, the vendors near a place, the "here" spots.
+#   build\bin\villages_capture_selftest.exe
+tsv_selftest(villages_capture_selftest)
 # The macro loop's two probes (docs/MACRO-PROBES.md): the craft bank's rules, its owed record and the
 # fallback ledger (src/game/CraftBank.h), the one-shot ask (ProbeAsk.h), the follower probe's donors,
 # order and verdicts (FollowerProbe.h).

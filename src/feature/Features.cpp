@@ -73,6 +73,7 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritCreatorGame.h"
 #include "game/ReinforceGame.h"
+#include "game/VillagesCaptureGame.h"
 #include "game/VillagesGame.h"
 #include "game/SpiritGame.h"
 #include "game/SneakNotice.h"
@@ -299,6 +300,10 @@ void Build(Registry& r) {
     // The village table (villages.txt, Villages.h, docs/VILLAGES.md): read at the start and again when
     // the file changes (every 2 s on this thread), logged; the economy reads it.
     r.Add(&villages::TableRow());
+    // The village editor's capture (villages_capture.txt, a developer switch, VillagesCapture.h): the map's
+    // villages, fortresses and vendors, and the spots logged in the headset. After the territory book's
+    // row, whose ids and areas it uses.
+    r.Add(&villagescapture::TableRow(), {{"liberation"}});
     // The macro loop's two probes (docs/MACRO-PROBES.md): nothing without their word. The craft bank
     // (CraftBank.h: economy.txt `probe`), and a friendly person (FollowerProbe.h: followers_probe.txt),
     // after overrun and the zones, which let its friendly group through.
