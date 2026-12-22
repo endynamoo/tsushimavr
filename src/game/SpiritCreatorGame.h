@@ -17,6 +17,9 @@ namespace tsv::spiritcreator {
 // Any thread: the spirit's wake smoke on the shore waits (SpiritGame.cpp), while the moment runs.
 bool HoldsWake();
 
+// A play image with the samurai in it came just now (the title, a load and a cutscene: false). Any thread.
+bool PlayUp();
+
 // The samurai creator's page content (SamuraiCreatorGame.cpp Content): while the moment is open,
 // the line "Create your samurai, then Rise." and the Rise row. Nothing otherwise.
 void DecoratePage(ingamemenu::PageContent* page);

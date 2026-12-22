@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/ClassesGame.h"
+#include "game/EquipmentGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/ItemBannerGame.h"
 #include "game/JutsuLoadoutGame.h"
@@ -20,6 +21,7 @@
 #include "game/ModSaveGame.h"
 #include "game/RoomMove.h"
 #include "game/SkillTreeSave.h"
+#include "game/SpiritCreatorGame.h"
 #include "game/StoryStampGame.h"
 
 namespace tsv::skills {
@@ -55,6 +57,7 @@ std::string g_reopenSigns;  // the art whose Signs the page opens on next (ShowS
 classes::Class g_giftClass = classes::Class::None;  // the class as the gift last saw it
 uint64_t g_giftClassAt = 0;  // since when
 uint64_t g_slotReadAt = 0;   // the game last read a save slot
+bool g_saveKnown = false;    // a slot read or written, or a new game's spirit start, since the mod started
 std::string g_giftSaid;      // the last gift line logged (once each)
 bool g_spiritWas = false;    // storystamp::SpiritStartDone() at the last tick
 uint64_t g_newSaveAt = 0;    // a new game's spirit start, until its page was shown (0 none)
@@ -508,6 +511,7 @@ void Tick(const std::wstring& dir) {
     const bool menu = ingamemenu::Shown();
     const classes::Class cls = classes::Now();
     const bool spiritDone = storystamp::SpiritStartDone();
+    const bool play = spiritcreator::PlayUp(), feedSeen = equipment::SlotFeedNow().hooked;
 
     bool follow = false;
     SlotWord word;
@@ -551,10 +555,10 @@ void Tick(const std::wstring& dir) {
         }
         // The fight's clock, in play time: the menu stops the game, so the time in it is no calm.
         if (fight) g_lastFightMs = now;
-        static uint64_t play = 0;
+        static uint64_t playMs = 0;
         if (!menu) {
-            play += kEveryMs;
-            g_calm = g_calmClock.Update(play, fight, kRespecCalmMs);
+            playMs += kEveryMs;
+            g_calm = g_calmClock.Update(playMs, fight, kRespecCalmMs);
         }
         if (g_dirty && (!g_wroteAt || now - g_wroteAt >= kWriteEveryMs)) {
             g_dirty = false;
@@ -568,6 +572,7 @@ void Tick(const std::wstring& dir) {
             double back = 0.0;
             const std::string gone = ClearClassGift(&g_state, &back);
             g_newSaveAt = now;
+            g_saveKnown = true;
             g_giftSaid.clear();
             Log("%s: the spirit start (a new game): %s; this save's class gift waits for its samurai page", kName,
                 gone.empty() ? "no class gift carried"
@@ -588,7 +593,7 @@ void Tick(const std::wstring& dir) {
             g_giftClass = cls;
             g_giftClassAt = now;
         }
-        if (g_loaded && cls != classes::Class::None && !menu && !g_newSaveAt && now - g_giftClassAt >= kGiftSettleMs &&
+        if (g_loaded && GiftMoment(g_saveKnown, feedSeen, play) && cls != classes::Class::None && !menu && !g_newSaveAt && now - g_giftClassAt >= kGiftSettleMs &&
             (!g_slotReadAt || now - g_slotReadAt >= kGiftSettleMs)) {
             gift = ClassGiftLocked(cls, &giftSpell, &giftWord, &giftBanner);
         }
@@ -615,6 +620,7 @@ void Tick(const std::wstring& dir) {
 SlotWord OnSlotRead(const std::string& slot) {
     WaitWritten();
     std::lock_guard lock(g_mu);
+    g_saveKnown = true;
     g_slotReadAt = GetTickCount64();  // the class's starting jutsu waits for the slot's look too
     g_giftSaid.clear();               // and is said again for this save
     const std::filesystem::path path = SlotPath(g_dir, slot);
@@ -638,6 +644,7 @@ SlotWord OnSlotRead(const std::string& slot) {
 void OnSlotWrite(const std::string& slot) {
     std::lock_guard lock(g_mu);
     const std::filesystem::path path = SlotPath(g_dir, slot);
+    g_saveKnown = true;
     if (path.empty() || !g_loaded) return;
     Write(path, ToJson(g_state), std::string(kName) + ": saved with the game's " + slot + ": " + SayLocked());
 }

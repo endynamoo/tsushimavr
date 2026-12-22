@@ -513,6 +513,10 @@ void TestClassGift() {
     }
     State first = With(0.0);
     FirstRun(&first, s);
+    Check("class gift: not at the title (no slot read, no spirit start)", !GiftMoment(false, true, false) && !GiftMoment(false, true, true));
+    Check("class gift: not behind a load's black (the slot read, no play yet)", !GiftMoment(true, true, false));
+    Check("class gift: in the save, in play", GiftMoment(true, true, true));
+    Check("class gift: the slots not seen (no hook): play alone", GiftMoment(false, false, true) && !GiftMoment(false, false, false));
     Check("class gift: the first run's gift is not a class's", !ClassGiftOf(first, nullptr));
     // A new game's spirit start on the last save's state: the carried gift (and its rank) taken off, the
     // first run's kept; the new save's own then given.

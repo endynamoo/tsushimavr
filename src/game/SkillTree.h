@@ -944,6 +944,12 @@ inline std::string ClearClassGift(State* st, double* back = nullptr) {
     return gone;
 }
 
+// Whether the class's starting jutsu may be given now: a save is in play (`saveKnown`: the game read
+// or wrote a slot, or a new game's spirit start came; `feedSeen` false: the slots cannot be seen, so
+// play alone says so) and the play view is up. At the start the class is the last look's and the state
+// the last save's: given there, the banner and the chime came at the title, then again after the load.
+inline bool GiftMoment(bool saveKnown, bool feedSeen, bool play) { return play && (saveKnown || !feedSeen); }
+
 // What giving class `from` its starting jutsu (`id` at `rank`) would do now; `*before` the save's
 // gift when it was given already.
 inline GiftHow ClassGiftCheck(const State& st, const Settings& s, const std::string& id, int rank,
