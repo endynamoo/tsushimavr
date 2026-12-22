@@ -203,6 +203,10 @@ uintptr_t FinishTarget();
 // Any thread: the game's move that has Jin's body now (Finishing): its kind and the enemy it
 // was started on (0: none known). False when none runs. For the rescue (Rescue.h).
 bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
+// How the last of the game's moves gave Jin's body back (a literal, for the log). Any thread.
+const char* LastMoveEnd();
+// The last move the game started with him: its key, and when (GetTickCount64). Any thread.
+uint64_t LastJinMoveKey(uint64_t* at);
 // The same, lock-free, and only once the move really started (KillMoveConfirmed): the lock
 // break's damage step (LockBreak.h). `lock` a number of the move's own (when its X went in),
 // never 0 while it runs.

@@ -438,6 +438,7 @@ std::atomic<uint64_t> g_dodgeTick{0};  // GetTickCount64 of the last B press
 std::atomic<uint64_t> g_moveTick{0};  // GetTickCount64 of the last left-stick push
 std::atomic<float> g_moveAngle{0.0f};  // of that push, radians
 std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick turn
+std::atomic<float> g_turnPush{0.0f};  // of that turn: the stick, right positive
 // Snap turn (turn_mode.txt, xr/Comfort.h): the turns the camera hook has not taken yet
 // (radians, the game's heading), when the last one was asked for, and when it was.
 std::atomic<float> g_snapPending{0.0f};
@@ -7793,6 +7794,7 @@ void PollActions(XrTime time) {
         SnapTurnStick(right.x, right.y, gameplay, stickNow)) {
         pad.rightStickX = 0.0f;  // snap turn: the view turns by itself, not the game's camera
     } else if (std::fabs(right.x) > 0.15f) {
+        g_turnPush.store(right.x, std::memory_order_relaxed);
         g_turnTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     if (shift.recenter) {
@@ -13769,6 +13771,12 @@ bool PlayerDodged() {
 bool SmoothTurning() {
     const uint64_t tick = g_turnTick.load(std::memory_order_relaxed);
     return tick != 0 && GetTickCount64() - tick <= 250;
+}
+
+float TurnPush() {
+    const uint64_t tick = g_turnTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 100 ? g_turnPush.load(std::memory_order_relaxed)
+                                                       : 0.0f;
 }
 
 bool PlayerTurning() {
