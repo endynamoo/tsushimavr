@@ -250,6 +250,8 @@ float g_groupSpacingGame[kMostGroups] = {}, g_groupSpacingOurs[kMostGroups] = {}
 int32_t g_animalGroupGame[kMostPools] = {};  // the group an animal pool had (-2: not moved)
 int g_animalPools = 0;
 
+GroupAsk g_groupAsk;  // the follower probe's (AskGroup)
+
 void Event(const WorldEvent& e) {
     if (g_events.size() < kMostEvents) {
         g_events.push_back(e);
@@ -520,6 +522,21 @@ void OnProxy(SafetyHookContext& ctx) {
         e.road = road;
         Event(e);
         return;
+    }
+    // The follower probe's group, in this one's place (AskGroup).
+    if (g_groupAsk.state == GroupAsk::State::Waiting && (PeoplePool(mask) || AnimalPool(mask))) {
+        if (const uintptr_t friends = PickFree(g_groupAsk.encounter)) {
+            ctx.rax = friends;
+            std::memcpy(g_groupAsk.at, spot, sizeof(g_groupAsk.at));
+            g_groupAsk.state = GroupAsk::State::Placed;
+            ++g_wc.spawned;
+            if (seen == spawnview::Seen::NoView) ++g_wc.noView; else ++g_wc.outOfView;
+            WorldEvent e{WorldWhat::Spawned, index, g_groupAsk.encounter, off, dist, seen};
+            e.road = road;
+            Event(e);
+            return;
+        }
+        ++g_groupAsk.noProxy;
     }
     uintptr_t chosen = drawn;
     // dead_proxies: the dead pool drew a proxy whose one group is already out; another of the five.
@@ -1316,6 +1333,25 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 void AskMark() { g_markAsked.store(true, std::memory_order_relaxed); }
+
+void AskGroup(int encounter) {
+    std::lock_guard lock(g_mu);
+    g_groupAsk = GroupAsk{};
+    g_groupAsk.state = GroupAsk::State::Waiting;
+    g_groupAsk.encounter = encounter;
+}
+
+void DropGroupAsk() {
+    std::lock_guard lock(g_mu);
+    g_groupAsk = GroupAsk{};
+}
+
+GroupAsk GroupAskNow() {
+    std::lock_guard lock(g_mu);
+    GroupAsk a = g_groupAsk;
+    a.hooked = g_hooked.load(std::memory_order_acquire) && g_on.load(std::memory_order_relaxed);
+    return a;
+}
 
 void SetBattlefieldDead(int bodies) {
     g_bfBodies.store(std::clamp(bodies, 0, kDeadMostBodies), std::memory_order_relaxed);

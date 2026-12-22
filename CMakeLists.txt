@@ -76,6 +76,8 @@ add_library(tsushimavr SHARED
     src/game/DeadSamuraiGame.cpp
     src/game/ReinforceGame.cpp
     src/game/VillagesGame.cpp
+    src/game/CraftBank.cpp
+    src/game/FollowerProbe.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp
@@ -4274,6 +4276,12 @@ tsv_selftest(economy_selftest)
 # every fallback, duplicates, the defaults (the economy's hash) and the write that reads back the same.
 #   build\bin\villages_selftest.exe
 tsv_selftest(villages_selftest)
+# The macro loop's two probes (docs/MACRO-PROBES.md): the craft bank's rules, its owed record and the
+# fallback ledger (src/game/CraftBank.h), the one-shot ask (ProbeAsk.h), the follower probe's donors,
+# order and verdicts (FollowerProbe.h).
+#   build\bin\craft_bank_selftest.exe
+tsv_selftest(craft_bank_selftest)
+target_compile_definitions(craft_bank_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The relief director (src/game/Reinforce.h, docs/MACRO-LOOP.md 3.2 and 8): reinforce.txt, no alarm
 # no relief, the clock, the wave sizes, the sources, the verdicts, the Relief caller's limits.
 #   build\bin\reinforce_selftest.exe
