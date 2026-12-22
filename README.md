@@ -1,4 +1,4 @@
-> **⛩ Out now: v0.4.1, mesh slicing.** ✅ Cut a killed enemy apart wherever your blade goes, again and again. ✅ Your gear follows the save you load. Plus 🧪 eight new deaths, 🧪 villages that produce goods, 🧪 food and morale, 🧪 a new war horn. [Release notes](docs/release-notes/v0.4.1.md)
+> **⛩ Out now: v0.4.1, Tameshigiri 試し斬り, the mesh slicing update.** ✅ Cut a killed enemy apart wherever your blade goes, again and again. ✅ Your gear follows the save you load. Plus 🧪 eight new deaths, 🧪 villages that produce goods, 🧪 food and morale, 🧪 a new war horn. [Release notes](docs/release-notes/v0.4.1.md)
 >
 > **🤖 Our next VR mod: [Rubicon Eyes](https://github.com/endynamoo/rubiconvr), for Armored Core VI.** See through your AC's own eyes. In development: [star it and follow along](https://github.com/endynamoo/rubiconvr).
 
@@ -19,7 +19,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling beta: v0.4.1, mesh slicing** · Total working hours: **197** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling beta: v0.4.1, Tameshigiri 試し斬り (mesh slicing)** · Total working hours: **197** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -32,7 +32,9 @@ shoot the bow, throw gadgets, and cast jutsu with hand signs.
 
 **🔬 How this is built:** an AI research effort to find the edge of what is possible: [AI Research Notes](docs/AI-RESEARCH.md)
 
-## New: v0.4.1, mesh slicing
+## New: v0.4.1, Tameshigiri 試し斬り, the mesh slicing update
+
+*Tameshigiri: test-cutting with a sword.*
 
 - ✅ **The killing blow opens the body,** and from then on every stroke cuts it where your blade goes through: in the
   air, while it falls, or on the ground. Then cut the pieces again.
@@ -286,7 +288,7 @@ If you can see your own head or helmet in the headset, something is wrong: pleas
 - **Pre-beta:** Friday, December 11, 2026 (v0.3.0, the Shura update).
 - **Stairway to Beta:** December 14 to 17 (v0.3.3 Ryōgan, v0.3.4, v0.3.5 Togi, v0.3.6).
 - **Beta:** Friday, December 18, 2026 (v0.4.0, Kuji 九字). **The Big Crunch update is complete.**
-- **Mesh slicing:** Tuesday, December 22, 2026 (v0.4.1).
+- **Tameshigiri 試し斬り, mesh slicing:** Tuesday, December 22, 2026 (v0.4.1).
 - **The Big Bang update:** the next 1 to 2 months (see [What's next](#whats-next-the-big-bang-update-1-to-2-months)).
 - **After a stable release:** research and planning for the standalone port.
 

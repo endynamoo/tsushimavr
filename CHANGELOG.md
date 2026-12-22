@@ -6,7 +6,7 @@ has releases.
 
 ## [Unreleased]
 
-### v0.4.1: mesh slicing (2026-12-22)
+### v0.4.1: Tameshigiri 試し斬り, the mesh slicing update (2026-12-22)
 
 [Release notes](docs/release-notes/v0.4.1.md).
 
