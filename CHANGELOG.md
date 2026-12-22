@@ -6,6 +6,21 @@ has releases.
 
 ## [Unreleased]
 
+### v0.4.1: mesh slicing (2026-12-22)
+
+[Release notes](docs/release-notes/v0.4.1.md).
+
+- ✅ **Mesh slicing:** an enemy killed by the player's blade is cut by every stroke after it, piece by piece
+  ([MESH-SLICING.md](docs/MESH-SLICING.md), `slice.txt` `kill`).
+- ✅ **Gear follows the save that is loaded:** the record is found by the save's own length, not the game's whole buffer.
+- 🧪 Eight new deaths chosen from the blow, village production and Collect, the campaign line, food and morale, the war
+  horn's gesture and sound, the start-up hang's fix, combat states, held camp alarms, relief waves, jutsu effects with
+  real depth, the woman samurai in one change, and the village editor.
+
+### v0.4.0: Kuji 九字, the beta (2026-12-18)
+
+[Release notes](docs/release-notes/v0.4.0.md).
+
 ### v0.3.6: Stairway to Beta, Day 4 (2026-12-17)
 
 [Release notes](docs/release-notes/v0.3.6.md).

@@ -1,22 +1,25 @@
-> **⛩ Out now: v0.4.0, Kuji 九字, the beta.** ✅ Jutsu cast with your hands, ✅ the woman samurai (switch in play), ✅ create your samurai at the start, ✅ a 3D lobby, ✅ enemies that defend like the game's, ✅ freeing camps that holds. Plus 🧪 classes on the jutsu schools, 🧪 Iai Flash, 🧪 hits that react to where they land, 🧪 gear perks and a smith, 🧪 raids. [Release notes](docs/release-notes/v0.4.0.md)
+> **⛩ Out now: v0.4.1, mesh slicing.** ✅ Cut a killed enemy apart wherever your blade goes, again and again. ✅ Your gear follows the save you load. Plus 🧪 eight new deaths, 🧪 villages that produce goods, 🧪 food and morale, 🧪 a new war horn. [Release notes](docs/release-notes/v0.4.1.md)
+>
+> **🤖 Our next VR mod: [Rubicon Eyes](https://github.com/endynamoo/rubiconvr), for Armored Core VI.** See through your AC's own eyes. In development: [star it and follow along](https://github.com/endynamoo/rubiconvr).
 
 <p align="center">
-  <img src="assets/woman-finisher.gif" width="66%" alt="The woman samurai: two finishers seen from behind her, long hair and blue robes over the fallen Mongols, then a fight with a shieldman, all with your own hands">
+  <img src="assets/mesh-slicing.gif" width="66%" alt="At night by a watchtower, the katana takes a shieldman apart in the air: the head and shoulders come off, the next enemy is cut the same way, and both lie in pieces on the path">
 </p>
 <p align="center">
+  <img src="assets/woman-finisher.gif" width="49%" alt="The woman samurai: two finishers seen from behind her, long hair and blue robes over the fallen Mongols, then a fight with a shieldman, all with your own hands">
   <img src="assets/legends-gear.gif" width="49%" alt="The Samurai page in single player: the onryō in Legends class armour with a bow and white-and-red hair, trying on one Legends mask after another">
   <img src="assets/finisher.gif" width="49%" alt="A cut drops a bloodied Mongol shieldman; the view steps back behind the onryō in Legends armour for the finishing blow">
   <img src="assets/jutsu.gif" width="49%" alt="Jutsu: a hand seal sets off Sumigakure's smoke, then spirit kunai streak at a Mongol and a one-hand seal raises Gofu's paper talismans">
   <img src="assets/iai-flash.gif" width="49%" alt="Iai Flash: the hand on the hilt, one draw from the scabbard, and the world slows as each fast stroke dashes the onryō to the next Mongol in a flash of light">
 </p>
 
-*The woman samurai's finishers and combat (bout 403), Legends armour and masks in single player, a finisher, jutsu cast with your hands, and the Iai Flash: all with your own hands, in the headset (2026-12-18, beta day, bouts 388, 389 and 403). More clips [below](#clips).*
+*Top: mesh slicing, new in v0.4.1, at three-quarter speed (2026-12-22, bout 410). Below: the woman samurai's finishers and combat (bout 403), Legends armour and masks in single player, a finisher, jutsu cast with your hands, and the Iai Flash: all with your own hands, in the headset (2026-12-18, beta day, bouts 388, 389 and 403). More clips [below](#clips).*
 
 # Genkō: Fallen Tsushima
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling beta: v0.4.0, Kuji 九字 (the beta)** · Total working hours: **190** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling beta: v0.4.1, mesh slicing** · Total working hours: **197** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -28,6 +31,28 @@ shoot the bow, throw gadgets, and cast jutsu with hand signs.
 **▶ Dev clips and Shorts on YouTube: [@sudosecretformula](https://www.youtube.com/@sudosecretformula)** · [The alpha trailer (47 s)](https://github.com/endynamoo/tsushimavr/releases/download/v0.1.263/TsushimaVR-trailer.mp4)
 
 **🔬 How this is built:** an AI research effort to find the edge of what is possible: [AI Research Notes](docs/AI-RESEARCH.md)
+
+## New: v0.4.1, mesh slicing
+
+- ✅ **The killing blow opens the body,** and from then on every stroke cuts it where your blade goes through: in the
+  air, while it falls, or on the ground. Then cut the pieces again.
+- ✅ **Your gear follows the save you load.**
+- 🧪 **Eight new deaths,** villages that produce goods, food and morale, a new war horn, and many fixes.
+
+There's no flesh inside a cut yet and some cuts can show holes: that comes next. [Release notes](docs/release-notes/v0.4.1.md) ·
+[how it works](docs/MESH-SLICING.md)
+
+## Our next mod: Rubicon Eyes
+
+<p align="center">
+  <a href="https://github.com/endynamoo/rubiconvr"><img src="https://raw.githubusercontent.com/endynamoo/rubiconvr/main/assets/arms-firing.gif" width="66%" alt="Rubicon Eyes, a test build recorded from the game window: seen from the AC's head, its arms follow the motion controllers and fire"></a>
+</p>
+
+**[Rubicon Eyes](https://github.com/endynamoo/rubiconvr)** is a VR mod in development for **Armored Core VI: Fires of Rubicon** on PC. You see the
+battlefield through your AC's own eyes, in true native stereo: both eyes are drawn from the same game frame. The AC's
+arms follow your motion controllers. *(A test build, recorded from the game window.)*
+
+There's nothing to download yet. **[Star the repo and follow along](https://github.com/endynamoo/rubiconvr).**
 
 ## The beta is out: v0.4.0, Kuji 九字
 
@@ -134,6 +159,8 @@ This is the start of the loot loop that the Big Bang update builds on:
 
 ### Earlier updates
 
+- [v0.4.0, Kuji 九字 (the beta)](docs/release-notes/v0.4.0.md) (2026-12-18): jutsu cast with your hands, the woman samurai,
+  the 3D lobby, enemies that defend, freeing camps that holds.
 - [v0.3.5, Togi (研ぎ, "The Sharpening")](docs/release-notes/v0.3.5.md) (2026-12-16), Stairway to Beta Day 3: a crash
   after a save fixed, the ground whole, a health-only HUD, magnetic blocking, Kanashibari's realm.
 - [v0.3.4](docs/release-notes/v0.3.4.md) (2026-12-15), Stairway to Beta Day 2: OpenXR controls, frame generation per
@@ -228,12 +255,12 @@ the headset, 🧪 for what's experimental and 🔜 for what's coming:
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **One antivirus engine on VirusTotal flags `TsushimaVR.exe` (v0.4.0)** as a trojan. This is a false positive: Microsoft
-  Defender finds nothing, and the file is built from this repo's source (SHA-256
-  `e893b94329c4825b371afddf6ab6d5f7a9ba104d549365d5512e5d478f79f6c8`). The next update gives the launcher its publisher
-  details and runs the uninstaller through its .bat. Download only from GitHub
-  releases or our Nexus page.
-- **Combat states can get confused,** and an enemy sometimes blocks by itself. We're looking into it.
+- **An antivirus engine may flag `TsushimaVR.exe`** as a trojan. One engine on VirusTotal did for v0.4.0. That is a false
+  positive: Microsoft Defender finds nothing, and the file is built on GitHub from this repo's source. Download only from
+  GitHub releases or our Nexus page, and compare the file with `SHA256SUMS.txt` on the release.
+- **Mesh slicing is new:** there's no flesh inside a cut yet, some cuts can show holes, and the first cut takes about a
+  quarter of a second to appear. A stroke that is too slow or only grazes the body doesn't cut.
+- **Combat states** (an enemy blocking by itself) have a fix that hasn't been confirmed in play yet.
 - **Choosing the woman samurai** is new: one click on Body on the Samurai page, a moment of dark, and the page comes
   back with body, look, voice and class outfit changed together; each body keeps its own look. It hasn't been tried in the headset yet.
 - **The game could hang while it started,** before the headset view came up. This build has a fix for the cause we found, but it hasn't been tried in the headset yet. If it still hangs, close it, start it again and send us the log.
@@ -259,6 +286,7 @@ If you can see your own head or helmet in the headset, something is wrong: pleas
 - **Pre-beta:** Friday, December 11, 2026 (v0.3.0, the Shura update).
 - **Stairway to Beta:** December 14 to 17 (v0.3.3 Ryōgan, v0.3.4, v0.3.5 Togi, v0.3.6).
 - **Beta:** Friday, December 18, 2026 (v0.4.0, Kuji 九字). **The Big Crunch update is complete.**
+- **Mesh slicing:** Tuesday, December 22, 2026 (v0.4.1).
 - **The Big Bang update:** the next 1 to 2 months (see [What's next](#whats-next-the-big-bang-update-1-to-2-months)).
 - **After a stable release:** research and planning for the standalone port.
 
@@ -274,14 +302,18 @@ If you can see your own head or helmet in the headset, something is wrong: pleas
 - **Multiplayer** (a goal).
 - **Standalone headsets,** starting with the Quest 3.
 - **More kill animations of our own.**
-- **Full dismemberment and real mesh slicing:** every limb, then clean cuts anywhere (bamboo is done).
+- **Mesh slicing, the next step:** flesh inside the cuts, closed holes, and pieces you can kick around.
 - **Hand-to-hand:** claws and gauntlets with retractable blades, the charged punch and the launching kick.
 - **Skill trees for Mushin, Raiken and the rest.**
 - **XeSS and DLSS per eye** on Intel and NVIDIA cards (in, still to be tested).
 
 ## Clips
 
-Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
+Newest first, all recorded from the game window. From 2026-12-03 on they show one eye only.
+
+![At night by a watchtower, the katana takes a shieldman apart in the air: the head and shoulders come off, the next enemy is cut the same way, and both lie in pieces on the path](assets/mesh-slicing.gif)
+
+*Mesh slicing: the killing blow opens the body, and every stroke after it cuts where the blade goes, at three-quarter speed (2026-12-22, bout 410).*
 
 ![In a sunny fishing village the onryō leaps past a thatched roof with the katana and drives a Mongol into the grass, then leaps again over the beach camp and comes down on the next one](assets/air-assassinations.gif)
 

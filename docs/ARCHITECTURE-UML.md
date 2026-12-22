@@ -1,6 +1,6 @@
 # Architecture in UML
 
-**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11 and for v0.4.0, Kuji 九字 (the beta), on 2026-12-18** (section 9 adds the beta: jutsu, classes, the woman body, the fallen samurai, the enemy defence, memory safety and the war for the island; sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update; section 6 adds the pre-beta's new modules). The diagrams below are kept current with each
+**As of v0.2.36, the Onryō update, 2026-12-10, updated for the pre-beta on 2026-12-11 for v0.4.0, Kuji 九字 (the beta), on 2026-12-18, and for v0.4.1 (mesh slicing) on 2026-12-22** (section 9 adds the beta: jutsu, classes, the woman body, the fallen samurai, the enemy defence, memory safety and the war for the island; sections 1 to 3 as of v0.1.445 + rolling-22, with the Onryō update's systems added to section 1 and the launcher's start in 3.4; section 4 adds 0.2; section 5 adds the Onryō update; section 6 adds the pre-beta's new modules). The diagrams below are kept current with each
 release (see [How to update this diagram](#how-to-update-this-diagram-with-each-release)).
 The written design is in [ARCHITECTURE.md](ARCHITECTURE.md); the feature docs are listed in
 [STATUS.md](STATUS.md#documentation). GitHub draws the Mermaid blocks below as pictures.
@@ -1014,6 +1014,22 @@ flowchart LR
     TG --> WT["WarTable: the phases page"]
     GR["Gear: perks by rarity"] --> GF["GearForge: upgrade, reroll, salvage"]
     GF --> MEN["InGameMenuEquipment: the Smith row"]
+```
+
+## 10. Added in v0.4.1 (mesh slicing, 2026-12-22)
+
+```mermaid
+flowchart LR
+    RG["RagdollGame: a man killed by the player's blade"] --> SK["SliceKill: who may be cut, room for new kills"]
+    SK --> BP["BodyPieces: strokes, pieces, their physics"]
+    SK --> SD["SliceDraw: his meshes copied, a worker"]
+    SD --> MC["MeshCut: each mesh split by the blade's plane"]
+    MC --> SP["SlicePieces: one palette with rows for every piece"]
+    SP --> DR["the game's own draws, both eyes and shadows"]
+    BP -->|"each piece's pose, every frame"| SP
+    DT["the game takes him out of the world"] -->|"Leave"| SD
+    EC["Economy: villages produce"] --> WP["War page: Collect"]
+    MO["Morale: food, water, shelter, supplies"] --> EC
 ```
 
 ## How to update this diagram with each release

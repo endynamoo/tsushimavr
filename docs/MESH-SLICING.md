@@ -12,7 +12,10 @@ stays live until rag doll and mesh is freed, allowing to bambo slice enemies int
 
 **State:** built and proven offline (`slice_pieces_selftest`, `slice_pieces_gpu_selftest`, and by hand on the player's own copy of four
 enemy models). Stage R2, the whole thing joined and shipped ON as `slice.txt kill`, is "R2: a killed man, sliced" below.
-**Nothing of it has been seen in the game yet.**
+**Seen in the headset on 2026-12-22 (bout 410): the first cut and cutting the pieces again both work.**
+From its log [live]: 6 bodies opened, 3 of them cut, 8 cuts, the most 5 in one man (8 pieces in the physics, 7 drawn); the first cut on the screen 194 to 273 ms
+after the stroke; 20 to 34 MB of CPU memory a man, 145 MB for four with the worker's own; 1 to 16 lines left open a cut.
+Not tried yet: a camp of ten, the bodies left alone for minutes, more than four men at once.
 
 Tags: **[static]** read in the exe (v1053.9.1110.1020), the game's shaders or the player's packages; **[trace]**
 `draw_trace_4.log` (2026-12-16); **[live]** seen in the headset or a bout's log; **[guess]** not checked.
