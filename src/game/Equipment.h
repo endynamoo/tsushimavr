@@ -52,6 +52,15 @@ inline uint64_t Fnv64(const void* data, size_t size, uint64_t h = kFnv64Start) {
     return h;
 }
 
+// How many of the `got` bytes a read handed back are the save. The game reads into one 555008-byte
+// buffer and reports all of it, zeros after the file's end; the file's own length is its second
+// 32-bit word (`lengthWord`). Without this a save's key at the load was never its key at the write
+// (bouts to 409: 0 of 113 found, and 78 of 78 differed by exactly those zeros). A length that makes
+// no sense: all of it, as before.
+inline uint64_t SaveBytes(uint32_t lengthWord, uint64_t got) {
+    return lengthWord > 8 && lengthWord <= got ? lengthWord : got;
+}
+
 inline uint32_t Fnv32(const std::string& s) {
     uint32_t h = 0x811C9DC5u;
     for (const char c : s) {
@@ -891,6 +900,15 @@ inline Instance AsPending(const Instance& i) {
         p.place = Place::Pending;
     }
     return p;
+}
+
+// The katana and the tanto stay on him after a load, wherever the record has them: a katana lying in
+// the world is not shown there (EQUIPMENT-PERSISTENCE.md 3.5), and the game saves as the onryō dies,
+// so a sword dropped in that fight would be gone from the belt and nowhere to be seen.
+inline void KeepOwnOnHim(Plan* p) {
+    if (p->kit != Owned{}) p->notes.push_back("the katana and the tanto stay on him after a load");
+    p->kit = Owned{};
+    p->world.clear();  // only his own two are ever in it
 }
 
 // The decisions: a record, or none (then the game's own gear: the katana and the tanto on him,
