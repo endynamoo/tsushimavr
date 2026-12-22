@@ -151,17 +151,6 @@ std::string SayLocked() {
 void TookLocked(const State& st, const std::string& from) {
     g_state = st;
     g_banner = TamaBanner{};
-    std::vector<RankGift> gifts;
-    for (const classes::ClassInfo& c : classes::kTable) {
-        if (*c.gift) gifts.push_back({c.id, c.gift, c.giftRank});
-    }
-    const std::string repaired = RepairClearedGifts(&g_state, gifts);
-    if (!repaired.empty()) {
-        g_dirty = true;
-        Log("%s: a class gift taken off earlier left %s counted as all bought: given back for what was paid; learn it "
-            "again on the Skills page",
-            kName, repaired.c_str());
-    }
     const std::string unknown = UnknownIds(g_state);
     Log("%s: %s: %s%s", kName, from.c_str(), SayLocked().c_str(),
         unknown.empty() ? "" : ("; kept, not known to this build: " + unknown).c_str());

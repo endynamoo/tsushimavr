@@ -893,33 +893,6 @@ inline double PayBack(State* st, const Node& n, int free) {
     return back;
 }
 
-// A save whose class gift was taken off while a rank bought over it was kept (the builds before
-// 2026-12-22): that node counts its given rank as bought. Every Tama had is earned or was spent, so
-// the Tama and the spent together over the earned are exactly such ranks' cost, or it is not this.
-// `gifts`: the classes' (their node and rank). Put right as ClearClassGift does now: what was paid
-// goes back. Returns what was put right ("" nothing).
-inline std::string RepairClearedGifts(State* st, const std::vector<RankGift>& gifts) {
-    constexpr double kNear = 0.01;  // the file's four decimals, saved many times
-    double over = st->tama + Spent(*st) - st->earned;
-    std::vector<std::pair<const Node*, int>> found;
-    for (const RankGift& g : gifts) {
-        const Node* n = NodeOf(g.id);
-        if (!n || GivenRank(*st, *n) > 0 || Stored(*st, *n) <= g.rank) continue;
-        double free = 0.0;
-        for (int i = 1; i <= g.rank; ++i) free += CostOf(*n, i);
-        if (free < kNear || over < free - kNear) continue;
-        over -= free;
-        found.push_back({n, g.rank});
-    }
-    if (found.empty() || std::fabs(over) > kNear) return "";
-    std::string said;
-    for (const auto& [n, rank] : found) {
-        said += (said.empty() ? "" : ", ") + std::string(n->id) + " " + Roman(Stored(*st, *n));
-        PayBack(st, *n, rank);
-    }
-    return said;
-}
-
 // A new save begun (a new game's spirit start) on a state carried from the last one: its class gift is
 // taken off (the rank with it), so the new save's own comes with its class. Returns what was taken
 // ("" none). A rank bought over the given one goes back too, for what it cost: kept, it would count
