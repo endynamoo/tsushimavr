@@ -13,6 +13,8 @@
 #include <limits>
 #include <vector>
 
+#include "render/FxDepth.h"
+#include "render/GameDepth.h"
 #include "render/Flame.h"
 
 using namespace tsv;
@@ -233,7 +235,9 @@ bool g_white = false;  // TestDarkCore: a bright sky behind
 constexpr UINT kWidth = 256, kHeight = 256;
 
 // Draws on the software device, over a plain blue image, and reads the result back.
-bool Render(DXGI_FORMAT format, const flame::Shown& shown, std::vector<uint8_t>* out) {
+// `depth` (optional): the game's depth at each pixel (reverse-Z), kWidth x kHeight.
+bool Render(DXGI_FORMAT format, const flame::Shown& shown, std::vector<uint8_t>* out,
+            const std::vector<float>* depth = nullptr) {
     IDXGIFactory4* factory = nullptr;
     IDXGIAdapter* adapter = nullptr;
     ID3D12Device* device = nullptr;
@@ -304,7 +308,40 @@ bool Render(DXGI_FORMAT format, const flame::Shown& shown, std::vector<uint8_t>*
     list->RSSetScissorRects(1, &scissor);
     list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     list->ClearRenderTargetView(rtv, blue, 0, nullptr);
-    flame::Draw(list, shown);
+    if (depth) {
+        D3D12_RESOURCE_DESC texture = image;
+        texture.Format = DXGI_FORMAT_R32_FLOAT;
+        texture.Flags = D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES up{D3D12_HEAP_TYPE_UPLOAD};
+        ID3D12Resource *scene = nullptr, *upload = nullptr;
+        void* to = nullptr;
+        if (FAILED(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                   nullptr, IID_PPV_ARGS(&scene))) ||
+            FAILED(device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                   nullptr, IID_PPV_ARGS(&upload))) ||
+            FAILED(upload->Map(0, nullptr, &to))) {
+            std::printf("FAIL draw: could not make the depth\n");
+            return false;
+        }
+        std::memcpy(to, depth->data(), static_cast<size_t>(kWidth) * kHeight * 4);  // 1024 bytes a row, aligned
+        upload->Unmap(0, nullptr);
+        D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+        dst.pResource = scene;
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.pResource = upload;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, kWidth, kHeight, 1, kWidth * 4};
+        list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        D3D12_RESOURCE_BARRIER read{};
+        read.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        read.Transition = {scene, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
+        list->ResourceBarrier(1, &read);
+        const gamedepth::Params params = gamedepth::MakeParams(true);
+        const fxdepth::Input input{scene, {params.x, params.y, params.z, params.w}};
+        flame::Draw(list, shown, kWidth, kHeight, &input);
+    } else {
+        flame::Draw(list, shown);
+    }
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = target;
@@ -379,6 +416,59 @@ void TestDraw() {
     }
 }
 
+// The blade's own glow, with the game's depth holding the steel itself (its face 0.4 cm nearer than
+// the glow's line). A blade raised away from the eye used to lose the glow along its middle: the
+// shader put the middle too far off, so the steel hid it (the candidate's review, 2026-12-22).
+void TestSteelKeepsItsGlow() {
+    struct Pose {
+        const char* name;
+        float guard[3], tip[3];
+    };
+    // Forward, left, up (cm): across the view, raised, and pointing away.
+    const Pose poses[] = {{"across", {45, 20, -10}, {50, -25, -5}},
+                          {"raised", {45, 10, -15}, {80, -5, 30}},
+                          {"pointing away", {45, 12, -15}, {112, -5, 8}}};
+    const gamedepth::Params params = gamedepth::MakeParams(true);
+    for (const Pose& pose : poses) {
+        flame::Scene scene = Ahead();
+        scene.count = 0;  // the steel's glow alone
+        std::memcpy(scene.coreFrom, pose.guard, sizeof(pose.guard));
+        std::memcpy(scene.coreTo, pose.tip, sizeof(pose.tip));
+        flame::Shown shown;
+        const bool projected = flame::Project(scene, 1.25f, kCamera, 1.0f, 1.0f, &shown);
+        Check("steel: projected", projected);
+        if (!projected) continue;
+        // Every pixel holds the steel as the game draws it: 1/distance straight along the image.
+        const float ab[2] = {shown.core[2] - shown.core[0], shown.core[3] - shown.core[1]};
+        std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight);
+        for (UINT y = 0; y < kHeight; ++y) {
+            for (UINT x = 0; x < kWidth; ++x) {
+                const float at[2] = {(x + 0.5f) / kWidth * 2.0f - 1.0f - shown.core[0],
+                                     1.0f - (y + 0.5f) / kHeight * 2.0f - shown.core[1]};
+                const float s = flame::Clamp((at[0] * ab[0] + at[1] * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]), 0.0f, 1.0f);
+                const float cm = 1.0f / ((1.0f - s) / pose.guard[0] + s / pose.tip[0]) - 0.4f;
+                depth[y * kWidth + x] = (params.x / cm - params.z) / params.y;
+            }
+        }
+        std::vector<uint8_t> bare, steel;
+        if (!Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, &bare) || !Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, &steel, &depth)) {
+            Check("steel: drawn", false);
+            continue;
+        }
+        float least = 1.0f;
+        for (const float s : {0.1f, 0.3f, 0.5f, 0.7f, 0.9f}) {
+            const int x = static_cast<int>((shown.core[0] + ab[0] * s + 1.0f) * 0.5f * kWidth);
+            const int y = static_cast<int>((1.0f - shown.core[1] - ab[1] * s) * 0.5f * kHeight);
+            const size_t i = (static_cast<size_t>(y) * kWidth + x) * 4;
+            Check("steel: glows without the depth", bare[i] > 40);
+            const float kept = static_cast<float>(steel[i]) / (bare[i] > 0 ? bare[i] : 1);
+            least = kept < least ? kept : least;
+        }
+        std::printf("  steel, %s: at least %.2f of the glow kept along the blade\n", pose.name, static_cast<double>(least));
+        Check("steel: its glow shows all along the blade", least > 0.6f);
+    }
+}
+
 void TestDarkCore() {
     // Black-red over a bright sky (white): the core hides it, the rim is red.
     flame::Scene scene = Ahead();
@@ -424,6 +514,7 @@ int main() {
     TestProject();
     TestPair();
     TestDraw();
+    TestSteelKeepsItsGlow();
     TestDarkCore();
     std::printf("flame: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
