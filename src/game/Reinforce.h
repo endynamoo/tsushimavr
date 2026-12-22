@@ -31,12 +31,13 @@
 #include <sstream>
 #include <string>
 
+#include "game/AlarmHold.h"
 #include "game/Heat.h"
 
 namespace tsv::reinforce {
 
-inline constexpr int kAlarmed = 2;   // the game's encounter alarm: 0 inactive, 1 normal, 2, 3
-inline constexpr int kCritical = 3;
+inline constexpr int kAlarmed = alarmhold::kAlarmed;  // the game's encounter alarm: 0 inactive, 1 normal, 2, 3
+inline constexpr int kCritical = alarmhold::kCritical;
 inline constexpr int kMostFort = 3;
 inline constexpr int kMostPerWave = 16;
 inline constexpr int kMostPerAttempt = 40;
@@ -185,103 +186,12 @@ inline int ArrivalAlarm(int fort) {
     return -1;
 }
 
-// --- The alarm, held steady -----------------------------------------------------------------------
-//
-// The place's alarm as read (FortressGame.h AlarmNear, every 0.5 s) is not what the director acts
-// on: a change counts only once it has held. Bouts 405 and 407 (2026-12-20): right after a load the
-// read went 1 -> 2 -> 1 within 0.5 s, three times ("its alarm 1 -> 2 (alarmed)" at 18:30:55.459,
-// "2 -> 1 (normal)" at 18:30:55.963). It was the game's own value: fortress_react's "a stronghold:
-// alarmed on sight" writes 2 (RaiseAlarmNear), and the game puts it back to 1 at once while nobody
-// in the camp is aware of the samurai. Each flap still added 15 heat and started the relief clock.
-// A real alarm holds for tens of seconds (bout 405: 2 from 18:21:00 to 18:23:11).
-//
-//   - between levels under Alarmed (-1, 0, 1) at once: nothing acts on them;
-//   - up to Alarmed or Critical (or Alarmed to Critical) once the read has stayed up `riseMs`
-//     (four reads in a row at 0.5 s); the level that counts is the lowest read while it held;
-//   - down from Alarmed or Critical once it has stayed down `lowerMs`, and to -1 (no encounter
-//     near read, or the code not as expected) only after `unknownMs`: an unknown read is not a calm.
-struct AlarmTimes {
-    uint64_t riseMs = 1500;
-    uint64_t lowerMs = 5000;
-    uint64_t unknownMs = 10000;
-};
+// --- The alarm, held steady: AlarmHold.h (shared with the territory's and the death's verdicts) ----
 
-struct AlarmHold {
-    bool seen = false;         // a first read was taken
-    int held = -1;             // the alarm that counts
-    int pending = -1;          // a change waiting to hold (meaningful while waitSinceMs != 0)
-    uint64_t waitSinceMs = 0;  // 0: nothing waits
-    int lastRead = -1;
-};
-
-struct AlarmStep {
-    bool changed = false;      // `held` changed this read (from -> to)
-    int from = -1, to = -1;
-    bool waits = false;        // a change began to wait this read (the first read of it)
-    bool dropped = false;      // a waiting change ended without holding (a flap)
-    int flapLevel = -1;        // the level that did not hold (dropped)
-    uint64_t flapMs = 0;       // how long it was read (dropped)
-};
-
-// One read of the alarm at `nowMs` (> 0). Changes `h`.
-inline AlarmStep HoldAlarm(AlarmHold& h, int read, uint64_t nowMs, const AlarmTimes& t = AlarmTimes{}) {
-    AlarmStep r;
-    if (read < -1) read = -1;
-    if (read > kCritical) read = kCritical;
-    h.lastRead = read;
-    auto commit = [&](int to) {
-        r.changed = h.held != to;
-        r.from = h.held;
-        r.to = to;
-        h.held = to;
-        h.waitSinceMs = 0;
-        h.pending = -1;
-    };
-    if (!h.seen) {
-        h.seen = true;
-        if (read < kAlarmed) {
-            commit(read);  // the first read, under Alarmed: as it is
-            return r;
-        }
-    }
-    if (read == h.held) {
-        if (h.waitSinceMs != 0) {
-            r.dropped = true;
-            r.flapLevel = h.pending;
-            r.flapMs = nowMs - h.waitSinceMs;
-            h.waitSinceMs = 0;
-            h.pending = -1;
-        }
-        return r;
-    }
-    if (read < kAlarmed && h.held < kAlarmed) {
-        if (h.waitSinceMs != 0) {  // a rise was waiting: it did not hold
-            r.dropped = true;
-            r.flapLevel = h.pending;
-            r.flapMs = nowMs - h.waitSinceMs;
-        }
-        commit(read);
-        return r;
-    }
-    const bool up = read > h.held;
-    const bool wasUp = h.waitSinceMs != 0 && h.pending > h.held;
-    if (h.waitSinceMs == 0 || up != wasUp) {
-        if (h.waitSinceMs != 0) {  // it turned the other way: the earlier wait did not hold
-            r.dropped = true;
-            r.flapLevel = h.pending;
-            r.flapMs = nowMs - h.waitSinceMs;
-        }
-        h.waitSinceMs = nowMs;
-        h.pending = read;
-        r.waits = true;
-        return r;
-    }
-    // The same way as the wait: up counts the lowest level read while it held, down the highest.
-    if (up ? read < h.pending : read > h.pending) h.pending = read;
-    const uint64_t need = up ? t.riseMs : (h.pending < 0 ? t.unknownMs : t.lowerMs);
-    if (nowMs - h.waitSinceMs >= need) commit(h.pending);
-    return r;
-}
+using alarmhold::AlarmHold;
+using alarmhold::AlarmStep;
+using alarmhold::AlarmTimes;
+using alarmhold::HoldAlarm;
 
 // --- One attempt on a place -----------------------------------------------------------------------
 

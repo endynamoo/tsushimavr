@@ -128,7 +128,9 @@ near.
 | camp mission → its encounters | every `CEncounter`/`CDefendEncounter` with that `+0xD8` | static high (inherited word); live in the probe |
 | encounter → rosters | **`ALL_ROSTERS` = `+0x740` (count `+0x748`)**, `RELEVANT_ROSTERS` = `+0x758` (`+0x760`): the natives `+0x8B3AB0`, `+0x8B3A70`; `ARE_ROSTERS_SPAWNED_AND_READY` `+0x89C540` walks `+0x758`'s rosters' members (`+0xC6` spawned) | static, medium: the registrar block (`+0x26D102..+0x2708E7`) is the encounter's (SPAWN_VOLUMES, TRIGGER_LOCUS, EXTRA_ROSTERS, DEFER_UNSPAWN...) but the class id is not tied to it; the probe checks the entries' vtables |
 | encounter → members | `+0x2A0` (count `+0x2A8`): roster members, not rosters | static high; the probe checks |
-| encounter → alarm | `+0x2D8` (0 inactive, 1 normal, 2 alarmed, 3 critical) | high (FortressGame) |
+| encounter → alarm | `+0x2D8` (-1 never updated, 0 inactive, 1 normal, 2 alarmed, 3 critical) | high (FortressGame); -1 static (both constructors) |
+| what moves the alarm | its update `+0xA631E0`: -1 → 0; 0 ↔ 1 by whether anybody of it is in the world; 2 → 1 unless a living fighter of it has `member+0x78 & 6`; 3 is never put back. So a written 2 holds only while somebody there knows of an enemy (AlarmHold.h) | static high; live (bouts 405, 407) |
+| person → who he knows of | awareness `person+0x39B0`: 4 records from `+0x50`, 0xB0 apart: target `+0x70`, state `+0x80` (3 = he knows: `+0x9506E0`), meter `+0xA8`; state 3 sets the member's `+0x78` bit 1 (`+0x945AA0`) | static high; not yet seen live |
 | camp → marker | `CHeroDestination` with `data+0xA0` (Occupied) = the mission id | high |
 | camp → liberated | its Occupied-kind mission's state = 4 (Complete) | high (Fortress.h) |
 | camp → place | the marker's point, **not trusted after a reload in the fight**; else the median of its members | live |

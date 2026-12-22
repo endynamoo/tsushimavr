@@ -23,6 +23,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/AlarmHold.h"
+
 namespace tsv::challenge {
 
 // --- 1. The war horn -------------------------------------------------------------------------------
@@ -241,38 +243,16 @@ private:
     bool spent_ = false;
 };
 
-// The alarm held (2026-12-21): the game puts back an alarm the mod writes while nobody in the camp
-// is aware of the onryō (bout 407: a stronghold's alarm read 1 -> 2, then 2 -> 1 half a second
-// later). So after a blow the horn writes it again every kHornHoldEveryMs for kHornHearMs (as long
-// as the forced spotting), and says how often it had fallen back. The game's thread asks Due each
-// image; End is true once, on the first image after the hold.
+// The alarm held (2026-12-21): after a blow the horn writes its alarm again every kHornHoldEveryMs
+// for kHornHearMs (as long as the forced spotting), and says how often it had fallen back. The game
+// puts back an Alarmed nobody there backs (bout 407), but leaves the horn's Critical (AlarmHold.h),
+// so "raised again 0 time(s)" is what its line should say. The game's thread asks Due each image;
+// End is true once, on the first image after the hold.
 inline constexpr uint64_t kHornHoldEveryMs = 1000;
 
-class HornHold {
+class HornHold : public alarmhold::WriteHold {
 public:
-    void Start(uint64_t now) {
-        startAt_ = now ? now : 1;
-        lastAt_ = startAt_;
-        ended_ = false;
-    }
-    bool Holding(uint64_t now) const { return startAt_ && !ended_ && now - startAt_ <= kHornHearMs; }
-    // A write is due on this image.
-    bool Due(uint64_t now) {
-        if (!Holding(now) || now - lastAt_ < kHornHoldEveryMs) return false;
-        lastAt_ = now;
-        return true;
-    }
-    // The hold just ended (true once).
-    bool End(uint64_t now) {
-        if (!startAt_ || ended_ || now - startAt_ <= kHornHearMs) return false;
-        ended_ = true;
-        return true;
-    }
-
-private:
-    uint64_t startAt_ = 0;
-    uint64_t lastAt_ = 0;
-    bool ended_ = false;
+    constexpr HornHold() : WriteHold(kHornHoldEveryMs, kHornHearMs) {}
 };
 
 // --- 5. The Oni wave ------------------------------------------------------------------------------

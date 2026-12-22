@@ -1000,7 +1000,11 @@ flowchart LR
 ```mermaid
 flowchart LR
     FG["FortressGame: garrisons by mission"] --> TG["TerritoryGame: the book, phases, falls"]
-    TG --> FRR["FortressReact: relief by region, the death cap"]
+    TG --> FRR["FortressReact: relief by region, the death cap, alarmed on sight"]
+    AH["AlarmHold: one held alarm per place"] --> FG
+    FG -->|"HeldAlarm: held level, who knows"| TG
+    FG -->|"HeldAlarm"| FRR
+    FG -->|"HeldAlarm"| RF
     TG --> RD["Raids: by threat, the ink banner"]
     HT["Heat: per contested place"] --> RF["Reinforce: the relief director"]
     RF -->|"spotted, relief arrived"| TG

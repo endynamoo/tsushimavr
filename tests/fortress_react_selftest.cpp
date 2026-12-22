@@ -466,7 +466,117 @@ void TestTesting() {
                             ShortName("place 0x12") == "Place");
 }
 
+// "A stronghold: alarmed on sight" (SightAlarm): a load or a glimpse raises nothing, a real sighting
+// does and is held for a bounded time, and leaving, dying or the place's fall ends it.
+struct SightRun {
+    SightAlarm a;
+    uint64_t t = 10000;
+    int raised = 0, again = 0, glimpses = 0, ended = 0;
+    SightAct last = SightAct::None;  // the last that was not None
+    // `n` looks a second apart (the ladder's own pace). `alarm` -2: the game keeps what is raised
+    // while somebody knows, as +0xA631E0 does.
+    void Looks(int n, bool watch, int aware, int alarm = -2) {
+        for (int i = 0; i < n; ++i, t += 1000) {
+            const int read = alarm != -2 ? alarm : (aware > 0 && a.Holding() ? 2 : 1);
+            const SightAct s = a.Look(watch, aware, read, t);
+            if (s == SightAct::None) continue;
+            last = s;
+            raised += s == SightAct::Raise;
+            again += s == SightAct::Again;
+            glimpses += s == SightAct::Glimpse;
+            ended += s == SightAct::Calm || s == SightAct::TimeOut || s == SightAct::GiveUp;
+        }
+    }
+};
+
+void TestSight() {
+    const Settings def = Parse("on\n", true), old = Parse("on old_alarm\n", true);
+    Check("sight: a stronghold only, by default", AlarmsOnSight(def, 3, 290.0f) && !AlarmsOnSight(def, 2, 10.0f) &&
+                                                      !AlarmsOnSight(def, 1, 10.0f));
+    Check("sight: level 2 with old_alarm, near", AlarmsOnSight(old, 2, 50.0f) && !AlarmsOnSight(old, 2, 70.0f));
+    {
+        SightRun r;  // bout 407: a save loaded in the camp, nobody knows of the onryō, for minutes
+        r.Looks(300, true, 0);
+        Check("sight: a load in the camp raises nothing", r.raised == 0 && r.again == 0 && !r.a.Holding());
+    }
+    {
+        SightRun r;  // a guard cut down as he looks round
+        r.Looks(5, true, 0);
+        r.Looks(1, true, 1);
+        r.Looks(20, true, 0);
+        Check("sight: a glimpse raises nothing", r.raised == 0 && r.glimpses == 1);
+    }
+    {
+        SightRun r;  // seen, fought for 60 s: raised once, the game keeps it, never written again
+        r.Looks(1, true, 1);
+        Check("sight: not on the first look", r.raised == 0);
+        r.Looks(60, true, 3);
+        Check("sight: a real sighting raises it once", r.raised == 1 && r.again == 0);
+        Check("sight: the hold is bounded", r.ended == 1 && r.last == SightAct::TimeOut && !r.a.Holding());
+        r.Looks(3, true, 0);  // out of their sight for a moment
+        r.Looks(30, true, 2);
+        Check("sight: the same fight is not a new sighting", r.raised == 1);
+        r.Looks(6, true, 0);  // they lost him
+        r.Looks(3, true, 1);
+        Check("sight: seen again after they lost him: a new alarm", r.raised == 2);
+    }
+    {
+        SightRun r;  // the game puts it back though somebody knows: a bounded number of writes
+        r.Looks(120, true, 2, 1);
+        Check("sight: never fought for ever", r.raised == 1 && r.again == kAgainMost && r.last == SightAct::GiveUp);
+    }
+    {
+        SightRun r;  // everyone who knew is dead: the game's to put down
+        r.Looks(4, true, 1);
+        r.Looks(3, true, 0);
+        Check("sight: nobody knows: nothing written", r.raised == 1 && r.again == 0 && r.ended == 0);
+        r.Looks(4, true, 0);
+        Check("sight: calm after 5 s", r.ended == 1 && r.last == SightAct::Calm);
+    }
+    {
+        SightRun r;  // the onryō dies, leaves, a menu, a cutscene, or the place falls
+        r.Looks(4, true, 2);
+        Check("sight: stop says a hold was under way", r.a.Stop() && !r.a.Stop() && !r.a.Holding());
+        r.Looks(60, true, 2, 1);
+        Check("sight: after a stop nothing is written while they still know", r.raised == 1 && r.again == 0);
+        SightRun q;
+        q.Looks(1, true, 1);
+        Check("sight: stop before the alarm: nothing to say", !q.a.Stop());
+        q.Looks(3, true, 1);
+        Check("sight: and it can still be seen", q.raised == 1);
+    }
+    {
+        SightRun r;  // a hold goes on when the place is no longer watched (level 2 past `alarm` m)
+        r.Looks(3, true, 1);
+        r.Looks(3, false, 1);
+        Check("sight: not cut off at the distance's line", r.a.Holding() && r.raised == 1);
+        SightRun q;
+        q.Looks(30, false, 2);
+        Check("sight: not watched: never raised", q.raised == 0);
+    }
+    {
+        Visit v;  // a new visit starts afresh
+        UpdateVisit(v, 100, 300);
+        v.sight.Look(true, 1, 1, 1000);
+        v.sight.Look(true, 1, 1, 2000);
+        Check("sight: held in the visit", v.sight.Holding());
+        UpdateVisit(v, 400, 300);
+        Check("sight: leaving ends it", v.sight.Stop());
+        Check("sight: a new visit", UpdateVisit(v, 100, 300) == VisitEdge::Arrived && !v.sight.Holding() && !v.sight.Stop());
+    }
+    // A death's verdict on the held alarm: the load blip (held 1, read 2) is no alarm.
+    tsv::alarmhold::PlaceAlarm p;
+    p.Note(1, 1000);
+    p.Note(2, 1500);
+    Check("death: a blip is no alarm", DeathVerdict(State::Occupied, 100, 120, 400, p.Held(), false, 0, 1000, 600000) ==
+                                           DeathAct::None);
+    for (uint64_t t = 2000; t <= 3500; t += 500) p.Note(2, t);
+    Check("death: a held alarm is", DeathVerdict(State::Occupied, 100, 120, 400, p.Held(), false, 0, 1000, 600000) ==
+                                        DeathAct::Fortify);
+}
+
 int main() {
+    TestSight();
     TestWords();
     TestTesting();
     TestTowns();

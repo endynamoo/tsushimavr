@@ -183,8 +183,8 @@ struct Run {
     tt::Kind kind = tt::Kind::Other;
     float at[3] = {};
     float heat = 0.0f;
-    int alarm = -1;                  // the alarm that counts (HoldAlarm): flaps under 1.5 s do not
-    AlarmHold alarmHold;
+    int alarm = -1;                  // the alarm that counts (AlarmHold.h): flaps under 1.5 s do not
+    int64_t flapsSeen = -1;          // of the place's flaps so far (-1: before the attempt's first read)
     uint64_t flapSaidMs = 0;         // the "did not hold" line, at most one each 10 s
     int flapsUnsaid = 0;
     float approach[2] = {};          // the samurai from the place when the clock started
@@ -591,16 +591,16 @@ void StepAll(uint64_t now, uint64_t dtMs) {
     in.alarm = g_run.alarm;
     if (g_playMs >= g_nextAlarmMs) {
         g_nextAlarmMs = g_playMs + 500;
-        const int read = fortress::AlarmNear(g_run.at, ls.campM * 100.0f);
+        // Shared with the territory's and fortress_react's verdicts: one read, one held level.
+        const fortress::PlaceAlarmRead st = fortress::HeldAlarm(g_run.a.id, g_run.at, ls.campM * 100.0f);
         const uint64_t readMs = g_playMs > 0 ? g_playMs : 1;
-        const AlarmStep st = HoldAlarm(g_run.alarmHold, read, readMs);
-        if (st.dropped) {
-            // The game put it back (a stronghold's "alarmed on sight" write is undone at once while
-            // nobody is aware): no heat, no clock. One line each 10 s at most.
+        if (g_run.flapsSeen >= 0 && st.flaps > g_run.flapsSeen) {
+            // The game put it back (AlarmHold.h: nobody there knows of the samurai): no heat, no
+            // clock. One line each 10 s at most.
             if (g_run.flapSaidMs == 0 || readMs - g_run.flapSaidMs >= 10000) {
                 Log("%s: %s: its alarm read %d for %.1f s, back to %d: held back, not counted (a change counts after "
                     "1.5 s up, 5 s down, 10 s unknown)%s",
-                    kTag, g_run.name, st.flapLevel, static_cast<double>(st.flapMs) / 1000.0, read,
+                    kTag, g_run.name, st.flapLevel, static_cast<double>(st.flapMs) / 1000.0, st.read,
                     g_run.flapsUnsaid > 0 ? (" (+" + std::to_string(g_run.flapsUnsaid) + " more since the last line)").c_str()
                                           : "");
                 g_run.flapSaidMs = readMs;
@@ -609,13 +609,14 @@ void StepAll(uint64_t now, uint64_t dtMs) {
                 ++g_run.flapsUnsaid;
             }
         }
-        if (st.changed) {
-            in.alarmFrom = st.from;
-            in.alarmTo = st.to;
-            Log("%s: %s: its alarm %d -> %d (%s)%s", kTag, g_run.name, st.from, st.to,
-                st.to >= kCritical ? "critical" : st.to >= kAlarmed ? "alarmed" : st.to == 1 ? "normal" : "quiet",
-                st.to >= kAlarmed || st.from >= kAlarmed ? " (held)" : "");
-            g_run.alarm = st.to;
+        g_run.flapsSeen = st.flaps;
+        if (st.known && st.held != g_run.alarm) {
+            in.alarmFrom = g_run.alarm;
+            in.alarmTo = st.held;
+            Log("%s: %s: its alarm %d -> %d (%s)%s", kTag, g_run.name, g_run.alarm, st.held,
+                st.held >= kCritical ? "critical" : st.held >= kAlarmed ? "alarmed" : st.held == 1 ? "normal" : "quiet",
+                st.held >= kAlarmed || g_run.alarm >= kAlarmed ? " (held)" : "");
+            g_run.alarm = st.held;
         }
         in.alarm = g_run.alarm;
     }
