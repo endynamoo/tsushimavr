@@ -526,9 +526,72 @@ void TestClassGift() {
                                                                      !ClassGiftOf(carried, nullptr) &&
                                                                      RankOf(carried, s, "urami") == 1 &&
                                                                      HasWord(carried.gifts, kGiftFirstRun));
-        Check("class gift: nothing carried, nothing taken", ClearClassGift(&carried).empty());
+        double none = -1.0;
+        Check("class gift: nothing carried, nothing taken", ClearClassGift(&carried, &none).empty() && Near(none, 0.0));
         Check("class gift: the new save's own", GiveClassGift(&carried, s, "raika", "ikazuchi", 2) == GiftHow::Given &&
                                                      RankOf(carried, s, "ikazuchi") == 2);
+    }
+    // The III bought over a given II, then a new game: what was paid comes back, no more and no less.
+    {
+        const double three = CostOf(*NodeOf("urami"), 3);
+        auto paid = [&](double tama) {  // the first run's, `tama` left, the II given and the III bought
+            State st;
+            st.gifts.push_back(kGiftFirstRun);
+            st.gifts.push_back(RankGiftWord("yaiba", "urami", 2));
+            st.learned["urami"] = 3;
+            st.learned["hara"] = 1;
+            st.tama = tama;
+            st.earned = tama + three + CostOf(*NodeOf("hara"), 1);
+            return st;
+        };
+        auto whole = [](const State& st) { return Near(st.tama + Spent(st), st.earned); };
+        const std::vector<RankGift> all = {{"yaiba", "urami", 2}, {"raika", "ikazuchi", 2}, {"kannagi", "hitodama", 2},
+                                           {"kagero", "reigan", 1}};
+        State st = paid(1.25);
+        Check("new game: all earned is held or spent", whole(st) && Near(Spent(st), three + 1.0));
+        double back = 0.0;
+        Check("new game: the III's own price comes back", !ClearClassGift(&st, &back).empty() && Near(back, three) &&
+                                                              Near(st.tama, 1.25 + three) && whole(st));
+        Check("new game: Urami as at the start, Hara kept", RankOf(st, s, "urami") == 1 && RankOf(st, s, "hara") == 1);
+        Respec(&st);
+        Check("new game: a respec then makes no Tama and takes none", Near(st.tama, st.earned) && whole(st));
+        // The gift given again, the III bought again: the same price, no other.
+        State again = paid(0.0);
+        ClearClassGift(&again);
+        GiveClassGift(&again, s, "yaiba", "urami", 2);
+        Check("new game: the same class again: the III still paid for once", whole(again) && Near(again.tama, three));
+        // A save already in that state (the gift taken off, the III kept): put right once when read.
+        State old = paid(1.25);
+        old.gifts.pop_back();
+        Check("old save: the II counted as bought", !whole(old));
+        State read;
+        std::string error;
+        Check("old save: read", FromJson(ToJson(old), &read, &error));
+        Check("old save: put right", RepairClearedGifts(&read, all) == "urami III" && whole(read) && Near(read.tama, 1.25 + three) &&
+                                         RankOf(read, s, "hara") == 1);
+        Check("old save: once", RepairClearedGifts(&read, all).empty() && whole(read));
+        Respec(&read);
+        Check("old save: a respec makes no Tama and takes none", Near(read.tama, read.earned));
+        // Two new games, two such nodes.
+        State two = paid(0.0);
+        two.gifts.pop_back();
+        two.learned["hitodama"] = 3;
+        two.earned += CostOf(*NodeOf("hitodama"), 3);
+        Check("old save: two such nodes", !RepairClearedGifts(&two, all).empty() && whole(two));
+        // Never a player who paid for every rank, a gift still held, or a file edited by hand.
+        State full = paid(1.25);
+        full.gifts.pop_back();
+        full.earned += CostOf(*NodeOf("urami"), 2);
+        const State fullWas = full;
+        Check("old save: II and III both bought: untouched", whole(full) && RepairClearedGifts(&full, all).empty() &&
+                                                                 full.learned == fullWas.learned && Near(full.tama, fullWas.tama));
+        State held = paid(1.25);
+        Check("old save: the gift still held: untouched", RepairClearedGifts(&held, all).empty() && RankOf(held, s, "urami") == 3);
+        State edited = paid(1.25);
+        edited.gifts.pop_back();
+        edited.tama = 500.0;
+        Check("old save: Tama written by hand: untouched", RepairClearedGifts(&edited, all).empty() && Near(edited.tama, 500.0) &&
+                                                               RankOf(edited, s, "urami") == 3);
     }
     Registry(false);
 }

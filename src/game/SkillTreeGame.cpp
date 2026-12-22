@@ -148,6 +148,17 @@ std::string SayLocked() {
 void TookLocked(const State& st, const std::string& from) {
     g_state = st;
     g_banner = TamaBanner{};
+    std::vector<RankGift> gifts;
+    for (const classes::ClassInfo& c : classes::kTable) {
+        if (*c.gift) gifts.push_back({c.id, c.gift, c.giftRank});
+    }
+    const std::string repaired = RepairClearedGifts(&g_state, gifts);
+    if (!repaired.empty()) {
+        g_dirty = true;
+        Log("%s: a class gift taken off earlier left %s counted as all bought: given back for what was paid; learn it "
+            "again on the Skills page",
+            kName, repaired.c_str());
+    }
     const std::string unknown = UnknownIds(g_state);
     Log("%s: %s: %s%s", kName, from.c_str(), SayLocked().c_str(),
         unknown.empty() ? "" : ("; kept, not known to this build: " + unknown).c_str());
@@ -554,12 +565,15 @@ void Tick(const std::wstring& dir) {
         // A new game's spirit start: the state is still the last save's (a new game reads no record), so the
         // class gift carried from it is taken off; this save's own comes with the class chosen before Rise.
         if (spiritDone && !g_spiritWas && g_loaded) {
-            const std::string gone = ClearClassGift(&g_state);
+            double back = 0.0;
+            const std::string gone = ClearClassGift(&g_state, &back);
             g_newSaveAt = now;
             g_giftSaid.clear();
             Log("%s: the spirit start (a new game): %s; this save's class gift waits for its samurai page", kName,
                 gone.empty() ? "no class gift carried"
-                             : ("the class gift carried from the last save taken off: " + gone).c_str());
+                             : ("the class gift carried from the last save taken off: " + gone +
+                                (back > 0.0 ? "; the rank bought over it given back: " + TamaText(back) + " Tama" : std::string()))
+                                   .c_str());
             if (!gone.empty()) {
                 g_dirty = true;
                 follow = true;

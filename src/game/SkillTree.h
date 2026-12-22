@@ -882,11 +882,57 @@ inline const char* GiftHowName(GiftHow h) {
     return "?";
 }
 
+// The ranks of `n` bought over rank `free` (one that cost nothing) given back for what they cost, and
+// the node back to what it was before any was bought. Returns the Tama given back.
+inline double PayBack(State* st, const Node& n, int free) {
+    double back = 0.0;
+    for (int i = free + 1; i <= Stored(*st, n); ++i) back += CostOf(n, i);
+    st->learned.erase(n.id);
+    st->tama += back;
+    if (st->tama > kMostTama) st->tama = kMostTama;
+    return back;
+}
+
+// A save whose class gift was taken off while a rank bought over it was kept (the builds before
+// 2026-12-22): that node counts its given rank as bought. Every Tama had is earned or was spent, so
+// the Tama and the spent together over the earned are exactly such ranks' cost, or it is not this.
+// `gifts`: the classes' (their node and rank). Put right as ClearClassGift does now: what was paid
+// goes back. Returns what was put right ("" nothing).
+inline std::string RepairClearedGifts(State* st, const std::vector<RankGift>& gifts) {
+    constexpr double kNear = 0.01;  // the file's four decimals, saved many times
+    double over = st->tama + Spent(*st) - st->earned;
+    std::vector<std::pair<const Node*, int>> found;
+    for (const RankGift& g : gifts) {
+        const Node* n = NodeOf(g.id);
+        if (!n || GivenRank(*st, *n) > 0 || Stored(*st, *n) <= g.rank) continue;
+        double free = 0.0;
+        for (int i = 1; i <= g.rank; ++i) free += CostOf(*n, i);
+        if (free < kNear || over < free - kNear) continue;
+        over -= free;
+        found.push_back({n, g.rank});
+    }
+    if (found.empty() || std::fabs(over) > kNear) return "";
+    std::string said;
+    for (const auto& [n, rank] : found) {
+        said += (said.empty() ? "" : ", ") + std::string(n->id) + " " + Roman(Stored(*st, *n));
+        PayBack(st, *n, rank);
+    }
+    return said;
+}
+
 // A new save begun (a new game's spirit start) on a state carried from the last one: its class gift is
 // taken off (the rank with it), so the new save's own comes with its class. Returns what was taken
-// ("" none).
-inline std::string ClearClassGift(State* st) {
+// ("" none). A rank bought over the given one goes back too, for what it cost: kept, it would count
+// the given rank as bought, and a respec would pay Tama nobody spent. `*back`: the Tama given back.
+inline std::string ClearClassGift(State* st, double* back = nullptr) {
     std::string gone;
+    double sum = 0.0;
+    RankGift g;
+    for (const std::string& w : st->gifts) {
+        const Node* n = ParseRankGift(w, &g) ? NodeOf(g.id) : nullptr;
+        if (n && Stored(*st, *n) > GivenRank(*st, *n)) sum += PayBack(st, *n, GivenRank(*st, *n));
+    }
+    if (back) *back = sum;
     for (size_t i = 0; i < st->gifts.size();) {
         if (ParseRankGift(st->gifts[i], nullptr)) {
             gone += (gone.empty() ? "" : ", ") + st->gifts[i];
