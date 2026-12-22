@@ -4298,7 +4298,6 @@ tsv_selftest(villages_selftest)
 #   build\bin\craft_bank_selftest.exe
 tsv_selftest(craft_bank_selftest)
 target_compile_definitions(craft_bank_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
-||||||| 673ca3263
 # The people of a freed village (src/game/Dialogue.h, DialogueLines.h, InGameMenuTalk.h, docs/DIALOGUE.md):
 # every node and every line reached, no dead ends, one-word answers, nothing offered that cannot be paid,
 # a raid or a loss in the middle, the words' limits, no repeats while another line is true, the Talk page.
