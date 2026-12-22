@@ -583,7 +583,7 @@ void Seats(slicekill::Seat out[kMostLive]) {
 unsigned long long WhoIs(int slot) { return slot < 0 ? 0ull : static_cast<unsigned long long>(g_slots[slot].person); }
 
 // The corpse in slot `si` gets a place among those who take cuts, and room is made for it. Do::Open: he has it;
-// Do::Wait: not yet (`who`: the body in the way); anything else: he cannot (said).
+// Do::Wait: not yet (`who`: the body in the way, or -1: our worker still has the last ones).
 slicekill::Move OpenNow(int si, bool late) {
     using slicekill::Do;
     Slot& s = g_slots[si];
