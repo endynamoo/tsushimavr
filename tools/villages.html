@@ -647,12 +647,14 @@ function readCaptureLine(c, tok) {
 // --- The campaign's tally: a region is liberated when all its villages and fortresses are yours ---
 const isFree = phase => ['Freed', 'Restored', 'Thriving', 'Under threat'].includes(phase);
 function tally(capture, book, region) {
-  const t = { villages: 0, villagesFree: 0, fortresses: 0, fortressesFree: 0, retaken: 0 };
+  const t = { villages: 0, villagesFree: 0, fortresses: 0, fortressesFree: 0, fortressesSafe: 0, retaken: 0 };
   for (const p of capture.places) {
     if (regionOf(capture.borders || DEFAULT_BORDERS, p.at.y) !== region || (Math.abs(p.at.x) <= 1 && Math.abs(p.at.y) <= 1)) continue;
     const phase = (book.places.get(p.id) || { phase: 'Held' }).phase, free = isFree(phase) ? 1 : 0;
     ++t[p.fortress ? 'fortresses' : 'villages'];
     t[p.fortress ? 'fortressesFree' : 'villagesFree'] += free;
+    // EconomyPlay.h FortressesFreed: one under a raid pays no bonus until it is held.
+    if (p.fortress && free && phase !== 'Under threat') ++t.fortressesSafe;
     t.retaken += phase === 'Retaken' ? 1 : 0;
   }
   t.liberated = t.villages + t.fortresses > 0 && t.villagesFree === t.villages && t.fortressesFree === t.fortresses && !t.retaken;
@@ -998,7 +1000,7 @@ function places() {
   for (const v of T.villages) row(v.id);
   for (const v of T.vendors) row(v.village);
   const freed = {};
-  for (const r of REGIONS) freed[r] = tally(S.capture, S.book, r).fortressesFree;
+  for (const r of REGIONS) freed[r] = tally(S.capture, S.book, r).fortressesSafe;
   return [...byId.values()].map(p => {
     const d = designOf(T, p.id, p.posRegion), k = S.book.places.get(p.id), phase = k ? k.phase : null;
     const name = u(d.name || p.gameName) || 'Village …' + idText(p.id).slice(-6);
@@ -2139,6 +2141,14 @@ async function testSaving() {
   check('files: other files are named and left alone', $('toast').innerText.includes('villages_capture.txt, readme.md'));
 }
 
+// The fortress bonus counts as the game does (EconomyPlay.h FortressesFreed).
+function testForts() {
+  const at = { x: 1000, y: -400000, z: 0 }, one = phase => tally({ borders: null, places: [{ id: 0xF1n, fortress: true, at }] }, { places: new Map([[0xF1n, { phase }]]) }, regionOf(DEFAULT_BORDERS, at.y));
+  check('forts: a freed one pays its bonus', one('Freed').fortressesSafe === 1 && one('Thriving').fortressesSafe === 1);
+  check('forts: under a raid it is still yours but pays none', one('Under threat').fortressesFree === 1 && one('Under threat').fortressesSafe === 0);
+  check('forts: a held or retaken one pays none', one('Held').fortressesSafe === 0 && one('Retaken').fortressesSafe === 0);
+}
+
 async function runTests() {
   let cases = null;
   try { cases = await (await fetch('../tests/data/village_cases.json')).json(); } catch { /* a page opened from the disk may not read it */ }
@@ -2153,7 +2163,7 @@ async function runTests() {
   }
   const shared = results.length;
   check('cases: there are some', shared > 100);
-  for (const f of [testEditing, testMerging, testPage, testSaving]) {
+  for (const f of [testForts, testEditing, testMerging, testPage, testSaving]) {
     try { await f(); } catch (e) { check(`${f.name} ran to its end`, false, e.stack); }
   }
   const net = performance.getEntriesByType('resource').map(r => r.name).filter(n => !n.endsWith('village_cases.json') && !n.startsWith('data:'));

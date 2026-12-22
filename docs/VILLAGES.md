@@ -232,6 +232,7 @@ rules. A shared table of made-up cases (`tests/data/village_cases.json`) is chec
   gets a tag of its own (`smith_1`), and its role is added to the village's roles if it was not there.
 - **Saving** reads the disk again first, and once more just before writing. If the file changed, it offers
   to reload or to merge; a value changed on both sides is asked about.
-- **The fortress bonus** in "Full in" counts the freed fortresses of the village's region by the campaign's
-  tally (`Campaign.h`). The economy's game side has to count them the same way when it is wired in.
+- **The fortress bonus** in "Full in" counts the fortresses of the village's region that are yours and not
+  under a raid, as the game does (`EconomyPlay.h FortressesFreed`). The page does not show Food or morale's share
+  of the work yet (docs/MORALE.md), so a Steady or Loyal village fills a little sooner than it says.
 - **Not built**: editing live save state (step 7), vendor points and people (steps 5 and 6).
