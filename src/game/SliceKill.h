@@ -126,67 +126,75 @@ inline Vec3 PlaceOf(const float r[12], const float p[3]) {
 struct RoleRig {
     int joints = 0;
     std::vector<int8_t> role;   // by joint
+    std::vector<uint8_t> own;   // by joint: 0 = no role had it, it goes as its role's own joint does
     std::vector<float> under;   // by joint, 12 floats: its row as seen from its role's joint, cm
     int16_t joint[kRoles] = {};
-    float place[kRoles][3] = {};  // the role joint's bind place, cm
-    Pose rest;                    // the roles in that frame, world m
+    float bind[kRoles][12] = {};  // the role joints' bind matrices, cm
+    float place[kRoles][3] = {};  // and places
+    Pose rest;                    // the roles in the frame it was captured from, world m
     int adopted = 0;              // joints no role had: given to the nearest
 
     bool Make(const float* rows, const float* binds, int count, const int8_t* owner, const int16_t roleJoint[kRoles],
               const char** why) {
         joints = 0;
-        rest = Pose{};
         adopted = 0;
         for (int k = 0; k < kRoles; ++k) {
             const int j = roleJoint[k];
             if (j < 0 || j >= count) return (*why = "a role has no joint in his skin", false);
             joint[k] = static_cast<int16_t>(j);
-            float bind[12];
-            const float* r = rows + static_cast<size_t>(j) * 12;
-            if (!InverseRow(binds + static_cast<size_t>(j) * 12, bind)) return (*why = "an inverse bind is not one", false);
+            if (!InverseRow(binds + static_cast<size_t>(j) * 12, bind[k])) return (*why = "an inverse bind is not one", false);
+            for (int i = 0; i < 3; ++i) place[k][i] = bind[k][i * 4 + 3];
+        }
+        role.assign(static_cast<size_t>(count), 0);
+        own.assign(static_cast<size_t>(count), 1);
+        under.assign(static_cast<size_t>(count) * 12, 0.0f);
+        for (int j = 0; j < count; ++j) {
+            int k = owner[j];
+            if (k < 0 || k >= kRoles) {
+                float m[12];
+                k = 0;
+                if (InverseRow(binds + static_cast<size_t>(j) * 12, m)) {
+                    float best = 1e30f;
+                    for (int q = 0; q < kRoles; ++q) {  // in the bind pose: the clip may have it anywhere
+                        float d = 0.0f;
+                        for (int i = 0; i < 3; ++i) d += (m[i * 4 + 3] - place[q][i]) * (m[i * 4 + 3] - place[q][i]);
+                        if (d < best) best = d, k = q;
+                    }
+                }
+                own[static_cast<size_t>(j)] = 0;
+                ++adopted;
+            }
+            role[static_cast<size_t>(j)] = static_cast<int8_t>(k);
+        }
+        joints = count;
+        if (!Capture(rows, why)) return (joints = 0, false);
+        *why = "";
+        return true;
+    }
+    // Every joint under its role as `rows` (his, cm) have it. False: nothing is changed.
+    bool Capture(const float* rows, const char** why) {
+        Pose now;
+        for (int k = 0; k < kRoles; ++k) {
+            const float* r = rows + static_cast<size_t>(joint[k]) * 12;
             float m[16] = {};
             for (int c = 0; c < 3; ++c) {
-                for (int i = 0; i < 3; ++i) {
-                    m[c * 4 + i] = r[i * 4] * bind[c] + r[i * 4 + 1] * bind[4 + c] + r[i * 4 + 2] * bind[8 + c];
-                }
+                for (int i = 0; i < 3; ++i) m[c * 4 + i] = r[i * 4] * bind[k][c] + r[i * 4 + 1] * bind[k][4 + c] + r[i * 4 + 2] * bind[k][8 + c];
             }
-            place[k][0] = bind[3];
-            place[k][1] = bind[7];
-            place[k][2] = bind[11];
             const Vec3 at = PlaceOf(r, place[k]);
             m[12] = at.x;
             m[13] = at.y;
             m[14] = at.z;
             m[15] = 1.0f;
-            if (!ragdoll::BoneFromRows(m, 0.01f, &rest.bone[k])) return (*why = "a role's matrix is not a pose", false);
-            rest.valid |= 1u << k;
+            if (!ragdoll::BoneFromRows(m, 0.01f, &now.bone[k])) return (*why = "a role's matrix is not a pose", false);
+            now.valid |= 1u << k;
         }
-        role.assign(static_cast<size_t>(count), 0);
-        under.assign(static_cast<size_t>(count) * 12, 0.0f);
-        for (int j = 0; j < count; ++j) {
-            const float* r = rows + static_cast<size_t>(j) * 12;
-            int k = owner[j];
-            if (k < 0 || k >= kRoles) {
-                float bind[12];
-                k = 0;
-                if (InverseRow(binds + static_cast<size_t>(j) * 12, bind)) {
-                    const float p[3] = {bind[3], bind[7], bind[11]};
-                    float best = 1e30f;
-                    for (int q = 0; q < kRoles; ++q) {  // in the bind pose: the clip may have it anywhere
-                        const float d = (p[0] - place[q][0]) * (p[0] - place[q][0]) + (p[1] - place[q][1]) * (p[1] - place[q][1]) +
-                                        (p[2] - place[q][2]) * (p[2] - place[q][2]);
-                        if (d < best) {
-                            best = d;
-                            k = q;
-                        }
-                    }
-                    // A joint the ragdoll leaves on the clip is not where the skin's role is now: as in the bind pose.
-                    const float* own = rows + static_cast<size_t>(joint[k]) * 12;
-                    r = own;
-                }
-                ++adopted;
-            }
-            role[static_cast<size_t>(j)] = static_cast<int8_t>(k);
+        for (int i = 0; i < joints * 12; ++i) {
+            if (!std::isfinite(rows[i])) return (*why = "a row of his is not finite", false);
+        }
+        rest = now;
+        for (int j = 0; j < joints; ++j) {
+            const int k = role[static_cast<size_t>(j)];
+            const float* r = rows + static_cast<size_t>(own[static_cast<size_t>(j)] ? j : joint[k]) * 12;
             const Bone& b = rest.bone[k];
             float* u = &under[static_cast<size_t>(j) * 12];
             for (int c = 0; c < 4; ++c) {
@@ -196,11 +204,8 @@ struct RoleRig {
                 u[c] = v.x;
                 u[4 + c] = v.y;
                 u[8 + c] = v.z;
-                if (!ragdoll::Finite(v)) return (*why = "a row of his is not finite", false);
             }
         }
-        joints = count;
-        *why = "";
         return true;
     }
     // Joint j's row with its role at `b` (m): the place comes out in m x `scale`.
@@ -221,7 +226,7 @@ struct RoleRig {
 // Which piece each was cut from. Only grows; a reader sees whole entries.
 class Lineage {
 public:
-    static constexpr int kMost = 128;
+    static constexpr int kMost = 256;
     void Clear() { count_.store(0, std::memory_order_release); }
     void Add(uint32_t id, uint32_t parent) {
         const int n = count_.load(std::memory_order_relaxed);
@@ -301,6 +306,7 @@ public:
         std::atomic_thread_fence(std::memory_order_release);
         return frame_[at_];
     }
+    Frame& Current() { return frame_[at_]; }  // between Begin and End
     void End() {
         ++count_;
         seq_[at_].store(count_, std::memory_order_release);
@@ -340,7 +346,8 @@ private:
     int at_ = 0;
 };
 
-// What slicedraw's PoseFn does. `rig` does not change while pieces are drawn.
+// What slicedraw's PoseFn does. `rig` is the bone worker's from the first cut on: it takes every joint (a finger, a
+// robe's hem) as it is in the frame the cut comes on, so nothing of him jumps then.
 struct Posing {
     RoleRig rig;
     Frames frames;
@@ -350,6 +357,10 @@ struct Posing {
 };
 inline bool PieceRows(Posing* p, uint32_t piece, const uint16_t* joint, int n, const float* his, int hisJoints, float* out) {
     if (p->rig.joints <= 0 || hisJoints < p->rig.joints) return false;
+    if (!p->shown.load(std::memory_order_relaxed)) {
+        const char* why = "";
+        p->rig.Capture(his, &why);
+    }
     Vec3 at[kRoles];
     for (int k = 0; k < kRoles; ++k) at[k] = PlaceOf(his + static_cast<size_t>(p->rig.joint[k]) * 12, p->rig.place[k]);
     for (int tries = 0; tries < 3; ++tries) {

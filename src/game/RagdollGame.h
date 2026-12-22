@@ -46,6 +46,9 @@ const char* StartLive(uintptr_t person, uintptr_t jin, const float atCm[3], cons
 // The pose hook, for every job but Jin's and a known horse's (any worker thread): one atomic
 // load unless a ragdoll's corpse.
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
+// The game takes a person out of the world (DebugTools.cpp's hook at +0x698720), on its thread, inside the removal: when
+// this returns no pose job of ours writes his palette, or will. The next Step does the rest.
+void OnTakenFromWorld(uintptr_t person);
 // Whether a ragdoll (a corpse's or a live one) holds the job with this output now (any thread):
 // hit_react.txt steps aside for it (one writer per pose).
 bool Owns(uintptr_t output);

@@ -7,6 +7,7 @@
 #include "platform/SliceProbe.h"
 
 #include "game/SliceDraw.h"
+#include "game/SliceKillGame.h"
 
 #include <windows.h>
 
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "core/ShippedDefaults.h"
 #include "core/SwitchFiles.h"
 #include "debug/DebugTools.h"
 #include "game/DismemberGame.h"
@@ -1429,8 +1431,12 @@ void PollCut(uint64_t now) {
 void Init(const std::wstring& dir) {
     g_dir = dir;
     bool there = false;
-    const std::string text = switches::SwitchText(dir, L"slice.txt", &there);
-    if (!there) return;
+    std::string text = switches::SwitchText(dir, L"slice.txt", &there);
+    if (!there) {  // a folder that meets the mod for the first time: its shipped word is written later in this start
+        const char* shipped = shipped::TextToCome(dir, L"slice.txt");
+        if (!shipped) return;
+        text = shipped;
+    }
     g_config = slice::ParseConfig(text);
     if (g_config.halves) {
         // Whole-body slicing's proof (SliceDraw.h): none of this file's hooks.
@@ -1443,6 +1449,12 @@ void Init(const std::wstring& dir) {
         slicedraw::Configure(w);
         Log("slice draw: slice.txt `halves`: the next enemy a blade kills is drawn as %d pieces, %.0f cm apart, caps %s%s", w.pieces,
             w.apart, w.caps ? "on" : "off", g_config.unknown ? "; a word of slice.txt NOT understood" : "");
+        return;
+    }
+    if (g_config.kill) {
+        // Whole-body slicing (SliceKillGame.h): none of this file's hooks either.
+        slicekill::Start(text);
+        if (!slicekill::On()) Log("slice kill: slice.txt says off");
         return;
     }
     if (g_config.mode == slice::Mode::Off) {

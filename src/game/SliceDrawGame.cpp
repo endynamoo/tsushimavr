@@ -39,6 +39,7 @@ constexpr int kMostJoints = decap::kMostPaletteJoints;
 constexpr uint32_t kMostBodyVertices = 1500000;
 constexpr uint64_t kKeepMs = 1000;    // an old layout is let go this long after the last draw could read it
 constexpr uint64_t kNoRowsMs = 1500;  // no rows of his this long after a cut: he is not drawn, given up
+constexpr uint64_t kNoRowsOpenMs = 10000;  // nor this long after he was opened: the player may look away
 constexpr double kMakeMs = 0.35;      // a frame's share for making our meshes
 constexpr uint64_t kSayMs = 700;      // after it is on: the summary
 constexpr int kNotCut = -1, kEmpty = -2;
@@ -51,6 +52,7 @@ LetGoFn g_letGo = nullptr;
 std::atomic<bool> g_ready{false}, g_faulted{false};
 std::atomic<int> g_active{0};
 ProofWords g_words;
+bool g_real = false;  // slice.txt `kill` (SliceKillGame.h)
 
 // No C++ objects in these: they must not need unwinding.
 bool Read(uintptr_t at, void* out, size_t size) {
@@ -115,6 +117,7 @@ struct Layout {
 struct Slot {
     // The hooks' keys: `binding` is published last and cleared first.
     std::atomic<uintptr_t> binding{0};
+    std::atomic<bool> left{false};  // Leave: the slot is not free until Step has seen it
     uintptr_t person = 0;
     int32_t joints = 0;
     std::atomic<Layout*> live{nullptr};
@@ -144,6 +147,9 @@ struct Slot {
     float camera[3] = {}, cameraLast[3] = {};
     Use use;
     bool wantRows = false, busy = false;
+    bool opening = false, prepared = false;  // Open
+    int refusals = 0;
+    uint32_t turn = 0;  // this man's, of the slot's
     uint32_t piece = 0;
     uint64_t asked = 0, turnedOn = 0, taken = 0;
     bool said = false;
@@ -176,6 +182,7 @@ void Retire(Slot& s, std::shared_ptr<Layout> layout) {
 struct Job {
     int slot = -1;
     uintptr_t binding = 0;
+    uint32_t turn = 0;
 };
 std::mutex g_jobLock;
 std::condition_variable g_jobWake;
@@ -183,10 +190,10 @@ std::vector<Job> g_jobs;
 bool g_stop = false;
 std::thread g_worker;
 
-void Post(int slot, uintptr_t binding) {
+void Post(int slot, uintptr_t binding, uint32_t turn) {
     {
         std::lock_guard guard(g_jobLock);
-        g_jobs.push_back({slot, binding});
+        g_jobs.push_back({slot, binding, turn});
     }
     g_jobWake.notify_one();
 }
@@ -327,9 +334,12 @@ void Run(const Job& job) {
     Use use;
     uint32_t piece = 0;
     int joints = 0;
+    bool opening = false;
+    const auto still = [&] { return s.binding.load(std::memory_order_acquire) == job.binding && s.turn == job.turn; };
     {
         std::lock_guard guard(s.lock);
-        if (s.binding.load(std::memory_order_acquire) != job.binding || !s.busy) return;
+        if (!still() || !s.busy) return;
+        opening = s.opening;
         body = std::move(s.body);
         before = s.liveOwned;
         rows = s.cutRows;
@@ -339,9 +349,10 @@ void Run(const Job& job) {
     }
     const auto refuse = [&](const char* why) {
         std::lock_guard guard(s.lock);
-        if (s.binding.load(std::memory_order_acquire) != job.binding) return;
+        if (!still()) return;
         s.body = std::move(body);
         s.busy = false;
+        ++s.refusals;
         std::snprintf(s.refused, sizeof(s.refused), "%s", why);
     };
     const double t0 = Ms();
@@ -356,6 +367,20 @@ void Run(const Job& job) {
             body.reset();
             return refuse("none of his parts could be copied");
         }
+    }
+    if (opening) {
+        const double t = Ms();
+        char why[200] = "";
+        if (use.prepare && !use.prepare(use.context, *body, rows.data(), why, sizeof(why))) {
+            return refuse(why[0] ? why : "his meshes could not be prepared");
+        }
+        Log("%s: %llX is OPEN for a cut: %s (%.1f ms on the worker)", kName, static_cast<unsigned long long>(s.person), why, Ms() - t);
+        std::lock_guard guard(s.lock);
+        if (!still()) return;
+        s.body = std::move(body);
+        s.opening = s.busy = false;
+        s.prepared = true;
+        return;
     }
     const double t1 = Ms();
     const std::vector<CutMesh> was = body->cuts;
@@ -421,7 +446,7 @@ void Run(const Job& job) {
         static_cast<double>(bytes) / 1048576.0, vertices, added, clamped, static_cast<int>(next->meshes.size() - made),
         next->rows.end());
     std::lock_guard guard(s.lock);
-    if (s.binding.load(std::memory_order_acquire) != job.binding) return;
+    if (!still()) return;
     s.body = std::move(body);
     s.pending = std::move(next);
     s.making = 0;
@@ -513,12 +538,13 @@ thread_local Drawing t_drawing;
 // --- Public ------------------------------------------------------------------------------------------
 
 void Configure(const ProofWords& words) { g_words = words; }
-bool Wanted() { return g_words.on; }
+void Enable() { g_real = true; }
+bool Wanted() { return g_words.on || g_real; }
 bool Active() { return g_active.load(std::memory_order_relaxed) > 0; }
 
 void Install(uintptr_t base) {
     g_base = base;
-    if (!g_words.on) return;
+    if (!Wanted()) return;
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 nt{};
     uint32_t begin = 0, size = 0, image = 0;
@@ -557,10 +583,13 @@ void Install(uintptr_t base) {
         g_worker = std::thread(Worker);
     }
     g_ready.store(ok, std::memory_order_release);
-    Log("%s: %s: the game's mesh maker +0x%X, its let-go +0x%X, the palettes' hooks %s; slice.txt `halves`: the next enemy a "
-        "blade kills is drawn as %d pieces, %.0f cm apart",
-        kName, ok ? "ready" : "NOT ready (nothing is cut)", maker, letGo, decap::fragment::PaletteReady() ? "made" : "NOT made",
-        g_words.pieces, g_words.apart);
+    char what[120] = "slice.txt `kill`: a man killed by the player's blade is cut where it goes through him";
+    if (g_words.on) {
+        std::snprintf(what, sizeof(what), "slice.txt `halves`: the next enemy a blade kills is drawn as %d pieces, %.0f cm apart",
+                      g_words.pieces, g_words.apart);
+    }
+    Log("%s: %s: the game's mesh maker +0x%X, its let-go +0x%X, the palettes' hooks %s; %s", kName,
+        ok ? "ready" : "NOT ready (nothing is cut)", maker, letGo, decap::fragment::PaletteReady() ? "made" : "NOT made", what);
 }
 
 void Remove() {
@@ -580,7 +609,8 @@ void Remove() {
 
 bool Sliced(uintptr_t person) { return SlotOfPerson(person) >= 0; }
 
-bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t size) {
+namespace {
+bool Start(uintptr_t person, uint32_t piece, const Use& use, bool opening, char* why, size_t size) {
     const auto refuse = [&](const char* w) {
         std::snprintf(why, size, "%s", w);
         return false;
@@ -591,20 +621,28 @@ bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t siz
     if (i >= 0) {  // again
         Slot& s = g_slots[i];
         std::lock_guard guard(s.lock);
-        if (s.busy || !s.liveOwned || s.pending || s.fresh) return refuse("his last cut is not on yet");
-        const RowTable::Blk* b = s.liveOwned->rows.Find(piece);
-        if (!b) return refuse("no such piece");
-        s.cutRows.assign(static_cast<size_t>(s.joints) * kRowFloats, 0.0f);
-        for (size_t k = 0; k < b->joint.size(); ++k) {
-            if (b->joint[k] >= s.joints) continue;
-            std::memcpy(&s.cutRows[static_cast<size_t>(b->joint[k]) * kRowFloats],
-                        &s.rows[(static_cast<size_t>(b->base) + k) * kRowFloats], kRowBytes);
+        if (opening) return refuse("he is open already");
+        if (s.busy || s.pending || s.fresh || (!s.liveOwned && !s.prepared)) return refuse("his last cut is not on yet");
+        if (piece == kAnyPiece) {
+            s.cutRows.assign(static_cast<size_t>(s.joints) * kRowFloats, 0.0f);
+        } else if (!s.liveOwned) {  // the first cut of a man opened before
+            if (piece != 0) return refuse("no such piece");
+            s.cutRows.assign(s.his.begin(), s.his.begin() + static_cast<std::ptrdiff_t>(s.joints) * kRowFloats);
+        } else {
+            const RowTable::Blk* b = s.liveOwned->rows.Find(piece);
+            if (!b) return refuse("no such piece");
+            s.cutRows.assign(static_cast<size_t>(s.joints) * kRowFloats, 0.0f);
+            for (size_t k = 0; k < b->joint.size(); ++k) {
+                if (b->joint[k] >= s.joints) continue;
+                std::memcpy(&s.cutRows[static_cast<size_t>(b->joint[k]) * kRowFloats],
+                            &s.rows[(static_cast<size_t>(b->base) + k) * kRowFloats], kRowBytes);
+            }
         }
         s.use = use;
         s.piece = piece;
         s.busy = true;
         s.asked = GetTickCount64();
-        Post(i, s.binding.load(std::memory_order_relaxed));
+        Post(i, s.binding.load(std::memory_order_relaxed), s.turn);
         return true;
     }
     uintptr_t binding = 0, owner = 0;
@@ -615,7 +653,8 @@ bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t siz
     if (!ReadValue(person + kJointCount, &withRoot) || withRoot < 2 || withRoot - 1 > kMostJoints) {
         return refuse("his joint count is not read");
     }
-    for (i = 0; i < kSlots && g_slots[i].binding.load(std::memory_order_acquire); ++i) {
+    const auto taken = [](const Slot& s) { return s.binding.load(std::memory_order_acquire) || s.left.load(std::memory_order_acquire); };
+    for (i = 0; i < kSlots && taken(g_slots[i]); ++i) {
     }
     if (i == kSlots) return refuse("four bodies are cut already");
     Slot& s = g_slots[i];
@@ -638,6 +677,10 @@ bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t siz
         s.piece = piece;
         s.wantRows = true;
         s.busy = true;
+        s.opening = opening;
+        s.prepared = false;
+        s.refusals = 0;
+        ++s.turn;
         s.asked = s.taken = GetTickCount64();
         s.turnedOn = 0;
         s.refused[0] = '\0';
@@ -652,6 +695,24 @@ bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t siz
     g_active.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
+}  // namespace
+
+bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t size) {
+    return Start(person, piece, use, false, why, size);
+}
+bool Open(uintptr_t person, const Use& use, char* why, size_t size) { return Start(person, 0, use, true, why, size); }
+State Look(uintptr_t person) {
+    State st;
+    const int i = SlotOfPerson(person);
+    if (i < 0) return st;
+    Slot& s = g_slots[i];
+    std::lock_guard guard(s.lock);
+    st.there = true;
+    st.on = s.liveOwned != nullptr;
+    st.ready = !s.busy && !s.pending && !s.fresh && (s.liveOwned || s.prepared);
+    st.refusals = s.refusals;
+    return st;
+}
 
 namespace {
 void Free(int i, const char* why) {
@@ -663,7 +724,7 @@ void Free(int i, const char* why) {
     Retire(s, std::move(s.pending));
     Retire(s, std::move(s.fresh));
     s.body.reset();
-    s.busy = s.wantRows = false;
+    s.busy = s.wantRows = s.opening = s.prepared = false;
     Log("%s: %llX no longer cut: %s (%.1f s; %u frames, %u with his rows, %u draws of pieces: main %u, shadows %u, other %u; %u "
         "draws of uncut parts)",
         kName, static_cast<unsigned long long>(s.person), why, static_cast<double>(GetTickCount64() - s.taken) / 1000.0,
@@ -674,6 +735,16 @@ void Free(int i, const char* why) {
 void Drop(uintptr_t person, const char* why) {
     const int i = SlotOfPerson(person);
     if (i >= 0) Free(i, why);
+}
+
+void Leave(uintptr_t person) {
+    if (!Active()) return;
+    for (Slot& s : g_slots) {
+        uintptr_t binding = s.binding.load(std::memory_order_acquire);
+        if (!binding || s.person != person) continue;
+        s.left.store(true, std::memory_order_release);  // first: the slot never looks free between the two
+        if (s.binding.compare_exchange_strong(binding, 0, std::memory_order_acq_rel)) g_active.fetch_sub(1, std::memory_order_relaxed);
+    }
 }
 
 void NoteKill(uintptr_t person, const char* archetype) {
@@ -689,7 +760,7 @@ void NoteKill(uintptr_t person, const char* archetype) {
 }
 
 void Step(uint64_t now) {
-    if (!g_words.on) return;
+    if (!Wanted()) return;
     for (int i = 0; i < kSlots; ++i) {
         Slot& s = g_slots[i];
         // What nothing draws any more is let go: the holders one by one, with the game's own call.
@@ -718,6 +789,11 @@ void Step(uint64_t now) {
             layout.reset();
         }
         const uintptr_t binding = s.binding.load(std::memory_order_acquire);
+        if (!binding && s.left.load(std::memory_order_acquire)) {
+            Free(i, "the game took him out of the world (its own notice)");
+            s.left.store(false, std::memory_order_release);
+            continue;
+        }
         if (!binding) continue;
         uintptr_t model = 0, owner = 0;
         if (!ReadValue(s.person + kModel, &model) || model != binding || !ReadValue(binding + kOwner, &owner) || owner != s.person) {
@@ -738,7 +814,7 @@ void Step(uint64_t now) {
             std::memcpy(refused, s.refused, sizeof(refused));
             s.refused[0] = '\0';
             on = s.liveOwned != nullptr;
-            waiting = s.wantRows && now > s.asked + kNoRowsMs;
+            waiting = s.wantRows && now > s.asked + (s.opening ? kNoRowsOpenMs : kNoRowsMs);
             if (on && !s.said && s.turnedOn && now > s.turnedOn + kSayMs) {
                 s.said = say = true;
                 pieces = s.liveOwned->pieces;
@@ -755,7 +831,7 @@ void Step(uint64_t now) {
             continue;
         }
         if (waiting) {
-            Free(i, "no rows of his came in 1.5 s (he is not drawn, or his rows are filled by another path)");
+            Free(i, "no rows of his came in time (he is not drawn, or his rows are filled by another path)");
             continue;
         }
         if (say) {
@@ -768,7 +844,7 @@ void Step(uint64_t now) {
                 }
             }
             const uint32_t main = s.main.load(), shadow = s.shadow.load(), whole = s.whole.load();
-            Log("%s: %llX DRAWN AS %d PIECES, %llu ms after the kill: %d meshes made by the game in %.2f ms (the most in a frame "
+            Log("%s: %llX DRAWN AS %d PIECES, %llu ms after the cut was asked: %d meshes made by the game in %.2f ms (the most in a frame "
                 "%.2f), %d rows; %u draws: main view %u, shadows %u, other %u%s; %u draws left out (nothing of the part is left); "
                 "uncut beside them: %u%s%s; %u frames, %u with his rows, %u pieces' rows kept",
                 kName, static_cast<unsigned long long>(s.person), pieces, static_cast<unsigned long long>(took), meshes, makeMs,
@@ -941,7 +1017,7 @@ void OnFill(uintptr_t binding, uintptr_t rows, int32_t n, const float cam[3]) {
     if (s.wantRows) {
         s.wantRows = false;
         s.cutRows.assign(s.his.begin(), s.his.begin() + static_cast<std::ptrdiff_t>(s.joints) * kRowFloats);
-        Post(i, binding);
+        Post(i, binding, s.turn);
     }
     if (!s.liveOwned || s.sizedFrame.load(std::memory_order_relaxed) == 0xFFFFFFFFu) return;
     const RowTable& table = s.liveOwned->rows;

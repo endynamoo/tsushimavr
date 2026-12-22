@@ -101,6 +101,7 @@ add_library(tsushimavr SHARED
     src/game/DecapGame.cpp
     src/game/DecapFragmentGame.cpp
     src/game/SliceDrawGame.cpp
+    src/game/SliceKillGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/WalkupGame.cpp

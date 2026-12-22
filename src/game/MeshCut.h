@@ -32,6 +32,10 @@
 #include <utility>
 #include <vector>
 
+// Windows' rpcndr.h makes `small` a type; out of the way for this file alone.
+#pragma push_macro("small")
+#undef small
+
 namespace tsv::meshcut {
 
 inline constexpr int kMaxInfluences = 8;
@@ -3029,3 +3033,5 @@ inline V3 Pose(const Mesh& m, uint32_t v, const M34* palette) {
 }
 
 }  // namespace tsv::meshcut
+
+#pragma pop_macro("small")

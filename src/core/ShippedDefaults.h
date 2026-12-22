@@ -202,6 +202,10 @@ inline const std::vector<Default>& All() {
         // A hit on a corpse heard and felt (CorpseHit.h; 2026-12-18, the owner: "I slashed at dead
         // enemys they are missing a slash sound and reaction"). Empty: on, with its defaults.
         {L"corpse_hits.txt", ""},
+        // A man killed by the player's blade is cut where it goes through him, again and again until the
+        // game frees him (SliceKill.h, docs/MESH-SLICING.md R2; 2026-12-22, the owner: "complete mesh
+        // slicing ... triggers on kill"). Whatever it cannot do leaves today's death, with a line in the log.
+        {L"slice.txt", "kill\n"},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
         // on, with its defaults.
@@ -551,6 +555,18 @@ inline std::string ReadAll(const std::wstring& path, bool* exists = nullptr) {
     std::ifstream file(path, std::ios::binary);
     if (exists) *exists = static_cast<bool>(file);
     return file ? std::string(std::istreambuf_iterator<char>(file), {}) : std::string();
+}
+
+// A switch read before Apply has run (the hooks made before the device): its shipped text, when Apply will write it in
+// this start; null when it was offered before (then no file means that the player took it away) or is not shipped.
+inline const char* TextToCome(const std::string& known, const std::string& launcherKnown, const std::string& name) {
+    for (const Default& d : All()) {
+        if (Narrow(d.file) == name) return Listed(known, name) || Listed(launcherKnown, name) ? nullptr : d.text;
+    }
+    return nullptr;
+}
+inline const char* TextToCome(const std::wstring& dir, const wchar_t* file) {
+    return TextToCome(ReadAll(dir + kKnownFile), LauncherKnown(ReadAll(dir + kLauncherFile)), Narrow(file));
 }
 
 // The mod's start: writes what ToWrite says into `dir` (ending in a slash) and records the

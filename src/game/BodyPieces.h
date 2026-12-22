@@ -27,6 +27,12 @@
 
 #include "game/Ragdoll.h"
 
+// windows.h's two empty macros of the 16-bit days, out of the way for this file alone.
+#pragma push_macro("near")
+#pragma push_macro("far")
+#undef near
+#undef far
+
 namespace tsv::pieces {
 
 using ragdoll::AngleAbout;
@@ -2759,3 +2765,6 @@ inline int LetGo(const BodyView* v, int n, int cutting, int mostAll, bool* refus
 inline float RateFor(int awake) { return awake <= 48 ? 1.0f : awake <= 96 ? 0.67f : 0.5f; }
 
 }  // namespace tsv::pieces
+
+#pragma pop_macro("far")
+#pragma pop_macro("near")

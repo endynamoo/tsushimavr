@@ -135,7 +135,11 @@ using CutFn = bool (*)(void* context, Body& body, uint32_t piece, const float* r
 // The piece a new one was cut from (for the motion vectors of the frame of the cut).
 using ParentFn = uint32_t (*)(void* context, uint32_t piece);
 
+// Open: on the worker, once, when his meshes are copied. False: he is not cut.
+using PrepareFn = bool (*)(void* context, Body& body, const float* rows, char* why, size_t size);
+
 struct Use {
+    PrepareFn prepare = nullptr;
     CutFn cut = nullptr;
     PoseFn pose = nullptr;      // SlicePieces.h: every frame, on the game's bone worker
     ParentFn parent = nullptr;
@@ -145,9 +149,23 @@ struct Use {
 // The camera update (the game's thread), all of these. `person` is cut for the first time, or again (`piece`: which).
 // False with `why`: he is drawn as he is. A cut is on screen 2 to 4 frames later; until then he is drawn as before.
 bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t size);
+inline constexpr uint32_t kAnyPiece = ~0u;  // the cutter knows itself which, and how it lies: its `rows` say nothing
+// His meshes are copied and prepared now, for a cut that may come (the game lets go of them as it likes); he is drawn
+// as he is until then. Cut comes after, once Look says `ready`.
+bool Open(uintptr_t person, const Use& use, char* why, size_t size);
+struct State {
+    bool there = false;   // he has a place here; gone when he left, or his first cut or the opening was refused
+    bool ready = false;   // Cut may be called
+    bool on = false;      // his pieces are drawn
+    int refusals = 0;     // of later cuts (his pieces stay as they were)
+};
+State Look(uintptr_t person);
 // He is drawn whole again from the next frame, and what was made for him is let go when no frame reads it.
 void Drop(uintptr_t person, const char* why);
 bool Sliced(uintptr_t person);
+// The game takes him out of the world now (+0x698720, DebugTools.cpp's hook), on any thread: nothing of his is drawn or
+// written by us from here on. No lock is waited for: the game's mesh maker runs under ours (OnSize). Step does the rest.
+void Leave(uintptr_t person);
 
 // --- The game's side -----------------------------------------------------------------------------------
 
@@ -160,6 +178,7 @@ struct ProofWords {
     float seconds = 0.0f;     // 0: as long as he is there
 };
 void Configure(const ProofWords& words);  // slice.txt (SliceProbe.cpp Init), before Install
+void Enable();                            // slice.txt `kill`: the same hooks, for SliceKillGame.h
 bool Wanted();
 void Install(uintptr_t base);
 void Remove();
