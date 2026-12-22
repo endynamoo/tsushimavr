@@ -53,6 +53,13 @@ static const float3 kOrange = float3(1.0, 0.48, 0.12);
 static const float3 kRed = float3(0.8, 0.07, 0.02);
 static const float kOnScene = 0.25;  // how much of the flash's light a surface near it shows
 
+// The distance (cm) `t` of the way along a line in the image, from its ends' distances. Along the
+// image 1/distance runs straight, not the distance: a straight blend put the middle of a line that
+// points away too far off (45 -> 80 cm: 62.5 instead of 57.6), and what the game draws there hid it.
+float AlongCm(float nearEnd, float farEnd, float t) {
+    return nearEnd * farEnd / max(lerp(farEnd, nearEnd, t), 1e-3);
+}
+
 // One streak from seg.xy (its tail) to seg.zw (its head), with its look (see the cbuffer), `cms` its
 // tail's and head's cm ahead of the eye.
 float3 Streak(float2 p, float sceneCm, float4 seg, float4 lk, float2 cms) {
@@ -70,7 +77,7 @@ float3 Streak(float2 p, float sceneCm, float4 seg, float4 lk, float2 cms) {
     float3 near = lerp(kGlow, core, saturate(h + e));
     float3 halo = lerp(lerp(kGold, kOrange, h), lerp(kOrange, kRed, h), e);
     // In the world: hidden behind the game's nearer surfaces, softly over a few of its radiuses.
-    float cm = lerp(cms.x, cms.y, t);
+    float cm = AlongCm(cms.x, cms.y, t);
     float rcm = radius * cm * pop.y;
     float keep = saturate((sceneCm - cm) / max(4.0 * rcm, 3.0) + 0.5);
     float keepHalo = saturate((sceneCm - cm) / (20.0 * rcm + 10.0) + 0.7);
