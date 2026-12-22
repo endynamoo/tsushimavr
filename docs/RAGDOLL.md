@@ -311,7 +311,7 @@ Jin's column is from `docs/BONE-MAP.md` and `Dismember.h` `kBones`. The other co
 ## Phase B3, as built (branch `feat/ragdoll-b3`): the game's side
 
 `ragdoll.txt` (off without it). Words: `probe` (the default with the file: simulate and log,
-write nothing), `on` (write), `off`; `max 6` (live ragdolls, 1-6; 4 before 2026-12-11), `range 30` (m), `blend 150`
+write nothing), `on` (write), `off`; `max 6` (live ragdolls, 1-6; 4 before 2026-12-11; bodies in pieces, slice.txt, are not counted), `range 30` (m), `blend 150`
 (ms from the clip to the ragdoll), `gravity 9.81`, `substeps 8`, `stall 250` (ms without a job
 that counts as a stall), `hit 1` (the blow's impulse, x), `quiet`, `live` and `live_hold 0.45` (a hard head punch
 ragdolls a living enemy for a moment: [LIVE-RAGDOLL.md](LIVE-RAGDOLL.md), which also has the
@@ -646,7 +646,8 @@ were `NOT taken, a finisher's pair move has him`, so those corpses stayed the ga
    writes nothing, then the farthest asleep beyond 8 m (as before), then the farthest beyond `keep` (15 m),
    then the oldest asleep, then the oldest (over 2 s). One within `keep` goes back to the game eased over
    0.3 s (`BeginLeaving`, the downed man's ease), and the new death waits up to 0.8 s for its slot. Asleep
-   beyond 20 m still goes back on its own. The cost never grows with the corpses in the world: 6 slots, 6
+   beyond 20 m still goes back on its own. The cost never grows with the corpses in the world: 6 slots (and 8 for
+   bodies in pieces, [MESH-SLICING.md](MESH-SLICING.md) "Room"), 6
    sources, 12 bodies; corpse pairs only within 2.6 m of each other.
 5. **Late takes.** A death a finisher's pair move holds waits (up to 15 s) for the move to let him go, then
    0.4 s, and is taken lying: no blow, no throw, no spin. So the finishers' corpses can be cut and pushed too.

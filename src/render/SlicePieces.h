@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace tsv::slicedraw {
@@ -446,7 +447,7 @@ public:
     int32_t end() const { return end_; }  // rows to upload: [0, end)
     int32_t most() const { return most_; }
 
-    // The pieces no longer there leave; their rows are used again only once those after them are free too.
+    // The pieces no longer there leave; a new piece may take their rows (Add).
     void Keep(const std::vector<uint32_t>& living) {
         blocks_.erase(std::remove_if(blocks_.begin(), blocks_.end(),
                                      [&](const Blk& b) { return std::find(living.begin(), living.end(), b.piece) == living.end(); }),
@@ -457,9 +458,19 @@ public:
     // A new piece's block, its joints ascending with none twice. False when the palette is full.
     bool Add(uint32_t piece, std::vector<uint16_t> joint) {
         const int32_t n = static_cast<int32_t>(joint.size());
-        if (n == 0 || Find(piece) || end_ + n > most_) return false;
-        blocks_.push_back({piece, end_, std::move(joint)});
-        end_ += n;
+        if (n == 0 || Find(piece)) return false;
+        // The first room between two blocks, or after the last (a body cut again and again leaves holes).
+        std::vector<std::pair<int32_t, int32_t>> taken;
+        for (const Blk& b : blocks_) taken.push_back({b.base, b.base + static_cast<int32_t>(b.joint.size())});
+        std::sort(taken.begin(), taken.end());
+        int32_t base = 0;
+        for (const auto& t : taken) {
+            if (t.first - base >= n) break;
+            base = std::max(base, t.second);
+        }
+        if (base + n > most_) return false;
+        blocks_.push_back({piece, base, std::move(joint)});
+        end_ = std::max(end_, base + n);
         return true;
     }
     const Blk* Find(uint32_t piece) const {

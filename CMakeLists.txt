@@ -101,6 +101,7 @@ add_library(tsushimavr SHARED
     src/game/DecapGame.cpp
     src/game/DecapFragmentGame.cpp
     src/game/SliceDrawGame.cpp
+    src/game/SliceKillGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/CorpseProbeGame.cpp
     src/game/HandInteractGame.cpp
@@ -2668,6 +2669,10 @@ set_target_properties(kill_shape_selftest PROPERTIES
 # Offline checks for a body cut into pieces (header only: the solids, the cut, the pieces' motion and rest, the
 # stroke read from the blade's images; docs/BODY-PIECES.md, not wired in). Run: build/bin/body_pieces_selftest.exe
 tsv_selftest(body_pieces_selftest)
+
+# A killed man sliced again and again: the rules that join the pieces, the mesh cutter and the draw
+# (src/game/SliceKill.h, docs/MESH-SLICING.md stage R2). Run: build/bin/slice_kill_selftest.exe
+tsv_selftest(slice_kill_selftest)
 
 # Offline checks for a hit on a corpse (header only: corpse_hits.txt, the slash and strike test, the
 # kick, the hand's pulse, the game's cues; src/game/CorpseHit.h). Run: build/bin/corpse_hit_selftest.exe

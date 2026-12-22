@@ -1296,6 +1296,53 @@ int Dump(const char* path) {
 
 }  // namespace
 
+// A cut while his mesh is still being made: the ragdoll goes on having him (Carry), then the pieces part.
+void TestCarry() {
+    for (int round = 0; round < 6; ++round) {
+        auto r = Corpse(round % 2 == 1, 0.1f + 0.15f * static_cast<float>(round), V3(1.5f, 0.4f, 0.5f));
+        auto s = Take(*r);
+        r->Step(1.0f / 90.0f);
+        s->Carry(*r);  // whole: as Follow
+        const Vec3 hips = r->body(kBAbdomen).x;
+        Check("carry: cut", CutAll(s.get(), hips, Unit(V3(0.2f, 0.1f, 1)), V3(0, 1, 0), 8.0f) >= 1);
+        CutAll(s.get(), r->body(kBThighL).x, Unit(V3(0.1f, 0.4f, 1)), V3(0, 1, 0), 8.0f);
+        std::vector<uint32_t> ids;
+        for (int i = 0; i < kMostPieces; ++i) {
+            if (s->at(i).used) ids.push_back(s->at(i).id);
+        }
+        float worst = 0.0f, turned = 0.0f;
+        for (int k = 0; k < 12; ++k) {
+            r->Step(1.0f / 90.0f);
+            s->Carry(*r);
+            Pose rag, own;
+            r->GetPose(&rag);
+            for (const uint32_t id : ids) {
+                s->GetPose(id, &own);
+                for (int b = 0; b < kRoles; ++b) {
+                    worst = std::fmax(worst, Length(own.bone[b].p - rag.bone[b].p));
+                    turned = std::fmax(turned, Length(Rotate(own.bone[b].q, V3(1, 0, 0)) - Rotate(rag.bone[b].q, V3(1, 0, 0))));
+                }
+            }
+        }
+        CheckLess("carry: every piece is where the ragdoll has him", worst, 1e-3);
+        CheckLess("carry: and turned as it is", turned, 1e-2);
+        Pose rag, own;
+        r->GetPose(&rag);
+        s->Step(1.0f / 90.0f);
+        float jump = 0.0f;
+        for (const uint32_t id : ids) {
+            s->GetPose(id, &own);
+            const uint32_t mine = s->OwnRoles(id);
+            for (int b = 0; b < kRoles; ++b) {
+                if ((mine >> b) & 1u) jump = std::fmax(jump, Length(own.bone[b].p - rag.bone[b].p));
+            }
+        }
+        CheckLess("carry: they part from there with no jump", jump, 0.12);
+        for (int k = 0; k < 450; ++k) s->Step(1.0f / 90.0f);
+        Check("carry: and lie on the ground", s->sliced() && s->stats().deepest < 0.03f);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "dump") == 0) return Dump(argv[2]);
     const double t = Now();
@@ -1307,6 +1354,7 @@ int main(int argc, char** argv) {
     Rest();
     Grounds();
     Strokes();
+    TestCarry();
     Budget();
     Time();
     std::printf("%d checks, %d failed (%.1f s)\n", g_checks, g_failures, Now() - t);

@@ -11,7 +11,8 @@ The owner: "It's time to start working complete mesh slicing, for now it should 
 stays live until rag doll and mesh is freed, allowing to bambo slice enemies into other little meshes."
 
 **State:** built and proven offline (`slice_pieces_selftest`, `slice_pieces_gpu_selftest`, and by hand on the player's own copy of four
-enemy models). **Not seen in the game yet.** Off without `slice.txt halves`.
+enemy models). Stage R2, the whole thing joined and shipped ON as `slice.txt kill`, is "R2: a killed man, sliced" below.
+**Nothing of it has been seen in the game yet.**
 
 Tags: **[static]** read in the exe (v1053.9.1110.1020), the game's shaders or the player's packages; **[trace]**
 `draw_trace_4.log` (2026-12-16); **[live]** seen in the headset or a bout's log; **[guess]** not checked.
@@ -113,14 +114,15 @@ game is not measured; the draws and the materials are the same, the caps are new
 | Event | What happens |
 |---|---|
 | A new cut | the old layout is kept 1 s after the new one is on, then its buffers go through the game's release list; meshes both use stay |
-| He leaves the world (the section below) | seen on the next camera update (his model, its owner); the slot is freed, the buffers 1 s later. His own meshes were never touched |
+| He leaves the world (the section below) | the game's own notice, `+0x698720` ([CORPSE-LIFETIME](CORPSE-LIFETIME.md)): from that instruction nothing of ours draws or writes him; the slot is freed on the next camera update, the buffers 1 s later. Without that hook: seen on the next camera update (his model, its owner). His own meshes were never touched |
 | His detail class changes | every class loaded at the first cut is cut too. A class loaded LATER is drawn whole beside the pieces, and counted (`uncut beside them: ... parts ...`) [guess: how often] |
 | His meshes stream out | ours do not depend on them. While copying, the mesh is read again after its data and dropped when it changed |
 | A load, fast travel | as leaving the world |
 | A resolution change | nothing of ours depends on it |
 | Device lost | the game does not recover either |
 | A fault in any call or read | everyone is drawn whole, no more cuts until the game restarts, one line |
-| Five bodies | four at once; the fifth is refused (the caller may `Drop` the oldest) |
+| Nine bodies | eight at once (`kMostDrawn`); the ninth is refused. Who makes room is the caller's: "Room" in R2 |
+| His cutter's own data (`Use::context`) | good as long as a copy of the `Use` is there: the slot's (Open or Cut to Drop), each posted job's, the worker's while it runs one. `Hold` counts them; the owner frees it at 0. No time is waited for |
 
 ## The interface (src/render/SlicePieces.h, src/game/SliceDraw.h)
 
@@ -134,7 +136,7 @@ No lock, no allocation. False keeps its last rows. `his` are the body's own rows
 
 **The physics should also write his skeleton's pose** from the pieces (each joint from the piece that has most of it): what the game hangs on his joints (weapon, hat, quiver, arrows, blood) follows the skeleton, not our rows.
 
-### Joining the other two tracks (read 2026-12-22: MeshCut.h at 13f0556c0, BodyPieces.h at 3663cdadd; not merged, not tried)
+### Joining the other two tracks (done in R2, below)
 
 - **`BuildBody` gets, a `MeshView` a part:** `Decoded.position` (float3, metres, bind), `Decoded.joint` (4 x u16; the cloth's particles already on the skeleton, as it asks),
   `Decoded.weight` (4 x float), `Decoded.lane` with 5 `Lane`s (`Nearest` 1, `Direction` 3 x 3, `Lerp` 2, `Lerp` 4), `RawMesh.index` (u16). `clockwise`: [guess], one look at a cap tells.
@@ -168,6 +170,80 @@ above it, his distance and whether his roster ended. **Not looked for:** a list 
 
 **Without a hold** the pieces could outlive him only by riding another live skinned model's draws, or a painter of our own (C). Neither is built.
 
+## R2: a killed man, sliced (`slice.txt` with `kill`, as shipped)
+
+**State (2026-12-22):** wired and proven offline (`slice_kill_selftest`: a made-up body in the game's vertex layout, a real ragdoll and real pieces under it). **Not run in the game once.**
+The rules are in `src/game/SliceKill.h` (pure), the game's side in `SliceKillGame.cpp`, the corpse's in `RagdollGame.cpp` (`Slice`, `RunPieces`).
+
+| When | What happens |
+|---|---|
+| The player's blade (or a finisher) kills him | the ragdoll takes him as before, and he is **opened**: BodyPieces.h has his 12 solids, and his meshes are copied and prepared on the worker, before any cut |
+| The next image | the blades' last 0.4 s are read against him, so the killing stroke itself cuts him if it goes through. Then most of the death's throw is taken back (`thrown`: a third stays) |
+| A stroke cuts a piece | at once in the physics: new pieces, and an order (the plane, his pose then, which piece each limb's skin goes to on each side). Blood through gash.txt's own path |
+| Until the cut is on the screen | the ragdoll goes on having him and the pieces are carried with it (`Sliced::Carry`); he is drawn whole. The worker does **every** order that waits, so a stroke during a cut is never lost |
+| The first image with the pieces | they are drawn just where he is drawn then (`shown`); from the next pose job the ragdoll stands still and BodyPieces moves them |
+| After | his skeleton is written from the pieces (each limb from the heaviest piece that has it), so his weapon, hat and arrows follow; hands, feet and other corpses push each limb's heaviest solid; a 5 x 5 grid of ground rays, 5 rays an image |
+| He leaves | the game's notice; or a load, or the mod's unloading. He is never handed back, never leashed, never freed by us for being far |
+
+**Fail safe:** whatever is refused before his first cut is on the screen (no palette hooks, his meshes not in CPU memory, a joint with no bind, a cut the mesh cannot take) ends the slicing of that man with one line, and his death goes on as it was.
+A LATER cut that cannot be drawn: he stays in the pieces he is in, those it would have parted move as one, and he is cut no more.
+
+**Limits:** 4 men take cuts at once (`bodies`), 8 lie in pieces in all ("Room" below). 32 cuts and 32 pieces a man, 72 pieces of those who take cuts. No more cuts past 3,200 of the palette's 4,096 rows or 56,000 of a mesh's 65,535 vertices.
+
+### Room
+
+The game keeps a body until it is 70 m away and unseen, and one in pieces is not handed back, so a camp would fill every place. The rule is `MakeRoom` (SliceKill.h, pure):
+
+1. Four take cuts already: the oldest in pieces that **lies still** SETTLES. He stays drawn in his pieces, takes no more cuts, and gives his meshes' and the cutter's CPU memory back (freed on our worker: it takes about 5 ms).
+2. None lies still: the oldest one **nobody has cut** is an ordinary corpse again.
+3. Neither: the kill waits up to 10 s, and the first that comes to rest settles. He is a ragdoll meanwhile and can be cut from then on; the stroke that killed him is not read any more. After 10 s his death is as before.
+4. Eight in all: one that settled is LET GO, drawn whole by the game again. Never one within 10 m of the camera while another is farther; then one behind the player; then the farthest.
+
+A settled body that sleeps has no physics step: its last skeleton is written, its rows are filled as every frame. A kick can still wake it.
+**Ordinary ragdolls keep their six places** (`ragdoll.txt max`): bodies in pieces are not counted, and have eight slots of their own (`kMostLive` 14). The touch pass has more pairs for it: 14 corpses in one heap, all awake, 0.21 ms (0.28 without the ball round each); two that sleep are not compared.
+
+**Memory** (made-up body of 131,664 + 33,200 + 8,448 vertices in three classes, about a real one's size; **not measured in the game**):
+
+| | CPU | GPU |
+|---|---|---|
+| Open, no stroke yet | 64 MB (his meshes 29, the cutter's 35) | 0.4 MB (palettes) |
+| After two strokes | 81 MB (32 and 50) | 7.8 MB, and the palettes |
+| Settled | about 1 MB (rows) | the same |
+| Our worker's scratch, one for all, freed when nobody is open | 46 MB | |
+
+The samurai's own meshes (`mesh_cut_selftest --install`, one class, up to 25,000 triangles a mesh): the cutter's part 7 to 14 MB, 8 to 16 after ten cuts, the scratch 20 to 23.
+
+**Who owns what:** the head or the arm the killing blow took is the flying piece's (`PartTaken`), and stays. Once he is opened, a blade in his neck or arm is a stroke like any other; the dismemberment is not asked again. The shaped deaths (KillShape.h) play until the cut is on.
+A dismemberment that left his joints with no shape makes the opening refuse (`a role's matrix is not a pose`).
+
+**Not done:** the cut faces have the skin's own colour, not flesh (R3). A small loose piece is cut by a blade but not kicked (only each limb's heaviest solid is). A detail class loaded later is drawn whole beside the pieces (R5). There is no sound of its own at a cut (corpse_hits.txt's plays).
+
+**Words** after `kill`: `off`, `bodies <1-4>` (how many take cuts at once), `thrown <0-1>`, `blood on|off`, and BodyPieces.h's tuning (`speed`, `cover`, `apart`, `slip`, `stand`, `hold`, ...). Read live, except that `kill` must be there at the start.
+
+### The headset test (5 steps)
+
+1. Start with the file as shipped. The log must have `slice kill: slice.txt `kill` ON` and `slice draw: ready`.
+2. Kill one swordsman in daylight with one hard level stroke through the belly. Look for two halves within about a quarter of a second, **no jump or whole man for an image** when they part, the same in both eyes, two shadows.
+3. Cut him again while he falls and when he lies: a leg, the chest, a piece already cut. Do two quick strokes one after the other: both must show.
+4. Look at the cut faces, his weapon and hat (they must stay with a piece), and the pieces at rest: nothing trembling, nothing in the ground. Kick one.
+5. A camp: kill and cut ten in a row. Every one must open (some a few seconds late), the ordinary deaths must look as before, and the ones lying must stay as they lie. Then walk 100 m away and come back, then load a save. Nothing may hang in the air, no crash.
+
+| Line | Means |
+|---|---|
+| `slice kill: X killed by the player's blade: his body is opened for cuts` | the trigger |
+| `slice draw: X is OPEN for a cut: 3 detail classes, J joints (N of them given to the nearest limb) (T ms on the worker)` | his meshes are ready; T is how long the first cut would wait |
+| `slice kill: X CUT 1: piece 7 into 2 by the katana at 9.1 m/s, 610 cm2 of flesh (the killing stroke); ...; his throw eased` | the physics cut him |
+| `slice kill: X mesh cut 1: 5 lines capped (1 across a gap, 2 filled inside open ones), 9 LEFT OPEN, ...; 3 of 3 detail classes divided (T ms on the worker)` | **the numbers to bring back**: open lines are holes you can look into. `0 of 3 ... divided` with a cut that shows: torn out by its joints |
+| `slice kill: X his first cut is ON THE SCREEN 180 ms after it was made` | how late it looks |
+| `slice draw: X DRAWN AS 2 PIECES ...: main view A, shadows B` | both above 0 |
+| `slice kill: X a stroke did NOT cut piece 9: not through (4.0 m/s, through 41% of it)` | why a stroke did nothing |
+| `slice kill: X no longer cut: ...; his death goes on as before` | the fail safe, with its reason |
+| `slice kill: X is open: he holds 64.1 MB of CPU memory (...) and 0.4 MB of the GPU's; all: 1 open, 0 settled, ...` | **bring back**: the real sizes; also at the first cut and at each settling |
+| `slice kill: X SETTLES (a new kill needs his place, ...)` | room was made; he must look the same |
+| `slice kill: X killed by the player's blade: NOT opened yet, he waits up to 10 s ...`, then `X waited 2.1 s for a place: his body is opened for cuts now` | four are open and all still move |
+| `slice kill: X is LET GO, he is drawn whole again: ... N cm from the camera, behind the player` | the ninth body; you should not see it |
+| `slice draw: X no longer cut: the game took him out of the world (its own notice)` | the ordinary end |
+
 ## The live proof: `slice.txt` with `halves`
 
 Words: `halves [n]` (2 to 8 pieces, level cuts), `apart <cm>` (30), `height <cm>` above his lowest point (110, for 2), `cap off`. None of the old probe's hooks go in.
@@ -186,7 +262,7 @@ Every piece follows his own body, lifted by 30 cm times its number.
 | `X (...) killed: to be cut as soon as his pose is read` | the trigger |
 | `X n of his N parts copied from CPU memory (classes 0/1/2/more: ...), V vertices ...; left out: ...` | settles the CPU memory guess, and which classes are loaded. `not in CPU memory` with 0 copied: way B needs the install's files |
 | `X cut into 2 pieces: level at 110 cm ..., L lines closed, O open; cut T ms, packed T ms` | the worker's time |
-| `X DRAWN AS 2 PIECES, T ms after the kill: M meshes made by the game in T ms (the most in a frame T) ...; D draws: main view A, shadows B ...; uncut beside them: U: parts ...` | **A and B above 0: it works in both passes.** U above 0: parts whose class came later, or that another path refused; the numbers say which |
+| `X DRAWN AS 2 PIECES, T ms after the cut was asked: M meshes made by the game in T ms (the most in a frame T) ...; D draws: main view A, shadows B ...; uncut beside them: U: parts ...` | **A and B above 0: it works in both passes.** U above 0: parts whose class came later, or that another path refused; the numbers say which |
 | `X no longer cut: he left the world (S s; ...)` | the lifetime; S is how long a corpse stays |
 | `X no longer cut: a FAULT ...` | drawn whole from there on |
 
@@ -194,10 +270,10 @@ Every piece follows his own body, lifted by 30 cm times its number.
 
 | Stage | What | State |
 |---|---|---|
-| R1 | The split draw, the palette of pieces, the proof | built, offline proven; **the headset next** |
-| R2 | MeshCut.h as the `CutFn`, BodyPieces.h as the `PoseFn`, the stroke as the plane; again on a piece | the interface is there; needs both tracks |
+| R1 | The split draw, the palette of pieces, the proof | built, offline proven |
+| R2 | MeshCut.h as the `CutFn`, BodyPieces.h as the `PoseFn`, the stroke as the plane; again on a piece | built, offline proven, shipped on; **the headset next** |
 | R3 | The gore on the cut faces: all caps of a body in one mesh, drawn by his own arm's hidden gore group (NeckCaps.h, shown as the flying head's cap is), its UVs from that cap | not built |
-| R4 | The first cut sooner: his meshes copied when he is first hit, not when he dies; the class he is drawn in made first; a part all in the first piece keeps the game's own mesh | not built |
+| R4 | The first cut sooner: his meshes are copied and prepared at his death since R2; when he is first hit would be sooner still; the class he is drawn in made first; a part all in the first piece keeps the game's own mesh | not built |
 | R5 | A class loaded later cut the same way (the strokes replayed on it) | not built; the log says if it is needed |
 | R6 | Pieces far from his body are culled with his box [guess: as the flying head]; keep them near or grow the box | open |
 

@@ -24,10 +24,13 @@
 // last for the motion vectors). Nothing of the game's is written. No hook is added: Headwear's two sites and Decap's
 // size, fill and palette hooks call in here, each one atomic load while no body is cut.
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "render/SlicePieces.h"
@@ -135,19 +138,86 @@ using CutFn = bool (*)(void* context, Body& body, uint32_t piece, const float* r
 // The piece a new one was cut from (for the motion vectors of the frame of the cut).
 using ParentFn = uint32_t (*)(void* context, uint32_t piece);
 
+// Open: on the worker, once, when his meshes are copied. False: he is not cut.
+using PrepareFn = bool (*)(void* context, Body& body, const float* rows, char* why, size_t size);
+
+// What the draw keeps of a cut's (the memory its bytes are in).
+inline size_t Held(const Body& b) {
+    const auto of = [](const auto& v) { return v.capacity() * sizeof(v[0]); };
+    size_t n = of(b.raw) + of(b.parts) + of(b.cuts) + of(b.part) + of(b.cls) + of(b.living);
+    for (const RawMesh& r : b.raw) {
+        n += of(r.index) + of(r.streams) + of(r.blocks);
+        for (const Block& k : r.blocks) n += of(k.bytes);
+    }
+    for (const Decoded& d : b.parts) n += of(d.position) + of(d.rawJoint) + of(d.joint) + of(d.weight) + of(d.lane);
+    for (const CutMesh& c : b.cuts) {
+        n += of(c.added) + of(c.pieces);
+        for (const auto& p : c.pieces) n += of(p.index);
+    }
+    return n;
+}
+
+// Someone may still read what a Use's `context` points at. One is counted for each copy of the Use there is: the slot's
+// own (from Open or Cut to Drop), each job's (from Post until it has run or was thrown away) and the worker's while it
+// runs one. So its owner frees it when `count` is 0 again, and no clock is asked.
+class Hold {
+public:
+    Hold() = default;
+    explicit Hold(std::atomic<int>* count) : count_(count) { Take(); }
+    Hold(const Hold& o) : count_(o.count_) { Take(); }
+    Hold(Hold&& o) noexcept : count_(o.count_) { o.count_ = nullptr; }
+    Hold& operator=(Hold o) noexcept {
+        std::swap(count_, o.count_);
+        return *this;
+    }
+    ~Hold() {
+        if (count_) count_->fetch_sub(1, std::memory_order_acq_rel);
+    }
+
+private:
+    void Take() {
+        if (count_) count_->fetch_add(1, std::memory_order_acq_rel);
+    }
+    std::atomic<int>* count_ = nullptr;
+};
+
 struct Use {
+    PrepareFn prepare = nullptr;
     CutFn cut = nullptr;
     PoseFn pose = nullptr;      // SlicePieces.h: every frame, on the game's bone worker
     ParentFn parent = nullptr;
-    void* context = nullptr;    // stays good until Drop, and 1 s after
+    void* context = nullptr;    // stays good as long as `hold` counts
+    Hold hold;
 };
 
 // The camera update (the game's thread), all of these. `person` is cut for the first time, or again (`piece`: which).
 // False with `why`: he is drawn as he is. A cut is on screen 2 to 4 frames later; until then he is drawn as before.
 bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t size);
+inline constexpr uint32_t kAnyPiece = ~0u;  // the cutter knows itself which, and how it lies: its `rows` say nothing
+// His meshes are copied and prepared now, for a cut that may come (the game lets go of them as it likes); he is drawn
+// as he is until then. Cut comes after, once Look says `ready`.
+bool Open(uintptr_t person, const Use& use, char* why, size_t size);
+struct State {
+    bool there = false;   // he has a place here; gone when he left, or his first cut or the opening was refused
+    bool ready = false;   // Cut may be called
+    bool on = false;      // his pieces are drawn
+    int refusals = 0;     // of later cuts (his pieces stay as they were)
+    bool settled = false;
+    size_t cpu = 0, gpu = 0;  // bytes: his meshes and rows with us; the meshes and palettes made for him
+};
+State Look(uintptr_t person);
+// He takes no more cuts: he stays drawn in his pieces, each on its rows, and his meshes' CPU memory is given back.
+// False: a cut of his is still on its way, or none is on the screen.
+bool Settle(uintptr_t person);
+inline constexpr int kMostDrawn = 8;  // men with a place here at once
+// Freed on the worker, not in the frame (at once when there is no worker).
+void Discard(std::shared_ptr<void> what);
 // He is drawn whole again from the next frame, and what was made for him is let go when no frame reads it.
 void Drop(uintptr_t person, const char* why);
 bool Sliced(uintptr_t person);
+// The game takes him out of the world now (+0x698720, DebugTools.cpp's hook), on any thread: nothing of his is drawn or
+// written by us from here on. No lock is waited for: the game's mesh maker runs under ours (OnSize). Step does the rest.
+void Leave(uintptr_t person);
 
 // --- The game's side -----------------------------------------------------------------------------------
 
@@ -160,6 +230,7 @@ struct ProofWords {
     float seconds = 0.0f;     // 0: as long as he is there
 };
 void Configure(const ProofWords& words);  // slice.txt (SliceProbe.cpp Init), before Install
+void Enable();                            // slice.txt `kill`: the same hooks, for SliceKillGame.h
 bool Wanted();
 void Install(uintptr_t base);
 void Remove();

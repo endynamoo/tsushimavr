@@ -36,7 +36,10 @@ namespace tsv::ragdoll {
 
 inline constexpr char kSwitchName[] = "ragdoll";
 inline constexpr uint32_t kMostRigJoints = 2048;
-inline constexpr int kMostLive = 6;
+inline constexpr int kMostOrdinary = 6;  // `max`: corpses the ragdoll moves, and live moments
+// Bodies in pieces (slice.txt `kill`, SliceKill.h kMostInPieces) have places of their own beside them: they are never
+// handed back, so they must not take a new death's.
+inline constexpr int kMostLive = kMostOrdinary + 8;
 
 // --- ragdoll.txt ---------------------------------------------------------------------------------
 
@@ -47,7 +50,7 @@ inline const char* ModeName(Mode m) {
                               : "off";
 }
 
-// ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 6" (live ragdolls, 1-6),
+// ragdoll.txt: "probe" (the default with the file), "on", "off"; "max 6" (live ragdolls, 1-6; bodies in pieces are not counted),
 // "range 30" (m), "blend 150" (ms from the clip to the ragdoll), "gravity 13" (m/s2),
 // "substeps 8", "stall 250" (ms without a job that counts as a stall: no step across it),
 // "hit 1" (the killing blow's impulse, x), "quiet" (no per-ragdoll 1 s lines), "live" (a hard
@@ -106,7 +109,7 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
         else if (word == "on") s.mode = Mode::On;
         else if (word == "probe") s.mode = Mode::Probe;
         else if (word == "quiet") s.quiet = true;
-        else if (word == "max" && number(1.0f, static_cast<float>(kMostLive))) s.most = static_cast<int>(v);
+        else if (word == "max" && number(1.0f, static_cast<float>(kMostOrdinary))) s.most = static_cast<int>(v);
         else if (word == "range" && number(1.0f, 100.0f)) s.range = v * 100.0f;
         else if (word == "blend" && number(0.0f, 2000.0f)) s.blendMs = v;
         else if (word == "gravity" && number(1.0f, 30.0f)) s.gravity = v;
@@ -178,7 +181,7 @@ inline const char* SkipName(Skip s) {
 struct Death {
     int from = -1, to = -1;   // life states (Suffering.h: 0 alive, 2 downed and NOT dead, 3 dead)
     float distance = 0.0f;    // cm from Jin (NAN: not known)
-    int live = 0;             // ragdolls running now
+    int live = 0;             // ragdolls running now, without the bodies in pieces
     bool finisher = false;    // a finisher or a pair move has him
     bool allyOrAnimal = false;
 };

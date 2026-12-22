@@ -320,6 +320,15 @@ void TestCuts() {
     Check("carry: a child has its parent's rows, a grandchild too", first(8, 4) == 2.0f && first(8, 7) == 3.0f && first(9, 1) == 1.0f && first(5, 2) == 4.0f);
     RowTable small(4);
     Check("rows: a full palette refuses", small.Add(1, {1, 2, 3}) && !small.Add(2, {1, 2}) && small.end() == 3);
+    RowTable holes(8);
+    holes.Add(1, {1, 2, 3});
+    holes.Add(2, {1, 2});
+    holes.Add(3, {4, 5, 6});
+    holes.Keep({1, 3});
+    Check("rows: a new piece takes the rows of one that left", holes.Add(4, {7, 8}) && holes.Find(4)->base == 3 && holes.Find(3)->base == 5 && holes.end() == 8);
+    Check("rows: never another's", !holes.Add(5, {1}));
+    holes.Keep({3, 4});
+    Check("rows: the first room", holes.Add(5, {1, 2, 3}) && holes.Find(5)->base == 0);
 }
 
 void TestRules(const char* exe) {

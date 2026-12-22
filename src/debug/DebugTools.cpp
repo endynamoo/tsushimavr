@@ -24,7 +24,9 @@
 #include "game/CorpseProbe.h"
 #include "game/CorpseProbeGame.h"
 #include "game/GameMove.h"
+#include "game/RagdollGame.h"  // OnTakenFromWorld
 #include "game/RealHit.h"
+#include "game/SliceDraw.h"  // Leave
 #include "platform/Probe.h"
 
 namespace tsv::debugtools {
@@ -152,6 +154,10 @@ void OnTakeFromWorld(safetyhook::Context& ctx) {
         corpseprobe::Taken(ctx.rcx, fn, ret, frames);
     }
     g_world.Remove(ctx.rcx);
+    // His model and palette are still whole here and freed soon after (docs/CORPSE-LIFETIME.md): our own pieces of him
+    // are drawn no more, and no pose job of ours writes him.
+    slicedraw::Leave(ctx.rcx);
+    ragdoll::OnTakenFromWorld(ctx.rcx);
 }
 
 bool Read(uintptr_t address, void* out, size_t size) {
