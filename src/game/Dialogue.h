@@ -5,7 +5,7 @@
 //                 near it, the followers. The game side fills it (macro wiring's economy and book)
 //   Conversation  the graph: Open, Update (the facts moved: a raid, a payment), Choose (an answer),
 //                 Resolve (the game side did it, or could not). View() is what the page shows
-//   Request       what an answer asks the game side to do: Collect, OpenSmith, Trade, Hire,
+//   Request       what an answer asks the game side to do: Collect, Feed, OpenSmith, Trade, Hire,
 //                 MarkCamp, News. This file never pays, spawns or marks anything itself
 //   Memory        who was spoken to and which lines were said, so a line comes back only when
 //                 everything else that is true has been said as recently. Saved per slot as text
@@ -28,6 +28,7 @@
 #include "game/Gear.h"
 #include "game/GearForge.h"
 #include "game/KiLevel.h"
+#include "game/Morale.h"
 #include "game/Territory.h"
 #include "game/Villages.h"
 
@@ -43,9 +44,8 @@ using villages::Role;
 // --- The tuning table: what the plan leaves open (all of it [guess], for the headset) ----------------
 
 struct Prices {
-    // A straw-man (MACRO-LOOP.md 7.1's guess), and the discount a Warband clear earns (1.2).
-    int hireSupplies = 60;
-    int hireBamboo = 2;
+    // A fighter costs Food, by how the village is (Morale.h Band::foodEach: the owner, 2026-12-22); this
+    // is the discount a Warband clear earns (1.2).
     int warbandPermille = 750;
     // Swapping: this many of one material for one of another in its tier (6.1).
     int swapGive = 3;
@@ -89,9 +89,10 @@ inline bool Sold(const Good& g, int chapter) { return g.lot > 0 && chapter >= g.
 
 // --- What the game side is asked to do -----------------------------------------------------------------
 
-enum class Ask : uint8_t { None, Collect, OpenSmith, Trade, Hire, MarkCamp, News, Count };
+enum class Ask : uint8_t { None, Collect, OpenSmith, Trade, Hire, MarkCamp, News, Feed, Count };
 inline constexpr uint8_t AskBit(Ask a) { return static_cast<uint8_t>(1u << static_cast<int>(a)); }
 inline constexpr uint8_t kAllAsks = 0xFE;
+static_assert(static_cast<int>(Ask::Count) <= 8, "an ask is a bit of a byte");
 
 inline const char* AskName(Ask a) {
     switch (a) {
@@ -101,6 +102,7 @@ inline const char* AskName(Ask a) {
         case Ask::Hire: return "Hire";
         case Ask::MarkCamp: return "MarkCamp";
         case Ask::News: return "News";
+        case Ask::Feed: return "Feed";
         default: return "none";
     }
 }
@@ -111,7 +113,9 @@ struct Request {
     uint64_t village = 0;
     Role role = Role::Headman;
     std::string tag;        // which vendor of the role (villages.txt tag=), "" the only one
-    Cost pay;               // taken from the player: Trade, Hire
+    Cost pay;               // taken from the player: Trade
+    int food = 0;           // Food taken from the player: Hire (the price), Feed (what is given)
+    int foodGet = 0;        // Food in what is waiting: Collect
     Cost get;               // given: Trade; Collect's is what was waiting (the economy decides)
     uint64_t place = 0;     // MarkCamp: the held place, or the trial's fortress
 };
@@ -119,6 +123,7 @@ struct Request {
 struct Result {
     bool ok = false;        // false: NOTHING changed hands
     Cost got;               // Collect: what was paid out in the end (Plunder and all)
+    int food = 0;           // Collect: the Food in it; Feed: how much was given
     std::string why;        // not ok: a few plain words for the page
 };
 
@@ -141,9 +146,23 @@ struct Facts {
     economy::VillagePlan plan;
     Cost waiting;
     Cost perHour;
+    int waitingFood = 0;
+    int foodPerHour = 0;
     bool full = false;
     int minutesToFull = -1;
     Purse purse;
+
+    // The village's people (FillFolk below; Morale.h) and the Food the player carries.
+    int food = 0;
+    bool folk = false;        // the rest here is known
+    morale::Needs needs;
+    morale::Mood mood = morale::Mood::Wary;
+    int level = 0;            // for the log and the lines, never for the page
+    int feedLot = 0;          // what one Feed would give now
+    std::string feedWhy;      // why not ("" it can)
+    int foodEach = morale::BandOf(morale::Tuning{}.start).foodEach;  // to hire one
+    int hiresLeft = -1;       // how many more will come from here
+    int fighters = 0;         // how many of theirs follow the player
 
     // The village's war.
     int raids = -1;           // raids beaten here since it was last freed
@@ -178,9 +197,27 @@ inline void FillEconomy(Facts* f, uint64_t stockMs, const economy::VillagePlan& 
     f->waiting = plan.on ? economy::Waiting(stockMs, plan, plunder, t) : Cost{};
     const uint64_t rate = plan.on ? economy::RatePermille(f->phase, fortressesFreed, t) : 0;
     f->perHour = economy::ItemsOf(economy::kHourMs * rate / 1000ull, plan.trade, 1000);
+    f->waitingFood = plan.on ? economy::WaitingFood(stockMs, plan.trade, plunder, t) : 0;
+    f->foodPerHour = economy::FoodOf(economy::kHourMs * rate / 1000ull, plan.trade, 1000);
     const uint64_t left = economy::MsToFull(stockMs, f->phase, fortressesFreed, plan, t);
     f->full = rate > 0 && left == 0;
     f->minutesToFull = rate > 0 ? static_cast<int>((left + 59999ull) / 60000ull) : -1;
+}
+
+// And its people's (EconomyGame.h PeopleOf gives both): `carried` the player's Food.
+inline void FillFolk(Facts* f, const morale::Folk& folk, const morale::Sight& sight, int carried,
+                     const morale::Tuning& t = morale::Tuning{}) {
+    f->food = carried < 0 ? 0 : carried;
+    f->folk = true;
+    f->needs = morale::NeedsOf(folk, sight, t);
+    f->mood = morale::MoodOf(folk, f->needs, t);
+    f->level = folk.Level();
+    const char* why = morale::FeedRefusal(f->food, folk, sight, t);
+    f->feedWhy = why ? why : "";
+    f->feedLot = why ? 0 : morale::FeedLot(f->food, folk, t);
+    f->foodEach = morale::BandOf(folk.Level(), t).foodEach;
+    f->hiresLeft = morale::HiresLeft(folk, t);
+    f->fighters = folk.fighters;
 }
 
 // From which phase each of them is there (MACRO-LOOP.md 6.1).
@@ -204,15 +241,10 @@ inline Gate GateOf(const Facts& f) {
 
 // --- Prices from the facts ------------------------------------------------------------------------------
 
-inline Cost HireCost(const Facts& f, const Prices& p = Prices{}) {
-    const auto scaled = [&](int n) {
-        const int v = f.warband ? (n * p.warbandPermille + 999) / 1000 : n;
-        return v < 0 ? 0 : v;
-    };
-    Cost c;
-    c[Material::Supplies] = scaled(p.hireSupplies);
-    c[Material::Bamboo] = scaled(p.hireBamboo);
-    return c;
+// One fighter, in Food (rounded up).
+inline int HirePrice(const Facts& f, const Prices& p = Prices{}) {
+    const int v = f.warband ? (f.foodEach * p.warbandPermille + 999) / 1000 : f.foodEach;
+    return v < 1 ? 1 : v;
 }
 
 inline bool MadeHere(const Facts& f, Material m) {
@@ -298,10 +330,12 @@ inline std::string Refusal(const Request& r, const Facts& f) {
             if (!f.plan.on) return "this village trades nothing now";
             if (f.waiting.Empty()) return "nothing waiting yet";
             return "";
+        case Ask::Feed: return !f.folk ? std::string("not now") : f.feedWhy;
         case Ask::Hire:
             if (f.party < 0) return "nobody to send yet";
             if (f.party >= f.partyMost) return "no one more will follow";
-            break;
+            if (f.folk && f.hiresLeft == 0) return f.mood == morale::Mood::Loyal ? "everyone who can has gone" : "nobody else is willing yet";
+            return f.food < r.food ? std::to_string(r.food - f.food) + " Food short" : std::string();
         case Ask::MarkCamp:
             if (!r.place) return "no place to mark";
             return "";
@@ -492,8 +526,27 @@ inline Bits BitsOf(const Facts& f, const Person& before, const Prices& p = Price
     const uint64_t since = before.visits > 0 && f.nowMs >= before.lastMs ? f.nowMs - before.lastMs : 0;
     set(before.visits > 0 && f.nowMs >= before.lastMs && since < p.soonMs, kSoon);
     set(before.visits > 0 && since >= p.longMs, kLong);
+    set(f.food > 0, kCarry);
+    set(f.food <= 0, kNoFood);
+    if (f.folk) {
+        using morale::Need;
+        using morale::State;
+        set(f.needs[Need::Food] == State::Missing, kHungry);
+        set(f.needs[Need::Food] == State::Met, kFed);
+        set(f.needs.plenty, kPlenty);
+        set(f.needs[Need::Food] == State::Met && !f.needs.plenty, kGettingBy);
+        set(f.needs[Need::Water] != State::Met, kFoul);
+        set(f.needs[Need::Shelter] == State::Missing, kRoofless);
+        set(f.needs[Need::Supplies] == State::Missing && f.plan.on, kBare);
+        const morale::Mood level = morale::BandOf(f.level).mood;  // (Hungry hides it, the lines may not)
+        set(level == morale::Mood::Worn, kWorn);
+        set(level == morale::Mood::Steady, kSteady);
+        set(level == morale::Mood::Loyal, kLoyal);
+        set(f.fighters > 0, kTheirs);
+        set(f.hiresLeft == 0, kNoneLeft);
+    }
+    set(f.role == Role::Recruiter && f.food < HirePrice(f, p), kShort);
     Cost wants;  // the least this person's business takes
-    if (f.role == Role::Recruiter) wants = HireCost(f, p);
     if (f.role == Role::Smith) wants[Material::Supplies] = 10;  // GearForge.h: the least an upgrade costs
     if (f.role == Role::Trader) {
         const std::vector<Material> shelf = ShelfOf(f, p);
@@ -525,6 +578,7 @@ inline int Weight(Bits need) {
         if (!(need & bit)) continue;
         if (bit == kFirst) w += 40;
         else if (bit & (kRaidNew | kFallenNew)) w += kNewsWeight;
+        else if (bit == kHungry) w += 9;  // an empty pot is said before how long you were gone
         else if (bit & (kSoon | kLong | kPartyFull | kTrial)) w += 8;
         else if (!(bit & kUsual)) w += 3;
     }
@@ -600,7 +654,7 @@ inline std::string Expand(const char* text, const Facts& f, const Person& before
 // --- The graph ----------------------------------------------------------------------------------------------
 
 enum class Node : uint8_t {
-    Root, Paid, News, Marked, Folk, Hired, Trial, Buy, Bought, Swap, SwapFor, Swapped, Failed, Raid, Lost, Shut, End, Count
+    Root, Paid, Fed, News, Marked, Folk, Hired, Trial, Buy, Bought, Swap, SwapFor, Swapped, Failed, Raid, Lost, Shut, End, Count
 };
 inline constexpr int kNodes = static_cast<int>(Node::Count);
 
@@ -615,6 +669,7 @@ struct NodeRow {
 };
 inline constexpr NodeRow kNodeRows[] = {
     {Node::Root, "root", Slot::Greet, Voice::Greeting},      {Node::Paid, "paid", Slot::Paid, Voice::Thanks},
+    {Node::Fed, "fed", Slot::Fed, Voice::Thanks},
     {Node::News, "news", Slot::News, Voice::None},           {Node::Marked, "marked", Slot::Marked, Voice::None},
     {Node::Folk, "folk", Slot::Folk, Voice::None},           {Node::Hired, "hired", Slot::Hired, Voice::Thanks},
     {Node::Trial, "trial", Slot::Trial, Voice::None},        {Node::Buy, "buy", Slot::Buy, Voice::None},
@@ -640,6 +695,7 @@ struct AnswerRow {
 };
 inline constexpr AnswerRow kAnswers[] = {
     {Node::Root, kH, "collect", "Collect", "supplies", Ask::Collect, Node::Paid},
+    {Node::Root, kH, "feed", "Feed", "food", Ask::Feed, Node::Fed},
     {Node::Root, kH, "news", "News", "map", Ask::News, Node::News},
     {Node::Root, kH, "folk", "People", "talk", Ask::None, Node::Folk},
     {Node::Root, kR, "hire", "Hire", "taken", Ask::Hire, Node::Hired},
@@ -651,12 +707,14 @@ inline constexpr AnswerRow kAnswers[] = {
     {Node::Root, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
 
     {Node::Paid, kH, "news", "News", "map", Ask::News, Node::News},
+    {Node::Fed, kH, "feed", "Feed", "food", Ask::Feed, Node::Fed},
     {Node::News, kH, "mark", "Mark", "mark", Ask::MarkCamp, Node::Marked},
     {Node::Trial, kR, "mark", "Mark", "mark", Ask::MarkCamp, Node::Marked},
     {Node::Hired, kR, "hire", "Hire", "taken", Ask::Hire, Node::Hired},
     {Node::Bought, kT, "buy", "Buy", "supplies", Ask::None, Node::Buy},
     {Node::Swapped, kT, "swap", "Swap", "respec", Ask::None, Node::Swap},
 
+    {Node::Fed, kAny, "back", "Back", "previous", Ask::None, Node::Root},
     {Node::Paid, kAny, "back", "Back", "previous", Ask::None, Node::Root},
     {Node::News, kAny, "back", "Back", "previous", Ask::None, Node::Root},
     {Node::Marked, kAny, "back", "Back", "previous", Ask::None, Node::Root},
@@ -670,6 +728,7 @@ inline constexpr AnswerRow kAnswers[] = {
     {Node::Swapped, kAny, "back", "Back", "previous", Ask::None, Node::Root},
     {Node::Failed, kAny, "back", "Back", "previous", Ask::None, Node::Root},
 
+    {Node::Fed, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
     {Node::Paid, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
     {Node::News, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
     {Node::Marked, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
@@ -683,7 +742,7 @@ inline constexpr AnswerRow kAnswers[] = {
     {Node::Lost, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
     {Node::Shut, kAny, "leave", "Leave", "leave", Ask::None, Node::End},
 };
-inline constexpr int kMostAnswers = 4;
+inline constexpr int kMostAnswers = 5;  // Leave among them (the page's foot button), so four in its rows
 
 struct Answer {
     std::string id;
@@ -702,6 +761,7 @@ struct View {
     std::string text;
     std::vector<Answer> answers;
     Cost got;              // Paid, Bought, Swapped: what was just given
+    int gotFood = 0;       // Paid: and the Food in it; Fed: less than none, what the player gave
     std::string note;      // Failed: the game side's words
     bool waiting = false;  // a request is out: the answers wait for Resolve
     bool ended = false;
@@ -785,7 +845,7 @@ public:
         pending_.seq = ++seq_;
         next_ = a->next;
         askedMs_ = facts_.nowMs;
-        wasFull_ = facts_.full;
+        was_ = BitsOf(facts_, before_, prices_) & (kFull | kHungry);
         view_.waiting = true;
         *out = pending_;
         return true;
@@ -797,13 +857,16 @@ public:
         if (!open_ || view_.ended || !view_.waiting || seq != pending_.seq) return false;
         view_.waiting = false;
         const Cost got = !r.ok ? Cost{} : pending_.ask == Ask::Collect ? r.got : pending_.ask == Ask::Trade ? pending_.get : Cost{};
+        const int food = !r.ok ? 0 : pending_.ask == Ask::Collect ? r.food : pending_.ask == Ask::Feed ? -r.food : 0;
         // A raid cut in while it was carried out: the raid keeps the page, with what was handed over.
         if (view_.node == Node::Raid || view_.node == Node::Lost || view_.node == Node::Shut) {
             view_.got = got;
+            view_.gotFood = food;
             return true;
         }
         Go(r.ok ? next_ : Node::Failed);
         view_.got = got;
+        view_.gotFood = food;
         if (!r.ok) view_.note = r.why;
         return true;
     }
@@ -829,11 +892,12 @@ private:
         view_.node = n;
         view_.voice = RowOf(n).voice;
         view_.got = Cost{};
+        view_.gotFood = 0;
         view_.note.clear();
         view_.waiting = waiting;
         view_.ended = n == Node::End;
         Bits now = BitsOf(facts_, before_, prices_);
-        if (n == Node::Paid && wasFull_) now |= kFull;  // the store as it was before it was emptied
+        if (n == Node::Paid || n == Node::Fed) now |= was_;  // the store and the pot as they were just before
         if (greeted_) now &= ~(kFirst | kSoon | kLong);
         if (n == Node::Root) greeted_ = true;
         const Line* l = PickLine(*memory_, slot, villages::RoleBit(facts_.role), now, key_, visit_);
@@ -853,8 +917,12 @@ private:
         a.request.village = facts_.village;
         a.request.role = facts_.role;
         a.request.tag = facts_.tag;
-        if (r.ask == Ask::Collect) a.request.get = facts_.waiting;
-        if (r.ask == Ask::Hire) a.request.pay = HireCost(facts_, prices_);
+        if (r.ask == Ask::Collect) {
+            a.request.get = facts_.waiting;
+            a.request.foodGet = facts_.waitingFood;
+        }
+        if (r.ask == Ask::Hire) a.request.food = HirePrice(facts_, prices_);
+        if (r.ask == Ask::Feed) a.request.food = facts_.feedLot;
         if (r.ask == Ask::MarkCamp) a.request.place = r.from == Node::Trial ? facts_.trialId : facts_.nearId;
         if (r.ask != Ask::None) a.why = Refusal(a.request, facts_);
         // The trader's own two rooms: greyed when there is nothing in them.
@@ -871,6 +939,11 @@ private:
     bool Offered(const AnswerRow& r) const {
         if (r.ask != Ask::None && !(facts_.can & AskBit(r.ask))) return false;
         if (r.ask == Ask::News) return facts_.heldNear >= 0;
+        // Feed when it can be done, and greyed when they need it and there is nothing to give.
+        if (r.ask == Ask::Feed) {
+            return facts_.folk && facts_.plan.on &&
+                   (facts_.feedWhy.empty() || (facts_.food <= 0 && facts_.needs[morale::Need::Food] != morale::State::Met));
+        }
         if (r.ask == Ask::MarkCamp && r.from == Node::News) {
             return facts_.heldNear > 0 && facts_.nearId && !facts_.nearName.empty() && !facts_.nearDir.empty() && facts_.nearM >= 0 &&
                    !facts_.nearMarked;
@@ -935,7 +1008,8 @@ private:
         if (a.size() != b.size()) return false;
         for (size_t i = 0; i < a.size(); ++i) {
             if (a[i].id != b[i].id || a[i].enabled != b[i].enabled || a[i].why != b[i].why ||
-                a[i].request.place != b[i].request.place) {
+                a[i].request.place != b[i].request.place || a[i].request.food != b[i].request.food ||
+                a[i].request.foodGet != b[i].request.foodGet) {
                 return false;
             }
             for (int m = 0; m < gear::kMaterials; ++m) {
@@ -959,7 +1033,7 @@ private:
     Node next_ = Node::End;
     uint32_t seq_ = 0;
     uint64_t askedMs_ = 0;
-    bool wasFull_ = false;
+    Bits was_ = 0;  // a full store, an empty pot: as they were when it was asked
     bool greeted_ = false;
 };
 
@@ -975,7 +1049,8 @@ inline std::string AskLine(const Facts& f, const std::string& label, const Reque
     if (r.ask == Ask::None) return s;
     s += " asked (#" + std::to_string(r.seq) + " " + AskName(r.ask) + ")";
     if (!r.pay.Empty()) s += ": takes " + forge::CostText(r.pay);
-    if (!r.get.Empty()) s += (r.pay.Empty() ? ": gives " : ", gives ") + forge::CostText(r.get);
+    if (!r.get.Empty()) s += (r.pay.Empty() ? ": gives " : ", gives ") + economy::GoodsText(r.get, r.foodGet);
+    if (r.food) s += ": takes " + std::to_string(r.food) + " Food";
     if (r.place) s += ": place " + villages::IdText(r.place);
     return s;
 }
@@ -983,8 +1058,9 @@ inline std::string AskLine(const Facts& f, const std::string& label, const Reque
 inline std::string ResultLine(const Facts& f, const Request& r, const Result& res) {
     std::string s = "dialogue: " + Who(f) + ": #" + std::to_string(r.seq) + " " + AskName(r.ask) + " -> ";
     if (!res.ok) return s + "REFUSED: " + (res.why.empty() ? "no reason given" : res.why);
+    if (r.ask == Ask::Feed) return s + std::to_string(res.food) + " Food given";
     const Cost& got = r.ask == Ask::Collect ? res.got : r.get;
-    return s + (got.Empty() ? std::string("done") : forge::CostText(got));
+    return s + (got.Empty() ? std::string("done") : economy::GoodsText(got, r.ask == Ask::Collect ? res.food : 0));
 }
 
 }  // namespace tsv::dialogue

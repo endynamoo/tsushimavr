@@ -178,6 +178,12 @@ void TestItems() {
     // Rounded down per material: 30 min of mint is 15 Supplies, 2 Silver, no Gold.
     c = ItemsOf(kH / 2, Trade::Mint, 1000);
     Check("items: rounded down", c[Material::Supplies] == 15 && c[Material::Silver] == 2 && c[Material::Gold] == 0);
+    Check("food: rice makes it, everybody has a little", FoodOf(kH, Trade::Rice, 1000) == 12 && FoodOf(kH, Trade::Mint, 1000) == 2 &&
+                                                              FoodOf(0, Trade::Rice, 1000) == 0);
+    for (const TradeRow& r : kTrades) Check("food: from every village, rice the most", r.foodPerHour > 0 && (r.trade == Trade::Rice || r.foodPerHour * 4 <= RowOf(Trade::Rice).foodPerHour));
+    Check("food: held to the most", FoodOf(~0ull, Trade::Rice, 10000) == tsv::gear::kMostStock);
+    Check("food: said with the rest", GoodsText(c, 3) == tsv::forge::CostText(c) + ", 3 Food" && GoodsText(Cost{}, 3) == "3 Food" &&
+                                          GoodsText(Cost{}, 0) == "nothing");
     Check("items: none from 0", ItemsOf(0, Trade::Rice, 1000).Empty());
     // The plan's headset example: Azamo (rice) Freed x0.5, about 34 Supplies waiting.
     // 114 min of play at x0.5 is 57 min of base: 36 x 57 / 60 = 34.2.
@@ -201,6 +207,7 @@ void TestCollect() {
     Payout p = Collect(&stock, Phase::Restored, Trade::Forge, 0.0f, 20.0f);
     Check("collect: paid", p.Paid() && p.items[Material::Supplies] == 60 && p.items[Material::Steel] == 6 &&
                                p.items[Material::Ore] == 6);
+    Check("collect: and its Food", p.food == 4);
     Check("collect: stock emptied", stock == 0 && p.takenMs == 2 * kH);
     // Again at once: nothing waiting, refused, nothing changes.
     p = Collect(&stock, Phase::Restored, Trade::Forge, 0.0f, 20.0f);
@@ -271,6 +278,8 @@ void TestFallCache() {
     Check("cache: fort 3 is 80", FallCache(Kind::Camp, 3, none, 0.0f)[Material::Supplies] == 80);
     Check("cache: fort clamped", FallCache(Kind::Camp, 9, none, 0.0f)[Material::Supplies] == 80 &&
                                      FallCache(Kind::Camp, -2, none, 0.0f)[Material::Supplies] == 20);
+    Check("cache: Food too, by the same verdicts", FallFood(Kind::Camp, 0, none, 0.0f) == 6 && FallFood(Kind::Camp, 3, none, 0.0f) == 24 &&
+                                                       FallFood(Kind::Village, 1, none, 0.0f) == 0);
     Check("cache: fortress pays", FallCache(Kind::Fortress, 1, none, 0.0f)[Material::Supplies] == 40);
     Check("cache: village pays none", FallCache(Kind::Village, 1, none, 0.0f).Empty());
     Check("cache: other pays none", FallCache(Kind::Other, 1, none, 0.0f).Empty());
@@ -351,6 +360,7 @@ void TestSwitch() {
     Check("switch: on", ParseSwitch("on\n", true).on);
     Check("switch: off", !ParseSwitch("Off # for now\r\n", true).on);
     Check("switch: the probe's word is not ours", ParseSwitch("on probe\n", true).on && ParseSwitch("probe\n", true).on);
+    Check("switch: morale is on with it", ParseSwitch("on\n", true).morale && !ParseSwitch("on no_morale\n", true).morale);
     Check("switch: a comment's word does nothing", ParseSwitch("on # off\n", true).on);
 }
 
@@ -615,9 +625,16 @@ void TestCollectView() {
     std::vector<Lot> lots = {azamo, far};
     Check("view: no village, no row", !ViewOf({}, true, 0, 0, 0.0f).shown);
     CollectView v = ViewOf(lots, true, 0.0f, 0.0f, 0.0f);
-    Check("view: here", v.id == 1 && !v.refused && v.line == "Azamo: 36 Supplies waiting");
+    Check("view: here", v.id == 1 && !v.refused && v.line == "Azamo: 36 Supplies, 12 Food waiting" && v.food == 12 && v.here);
     v = ViewOf({far}, true, 0.0f, 0.0f, 0.0f);
-    Check("view: ride to it", v.refused && v.line == "Ride to Komatsu, 1.2 km north: 72 items");
+    Check("view: ride to it", v.refused && v.line == "Ride to Komatsu, 1.2 km north: 72 items, 4 Food" && !v.here);
+    Lot forge = far;
+    forge.name = "Komatsu Forge";
+    forge.x = 1000000.0f;
+    forge.y = 1000000.0f;
+    v = ViewOf({forge}, true, 0.0f, 0.0f, 0.0f);
+    Check("view: too long a line drops how far, keeps the way",
+          v.line == "Ride to Komatsu Forge, north-east: 72 items, 4 Food");
     Check("view: the press says why", RefusalText(v.refused) == "Not yet: ride to the village.");
     v = ViewOf(lots, true, 0.0f, 110000.0f, 0.0f);
     Check("view: the nearest", v.id == 2 && !v.refused);
@@ -625,14 +642,14 @@ void TestCollectView() {
     Check("view: where you are not known: the fullest", v.id == 2 && v.refused && v.line.rfind("Ride to Komatsu: ", 0) == 0);
     azamo.phase = Phase::UnderThreat;
     v = ViewOf({azamo}, true, 0.0f, 0.0f, 0.0f);
-    Check("view: under threat", v.refused && v.line == "Defend Azamo first: 36 Supplies");
+    Check("view: under threat", v.refused && v.line == "Defend Azamo first: 36 Supplies, 12 Food");
     azamo.phase = Phase::Freed;
     azamo.stockMs = 0;
     v = ViewOf({azamo}, true, 0.0f, 0.0f, 0.0f);
     Check("view: nothing yet", v.refused && v.line == "Azamo: nothing waiting");
     azamo.stockMs = kH;
     azamo.full = true;
-    Check("view: full", ViewOf({azamo}, true, 0.0f, 0.0f, 0.0f).line == "Azamo: 36 Supplies waiting, full");
+    Check("view: full", ViewOf({azamo}, true, 0.0f, 0.0f, 0.0f).line == "Azamo: 36 Supplies, 12 Food waiting, full");
     azamo.plan.on = false;
     v = ViewOf({azamo, far}, true, 0.0f, 0.0f, 0.0f);
     Check("view: one that trades nothing gives way", v.id == 2);
@@ -642,7 +659,12 @@ void TestCollectView() {
     const Payout p = Collect(&s, far.phase, far.plan, 0.25f, 0.0f);
     bool same = p.Paid();
     for (int m = 0; m < tsv::gear::kMaterials; ++m) same = same && p.items.n[m] == v.waiting.n[m];
-    Check("view: what it shows is what is paid", same);
+    Check("view: what it shows is what is paid", same && p.food == v.food && p.food == 5);
+    // Too long for the page's width: counted.
+    far.stockMs = 9 * kH / 2;
+    far.full = true;
+    v = ViewOf({far}, true, 0.0f, 120000.0f, 0.0f);
+    Check("view: here, counted when it is long", v.line == "Komatsu: 161 items, 9 Food waiting, full");
 }
 
 }  // namespace

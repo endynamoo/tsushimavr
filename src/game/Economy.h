@@ -21,6 +21,11 @@
 // GearGame.h's ForgeBank::give. Prices at the smith (upgrade, reroll, salvage, 4.6) stay in
 // GearForge.h: this file only earns, it never prices.
 //
+// Food is the mod's own good (the owner, 2026-12-22: "Hiring fighters should take food, its what the
+// strawmen fought for"): the game has no such item, so it is a plain count beside every Cost here, never
+// one of the craft kinds, and never in the game's save (EconomyPlay.h keeps it, Morale.h spends it). Rice
+// is what makes it; every other village has a little to spare, and a fallen camp gives back what it took.
+//
 // Every number the plan marks [guess] is in Tuning or kTrades below, to be tuned in the headset.
 // Pure: no game memory, no Windows, no I/O, no clock of its own (the caller passes the mod's ms).
 // Selftested by tests/economy_selftest.cpp.
@@ -69,6 +74,7 @@ struct Tuning {
     // Unseen x2 is the plan's; Swift and Unbroken earn their bonus elsewhere (an extra drop, a
     // neighbour's fort level down: 1.2), so their craft-item multiplier is x1 until tuned.
     int cacheSupplies = 20;
+    int cacheFood = 6;  // Food per (fort + 1), beside the Supplies: what the garrison had taken
     int unseenPermille = 2000;
     int swiftPermille = 1000;
     int unbrokenPermille = 1000;
@@ -94,21 +100,23 @@ struct TradeRow {
     const char* name;     // log and War page word ("Azamo (rice)")
     Region region;
     Line lines[kMostLines];
+    int foodPerHour = 0;  // Food an hour at the base rate, over what the village eats itself (Morale.h)
 };
 
 // The rates [guess]: Supplies 30 an hour for every trade, plus 6 of the trade's own material, split
-// when the trade makes two (rice's own material is Supplies: 36). The mint's Gold is the rarest
-// (Epic and Legendary rerolls cost it), so it gets 1 of the 6.
+// when the trade makes two (rice's own material is Supplies: 36). Food [guess]: 12 from rice, enough in
+// an hour to hire one fighter at any mood; 2 from the rest (fish, buckwheat), so nobody is ever stuck.
+// The mint's Gold is the rarest (Epic and Legendary rerolls cost it), so it gets 1 of the 6.
 inline constexpr TradeRow kTrades[] = {
-    {Trade::Rice, "rice", Region::Izuhara, {{Material::Supplies, 36}, {}, {}}},
-    {Trade::Bamboo, "bamboo", Region::Izuhara, {{Material::Supplies, 30}, {Material::Bamboo, 6}, {}}},
-    {Trade::Weavers, "weavers", Region::Izuhara, {{Material::Supplies, 30}, {Material::Cloth, 3}, {Material::Linen, 3}}},
-    {Trade::Mine, "mine", Region::Toyotama, {{Material::Supplies, 30}, {Material::Ore, 6}, {}}},
-    {Trade::Forge, "forge", Region::Toyotama, {{Material::Supplies, 30}, {Material::Steel, 3}, {Material::Ore, 3}}},
-    {Trade::Tannery, "tannery", Region::Toyotama, {{Material::Supplies, 30}, {Material::Leather, 6}, {}}},
-    {Trade::Silk, "silk", Region::Kamiagata, {{Material::Supplies, 30}, {Material::Silk, 6}, {}}},
-    {Trade::Mint, "mint", Region::Kamiagata, {{Material::Supplies, 30}, {Material::Silver, 5}, {Material::Gold, 1}}},
-    {Trade::Timber, "timber", Region::Kamiagata, {{Material::Supplies, 30}, {Material::Yew, 3}, {Material::WaxTree, 3}}},
+    {Trade::Rice, "rice", Region::Izuhara, {{Material::Supplies, 36}, {}, {}}, 12},
+    {Trade::Bamboo, "bamboo", Region::Izuhara, {{Material::Supplies, 30}, {Material::Bamboo, 6}, {}}, 2},
+    {Trade::Weavers, "weavers", Region::Izuhara, {{Material::Supplies, 30}, {Material::Cloth, 3}, {Material::Linen, 3}}, 2},
+    {Trade::Mine, "mine", Region::Toyotama, {{Material::Supplies, 30}, {Material::Ore, 6}, {}}, 2},
+    {Trade::Forge, "forge", Region::Toyotama, {{Material::Supplies, 30}, {Material::Steel, 3}, {Material::Ore, 3}}, 2},
+    {Trade::Tannery, "tannery", Region::Toyotama, {{Material::Supplies, 30}, {Material::Leather, 6}, {}}, 2},
+    {Trade::Silk, "silk", Region::Kamiagata, {{Material::Supplies, 30}, {Material::Silk, 6}, {}}, 2},
+    {Trade::Mint, "mint", Region::Kamiagata, {{Material::Supplies, 30}, {Material::Silver, 5}, {Material::Gold, 1}}, 2},
+    {Trade::Timber, "timber", Region::Kamiagata, {{Material::Supplies, 30}, {Material::Yew, 3}, {Material::WaxTree, 3}}, 2},
 };
 inline constexpr int kTradeCount = static_cast<int>(Trade::Count);
 static_assert(sizeof(kTrades) / sizeof(kTrades[0]) == static_cast<size_t>(Trade::Count), "one row per trade");
@@ -247,6 +255,24 @@ inline Cost ItemsOf(uint64_t stockMs, Trade trade, uint64_t permille) {
     return c;
 }
 
+// The Food the same stock is worth, by the same rule.
+inline int FoodOf(uint64_t stockMs, Trade trade, uint64_t permille) {
+    const int perHour = RowOf(trade).foodPerHour;
+    if (perHour <= 0) return 0;
+    const uint64_t s = stockMs > kMostSpanMs ? kMostSpanMs : stockMs;
+    const uint64_t m = permille > 10000ull ? 10000ull : permille;
+    const uint64_t n = s * static_cast<uint64_t>(perHour > 1000 ? 1000 : perHour) * m / (kHourMs * 1000ull);
+    return n > static_cast<uint64_t>(gear::kMostStock) ? gear::kMostStock : static_cast<int>(n);
+}
+inline int WaitingFood(uint64_t stockMs, Trade trade, float plunder, const Tuning& t = Tuning{}) {
+    return FoodOf(stockMs, trade, PlunderPermille(plunder, t));
+}
+// "30 Supplies, 12 Food" ("nothing" when neither): craft items and Food in one breath.
+inline std::string GoodsText(const Cost& c, int food) {
+    if (food <= 0) return forge::CostText(c);
+    return (c.Empty() ? std::string() : forge::CostText(c) + ", ") + std::to_string(food) + " Food";
+}
+
 // What is waiting at the village now (what Collect would pay), for the War page and the log.
 inline Cost Waiting(uint64_t stockMs, Trade trade, float plunder, const Tuning& t = Tuning{}) {
     return ItemsOf(stockMs, trade, PlunderPermille(plunder, t));
@@ -266,6 +292,7 @@ inline const char* CollectRefusal(Phase p, uint64_t stockMs, Trade trade, float 
 
 struct Payout {
     Cost items;              // what the game side pays into the inventory (or the ledger)
+    int food = 0;            // and the Food, into the mod's own count
     uint64_t takenMs = 0;    // the stock it took (the book's stockMs goes down by this)
     const char* refused = nullptr;  // why nothing was paid (nullptr: paid)
     bool Paid() const { return refused == nullptr; }
@@ -288,6 +315,7 @@ inline Payout Collect(uint64_t* stockMs, Phase p, Trade trade, float plunder, fl
     out.refused = CollectRefusal(p, *stockMs, trade, distanceM, t);
     if (out.refused) return out;
     out.items = ItemsOf(*stockMs, trade, PlunderPermille(plunder, t));
+    out.food = WaitingFood(*stockMs, trade, plunder, t);
     out.takenMs = *stockMs;
     *stockMs = 0;
     return out;
@@ -316,6 +344,7 @@ inline Payout RaidHeld(uint64_t* stockMs, Trade trade, float plunder, const Tuni
     }
     const uint64_t raid = static_cast<uint64_t>(t.raidHeldPermille < 0 ? 0 : t.raidHeldPermille);
     out.items = ItemsOf(*stockMs, trade, raid * PlunderPermille(plunder, t) / 1000ull);
+    out.food = FoodOf(*stockMs, trade, raid * PlunderPermille(plunder, t) / 1000ull);
     out.takenMs = *stockMs;
     *stockMs = 0;
     return out;
@@ -349,6 +378,14 @@ inline Cost FallCache(territory::Kind kind, int fort, const Verdicts& v, float p
     return c;
 }
 
+// The Food in the same cache: cacheFood x (fort + 1), by the same verdicts and Plunder. A player who has
+// freed no rice village still eats, and feeds others, by taking camps.
+inline int FallFood(territory::Kind kind, int fort, const Verdicts& v, float plunder, const Tuning& t = Tuning{}) {
+    Tuning food = t;
+    food.cacheSupplies = t.cacheFood;
+    return FallCache(kind, fort, v, plunder, food)[Material::Supplies];
+}
+
 // --- The village table's say (villages.txt, Villages.h, docs/VILLAGES.md) ----------------------------
 //
 // What the design table decides about one village, as the economy needs it: its trade, its stock's
@@ -360,6 +397,7 @@ struct VillagePlan {
     Trade trade = Trade::Rice;
     int capHours = Tuning{}.capHours;
     bool on = true;  // off: no production and no Collect (testing or balance)
+    int workPermille = 1000;  // how its people work (Morale.h: more when they are glad to), not the table's
 };
 
 // The built-in plan: today's hash pick in the village's region, the tuning's cap, on.
@@ -370,9 +408,11 @@ inline VillagePlan DefaultPlan(uint64_t villageId, Region region, const Tuning& 
     return v;
 }
 
-// The tuning with the village's own cap in place of the shared one.
+// The tuning with the village's own cap in place of the shared one, and its people's work in its rates.
 inline Tuning TuningFor(const VillagePlan& v, Tuning t) {
     t.capHours = v.capHours;
+    const int work = v.workPermille < 0 ? 0 : v.workPermille > 3000 ? 3000 : v.workPermille;
+    for (int* rate : {&t.freedPermille, &t.restoredPermille, &t.thrivingPermille}) *rate = *rate * work / 1000;
     return t;
 }
 
@@ -418,10 +458,10 @@ inline Payout RaidHeld(uint64_t* stockMs, const VillagePlan& v, float plunder, c
 
 // --- Text for the log and the War page ---------------------------------------------------------------
 
-// "Azamo (rice): 34 Supplies waiting (Freed x0.5)"; "... full" when at the cap.
-inline std::string WaitingLine(const std::string& village, Trade trade, Phase p, const Cost& waiting, bool full) {
+// "Azamo (rice): 34 Supplies, 11 Food waiting (Freed x0.5)"; "... full" when at the cap.
+inline std::string WaitingLine(const std::string& village, Trade trade, Phase p, const Cost& waiting, bool full, int food = 0) {
     std::string out = village + " (" + TradeName(trade) + "): ";
-    out += waiting.Empty() ? std::string("nothing") : forge::CostText(waiting);
+    out += GoodsText(waiting, food);
     out += " waiting (";
     out += territory::PhaseName(p);
     const int pm = PhasePermille(p);

@@ -4300,6 +4300,11 @@ tsv_selftest(heat_selftest)
 # the cap, Collect, the retake, a held raid and the fall cache, in the game's own craft items.
 #   build\bin\economy_selftest.exe
 tsv_selftest(economy_selftest)
+# A village's morale and its Food (src/game/Morale.h, docs/MORALE.md): the four needs, up and down, the
+# floor, a player who looks after nobody, feeding, hiring, the file, a death after a payment, the words.
+# `--play` prints a few villages hour by hour.
+#   build\bin\morale_selftest.exe
+tsv_selftest(morale_selftest)
 # The village table (src/game/Villages.h, docs/VILLAGES.md): villages.txt's village and vendor lines,
 # every fallback, duplicates, the defaults (the economy's hash) and the write that reads back the same.
 #   build\bin\villages_selftest.exe

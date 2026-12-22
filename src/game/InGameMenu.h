@@ -334,6 +334,14 @@ struct GridCell {
     std::string mesh;
 };
 
+// A note in the right column under the rows (PageContent::sideNotes; the Talk page: a village's needs):
+// a picture and its words. `tone`: 0 well, 1 so-so, 2 badly (a colour; the words say it as well).
+struct SideNote {
+    std::string icon;
+    std::string text;
+    int tone = 0;
+};
+
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
@@ -372,6 +380,10 @@ struct PageContent {
     // What someone says (the Talk page, InGameMenuTalk.h): rows of words in larger letters than the
     // lines', under the hero and over the lines (kSpeechRows at most, each about kSpeechCols letters).
     std::vector<std::string> speech;
+    // A word and up to kSideNotesMost notes under the rows of a side page (kSideNotesRows rows at most
+    // leave the room): how the village's people are.
+    std::string sideTitle;
+    std::vector<SideNote> sideNotes;
 };
 
 // Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
@@ -385,6 +397,12 @@ inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
 inline constexpr int kSideX0 = 640, kSideX1 = 920;
 inline constexpr int kSideRows = 8;      // rows in the right column (the last ends at 536)
 inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
+// The side notes: under four rows (the last ends at 312), always there however many rows there are.
+inline constexpr size_t kSideNotesRows = 4, kSideNotesMost = 4;
+inline constexpr int kSideNotesTop = 338, kSideNoteTitleH = 40, kSideNoteH = 30, kSideNoteIcon = 26;
+inline bool SideNotesFit(const PageContent& c) {
+    return c.side && c.dots.empty() && !c.sideNotes.empty() && c.rows.size() <= kSideNotesRows;
+}
 
 // --- The panel's buttons ----------------------------------------------------------------------
 // The same picture size as the main menu's (the same swapchain): kWidth x kHeight pixels.

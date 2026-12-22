@@ -2058,6 +2058,74 @@ def s_realm(a):
     mist(a, 190, 22, alpha=0.4)
     a.fade_edges(18)
 
+# docs/MORALE.md: what a village needs, and its people.
+
+
+@pic('food')
+def p_food(a):
+    # food: a bowl of rice heaped over its rim, two chopsticks in red, steam
+    a.fill(arc_pts(50, 52, 27, 20, 180, 360, 16) + [(77, 54), (23, 54)], alpha=0.95, rough=0.9, grain=0.3)
+    a.fill([(14, 56), (86, 56), (76, 78), (62, 88), (38, 88), (24, 78)], alpha=0.9, rough=0.3)
+    a.erase_line((12, 55), (88, 55), 1.6)
+    a.erase_line((24, 68), (76, 68), 1.2)
+    a.stroke([(60, 42), (92, 14)], 3.6, layer='acc', profile='even', dry=0.05)
+    a.stroke([(66, 46), (97, 23)], 3.6, layer='acc', profile='even', dry=0.05)
+    for k, x in enumerate((34, 48)):
+        a.stroke([(x, 26), (x - 4, 19), (x + 3, 12), (x - 1, 4)], 2.6, profile='taper', dry=0.3, alpha=0.7)
+
+
+@pic('water')
+def p_water(a):
+    # water: a well bucket on its rope, a ripple of water at the brim
+    a.stroke([(50, 2), (50, 24)], 2.6, layer='acc', profile='even', dry=0.0)
+    a.stroke([(24, 46), (32, 28), (50, 22), (68, 28), (76, 46)], 3.6, profile='even', dry=0.15)
+    a.fill([(20, 46), (80, 46), (73, 92), (27, 92)], alpha=0.88, rough=0.3)
+    for y in (58, 82):
+        a.erase_line((22, y), (78, y), 2.0)
+    for x in (36, 50, 64):
+        a.erase_line((x, 60), (x + (x - 50) * -0.1, 91), 0.9)
+    a.wash(None, alpha=1.0, blur=0.3, edge=0.6, ellipse=(50, 46, 30, 7))
+    a.stroke([(30, 46), (42, 43), (54, 48), (70, 45)], 2.0, mode='erase', profile='taper', dry=0.0)
+
+
+@pic('shelter')
+def p_shelter(a):
+    # shelter: a thatched house, its door dark, a red cloth over it
+    a.fill([(22, 90), (78, 90), (78, 54), (22, 54)], alpha=0.65, rough=0.3)
+    a.fill([(4, 60), (28, 16), (72, 16), (96, 60), (80, 58), (20, 58)], alpha=0.95, rough=0.8, grain=0.3)
+    for k in range(-3, 4):
+        a.stroke([(50 + k * 6, 22), (50 + k * 11, 56)], 1.0, mode='erase', profile='taper', dry=0.0)
+    a.stroke([(26, 15), (74, 15)], 6.0, profile='even', dry=0.2)
+    a.fill([(40, 90), (60, 90), (60, 62), (40, 62)], mode='erase', rough=0.2)
+    a.fill([(39, 61), (61, 61), (61, 72), (39, 72)], layer='acc', alpha=0.95)
+    a.stroke([(8, 92), (92, 92)], 2.4, profile='taper', alpha=0.6)
+
+
+@pic('stores')
+def p_stores(a):
+    # stores: straw bales stacked three high, their ropes in red
+    for k, (cx, cy) in enumerate(((30, 76), (70, 76), (50, 48))):
+        a.fill([(cx - 19, cy - 13), (cx + 19, cy - 13), (cx + 21, cy), (cx + 19, cy + 13), (cx - 19, cy + 13), (cx - 21, cy)],
+               alpha=0.92 - 0.05 * k, rough=0.6, grain=0.3)
+        for x in (-10, 10):
+            a.stroke([(cx + x, cy - 14), (cx + x + 1, cy), (cx + x, cy + 14)], 2.6, layer='acc', profile='even', dry=0.0)
+        a.erase_line((cx - 17, cy), (cx + 17, cy), 0.9)
+    a.stroke([(8, 92), (92, 92)], 2.6, profile='taper', alpha=0.6)
+    a.stroke([(50, 34), (50, 22), (58, 14)], 2.0, profile='taper', dry=0.2)
+
+
+@pic('folk')
+def p_folk(a):
+    # the people of a village: three of them close together, one small
+    for x, h, al in ((30, 64, 0.8), (66, 72, 0.95), (50, 42, 1.0)):
+        s = h / 72.0
+        a.fill([(x - 17 * s, 94), (x + 17 * s, 94), (x + 13 * s, 94 - h * 0.55), (x + 5 * s, 94 - h * 0.7), (x - 5 * s, 94 - h * 0.7),
+                (x - 13 * s, 94 - h * 0.55)], alpha=al, rough=0.4, grain=0.2)
+        a.disc(x, 94 - h * 0.84, 9.5 * s, alpha=al, soft=0.3)
+        a.stroke([(x - 6 * s, 94 - h * 0.66), (x, 94 - h * 0.45), (x + 6 * s, 94 - h * 0.66)], 1.4, mode='erase', profile='even', dry=0.0)
+    a.stroke([(42, 78), (50, 80), (58, 78)], 4.0, layer='acc', profile='even', dry=0.0)
+
+
 # ================================================================================================
 # The Talk page (docs/DIALOGUE.md): the people of a freed village, head and shoulders
 # ================================================================================================

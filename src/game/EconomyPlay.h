@@ -18,6 +18,7 @@
 #include "game/FortressReact.h"
 #include "game/KiLevel.h"
 #include "game/Liberation.h"
+#include "game/Morale.h"
 #include "game/Raids.h"
 #include "game/Territory.h"
 #include "game/Villages.h"
@@ -31,6 +32,7 @@ namespace tsv::economy {
 // reads a newer file.
 struct Switch {
     bool on = false;
+    bool morale = true;  // `no_morale`: the villages' needs and morale stand still and change nothing
 };
 inline Switch ParseSwitch(const std::string& text, bool present) {
     Switch s;
@@ -46,6 +48,8 @@ inline Switch ParseSwitch(const std::string& text, bool present) {
             w = villages::Lower(w);
             if (w == "off") s.on = false;
             if (w == "on") s.on = present;
+            if (w == "no_morale") s.morale = false;
+            if (w == "morale") s.morale = true;
         }
     }
     return s;
@@ -128,13 +132,29 @@ struct Lot {
     uint64_t stockMs = 0;
     uint64_t addedMs = 0;  // this step
     bool full = false;
+    int restore = 0;       // the book's restore stage (Morale.h: shelter)
+
+    morale::Sight Seen(const Tuning& t = Tuning{}) const {
+        morale::Sight s;
+        s.phase = phase;
+        s.restore = restore;
+        s.stockMs = stockMs;
+        s.ratePermille = RatePermille(phase, forts, TuningFor(plan, t));
+        s.trade = plan.trade;
+        s.on = plan.on;
+        return s;
+    }
 };
+
+// How each village's people work now (Morale.h Band::workPermille), for the step below; one not in it
+// works as usual.
+using Work = std::map<uint64_t, int>;
 
 // `elapsedMs` of play for every village of the book: each one's phase is read and its stock grown in one
 // locked step (Book::GrowStock). A place the game has not shown yet this session (`placed` false) has no
 // position, so no region: it waits. 0 ms only reads (after a Collect). Returns the onryō's villages.
 inline std::vector<Lot> AccrueBook(territory::Book& book, const villages::Table& table, const kilevel::Config& cfg,
-                                   uint64_t elapsedMs, const Tuning& t = Tuning{}) {
+                                   uint64_t elapsedMs, const Tuning& t = Tuning{}, const Work* work = nullptr) {
     std::vector<Lot> lots;
     const std::vector<territory::Place> places = book.Snapshot();
     const RegionForts forts = FortressesFreed(places, cfg);
@@ -149,8 +169,13 @@ inline std::vector<Lot> AccrueBook(territory::Book& book, const villages::Table&
         lot.plan.trade = d.trade;
         lot.plan.capHours = d.capHours;
         lot.plan.on = d.on;
+        if (work) {
+            const auto w = work->find(p.id);
+            if (w != work->end()) lot.plan.workPermille = w->second;
+        }
         book.GrowStock(p.id, [&](const territory::Place& now, uint64_t* stockMs) {
             lot.phase = territory::PhaseOf(now);
+            lot.restore = now.restore;
             const Accrual a = Accrue(*stockMs, elapsedMs, lot.phase, lot.forts, lot.plan, t);
             *stockMs = a.stockMs;
             lot.stockMs = a.stockMs;
@@ -165,6 +190,33 @@ inline std::vector<Lot> AccrueBook(territory::Book& book, const villages::Table&
     return lots;
 }
 
+// One step of the people of those villages, by the same play time (Morale.h). A line for each whose mood
+// or needs changed: "Azamo: Hungry -> Wary: Azamo Wary 41 (food short: ...)". `ledger` holds them.
+inline std::vector<std::string> LiveBook(morale::Ledger* ledger, const std::vector<Lot>& lots, uint64_t elapsedMs,
+                                         const Tuning& t = Tuning{}, const morale::Tuning& m = morale::Tuning{}) {
+    std::vector<std::string> said;
+    for (const Lot& l : lots) {
+        const bool met = ledger->Find(l.id) != nullptr;
+        morale::Folk& f = ledger->Of(l.id, m);
+        const morale::Sight s = l.Seen(t);
+        const morale::Needs before = morale::NeedsOf(f, s, m);
+        const morale::Mood was = morale::MoodOf(f, before, m);
+        morale::Step(&f, s, elapsedMs, m);
+        const morale::Needs after = morale::NeedsOf(f, s, m);
+        const morale::Mood now = morale::MoodOf(f, after, m);
+        if (!met) said.push_back(l.name + ": its people: " + morale::LogText(l.name, f, s, m));
+        else if (now != was) said.push_back(l.name + ": " + morale::MoodName(was) + " -> " + morale::MoodName(now) + ": " + morale::LogText(l.name, f, s, m));
+        else if (after != before) said.push_back(l.name + ": a need changed: " + morale::LogText(l.name, f, s, m));
+    }
+    return said;
+}
+// How they work, for the next step's production.
+inline Work WorkOf(const morale::Ledger& ledger, const morale::Tuning& m = morale::Tuning{}) {
+    Work w;
+    for (const auto& [id, f] : ledger.folk) w[id] = morale::BandOf(f.Level(), m).workPermille;
+    return w;
+}
+
 // The log's once-a-minute line: "2 village(s): Azamo (rice): 34 Supplies waiting (Freed x0.5), 125 min to
 // full; Komatsu (forge) is off in villages.txt". At most `most` are named.
 inline std::string SummaryLine(const std::vector<Lot>& lots, float plunder, size_t most = 6, const Tuning& t = Tuning{}) {
@@ -176,7 +228,8 @@ inline std::string SummaryLine(const std::vector<Lot>& lots, float plunder, size
             s += l.name + " (" + TradeName(l.plan.trade) + ") is off in villages.txt";
             continue;
         }
-        s += WaitingLine(l.name, l.plan.trade, l.phase, Waiting(l.stockMs, l.plan, plunder, t), l.full);
+        s += WaitingLine(l.name, l.plan.trade, l.phase, Waiting(l.stockMs, l.plan, plunder, t), l.full,
+                         WaitingFood(l.stockMs, l.plan.trade, plunder, t));
         const uint64_t left = MsToFull(l.stockMs, l.phase, l.forts, l.plan, t);
         if (left) s += ", " + std::to_string((left + 59999) / 60000) + " min to full";
         if (l.forts) s += ", " + std::to_string(l.forts) + " fortress(es)";
@@ -229,6 +282,10 @@ inline Verdicts VerdictsOf(const liberation::Verdict& v) {
 // running game had by then; a save of those that was last written before the payment gives that village
 // back with nothing waiting. Another playthrough's save is not touched, nor is one written since, nor a
 // load that took the ledger back too. Not needed (never told) once the bank is in the game's own save.
+//
+// Food is the other way round: it is kept beside the book (Morale.h), so a load takes it back while the
+// items stay. A village that starts empty because it was paid already owes its Food again: FoodPaid says
+// how much, and the load gives it. Neither is ever had twice, and neither is lost.
 class PaidMemory {
 public:
     // The running game comes from `slot` now (empty: none was read).
@@ -243,14 +300,22 @@ public:
         written_[slot] = ++at_;
     }
     // Village `id` was paid. `ledgerLoads`: GearGame.h LedgerLoads() then.
-    void Paid(uint64_t id, uint32_t ledgerLoads) { paid_[id] = Entry{++at_, ledgerLoads, line_}; }
+    void Paid(uint64_t id, uint32_t ledgerLoads, int food = 0) {
+        paid_[id] = Entry{++at_, ledgerLoads, line_};
+        if (food > 0) food_.push_back({food, paid_[id]});
+        if (food_.size() > 512) food_.erase(food_.begin());
+    }
+    // The Food of every payment `slot`'s book does not know of (before Loaded(slot)).
+    int FoodPaid(const std::string& slot, uint32_t ledgerLoads) const {
+        int n = 0;
+        for (const auto& [food, e] : food_) n += Before(slot, ledgerLoads, e) ? food : 0;
+        return n;
+    }
     // The villages whose stock in `slot`'s book was paid already (before Loaded(slot)).
     std::vector<uint64_t> AlreadyPaid(const std::string& slot, uint32_t ledgerLoads) const {
         std::vector<uint64_t> out;
-        const auto w = written_.find(slot);
-        const uint64_t written = w == written_.end() ? 0 : w->second;
         for (const auto& [id, e] : paid_) {
-            if (e.at > written && e.ledgerLoads == ledgerLoads && e.line.count(slot)) out.push_back(id);
+            if (Before(slot, ledgerLoads, e)) out.push_back(id);
         }
         return out;
     }
@@ -261,10 +326,16 @@ private:
         uint32_t ledgerLoads = 0;
         std::set<std::string> line;  // the saves of that running game
     };
+    // `slot` was last written before payment `e`, in the same game, and the items of it are still there.
+    bool Before(const std::string& slot, uint32_t ledgerLoads, const Entry& e) const {
+        const auto w = written_.find(slot);
+        return e.at > (w == written_.end() ? 0 : w->second) && e.ledgerLoads == ledgerLoads && e.line.count(slot) != 0;
+    }
     uint64_t at_ = 0;  // the order of writes and payments, not a time
     std::set<std::string> line_;
     std::map<std::string, uint64_t> written_;
     std::map<uint64_t, Entry> paid_;
+    std::vector<std::pair<int, Entry>> food_;
 };
 
 // --- The War page's Collect -------------------------------------------------------------------------------
@@ -276,6 +347,8 @@ struct CollectView {
     std::string line;               // the page's line
     const char* refused = nullptr;  // why not now (nullptr: it may be collected here)
     Cost waiting;
+    int food = 0;                   // the Food in it
+    bool here = false;              // the onryō is at it (Collect's reach): it can be fed too
 };
 
 // The village Collect is about: the one the onryō is at, else the nearest (one that is off only when no
@@ -283,6 +356,9 @@ struct CollectView {
 // when it cannot be had here, what to do about it (of several materials only how many items there, so
 // the line fits left of the map):
 //   "Azamo: 34 Supplies waiting"   "Ride to Azamo, 1.2 km north: 34 Supplies"   "Defend Azamo first: 34 Supplies"
+// Longer than this and "here" counts them too: "Komatsu: 161 items, 9 Food waiting, full".
+inline constexpr size_t kLineChars = 50;
+inline constexpr size_t kRideChars = 56;  // "Ride to Komatsu Forge, north-east: 161 items, 9 Food"
 inline CollectView ViewOf(const std::vector<Lot>& lots, bool known, float x, float y, float plunder,
                           const Tuning& t = Tuning{}) {
     CollectView v;
@@ -303,30 +379,39 @@ inline CollectView ViewOf(const std::vector<Lot>& lots, bool known, float x, flo
     v.id = best->id;
     v.name = best->name;
     v.waiting = Waiting(best->stockMs, best->plan, plunder, t);
+    v.food = best->plan.on ? WaitingFood(best->stockMs, best->plan.trade, plunder, t) : 0;
+    v.here = bestM <= t.collectM;
     v.refused = CollectRefusal(best->phase, best->stockMs, best->plan, bestM, t);
-    const std::string items = v.waiting.Empty() ? std::string("nothing yet") : forge::CostText(v.waiting);
+    int kinds = v.food > 0, count = 0;
+    for (const int n : v.waiting.n) {
+        kinds += n > 0;
+        count += n;
+    }
+    // Food is named whenever there is some: it is what a hungry village is ridden to for.
+    const std::string counted = std::to_string(count) + " items" + (v.food > 0 ? ", " + std::to_string(v.food) + " Food" : "");
+    const std::string items = v.waiting.Empty() && v.food <= 0 ? std::string("nothing yet") : GoodsText(v.waiting, v.food);
     if (!best->plan.on) {
         v.line = v.name + ": trades nothing now";
     } else if (best->phase == Phase::UnderThreat) {
         v.line = "Defend " + v.name + " first: " + items;
+        if (v.line.size() > kLineChars) v.line = "Defend " + v.name + " first: " + counted;
     } else if (!(bestM <= t.collectM)) {
-        v.line = "Ride to " + v.name;
+        const std::string ride = "Ride to " + v.name, what = ": " + (kinds > 1 ? counted : items);
+        v.line = ride + what;
         if (known) {
             const float from[3] = {x, y, 0.0f}, to[3] = {best->x, best->y, 0.0f};
             char b[48];
             if (bestM >= 1000.0f) std::snprintf(b, sizeof(b), ", %.1f km %s", bestM / 1000.0f, raids::Bearing(from, to));
             else std::snprintf(b, sizeof(b), ", %.0f m %s", bestM, raids::Bearing(from, to));
-            v.line += b;
+            v.line = ride + b + what;
+            // Too long with both: the way there, not how far (the map beside it shows that).
+            if (v.line.size() > kRideChars) v.line = ride + ", " + raids::Bearing(from, to) + what;
         }
-        int kinds = 0, count = 0;
-        for (const int n : v.waiting.n) {
-            kinds += n > 0;
-            count += n;
-        }
-        v.line += ": " + (kinds > 1 ? std::to_string(count) + " items" : items);
     } else {
-        v.line = v.name + ": " + (v.waiting.Empty() ? std::string("nothing") : items) + " waiting";
-        if (best->full) v.line += ", full";
+        const bool none = v.waiting.Empty() && v.food <= 0;
+        const std::string end = std::string(" waiting") + (best->full ? ", full" : "");
+        v.line = v.name + ": " + (none ? std::string("nothing") : items) + end;
+        if (v.line.size() > kLineChars) v.line = v.name + ": " + counted + end;
     }
     return v;
 }

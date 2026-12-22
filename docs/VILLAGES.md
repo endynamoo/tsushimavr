@@ -62,7 +62,9 @@ logged and ignored, so an old mod reading a new file never breaks.
 - **name**: only for people reading the file; the mod uses the game's own name at run time.
 - **region**: `izuhara`, `toyotama`, `kamiagata`. Overrides the position-based region (KiLevel borders), so a
   village near a border can be placed on purpose.
-- **trade**: one of the economy's nine (`rice bamboo weavers mine forge tannery silk mint timber`). Any trade
+- **trade**: one of the economy's nine (`rice bamboo weavers mine forge tannery silk mint timber`). **Rice is what
+  makes Food** (12 an hour against 2 from the others), which hires fighters and keeps villages fed
+  ([MORALE.md](MORALE.md)), so rice should not all sit in one corner of the map. Any trade
   in any region is allowed; the editor warns when a trade sits outside its usual region.
 - **roles**: any of `headman recruiter smith trader`, in any village, game vendor or not (the owner,
   2026-12-21: "we want to be able to place vendors wherever we want"). Where each one stands is a `vendor`

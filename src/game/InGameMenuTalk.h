@@ -9,6 +9,8 @@
 //   the lines     a plain fact or two with a picture each: what is carried, the nearest held place,
 //                 why an answer is greyed
 //   the grid      what changes hands, a picture each: "+34" waiting, "-60" for a hire, the shelf
+//   the needs     under the answers at the headman and the recruiter: how the village is, in one word,
+//                 and food, water, shelter and supplies, a picture and a word each (Morale.h)
 //   the rows      the answers, in the right column; Leave is the button at the foot (and B), always
 //                 in the same place, so a raid never moves it
 //
@@ -123,7 +125,7 @@ inline std::string SubSays(const Facts& f) {
         return "With you: " + std::to_string(f.party) + " of " + std::to_string(f.partyMost);
     }
     if (!f.plan.on) return "Nothing is made here now";
-    if (f.role == Role::Headman && !f.perHour.Empty()) return forge::CostText(f.perHour) + " an hour";
+    if (f.role == Role::Headman && !f.perHour.Empty()) return economy::GoodsText(f.perHour, f.foodPerHour) + " an hour";
     return std::string("The village makes ") + GoodsWord(f.plan.trade);
 }
 
@@ -167,13 +169,33 @@ inline ig::PageContent Page(const View& v, const Facts& f) {
         }
     };
 
+    const auto foodCell = [&](int n, const std::string& row, bool dim) {
+        ig::GridCell g;
+        g.icon = "food";
+        g.badge = (n > 0 ? "+" : "") + std::to_string(n);
+        g.caption = "Food";
+        g.row = row;
+        g.dim = dim;
+        c.grid.push_back(g);
+    };
+
     if (!v.got.Empty()) cells(v.got, "+", "", false);
+    if (v.gotFood) foodCell(v.gotFood, "", false);
+    // Why an answer is greyed: once, for the first that is.
+    std::string greyed;
+    for (const Answer& a : v.answers) {
+        if (!a.enabled && !a.why.empty() && greyed.empty()) greyed = a.label + ": " + a.why;
+    }
     switch (v.node) {
         case Node::Root:
             if (f.role == Role::Headman && f.plan.on) {
-                if (f.full) line("satchel", "The store is full: work has stopped");
-                else if (f.minutesToFull >= 0) line("satchel", "Full in " + TimeSays(f.minutesToFull) + " of play");
+                // (One line over the pictures is all there is room for: a greyed answer's reason goes first.)
+                if (greyed.empty() || f.waiting.Empty()) {
+                    if (f.full) line("satchel", "The store is full: work has stopped");
+                    else if (f.minutesToFull >= 0) line("satchel", "Full in " + TimeSays(f.minutesToFull) + " of play");
+                }
                 cells(f.waiting, "+", "collect", false);
+                if (f.waitingFood > 0) foodCell(f.waitingFood, "collect", false);
             }
             break;
         case Node::News:
@@ -182,6 +204,7 @@ inline ig::PageContent Page(const View& v, const Facts& f) {
             if (f.heldNear == 0) line("win", "No held place near enough to raid here");
             if (f.raids > 0) line("mark", "Raids beaten here: " + std::to_string(f.raids));
             break;
+        case Node::Fed: line("food", "You carry " + std::to_string(f.food) + " Food"); break;
         case Node::Marked:
             line("map", "Marked on your map");
             if (f.role == Role::Recruiter) line("spar", ShortName(f.trial));
@@ -205,8 +228,8 @@ inline ig::PageContent Page(const View& v, const Facts& f) {
     // The recruiter's price, wherever Hire is an answer.
     for (const Answer& a : v.answers) {
         if (a.request.ask != Ask::Hire) continue;
-        if (a.enabled) line("satchel", "You carry " + Carried(f, a.request.pay));  // greyed: `why` says what is short
-        if (c.grid.empty()) cells(a.request.pay, "-", "hire", true);
+        if (a.enabled) line("food", "You carry " + std::to_string(f.food) + " Food");  // greyed: `why` says what is short
+        if (c.grid.empty()) foodCell(-a.request.food, "hire", f.food < a.request.food);
     }
     if (f.role == Role::Smith && v.node == Node::Root) {
         Cost shown;
@@ -233,13 +256,20 @@ inline ig::PageContent Page(const View& v, const Facts& f) {
                  !a.enabled);
         }
     }
-    // Why an answer is greyed: once, for the first that is.
-    for (const Answer& a : v.answers) {
-        if (a.enabled || a.why.empty()) continue;
-        line("tips", a.label + ": " + a.why);
-        break;
-    }
+    if (!greyed.empty()) line("tips", greyed);
     if (!v.note.empty()) line("tips", v.note);
+
+    // How they are, where they are spoken of: the headman's village, the recruiter's fighters.
+    const bool war = v.node == Node::Raid || v.node == Node::Lost || v.node == Node::Shut;
+    if (f.folk && f.plan.on && !war && (f.role == Role::Headman || f.role == Role::Recruiter)) {
+        c.sideTitle = morale::MoodName(f.mood);
+        for (int i = 0; i < morale::kNeeds; ++i) {
+            const morale::Need need = static_cast<morale::Need>(i);
+            const morale::State state = f.needs[need];
+            c.sideNotes.push_back({morale::NeedPicture(need), std::string(morale::NeedName(need)) + ": " + morale::NeedWord(f.needs, need),
+                                   state == morale::State::Met ? 0 : state == morale::State::Short ? 1 : 2});
+        }
+    }
 
     for (const Answer& a : v.answers) {
         if (a.next == Node::End && a.request.ask == Ask::None) continue;  // Leave: the foot's button

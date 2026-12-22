@@ -100,6 +100,8 @@ verdict, already live). That is the "don't die" pressure.
 
 ### 1.3 What you earn, and where it goes
 
+(2026-12-22: villages and camps also give **Food**, which hires fighters and feeds villages: [MORALE.md](MORALE.md).)
+
 ```
 clear a camp ──► the camp's loot (gear at the place's Ki) + a supplies cache
       │
@@ -333,8 +335,9 @@ economy uses the game's names, so the HUD and the Materials page show them with 
 
 | Resource | Kind | Used for |
 |---|---|---|
-| **Supplies** | 42 | Every cost: upgrades, rerolls, straw-men |
-| Bamboo | 19 | pouches, straw-men's gear |
+| **Supplies** | 42 | Every cost at the smith and the trader: upgrades, rerolls, materials |
+| **Food** | none: the mod's own | hiring straw-men, feeding villages (the owner, 2026-12-22; [MORALE.md](MORALE.md)) |
+| Bamboo | 19 | pouches |
 | Ore / Steel | 22 / 31 | katana and taken-weapon upgrades |
 | Cloth / Linen / Leather / Silk | 27 / 37 / 38 / 39 | armour upgrades (Silk at Epic+) |
 | Yew / Wax tree wood | 40 / 41 | (bow later) |
@@ -351,20 +354,22 @@ A pure `Economy.h`. Each freed village (the book's Town and MajorHub kinds, 14 o
 
 | Region | Trades (one per village) |
 |---|---|
-| Izuhara | rice (Supplies), bamboo (Bamboo + Supplies), weavers (Cloth + Linen) |
+| Izuhara | rice (Food + Supplies), bamboo (Bamboo + Supplies), weavers (Cloth + Linen) |
 | Toyotama | mine (Ore), forge (Steel + Ore), tannery (Leather) |
 | Kamiagata | silk (Silk), mint (Silver + Gold), timber (Yew + Wax tree) |
 
 - **Rate per hour of play** [guess]: Supplies 30 + the trade's material x 6, scaled by:
   - the phase (Freed x0.5, Restored x1.0, Thriving x1.5, Under threat x0, Retaken: none);
   - Plunder;
-  - +25% per freed fortress in its region.
+  - +25% per freed fortress in its region;
+  - how its people are: +5% Steady, +15% Loyal ([MORALE.md](MORALE.md)).
+- **Food** [guess]: 12 an hour from rice, 2 from every other trade, scaled the same.
 - **Stock:** it accrues in the book (`stockMs`, 2.4) up to **3 hours' worth**, so idle farming has
   a ceiling. A Retaken village **loses its stock**: that is the enemy's control phase made real.
 - **Collect it** at the village from the headman (section 6), or from the War page while within
   150 m of the village. Being at the village is the point: you ride a circuit of your villages,
   and that ride is where the world's events meet you.
-- **Camp caches:** each freed camp also pays a one-off Supplies cache (20 x (fort + 1)), x2 when Unseen.
+- **Camp caches:** each freed camp also pays a one-off cache, Supplies 20 x (fort + 1) and Food 6 x (fort + 1), x2 when Unseen.
 
 **Farming loops:**
 1. The **village circuit**: collect, then hit the smith.
@@ -400,6 +405,9 @@ A pure `Economy.h`. Each freed village (the book's Town and MajorHub kinds, 14 o
 - **Reloads:** the book goes back with the save, the ledger does not when the save has no gear file. A
   payment made after the save that is read is remembered for the session (`PaidMemory`), and that village
   starts empty instead of paying the same stock again.
+- **Food and the people** (`Morale.h`, [MORALE.md](MORALE.md)): each village has one morale, from food, water, shelter
+  and supplies. A line on the War page says how they are, and **Feed** gives them Food while you are there. Both are
+  kept beside the book (`<slot>.folk`), so a load takes them back together.
 - **The chapter** is kept beside each of the book's files (`<slot>.campaign`) and only moves forward. The caps
   are not approved: the smith's cap stays 120.
 
@@ -413,8 +421,8 @@ No NPCs are spawned for this. The roles ride the **game's own places and people*
 
 | Role | Where | Opens when | Offers |
 |---|---|---|---|
-| **Headman** | the village's centre (the Town or MajorHub location point) | Freed | Collect the stock; the village's phase and production; **news**: which held places nearby feed raids here (the threat, 2.2); "orders": mark a nearby camp on the War page |
-| **Recruiter** | the same centre, Restored or better | Restored | Hire straw-men (section 7); after a region's fortress falls, the **Legends trial** |
+| **Headman** | the village's centre (the Town or MajorHub location point) | Freed | Collect the stock; **Feed** the village; how its people are; the village's phase and production; **news**: which held places nearby feed raids here (the threat, 2.2); "orders": mark a nearby camp on the War page |
+| **Recruiter** | the same centre, Restored or better | Restored | Hire straw-men for Food (section 7); after a region's fortress falls, the **Legends trial** |
 | **Smith** | the game's Swordsmith location (HERODESTK 15) and Tailor (16) | Thriving (`m_am_<town>_shops` Available, which brings the game's own merchant back) | Upgrade, Reroll, Salvage (4.6) |
 | **Trader** | the GeneralStore location (18) | Thriving | Buy materials with Supplies; swap materials 3:1 within a tier |
 
@@ -450,7 +458,7 @@ No NPCs are spawned for this. The roles ride the **game's own places and people*
 | | Straw-men | Legends |
 |---|---|---|
 | Who | ronin and peasant fighters, from the region's friendly rosters | named champions (the owner's "strong ninjas") |
-| How | hired at the recruiter: Supplies 60 + Bamboo 2 each [guess] | won by a **trial** at a liberated region's fortress: a duel with a champion at the region's top Ki band, or a stronghold cleared Unseen. Then recruited for Silver |
+| How | hired at the recruiter for **Food**, 12 to 6 each by the village's morale, which also sets how many will come (1 to 4) and how well they hold [guess] ([MORALE.md](MORALE.md)) | won by a **trial** at a liberated region's fortress: a duel with a champion at the region's top Ki band, or a stronghold cleared Unseen. Then recruited for Silver |
 | Strength | the donor's own archetype (normal/brute) | an elite archetype (`EliteBoss.h` ranks) with elite health (`HitsToKill.h` Elite) |
 | Death | lost | wounded: back at the home village after 10 min of play |
 | Most in the party | 4 | 2 (+1 per Command perk, at most +2) |
