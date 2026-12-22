@@ -16,6 +16,11 @@ namespace tsv::kilevel {
 // (JinBuffsGame.h SetLethalGuard): it changes nothing while the word is off.
 void ReadSwitch(const std::wstring& dir);
 bool On();
+// ki_levels.txt as last read (the defaults without it, or while it is off): the regions' borders, for
+// the parts that sort places by region whether or not the levels are on (the economy, the campaign).
+// Any thread.
+struct Config;
+Config ConfigNow();
 
 // The game's thread, each image of the main view (CameraProbe.cpp MeasureGadgets): the enemies
 // met (their levels, logged once each), the onryō's level, the perfect parries' and dodges'

@@ -153,14 +153,46 @@ std::wstring Folder(const std::wstring& dir) {
     return modsave::WithSlash(dir) + modsave::kFolderName + L"\\" + id + L"\\" + kFolder + L"\\";
 }
 
-bool WriteBook(const std::wstring& path, const char* why) {
+// The parts beside the book (WatchBook): added at the start, then only read (the control thread).
+constexpr size_t kMostWatchers = 8;
+std::vector<BookWatcher> g_watchers;
+
+// The book at <folder><stem>.txt, and its watchers' files beside it. `slot`: the game's slot it goes
+// with (empty for the current book).
+bool WriteBook(const std::wstring& folder, const std::wstring& stem, const std::string& slot, const char* why) {
+    if (!slot.empty()) {
+        for (const BookWatcher& w : g_watchers) {
+            if (w.writing) w.writing(slot);
+        }
+    }
+    const std::wstring path = folder + stem + L".txt";
     std::string err;
     const std::string text = Global().Save();
     if (!equipment::WriteAtomic(std::filesystem::path(path), text, &err)) {
         Log("territory: the book could NOT be written (%s, %s): %ls", why, err.c_str(), path.c_str());
         return false;
     }
+    for (const BookWatcher& w : g_watchers) {
+        if (!w.ext || !w.save) continue;
+        const std::string beside = w.save();
+        if (beside.empty()) continue;
+        const std::wstring at = folder + stem + w.ext;
+        if (!equipment::WriteAtomic(std::filesystem::path(at), beside, &err)) {
+            Log("territory: a file beside the book could NOT be written (%s, %s): %ls", why, err.c_str(), at.c_str());
+        }
+    }
     return true;
+}
+
+// The load's book is in: its watchers, with their own files from beside it (`base`: the book's path
+// without its extension, empty when no file was looked for).
+void TellLoaded(const LoadedBook& book, const std::wstring& base) {
+    for (const BookWatcher& w : g_watchers) {
+        if (!w.loaded) continue;
+        std::string text;
+        const bool there = w.ext && !base.empty() && equipment::ReadText(std::filesystem::path(base + w.ext), &text);
+        w.loaded(book, there ? &text : nullptr);
+    }
 }
 
 // The load's book, chosen and loaded; the game thread waits for it (g_bookSeq).
@@ -176,13 +208,17 @@ void OnLoad(const std::wstring& folder, uint32_t seq) {
     g_readsAtLastLoad = feed.reads;
     lib::Source src = lib::ChooseSource(feed.hooked, readSince, g_firstLoad);
     g_firstLoad = false;
-    std::wstring file;
+    LoadedBook book;
+    book.load = seq;
+    book.source = src;
+    std::wstring base;  // the book's file without its extension
     if (src == lib::Source::SlotFile) {
-        const std::string stem = lib::SlotStem(feed.lastRead);
-        file = stem.empty() ? std::wstring() : folder + Wide(stem) + L".txt";
+        book.slot = lib::SlotStem(feed.lastRead);
+        base = book.slot.empty() ? std::wstring() : folder + Wide(book.slot);
     } else if (src == lib::Source::Current) {
-        file = folder + kCurrent + L".txt";
+        base = folder + kCurrent;
     }
+    const std::wstring file = base.empty() ? std::wstring() : base + L".txt";
     std::string text;
     bool loaded = false;
     if (!file.empty()) loaded = equipment::ReadText(std::filesystem::path(file), &text);
@@ -196,6 +232,7 @@ void OnLoad(const std::wstring& folder, uint32_t seq) {
             src == lib::Source::SlotFile ? (" (" + feed.lastRead + ")").c_str() : "",
             file.empty() ? "" : (loaded ? ", read" : ", none yet: every place occupied"), now.size(),
             lib::Tally(now).c_str(), skipped ? (", " + std::to_string(skipped) + " line(s) not understood").c_str() : "");
+        TellLoaded(book, base);
     } else {
         Log("territory: load %u: the book %s (no save was read since the last load)", seq, lib::SourceText(src));
     }
@@ -267,7 +304,7 @@ void Files(const std::wstring& dir) {
         g_handledWrites = feed.writes;
         const std::string stem = lib::SlotStem(feed.lastWritten);
         if (!stem.empty() && !Global().Snapshot().empty() &&
-            WriteBook(folder + Wide(stem) + L".txt", feed.lastWritten.c_str())) {
+            WriteBook(folder, Wide(stem), stem, feed.lastWritten.c_str())) {
             static uint64_t said = 0;
             const uint64_t now = Now();
             if (now - said > 60000) {
@@ -289,7 +326,7 @@ void Files(const std::wstring& dir) {
         due = g_debounce.Due(Now(), kQuietMs);
         if (due) g_debounce.Done();
     }
-    if (due) WriteBook(folder + kCurrent + L".txt", "current");
+    if (due) WriteBook(folder, kCurrent, std::string(), "current");
 }
 
 // --- The game thread -------------------------------------------------------------------------------
@@ -710,6 +747,21 @@ void NoteFollowerLost(uint64_t id) { PushHook(3, id, 0); }
 void ListenFalls(FallListener listener) {
     std::lock_guard lock(g_mutex);
     g_fallListeners.push_back(std::move(listener));
+}
+
+void WatchBook(const BookWatcher& watcher) {
+    if (g_watchers.size() < kMostWatchers) {
+        g_watchers.push_back(watcher);
+    } else {
+        Log("territory: a part beside the book was NOT added: %zu already", g_watchers.size());
+    }
+}
+
+bool BookReady(uint32_t* number) {
+    const uint32_t load = g_loadSeq.load(std::memory_order_acquire);
+    if (number) *number = load;
+    return load != 0 && g_jin != 0 && g_on.load(std::memory_order_relaxed) &&
+           g_bookSeq.load(std::memory_order_acquire) == load;
 }
 
 void ReadSwitch(const std::wstring& dir) {

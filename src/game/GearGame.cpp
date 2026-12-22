@@ -146,6 +146,7 @@ struct MenuAsk {
     uint32_t id = 0;
     int perk = 0;  // equipment v2: Reroll and Revalue's perk place
 };
+std::atomic<uint32_t> g_ledgerLoads{0};  // LedgerLoads
 // Equipment v2: the forge's bank (GearGame.h ForgeBank), the ledger while `read` is nullptr (g_mutex).
 ForgeBank g_bank;
 constexpr size_t kMostMenuAsks = 8;
@@ -1616,7 +1617,7 @@ void PushStats() {
         t.melee * 100.0f, t.oni * 100.0f, s.damageTaken, s.resolveGain, t.takenHit * 100.0f, t.takenLight * 100.0f);
     Log("gear: your gear's v2 stats: quiet %.0f%% (noticing x%.2f), healing +%.0f%%, parry window +%.0f%%, dodge "
         "window +%.0f%%; rolled and shown only until their parts read them: muffled %.0f%%, opening +%.1f s, swift "
-        "+%.0f s, command +%d, rally %.0f%%, plunder %.0f%%",
+        "+%.0f s, command +%d, rally %.0f%%; plunder %.0f%% (the villages' stock and the caches, economy.txt)",
         t.quiet * 100.0f, QuietScale(t), t.healing * 100.0f, t.parry * 100.0f, t.dodge * 100.0f, t.muffled * 100.0f,
         t.opening, t.swift, CommandOf(t), t.rally * 100.0f, t.plunder * 100.0f);
 }
@@ -1753,6 +1754,7 @@ void LoadForRecord(const std::string* text, bool apply, const std::string& key) 
     g_inv = std::move(inv);
     g_loaded = true;
     g_dirty = true;
+    g_ledgerLoads.fetch_add(1, std::memory_order_relaxed);
     UpdateCapacities();
     RefreshWear();
     Log("gear: the save read (key %s): its gear file is your inventory now (%d worn, %d of %d in the inventory%s)",
@@ -2121,6 +2123,28 @@ bool MenuPurse(forge::Purse* out, std::string* bank) {
     for (int m = 0; m < kMaterials; ++m) out->have[m] = g_inv.stock[m];
     return true;
 }
+
+Given GiveMaterials(const forge::Cost& items) {
+    Given out;
+    if (!g_on.load(std::memory_order_relaxed)) return out;
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded) return out;
+    out.bank = BankName();
+    out.inGameSave = g_bank.read && g_bank.inGameSave;
+    out.before = PurseNow();
+    out.ok = Give(items);
+    out.after = PurseNow();
+    if (out.ok) g_dirty = true;
+    return out;
+}
+
+float WornPlunder() {
+    if (!g_on.load(std::memory_order_relaxed)) return 0.0f;
+    std::lock_guard lock(g_mutex);
+    return g_loaded ? TotalsOf(g_inv).plunder : 0.0f;
+}
+
+uint32_t LedgerLoads() { return g_ledgerLoads.load(std::memory_order_relaxed); }
 
 void SetGearCapSource(int (*cap)()) {
     g_capSource.store(cap, std::memory_order_relaxed);

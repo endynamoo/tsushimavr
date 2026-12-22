@@ -17,6 +17,10 @@ yet.** The physical table in the hub (objects you touch) is still the goal
     red=held`). Rows: **Loadouts**, **Mark** (a zone here, zones.txt).
   - **Loadouts:** Samurai, Hunter, Ronin, Assassin (locked ones greyed, with what unlocks them; the
     worn one ticked; picking it again takes it off) and **Back** (to the map).
+  - Since 2026-12-22 the map view starts with the campaign's chapter and the nearest village of yours with what
+    it has waiting, and has a **Collect** row while a village is yours (docs/MACRO-LOOP.md 5.4). They come
+    through `AddMapLines` and `AddMapRows` (WarTableGame.h). Four rows fit: with fortress_react.txt `dev` and
+    Collect there, the test row Fortify gives way.
   - Laser + trigger, or the stick + A, as the rest of the menu; B goes back to the first page.
 - **Upgrades** from what is held now (`WarUpgrades.h`): a village held (freed, or raided and not lost
   yet) is a point, a fortress two, at most 12. Each point: 3% less damage taken, 4% more maximum

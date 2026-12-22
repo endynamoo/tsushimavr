@@ -45,6 +45,13 @@ struct You {
     float yaw = 0;
 };
 
+// A line another package puts on the map view (WarTableGame.h AddMapLines), with its picture
+// (game/MenuArt.h; "" the one its first words give).
+struct MapLine {
+    std::string text;
+    std::string icon;
+};
+
 struct TableIn {
     std::vector<tt::Place> places;
     int raidsHeld = 0;
@@ -57,11 +64,20 @@ struct TableIn {
     // Rows the other packages add to the map view (WarTableGame.h AddMapRows: the economy's Collect,
     // WP4), before Loadouts.
     std::vector<im::PageRow> extraRows;
+    // And their lines, first under the title: the campaign's chapter, then what the village near you has
+    // waiting (kExtraLines at most).
+    std::vector<MapLine> extraLines;
 };
 
 // The map view's lines: kMapLines, so its two rows sit under the map's box. The last is the
 // map's legend (kLegend).
 inline constexpr size_t kMapLines = 9;
+// With lines of other packages the page is one longer (all the panel draws, InGameMenu.h kMaxLines), so
+// the places under threat keep theirs.
+inline constexpr size_t kMapLinesMost = im::kMaxLines;
+inline constexpr size_t kExtraLines = 2;
+// The rows that fit under either (tight, two columns: InGameMenu.h RowsLayout).
+inline constexpr size_t kMapRows = 4;
 inline constexpr const char* kLegend = "N up  big=town  white=you  green=free  red=held";
 
 // The dots. The game's world is x, y the ground and z the height (Territory.h's places come
@@ -197,6 +213,11 @@ inline im::PageContent MapPage(const TableIn& in) {
     const tt::PhaseCount phases = tt::CountPhases(in.places);
     // A picture on each line (docs/VR-MENU-QUALITY.md; game/MenuArt.h): the line just added.
     const auto icon = [&](const char* name) { im::SetLineIcon(&page, page.lines.size() - 1, name); };
+    const size_t most = in.extraLines.empty() ? kMapLines : kMapLinesMost;
+    for (size_t i = 0; i < in.extraLines.size() && i < kExtraLines; ++i) {
+        page.lines.push_back(in.extraLines[i].text);
+        icon(in.extraLines[i].icon.c_str());
+    }
     page.lines.push_back(MongolLine(phases));
     icon("war");
     page.lines.push_back(YoursLine(phases));
@@ -227,7 +248,7 @@ inline im::PageContent MapPage(const TableIn& in) {
     // dug in, then villages held. Each with its phase.
     const auto add = [&](tt::State s, bool settlementsOnly, int minFort, int maxFort = 99) {
         for (const tt::Place& p : in.places) {
-            if (page.lines.size() >= kMapLines - 1) return;
+            if (page.lines.size() >= most - 1) return;
             if (p.state != s || (settlementsOnly && !Settlement(p.kind)) || p.fort < minFort || p.fort > maxFort) {
                 continue;
             }
@@ -244,7 +265,7 @@ inline im::PageContent MapPage(const TableIn& in) {
         add(tt::State::Occupied, false, level, level);
     }
     add(tt::State::Freed, true, 0);
-    while (page.lines.size() < kMapLines - 1) page.lines.push_back("");
+    while (page.lines.size() < most - 1) page.lines.push_back("");
     page.lines.push_back(kLegend);
     icon("map");
     // fortress_react.txt `dev`: its two test rows first. Two rows fit under the map's lines at full
@@ -260,6 +281,9 @@ inline im::PageContent MapPage(const TableIn& in) {
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
     if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here
+    // Five rows (the two test rows with Collect) would leave the last one off the page, and that is a
+    // player's: the test row Fortify gives way.
+    if (page.rows.size() > kMapRows && in.fortDev && page.rows.front().id == "fort:level") page.rows.erase(page.rows.begin());
     page.dots = Dots(in.places, in.you);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;

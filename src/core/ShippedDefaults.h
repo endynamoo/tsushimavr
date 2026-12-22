@@ -463,6 +463,10 @@ inline const std::vector<Default>& All() {
         // HUD and the banners body-locked (yaw only), the HUD held still in a fight, the banners
         // 1.1 m away in the menus' look.
         {L"vr_ui.txt", "on\nhud_texture old\n"},  // v0.3.4: the sharp HUD texture waits for the headset
+        // The economy (EconomyGame.h, docs/MACRO-LOOP.md 5; the owner, 2026-12-21: villages make the game's
+        // craft items): freed villages produce while you play, Collect on the War page, a raid held and a
+        // camp's fall pay at once, all into the smith's purse. It writes nothing to the game's save.
+        {L"economy.txt", "on\n"},
         // The village table (Villages.h, docs/VILLAGES.md; the owner, 2026-12-21: a player setting, hand-picked
         // trades shipped). Only the format for now: the owner picks each village's trade, roles and vendor
         // spots in the editor later, and until then every village keeps the built-in defaults.

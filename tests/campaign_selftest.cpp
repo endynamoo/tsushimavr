@@ -291,9 +291,45 @@ void TestUpdate() {
     Check("update without progress", v.chapter == 1);
 }
 
+// As CampaignGame.cpp plays it: the progress beside each save's book, an older book without one, and a
+// map only partly read.
+void TestPlay() {
+    std::vector<Place> ps = {P(1, Kind::Village, kIzuharaM, State::Freed), P(2, Kind::Fortress, kIzuharaM, State::Freed),
+                             P(3, Kind::Village, kToyotamaM), P(4, Kind::Village, kKamiagataM)};
+    // A book from before the campaign: no file beside it, the chapter worked out from what is free.
+    Progress old;
+    Check("play: an older book gives its chapter", campaign::Update(&old, ps, kCfg, false).chapter == 2);
+    // Two saves: the first has lost a village since (its chapter stays), the second is at the start.
+    const std::string first = campaign::SaveProgress(old), second = campaign::SaveProgress(Progress{});
+    std::vector<Place> lost = ps;
+    lost[0].state = State::Lost;
+    std::vector<Place> fresh = ps;
+    for (Place& p : fresh) p.state = State::Occupied;
+    Progress p;
+    Check("play: the first save's chapter kept", campaign::LoadProgress(first, &p) &&
+                                                     campaign::Update(&p, lost, kCfg, false).chapter == 2);
+    Check("play: the second save's is its own", campaign::LoadProgress(second, &p) &&
+                                                    campaign::Update(&p, fresh, kCfg, false).chapter == 1);
+    // A village of the save the game has not shown yet: the region must not look liberated without it.
+    std::vector<Place> part = ps;
+    part[2].state = State::Freed;
+    part.push_back(P(5, Kind::Other, 0.0f));  // from the save's file: no kind, no position yet
+    part.back().placed = false;
+    Check("play: a place not shown yet is seen", campaign::Unread(part) == 1 && campaign::Unread(ps) == 0);
+    Progress early;
+    Check("play: and would have moved the chapter too far", campaign::Update(&early, part, kCfg, false).chapter == 3);
+    // The smith's cap is 120 in every chapter until the owner approves the proposal.
+    for (int r = 0; r <= campaign::kRegions; ++r) {
+        Progress q;
+        q.regionsTaken = r;
+        Check("play: the cap stays 120", campaign::kCapsApproved || campaign::ShippedGearCap(q) == 120);
+    }
+}
+
 }  // namespace
 
 int main() {
+    TestPlay();
     TestCounting();
     TestTally();
     TestLiberated();

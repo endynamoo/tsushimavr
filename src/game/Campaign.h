@@ -92,6 +92,15 @@ struct Tally {
 // The region a place is in, by its position (y north, cm) and KiLevel's borders.
 inline Region RegionOfPlace(const kilevel::Config& c, const territory::Place& p) { return kilevel::RegionOf(c, p.y); }
 
+// How many places the saved book holds that the game has not shown yet this session (no position, so no
+// region): while there are any, a region may look liberated because its last held village is not known.
+template <typename Places>
+inline int Unread(const Places& places) {
+    int n = 0;
+    for (const territory::Place& p : places) n += p.placed ? 0 : 1;
+    return n;
+}
+
 // Count a region's places. Places never read from the game (placed false) have no position yet:
 // they are left out rather than dropped into whatever region the origin falls in.
 template <typename Places>

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "game/InGameMenu.h"
+#include "game/WarTable.h"
 
 namespace tsv::feature {
 class Feature;
@@ -26,6 +27,11 @@ void ReadSwitch(const std::wstring& dir);
 using MapRowsFn = std::function<std::vector<ingamemenu::PageRow>()>;
 using MapPickFn = std::function<bool(const std::string& id, std::string* status)>;
 void AddMapRows(const std::string& prefix, MapRowsFn rows, MapPickFn pick);
+
+// Lines another package adds to the map view, first under its title, in the order added (WarTable.h
+// TableIn::extraLines). Asked as the rows are: quick, no game reads.
+using MapLinesFn = std::function<std::vector<war::MapLine>()>;
+void AddMapLines(MapLinesFn lines);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md).
 feature::Feature& TableRow();

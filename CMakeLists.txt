@@ -78,6 +78,8 @@ add_library(tsushimavr SHARED
     src/game/VillagesGame.cpp
     src/game/CraftBank.cpp
     src/game/FollowerProbe.cpp
+    src/game/CampaignGame.cpp
+    src/game/EconomyGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp

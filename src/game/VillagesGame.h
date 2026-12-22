@@ -13,8 +13,7 @@ class Feature;
 // The village table, the game side (villages.txt, game/Villages.h, docs/VILLAGES.md): read at the
 // start and again whenever the file's modification time changes (checked every 2 s on the control
 // thread, never on the game's or the XR thread), so the editor's changes reach a running game.
-// It only reads and logs; nothing in play uses it yet (the economy's game side will, through
-// Current() and villages::PlanOf).
+// It only reads and logs; the economy (EconomyGame.cpp) plays by it, through Current() and PlanOf.
 namespace tsv::villages {
 
 // Control thread, twice a second (the feature table's row); the file is looked at every 2 s.
