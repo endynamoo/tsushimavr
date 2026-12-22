@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <xmmintrin.h>
 
 #include "game/Ragdoll.h"
 
@@ -75,10 +76,11 @@ struct Tuning {
     float push = 1.2f;        // kg: the blade's weight behind the push along its way
     float pushMost = 2.2f;    // m/s: the most that gives a piece
     float apart = 0.35f;      // m/s: the two sides part along the plane's normal
-    float slip = 0.45f;       // m/s: they slide past each other along the blade's way
+    float slip = 0.9f;        // m/s: they slide past each other along the blade's way
     float spinMost = 6.0f;    // rad/s
-    float lying = 0.2f;       // the share of all of it for a piece that lies on the ground
-    float topple = 0.45f;     // m/s at the cut, for the piece still on its feet
+    float lying = 0.2f;       // the share of the push, slip and spin for a piece that lies on the ground
+    float part = 0.7f;        // m/s: two that lie move apart along the ground, enough to show the cut
+    float topple = 0.35f;     // m/s at the cut, for the piece still on its feet
     float stand = 0.45f;      // s: how fast the standing piece's joints give way
     float hold = 0.10f;       // s: how fast any other piece's do
     // The bodies.
@@ -116,7 +118,7 @@ inline constexpr TuningRow kTuningRows[] = {
     {"push", &Tuning::push, 0.0f, 10.0f},          {"push_most", &Tuning::pushMost, 0.0f, 6.0f},
     {"apart", &Tuning::apart, 0.0f, 3.0f},         {"slip", &Tuning::slip, 0.0f, 3.0f},
     {"spin_most", &Tuning::spinMost, 0.0f, 20.0f}, {"lying", &Tuning::lying, 0.0f, 1.0f},
-    {"topple", &Tuning::topple, 0.0f, 3.0f},       {"stand", &Tuning::stand, 0.0f, 3.0f},
+    {"part", &Tuning::part, 0.0f, 3.0f},           {"topple", &Tuning::topple, 0.0f, 3.0f},       {"stand", &Tuning::stand, 0.0f, 3.0f},
     {"hold", &Tuning::hold, 0.0f, 3.0f},           {"gravity", &Tuning::gravity, 1.0f, 30.0f},
     {"friction", &Tuning::friction, 0.0f, 1.5f},   {"wet", &Tuning::wet, 0.0f, 1.5f},
     {"wet_for", &Tuning::wetFor, 0.0f, 10.0f},     {"max_speed", &Tuning::maxSpeed, 2.0f, 20.0f},
@@ -513,6 +515,7 @@ struct Pass {
     struct Image {
         Vec3 hilt, tip, edge;
         float t;
+        Vec3 base;  // the piece's centre then: his own fall is not the blade's speed
     };
     Image image[kMost];
     int count = 0;
@@ -541,6 +544,8 @@ public:
         float whole = 0.0f;  // that body's mass before any cut
         Vec3 centre;
         float bound = 0.0f;  // about `centre`
+        Vec3 capA, capB;     // a capsule round all of it: what is outside that is not looked at
+        float capR = 0.0f;
         uint32_t lockStroke[kBlades] = {};  // the stroke that cut it leaves its halves alone
         double lockUntil[kBlades] = {};     // real seconds
         Hull hull;
@@ -1168,9 +1173,18 @@ public:
 
         // 4. The motion, and the strokes still under way.
         float sideMass[2] = {};
+        int stance[2 * kMostCells];
+        Vec3 feet[2 * kMostCells];
         for (int i = 0; i < comps; ++i) {
             Centre(slotOf[i]);
             sideMass[SideOf(slotOf[i], o.point, n)] += piece_[slotOf[i]].mass;
+        }
+        // A side that is held by the ground does not give: the other takes the whole of the parting.
+        for (int i = 0; i < comps; ++i) {
+            Vec3 foot;
+            stance[i] = Stance(slotOf[i], &foot);
+            feet[i] = foot;
+            if (stance[i] == 1) sideMass[SideOf(slotOf[i], o.point, n)] += 1e4f;
         }
         const Vec3 along = Unit(Flatten(way, n), Perpendicular(n));
         for (int i = 0; i < comps; ++i) {
@@ -1185,7 +1199,7 @@ public:
                 face += node[k].face * node[k].area;
             }
             face = area > 0.0f ? face * (1.0f / area) : o.point;
-            Start(slot, SideOf(slot, o.point, n), sideMass, n, along, face, speed);
+            Start(slot, SideOf(slot, o.point, n), sideMass, stance[i], feet[i], n, along, face, speed);
             for (int b = 0; b < kBlades; ++b) {
                 if (b == o.blade) continue;
                 p.pass[b] = was.pass[b];
@@ -1193,6 +1207,7 @@ public:
                 for (int k = 0; k < p.pass[b].count; ++k) {
                     p.pass[b].image[k].hilt += was.centre - p.centre;
                     p.pass[b].image[k].tip += was.centre - p.centre;
+                    p.pass[b].image[k].base -= was.centre - p.centre;
                 }
             }
         }
@@ -1386,6 +1401,22 @@ private:
                 r.bound = std::fmax(r.bound, Length(c.hull.v[k]));
                 c.bound = std::fmax(c.bound, Length(c.hull.v[k] - c.centre));
             }
+            // Along its longest way.
+            int far = 0;
+            for (int k = 1; k < c.hull.verts; ++k) {
+                if (Length(c.hull.v[k] - c.centre) > Length(c.hull.v[far] - c.centre)) far = k;
+            }
+            const Vec3 way = Unit(c.hull.v[far] - c.centre);
+            float lo = 0.0f, hi = 0.0f;
+            c.capR = 0.0f;
+            for (int k = 0; k < c.hull.verts; ++k) {
+                const Vec3 d = c.hull.v[k] - c.centre;
+                lo = std::fmin(lo, Dot(d, way));
+                hi = std::fmax(hi, Dot(d, way));
+                c.capR = std::fmax(c.capR, Length(Flatten(d, way)));
+            }
+            c.capA = c.centre + way * lo;
+            c.capB = c.centre + way * hi;
         }
     }
     // One rigid out of `count` cells, from where the old ones were and how they moved.
@@ -1546,10 +1577,9 @@ private:
         return l > most ? w * (most / l) : w;
     }
     // A new piece's first motion: what it had, the blade's push, and the parting.
-    void Start(int slot, int side, const float sideMass[2], Vec3 n, Vec3 along, Vec3 face, float speed) {
+    void Start(int slot, int side, const float sideMass[2], int stance, Vec3 foot, Vec3 n, Vec3 along, Vec3 face,
+               float speed) {
         Piece& p = piece_[slot];
-        Vec3 foot;
-        const int stance = Stance(slot, &foot);
         const float both = sideMass[0] + sideMass[1], other = sideMass[1 - side];
         const float sign = side ? 1.0f : -1.0f, share = both > 0.0f ? other / both : 0.5f;
         p.standing = stance == 1;
@@ -1570,10 +1600,14 @@ private:
         if (dv > tune_.pushMost) j = j * (tune_.pushMost / dv);
         j = j * k;
         Vec3 v = j * (1.0f / p.mass);
+        // The lighter side (or the one the ground does not hold) goes the blade's way, the other against it.
+        const bool leads = side ? sideMass[1] <= sideMass[0] : sideMass[0] < sideMass[1];
+        v += along * ((leads ? 1.0f : -1.0f) * tune_.slip * share * k);
         v += n * (sign * tune_.apart * share * k);
-        v += along * (sign * tune_.slip * share * k);
-        // Nothing is pushed into the ground it lies on.
-        if (stance == 2 && v.z < 0.0f) v.z = 0.0f;
+        if (stance == 2) {
+            v += V3(n.x, n.y, 0.0f) * (sign * tune_.part * share);
+            if (v.z < 0.0f) v.z = 0.0f;  // nothing is pushed into the ground it lies on
+        }
         GiveRigid(slot, v, TurnFrom(slot, face, j, tune_.spinMost) * k, p.centre);
     }
 
@@ -1863,6 +1897,11 @@ private:
 
     // A piece deep in the ground (it was raised under it, a step's edge) is lifted out as it is, at
     // `pushOut` at most, and gets no speed from it: nothing is ever thrown by the ground.
+    bool High(const Rigid& r, float reach) const {  // well above the ground (and any step beside it)
+        float g;
+        Vec3 up;
+        return !ground_.At(r.x.x, r.x.y, &g, &up) || (r.x.z - g) * up.z > r.bound + reach + 0.3f;
+    }
     void Lift(float dt) {
         for (int s = 0; s < kMostPieces; ++s) {
             if (!piece_[s].used || piece_[s].asleep) continue;
@@ -1870,6 +1909,7 @@ private:
             for (const Cell& c : cell_) {
                 if (!c.used || c.piece != s) continue;
                 const Rigid& r = rigid_[c.rigid];
+                if (High(r, 0.0f)) continue;
                 for (int k = 0; k < c.hull.verts; ++k) {
                     const Vec3 p = r.x + Rotate(r.q, c.hull.v[k]);
                     float g;
@@ -1891,6 +1931,7 @@ private:
             const Rigid& r = rigid_[i];
             if (!Moves(r)) continue;
             const float reach = 0.03f + (Length(r.v) + tune_.gravity * dt) * dt + Length(r.w) * r.bound * dt;
+            if (High(r, reach)) continue;
             constexpr int kMost = 8;
             float depth[kMost];
             Vec3 point[kMost];
@@ -1945,6 +1986,15 @@ private:
         const Vec3 dc = ca - cb;
         const float reach = a.bound + b.bound + margin;
         if (Dot(dc, dc) > reach * reach) return false;
+        {
+            const Vec3 a0 = ra.x + Rotate(ra.q, a.capA), a1 = ra.x + Rotate(ra.q, a.capB);
+            const Vec3 b0 = rb.x + Rotate(rb.q, b.capA), b1 = rb.x + Rotate(rb.q, b.capB);
+            float s, t;
+            ragdoll::ClosestSegments(a0, a1, b0, b1, &s, &t);
+            const Vec3 d = a0 + (a1 - a0) * s - b0 - (b1 - b0) * t;
+            const float r = a.capR + b.capR + margin;
+            if (Dot(d, d) > r * r) return false;
+        }
         float best = -1e9f;
         for (int way = 0; way < 2; ++way) {
             const Cell& f = way ? b : a;
@@ -1953,12 +2003,26 @@ private:
             const Rigid& ro = way ? ra : rb;
             const Quat q = Conj(rf.q) * ro.q;
             const Vec3 t = Unrotate(rf.q, ro.x - rf.x);
-            Vec3 p[Hull::kVerts];
-            for (int k = 0; k < o.hull.verts; ++k) p[k] = t + Rotate(q, o.hull.v[k]);
+            // Every face against every point: four points at a time (this is most of a crowded image).
+            alignas(16) float x[Hull::kVerts], y[Hull::kVerts], z[Hull::kVerts];
+            const int points = o.hull.verts, padded = (points + 3) & ~3;
+            for (int k = 0; k < padded; ++k) {
+                const Vec3 p = t + Rotate(q, o.hull.v[k < points ? k : points - 1]);
+                x[k] = p.x;
+                y[k] = p.y;
+                z[k] = p.z;
+            }
             for (int k = 0; k < f.hull.faces; ++k) {
-                float low = 1e9f;
-                for (int e = 0; e < o.hull.verts; ++e) low = std::fmin(low, Dot(f.hull.normal[k], p[e]));
-                low -= f.hull.d[k];
+                const Vec3 n = f.hull.normal[k];
+                const __m128 nx = _mm_set1_ps(n.x), ny = _mm_set1_ps(n.y), nz = _mm_set1_ps(n.z);
+                __m128 least = _mm_set1_ps(1e9f);
+                for (int e = 0; e < padded; e += 4) {
+                    const __m128 d = _mm_add_ps(_mm_add_ps(_mm_mul_ps(nx, _mm_load_ps(x + e)), _mm_mul_ps(ny, _mm_load_ps(y + e))),
+                                                _mm_mul_ps(nz, _mm_load_ps(z + e)));
+                    least = _mm_min_ps(least, d);
+                }
+                least = _mm_min_ps(least, _mm_movehl_ps(least, least));
+                float low = _mm_cvtss_f32(_mm_min_ss(least, _mm_shuffle_ps(least, least, 1))) - f.hull.d[k];
                 if (low > margin) return false;
                 if (low > best + (way ? 0.001f : 0.0f)) {
                     best = low;
@@ -2032,9 +2096,7 @@ private:
         m->n = picks;
         return picks > 0;
     }
-    void Touches(int ca, int cb, float margin, float slack) {
-        Manifold m;
-        if (!Meet(cell_[ca], cell_[cb], margin, &m)) return;
+    void Touches(int ca, int cb, const Manifold& m, float slack) {
         const Cell& f = m.swap ? cell_[cb] : cell_[ca];
         const Cell& o = m.swap ? cell_[ca] : cell_[cb];
         const bool cutFace = (f.hull.cut >> m.face) & 1ull;
@@ -2060,7 +2122,7 @@ private:
             const bool met = Meet(cell_[s.a], cell_[s.b], 0.02f, &m);
             const float deep = met && m.gap < 0.0f ? -m.gap : 0.0f;
             if (deep < s.slack) s.slack = deep;
-            if (met) Touches(s.a, s.b, 0.02f, s.slack);
+            if (met) Touches(s.a, s.b, m, s.slack);
         }
         // Piece against piece.
         int first[kMostPieces + 1] = {}, list[kMostCells], at = 0;
@@ -2078,7 +2140,10 @@ private:
                 if (Length(piece_[i].centre - piece_[j].centre) > piece_[i].bound + piece_[j].bound + margin) continue;
                 const int before = touches_;
                 for (int a = first[i]; a < first[i + 1]; ++a) {
-                    for (int b = first[j]; b < first[j + 1]; ++b) Touches(list[a], list[b], margin, 0.0f);
+                    for (int b = first[j]; b < first[j + 1]; ++b) {
+                        Manifold m;
+                        if (Meet(cell_[list[a]], cell_[list[b]], margin, &m)) Touches(list[a], list[b], m, 0.0f);
+                    }
                 }
                 if (touches_ == before) continue;
                 // A sleeper wakes when what it touches moves in earnest or has moved away under it.
@@ -2347,8 +2412,8 @@ private:
             const float travel = std::fmax(Length(to.tip - from.tip), Length(to.hilt - from.hilt));
             const bool near = body->Near(s, to.hilt, to.tip, travel);
             if (!near && !pass.on) continue;
-            Pass::Image a{from.hilt - p.centre, from.tip - p.centre, from.edge, 0.0f};
-            Pass::Image b{to.hilt - p.centre, to.tip - p.centre, to.edge, static_cast<float>(to.t - from.t)};
+            Pass::Image a{from.hilt - p.centre, from.tip - p.centre, from.edge, 0.0f, p.centre};
+            Pass::Image b{to.hilt - p.centre, to.tip - p.centre, to.edge, static_cast<float>(to.t - from.t), p.centre};
             bool met = false;
             if (near) {
                 const int looks = LooksOf(a, b);
@@ -2449,7 +2514,7 @@ private:
                 sum += w;
                 mid += (hm + (tm - hm) * s) * w;
                 way += move * chord;
-                path += Length(move) * chord;
+                path += Length(move + Flatten((b.base - a.base) * u, steel)) * chord;
                 weight += dt * chord;
                 along += chord;
                 if (Length(a.edge) > 0.5f) {
