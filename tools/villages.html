@@ -1,0 +1,2172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No server and nothing from the network: the policy below lets the page load only itself (and, with
+     ?test, the shared cases beside it). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self' file:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 7l7-5 7 5v8H1z' fill='%23257de0'/%3E%3C/svg%3E">
+<title>Village editor</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f4f3f0; --surface: #ffffff; --sunk: #faf9f7; --line: #dedbd4; --line-strong: #8a867d;
+  --ink: #1c1b19; --ink-2: #5a5750; --accent: #1b64be; --accent-ink: #ffffff; --accent-wash: #e6effb;
+  --note: #fff4d6; --note-line: #d9a400; --bad: #b42425; --bad-wash: #fbeaea; --add: #e3f4e5; --add-ink: #0b5c18;
+  --held: #a5a29b; --dug1: #87847d; --dug2: #66635d; --dug3: #3f3d39; --fight: #f47230;
+  --freed: #84b9f3; --restored: #338ced; --thriving: #1b64be; --retaken: #3f3d39; --unknown: #ffffff;
+  --band-a: #f7f5f0; --band-b: #eeebe3; --on-dark: #ffffff; --on-light: #1c1b19;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --page: #141413; --surface: #1d1c1b; --sunk: #232220; --line: #3a3834; --line-strong: #8f8b82;
+  --ink: #efede8; --ink-2: #aeaaa1; --accent: #7db4f5; --accent-ink: #10151c; --accent-wash: #22303f;
+  --note: #3a2f10; --note-line: #d28e05; --bad: #ff9a97; --bad-wash: #3d1f1f; --add: #193320; --add-ink: #93d79d;
+  --held: #6f6c66; --dug1: #8f8c85; --dug2: #b3b0a8; --dug3: #dcd9d1; --fight: #e76624;
+  --freed: #2a68b8; --restored: #519ced; --thriving: #b6d5f8; --retaken: #dcd9d1; --unknown: #1d1c1b;
+  --band-a: #21201e; --band-b: #292825;
+} }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #141413; --surface: #1d1c1b; --sunk: #232220; --line: #3a3834; --line-strong: #8f8b82;
+  --ink: #efede8; --ink-2: #aeaaa1; --accent: #7db4f5; --accent-ink: #10151c; --accent-wash: #22303f;
+  --note: #3a2f10; --note-line: #d28e05; --bad: #ff9a97; --bad-wash: #3d1f1f; --add: #193320; --add-ink: #93d79d;
+  --held: #6f6c66; --dug1: #8f8c85; --dug2: #b3b0a8; --dug3: #dcd9d1; --fight: #e76624;
+  --freed: #2a68b8; --restored: #519ced; --thriving: #b6d5f8; --retaken: #dcd9d1; --unknown: #1d1c1b;
+  --band-a: #21201e; --band-b: #292825;
+}
+* { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+h2 { font-size: 18px; font-weight: 650; }
+h3 { font-size: 14px; font-weight: 650; }
+code, .mono { font: 12.5px/1.5 "Cascadia Mono", Consolas, monospace; }
+.dim { color: var(--ink-2); } .small { font-size: 13px; }
+button, select, input { font: inherit; color: inherit; }
+button, select, input[type=text], input[type=number], input[type=search] { min-height: 34px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 4px 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: var(--accent-wash); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+button.quiet { border-color: transparent; background: none; }
+button.link { border: 0; background: none; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-align: left; }
+button.link:hover { background: none; text-decoration-thickness: 2px; }
+button.danger { color: var(--bad); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
+input:invalid, input.wrong { border-color: var(--bad); }
+
+header.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+header.top .files { display: flex; flex-wrap: wrap; gap: 4px 16px; flex: 1; font-size: 13px; color: var(--ink-2); }
+header.top .files b { color: var(--ink); font-weight: 600; }
+header.top .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.unsaved { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; }
+.unsaved::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--fight); }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 20px; background: var(--note); border-bottom: 1px solid var(--note-line); }
+.note p { flex: 1 1 420px; }
+nav.tabs { display: flex; gap: 4px; padding: 14px 20px 0; }
+nav.tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; background: none; padding: 6px 14px; color: var(--ink-2); }
+nav.tabs button[aria-selected=true] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 16px; padding: 12px 20px 28px; align-items: start; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+@media (max-width: 1080px) { .work { grid-template-columns: minmax(0, 1fr); } }
+
+.bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.bar label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.bar .push { margin-left: auto; }
+.mapbox { position: relative; border-radius: 9px 9px 0 0; height: min(68vh, 720px); min-height: 400px; overflow: hidden; }
+@media (max-width: 1080px) { .mapbox { height: 460px; } }
+#map { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; }
+#map.placing { cursor: crosshair; }
+#map text { font-size: 12.5px; fill: var(--ink); paint-order: stroke; stroke: var(--halo, var(--band-a)); stroke-width: 3px; stroke-linejoin: round; }
+#map text.sub { fill: var(--ink-2); font-size: 11.5px; }
+#map text.glyph { stroke: none; font-weight: 700; font-size: 11px; text-anchor: middle; dominant-baseline: central; }
+#map text.region { fill: var(--ink-2); font-size: 13px; font-weight: 600; }
+#map .dot { stroke: var(--surface); stroke-width: 2; }
+#map .place:focus, #map .vend:focus { outline: none; }
+#map .place:focus-visible .ring, #map .vend:focus-visible .ring, #map .sel .ring { stroke: var(--accent); stroke-width: 2.5; }
+#map .ring { fill: transparent; stroke: transparent; }
+#map .place, #map .vend { cursor: pointer; }
+#map .vend.sel { cursor: move; }
+.mapkeys { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.mapkeys button { width: 36px; padding: 0; font-size: 18px; line-height: 1; }
+.placehint { position: absolute; left: 12px; top: 12px; right: 64px; background: var(--ink); color: var(--surface); border-radius: 8px; padding: 9px 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.placehint button { color: var(--ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.legend > span, .phase { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.noplace { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.noplace ul { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; padding: 0; list-style: none; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { font-weight: 600; font-size: 13px; background: var(--sunk); white-space: nowrap; }
+th button { border: 0; background: none; padding: 0; min-height: 0; font-weight: 600; white-space: nowrap; }
+th[aria-sort] button::after { content: " ↕"; color: var(--line-strong); }
+th[aria-sort=ascending] button::after { content: " ↑"; color: inherit; } th[aria-sort=descending] button::after { content: " ↓"; color: inherit; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr:hover { background: var(--sunk); }
+tr.sel { background: var(--accent-wash) !important; }
+.def { color: var(--ink-2); font-style: italic; }
+.pill { display: inline-block; border: 1px solid var(--line-strong); border-radius: 99px; padding: 0 8px; font-size: 12px; line-height: 19px; color: var(--ink-2); white-space: nowrap; }
+.warn { color: var(--ink); } .warn::before { content: "⚠ "; }
+.empty { padding: 36px 24px; max-width: 62ch; } .empty p + p, .empty h2 + p { margin-top: 10px; }
+
+.regions { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; padding: 14px; }
+.region { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; background: var(--sunk); }
+.region h3 { font-size: 16px; } .region h4 { margin: 14px 0 4px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.region ul { margin: 0; padding: 0; list-style: none; } .region li { padding: 4px 0; border-top: 1px solid var(--line); }
+.region li.missing { background: var(--note); margin: 0 -8px; padding: 4px 8px; border-radius: 4px; }
+.overall { padding: 14px 16px 0; }
+
+aside.panel { padding: 0; }
+.panel section { padding: 14px 16px; border-top: 1px solid var(--line); }
+.panel .phead { padding: 14px 16px; display: flex; gap: 10px; align-items: flex-start; }
+.panel .phead div { flex: 1; min-width: 0; }
+.field { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; margin-top: 10px; }
+.field > label, .field > .lab { font-size: 14px; }
+.field > .hint { grid-column: 2 / -1; font-size: 13px; color: var(--ink-2); }
+.field select, .field input[type=text] { width: 100%; }
+.field .reset { font-size: 13px; }
+.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.checks label, .tick { display: inline-flex; gap: 7px; align-items: center; }
+.vlist { list-style: none; margin: 8px 0 0; padding: 0; }
+.vlist > li { border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.vlist .vrow { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; text-align: left; border-radius: 8px; background: none; padding: 7px 10px; }
+.vlist li.open { border-color: var(--accent); }
+.vlist .vbody { padding: 0 12px 12px; }
+.badge { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; background: var(--ink); color: var(--surface); font-weight: 700; font-size: 12px; flex: none; }
+.three { margin-top: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .three label { font-size: 12.5px; color: var(--ink-2); } .three input { width: 100%; padding: 4px 7px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.row input[type=number] { width: 92px; }
+@media (min-width: 720px) and (max-width: 1080px) {   /* under the view there is room for two columns */
+  aside.panel:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; } .panel .phead, .panel .empty, .panel section:nth-of-type(1), .panel section:nth-of-type(4) { grid-column: 1 / -1; }
+  .panel section:nth-of-type(3) { border-left: 1px solid var(--line); }
+}
+pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+dialog { border: 1px solid var(--line-strong); border-radius: 12px; padding: 0; width: min(860px, calc(100vw - 32px)); max-height: 88vh; background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog .dbody { padding: 18px 22px; display: grid; gap: 12px; } dialog .dbody > * { min-width: 0; }
+dialog .dacts { position: sticky; bottom: 0; background: var(--surface); padding: 12px 22px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.changes { margin: 0; padding-left: 20px; } .changes li { margin: 3px 0; }
+.diff { border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 38vh; background: var(--sunk); }
+.diff div { font: 12.5px/1.6 "Cascadia Mono", Consolas, monospace; white-space: pre; padding: 0 10px; width: max-content; min-width: 100%; }
+.diff .del { background: var(--bad-wash); color: var(--bad); } .diff .ins { background: var(--add); color: var(--add-ink); } .diff .gap { color: var(--ink-2); }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 8px 14px 12px; } legend { padding: 0 6px; font-weight: 600; }
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 10px 18px; border-radius: 8px; max-width: min(640px, 90vw); z-index: 9; }
+#toast.bad { background: var(--bad); color: var(--surface); }
+#toast:empty { display: none; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Village editor</h1>
+  <div class="files" id="files"></div>
+  <div class="acts" id="acts"></div>
+</header>
+<div id="notes"></div>
+<nav class="tabs" role="tablist" aria-label="Views" id="tabs"></nav>
+<main class="work">
+  <div class="card" id="view" role="tabpanel"></div>
+  <aside class="card panel" id="panel" aria-label="The village you picked"></aside>
+</main>
+<dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="pick" multiple hidden aria-hidden="true">
+<script>
+'use strict';
+/* ===== 1. The format and the numbers =====================================================================
+   A copy of the mod's rules, kept the same by tests/data/village_cases.json (this page's ?test and
+   build\bin\village_cases_selftest.exe run the same cases). Change a rule in the C++ first, then here:
+     Villages.h        tokens, parse, villageText, vendorText, write, designOf
+     Economy.h         tradeOf, rate, capMs, accrue, msToFull, itemsOf
+     Territory.h       parseBook, phaseOf           Campaign.h  tally, isFree
+     VillagesCapture.h parseCapture                 KiLevel.h   regionOf
+   Files are held as bytes, one character per byte (0 to 255), exactly as the mod reads them: u() makes
+   them readable, b() goes back. So a file that is not UTF-8 is still written back as it was. */
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+const fromBytes = a => { let s = ''; for (let i = 0; i < a.length; i += 8192) s += String.fromCharCode(...a.subarray(i, i + 8192)); return s; };
+const toBytes = s => Uint8Array.from(s, c => c.charCodeAt(0));
+const b = s => fromBytes(enc.encode(s));
+const u = s => dec.decode(toBytes(s));
+const lower = s => s.replace(/[A-Z]/g, c => c.toLowerCase());   // ASCII only, as the mod's
+
+const ROLES = ['headman', 'recruiter', 'smith', 'trader'];
+const REGIONS = ['izuhara', 'toyotama', 'kamiagata'];
+const MATERIALS = ['Supplies', 'Bamboo', 'Ore', 'Steel', 'Cloth', 'Linen', 'Leather', 'Silk', 'Silver', 'Gold', 'Yew wood', 'Wax tree wood'];
+const TRADES = [   // Economy.h kTrades, in its order: three a region; items an hour at the base rate
+  { name: 'rice', region: 'izuhara', makes: [['Supplies', 36]] },
+  { name: 'bamboo', region: 'izuhara', makes: [['Supplies', 30], ['Bamboo', 6]] },
+  { name: 'weavers', region: 'izuhara', makes: [['Supplies', 30], ['Cloth', 3], ['Linen', 3]] },
+  { name: 'mine', region: 'toyotama', makes: [['Supplies', 30], ['Ore', 6]] },
+  { name: 'forge', region: 'toyotama', makes: [['Supplies', 30], ['Steel', 3], ['Ore', 3]] },
+  { name: 'tannery', region: 'toyotama', makes: [['Supplies', 30], ['Leather', 6]] },
+  { name: 'silk', region: 'kamiagata', makes: [['Supplies', 30], ['Silk', 6]] },
+  { name: 'mint', region: 'kamiagata', makes: [['Supplies', 30], ['Silver', 5], ['Gold', 1]] },
+  { name: 'timber', region: 'kamiagata', makes: [['Supplies', 30], ['Yew wood', 3], ['Wax tree wood', 3]] },
+];
+const tradeRow = name => TRADES.find(t => t.name === name);
+const LEAST_CAP = 1, MOST_CAP = 48, DEFAULT_CAP = 3, MOST_COORD = 1e7, MOST_WORD = 31;
+const U64 = (1n << 64n) - 1n;
+
+// --- Numbers: C's strtof and printf, to the last digit ---
+const f32 = new Float32Array(1), i32 = new Int32Array(f32.buffer), f64 = new DataView(new ArrayBuffer(8));
+function exact(v) {   // |v| as num / den, both BigInt
+  f64.setFloat64(0, Math.abs(v));
+  const bits = f64.getBigUint64(0), e = Number(bits >> 52n), m = bits & ((1n << 52n) - 1n);
+  const mant = e ? m | (1n << 52n) : m, exp = (e || 1) - 1075;
+  return exp >= 0 ? [mant << BigInt(exp), 1n] : [mant, 1n << BigInt(-exp)];
+}
+function halfEven(num, den) {
+  const q = num / den, r2 = (num % den) * 2n;
+  return r2 > den || (r2 === den && (q & 1n)) ? q + 1n : q;
+}
+// The nearest float to a decimal text. Number() rounds to a double first; when that lands exactly between
+// two floats the digits it dropped decide, so they are compared exactly.
+function decimalToFloat(s) {
+  const d = Number(s), f = Math.fround(d);
+  if (!Number.isFinite(d) || !Number.isFinite(f) || d === f) return f;
+  f32[0] = f;
+  i32[0] += (d > f) === (f >= 0) ? 1 : -1;
+  const other = f32[0], mid = (f + other) / 2;
+  if (d !== mid || !Number.isFinite(other)) return f;
+  const m = /^[+-]?(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?$/.exec(s), exp = Number(m[3] || 0) - m[2].length;
+  const digits = BigInt(m[1] + m[2]), [n, den] = exact(d);
+  const left = digits * (exp > 0 ? 10n ** BigInt(exp) : 1n) * den, right = n * (exp < 0 ? 10n ** BigInt(-exp) : 1n);
+  if (left === right) return f;
+  return (left > right) === (Math.abs(other) > Math.abs(f)) ? other : f;
+}
+// A finite number, the whole word; null when it is not one.
+function numberFrom(s) {
+  let v;
+  const hex = /^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)(?:[pP]([+-]?\d+))?$/.exec(s);
+  if (hex && (hex[2] + hex[3])) {
+    v = Math.fround(parseInt(hex[2] + hex[3], 16) * 2 ** (Number(hex[4] || 0) - 4 * hex[3].length));
+    if (hex[1] === '-') v = -v;
+  } else if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) v = decimalToFloat(s);
+  else return null;
+  return Number.isFinite(v) ? v : null;
+}
+const isNeg = v => v < 0 || Object.is(v, -0);
+function fixed(v, places) {   // printf %.*f
+  const [n, d] = exact(v);
+  let s = halfEven(n * 10n ** BigInt(places), d).toString().padStart(places + 1, '0');
+  if (places) s = s.slice(0, -places) + '.' + s.slice(-places);
+  return (isNeg(v) ? '-' : '') + s;
+}
+function general9(v) {   // printf %.9g
+  let x = Number(Math.abs(v).toExponential(8).split('e')[1]);
+  const [n, d] = exact(v), up = 8 - x;
+  let q = up >= 0 ? halfEven(n * 10n ** BigInt(up), d) : halfEven(n, d * 10n ** BigInt(-up));
+  if (q >= 10n ** 9n) { q /= 10n; ++x; }
+  let digits = q.toString(), out;
+  if (x < -4 || x >= 9) {
+    const frac = digits.slice(1).replace(/0+$/, '');
+    out = digits[0] + (frac ? '.' + frac : '') + 'e' + (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(2, '0');
+  } else {
+    if (x < 0) digits = '0'.repeat(-x) + digits;
+    const whole = Math.max(x, 0) + 1, frac = digits.slice(whole).replace(/0+$/, '');
+    out = digits.slice(0, whole) + (frac ? '.' + frac : '');
+  }
+  return (isNeg(v) ? '-' : '') + out;
+}
+function floatText(v) {   // the shortest text that reads back as the same float
+  for (let p = 0; p <= 6; ++p) { const s = fixed(v, p); if (numberFrom(s) === v) return s; }
+  return general9(v);
+}
+
+// --- Words ---
+function idFrom(w) {   // a BigInt, or null
+  let v;
+  if (w.length > 2 && /^0[xX]/.test(w)) { if (w.length > 18 || !/^0[xX][0-9a-fA-F]+$/.test(w)) return null; v = BigInt(w); }
+  else { if (!w || w.length > 20 || !/^[0-9]+$/.test(w)) return null; v = BigInt(w); }
+  return v === 0n || v > U64 ? null : v;
+}
+const idText = id => '0x' + id.toString(16).toUpperCase().padStart(16, '0');
+const nameWord = w => /^[A-Z\x80-\xff]/.test(w);
+function capWord(w) {
+  if (!/^[0-9]+[hH]$/.test(w)) return null;
+  const v = Number(w.slice(0, -1));
+  return { hours: v, ok: v >= LEAST_CAP && v <= MOST_CAP };
+}
+function rolesWord(w) {   // {roles: [names in order], ok}, or null when no part is a role
+  if (lower(w) === 'none') return { roles: [], ok: true };
+  const parts = w.split(',').map(lower), good = ROLES.filter(r => parts.includes(r));
+  return good.length ? { roles: good, ok: parts.every(p => ROLES.includes(p)) } : null;
+}
+const rolesText = r => r.length ? ROLES.filter(x => r.includes(x)).join(',') : 'none';
+
+// A line's words with their places in it: blank-separated, "quoted" is one word, # ends the line.
+function tokens(line) {
+  const out = [], n = line.length;
+  let i = 0;
+  while (i < n) {
+    const c = line[i];
+    if (c === ' ' || c === '\t' || c === '\r') { ++i; continue; }
+    if (c === '#') break;
+    if (c === '"') {
+      const close = line.indexOf('"', i + 1), end = close < 0 ? n : close, next = close < 0 ? n : close + 1;
+      out.push({ text: line.slice(i + 1, end), quoted: true, at: i, end: next });
+      i = next;
+    } else {
+      let j = i;
+      while (j < n && !' \t\r#'.includes(line[j])) ++j;
+      out.push({ text: line.slice(i, j), quoted: false, at: i, end: j });
+      i = j;
+    }
+  }
+  out.comment = i < n ? i : -1;
+  return out;
+}
+
+const Q = w => '`' + w + '`';
+const DEFAULT_KEPT = 'the default kept';
+
+function readVillage(t, tok, line) {
+  const note = (kind, what) => t.problems.push({ line, kind, what });
+  const v = { id: null, name: '', region: null, trade: null, roles: null, cap: null, on: null, line, lines: [line] };
+  v.id = tok[0].quoted ? null : idFrom(tok[0].text);
+  if (v.id === null) return note('unreadable', `no village id at its start (${Q(tok[0].text)}): the line is skipped`);
+  tok[0].field = 'id';
+  let i = 1;
+  if (i < tok.length && tok[i].quoted) { v.name = tok[i].text; tok[i++].field = 'name'; }
+  else if (i < tok.length && tok[i].text === '-') tok[i++].field = 'name';
+  else while (i < tok.length && !tok[i].quoted && nameWord(tok[i].text)) { v.name += (v.name ? ' ' : '') + tok[i].text; tok[i++].field = 'name'; }
+  const set = (k, field, word, value) => {
+    if (v[field] !== null) note('repeated', `${word} given twice: the last wins`);
+    v[field] = value;
+    k.field = field;
+  };
+  for (; i < tok.length; ++i) {
+    const k = tok[i], w = k.text, l = lower(w);
+    let c;
+    if (k.quoted) note('unknown word', `unknown word "${w}": ignored`);
+    else if (REGIONS.includes(l)) set(k, 'region', 'region', l);
+    else if (tradeRow(l)) set(k, 'trade', 'trade', l);
+    else if (l === 'on' || l === 'off') set(k, 'on', 'on/off', l === 'on');
+    else if ((c = capWord(w))) {
+      set(k, 'cap', 'cap', c.ok ? c.hours : null);
+      if (!c.ok) note('bad value', `cap ${Q(w)}: not 1h to 48h, ${DEFAULT_KEPT}`);
+    } else if ((c = rolesWord(w))) {
+      set(k, 'roles', 'roles', c.ok ? c.roles : null);
+      if (!c.ok) note('bad value', `roles ${Q(w)}: not all of headman recruiter smith trader, ${DEFAULT_KEPT}`);
+    } else note('unknown word', `unknown word ${Q(w)}: ignored`);
+  }
+  const at = t.villages.findIndex(o => o.id === v.id);
+  if (at < 0) return void t.villages.push(v);
+  note('duplicate', `village ${idText(v.id)} again (line ${t.villages[at].line}'s is replaced: the last wins)`);
+  v.lines = [...t.villages[at].lines, line];
+  t.villages[at] = v;
+}
+
+const sameSpot = (p, q) => !p === !q && (!p || (p.x === q.x && p.y === q.y && p.z === q.z));
+const sameVendor = (p, q) => p.village === q.village &&
+  (p.tag || q.tag ? p.tag === q.tag : p.role === q.role && sameSpot(p.spot, q.spot) && p.look === q.look);
+
+function wrapYaw(f) {
+  let y = f % 360;
+  if (y < 0) y = Math.fround(y + 360);
+  return y >= 360 ? 0 : y;
+}
+
+function readVendor(t, tok, line) {
+  const note = (kind, what) => t.problems.push({ line, kind, what });
+  const v = { village: null, role: null, spot: null, yaw: null, look: '', tag: '', on: null, line, lines: [line] };
+  tok[0].field = 'vendor';
+  v.village = tok.length < 2 || tok[1].quoted ? null : idFrom(tok[1].text);
+  if (v.village === null) return note('unreadable', 'a vendor with no village id: the line is skipped');
+  tok[1].field = 'village';
+  const role = tok.length < 3 || tok[2].quoted ? '' : lower(tok[2].text);
+  if (!ROLES.includes(role)) {
+    return note('unreadable', `a vendor with no role (${tok.length < 3 ? 'none' : Q(tok[2].text)}; headman recruiter smith trader): the line is skipped`);
+  }
+  v.role = role;
+  tok[2].field = 'role';
+  const at = {};
+  let badSpot = false;
+  for (const k of tok.slice(3)) {
+    const w = k.text, l = lower(w), eq = k.quoted ? -1 : w.indexOf('=');
+    if (eq < 0) {
+      if (!k.quoted && (l === 'on' || l === 'off')) {
+        if (v.on !== null) note('repeated', 'on/off given twice: the last wins');
+        v.on = l === 'on';
+        k.field = 'on';
+      } else note('unknown word', `unknown word ${Q(w)}: ignored`);
+      continue;
+    }
+    const key = lower(w.slice(0, eq)), val = w.slice(eq + 1);
+    if (key === 'x' || key === 'y' || key === 'z') {
+      const f = numberFrom(val);
+      k.field = key;
+      if (f !== null && Math.abs(f) <= MOST_COORD) at[key] = f;
+      else { badSpot = true; note('bad value', `${key} ${Q(val)}: not a number within 100 km, the spot falls back`); }
+    } else if (key === 'yaw') {
+      const f = numberFrom(val);
+      k.field = key;
+      v.yaw = f !== null && Math.abs(f) <= 36000 ? wrapYaw(f) : null;
+      if (v.yaw === null) note('bad value', `yaw ${Q(val)}: not a number of degrees, 0 kept`);
+    } else if (key === 'look' || key === 'tag') {
+      k.field = key;
+      const ok = /^[A-Za-z0-9_]+$/.test(val) && val.length <= MOST_WORD;
+      v[key] = ok ? lower(val) : '';
+      if (!ok) note('bad value', `${key} ${Q(val)}: not one word of letters, digits or _, ${key === 'look' ? "the role's own kept" : 'no tag kept'}`);
+    } else note('unknown word', `unknown word ${Q(w)}: ignored`);
+  }
+  const n = Object.keys(at).length;
+  if (n === 3 && !badSpot) v.spot = { x: at.x, y: at.y, z: at.z };
+  else if (n && !badSpot) note('bad value', "the spot needs all of x= y= z=: the vendor stands at the game's vendor or the village's centre");
+  const old = t.vendors.findIndex(o => sameVendor(o, v));
+  if (old < 0) return void t.vendors.push(v);
+  note('duplicate', `vendor ${v.tag || v.role} of ${idText(v.village)} again (line ${t.vendors[old].line}'s is replaced: the last wins)`);
+  v.lines = [...t.vendors[old].lines, line];
+  t.vendors[old] = v;
+}
+
+const BOM = '\xEF\xBB\xBF';
+// The text's lines, each with its own ending, so joining them gives back the same bytes.
+function splitLines(text) {
+  const out = [];
+  for (let at = 0; at < text.length;) {
+    const nl = text.indexOf('\n', at), end = nl < 0 ? text.length : nl;
+    const cr = nl >= 0 && end > at && text[end - 1] === '\r' ? 1 : 0;
+    out.push({ s: text.slice(at, end - cr), eol: nl < 0 ? '' : cr ? '\r\n' : '\n' });
+    at = end + 1;
+  }
+  return out;
+}
+const rawLine = l => l.eol === '\r\n' ? l.s + '\r' : l.s;   // as the mod's reader sees it, up to the \n
+function parse(text) {
+  const t = { villages: [], vendors: [], problems: [], lines: 0 };
+  for (const s of splitLines(text).map(rawLine)) {
+    ++t.lines;
+    const tok = tokens(t.lines === 1 && s.startsWith(BOM) ? s.slice(3) : s);
+    if (!tok.length) continue;
+    (!tok[0].quoted && lower(tok[0].text) === 'vendor' ? readVendor : readVillage)(t, tok, t.lines);
+  }
+  return t;
+}
+
+function nameText(name) {
+  const n = name.replace(/["\n\r]/g, '');
+  if (!n) return '-';
+  const bare = !/[#\t]|^ | $| {2}/.test(n) && n.split(' ').every(nameWord);
+  return bare ? n : `"${n}"`;
+}
+const FIELD_TEXT = {
+  region: v => v, trade: v => v, roles: rolesText, cap: v => v + 'h', on: v => v ? 'on' : 'off',
+};
+const FIELD_WIDTH = { region: 11, trade: 9, roles: 32, cap: 5, on: 0 };
+const VILLAGE_FIELDS = Object.keys(FIELD_TEXT);
+function villageText(v) {
+  let out = idText(v.id).padEnd(20) + nameText(v.name).padEnd(20);
+  for (const f of VILLAGE_FIELDS) if (v[f] !== null) out += FIELD_TEXT[f](v[f]).padEnd(FIELD_WIDTH[f]) + ' ';
+  return out.replace(/ +$/, '');
+}
+function vendorText(v) {
+  let out = `vendor  ${idText(v.village)}  ${v.role.padEnd(10)}`;
+  if (v.spot) out += `x=${floatText(v.spot.x)} y=${floatText(v.spot.y)} z=${floatText(v.spot.z)} `;
+  if (v.yaw !== null) out += `yaw=${floatText(v.yaw)} `;
+  if (v.look) out += `look=${v.look} `;
+  if (v.tag) out += `tag=${v.tag} `;
+  if (v.on !== null) out += v.on ? 'on' : 'off';
+  return out.replace(/ +$/, '');
+}
+const write = t => [...t.villages.map(villageText), ...t.vendors.map(vendorText)].map(l => l + '\n').join('');
+
+// --- Design: the file's fields, else the defaults ---
+function mix(x) {   // splitmix64's finaliser
+  x = (x + 0x9E3779B97F4A7C15n) & U64;
+  x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & U64;
+  x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & U64;
+  return x ^ (x >> 31n);
+}
+const tradeOf = (id, region) => TRADES[REGIONS.indexOf(region) * 3 + Number(mix(id) % 3n)].name;
+// `posRegion` null: the village's place is not known (no capture yet), so without a region in the file
+// its region, and a trade that would be picked from it, are not known either.
+function designOf(t, id, posRegion) {
+  const v = t.villages.find(o => o.id === id), region = (v && v.region) || posRegion;
+  return {
+    id, name: v ? v.name : '', region,
+    trade: (v && v.trade) || (region ? tradeOf(id, region) : null),
+    roles: (v && v.roles) || [], cap: (v && v.cap) || DEFAULT_CAP, on: v && v.on !== null ? v.on : true, fromFile: !!v,
+  };
+}
+
+// --- The economy, in whole milliseconds ---
+const HOUR = 3600000n, MOST_SPAN = 1000000000000n, MOST_ITEMS = 999999n;
+const PHASE_RATE = { Freed: 500n, Restored: 1000n, Thriving: 1500n };
+const least = (p, q) => p < q ? p : q;
+function rate(phase, fortresses) {   // per mille of the base
+  const p = PHASE_RATE[phase];
+  return p ? p * BigInt(1000 + 250 * Math.min(4, Math.max(0, fortresses))) / 1000n : 0n;
+}
+const capMs = (r, cap) => BigInt(cap) * HOUR * r / 1000n;
+function accrue(stock, elapsed, phase, fortresses, plan) {
+  const s = least(stock, MOST_SPAN);
+  if (!plan.on) return { stock: s, added: 0n, full: false };
+  const r = rate(phase, fortresses), cap = capMs(r, plan.cap);
+  if (!r || s >= cap) return { stock: s, added: 0n, full: !!r };
+  const add = least(least(elapsed, MOST_SPAN) * r / 1000n, cap - s);
+  return { stock: s + add, added: add, full: s + add >= cap };
+}
+function msToFull(stock, phase, fortresses, plan) {
+  const r = plan.on ? rate(phase, fortresses) : 0n, cap = capMs(r, plan.cap);
+  return !r || stock >= cap ? 0n : ((cap - stock) * 1000n + r - 1n) / r;
+}
+function plunderPermille(p) {
+  let v = Number.isNaN(p) ? 0 : Math.fround(p);
+  v = Math.min(1.25, Math.max(0, v));
+  return 1000n + BigInt(Math.trunc(Math.fround(Math.fround(v * 1000) + 0.5)));
+}
+function itemsOf(stock, trade, permille) {   // [[material, count]] in the game's order
+  const s = least(stock, MOST_SPAN), m = least(permille, 10000n), out = new Map();
+  for (const [mat, per] of tradeRow(trade).makes) {
+    out.set(mat, least((out.get(mat) || 0n) + least(s * BigInt(per) * m / (HOUR * 1000n), MOST_ITEMS), MOST_ITEMS));
+  }
+  return MATERIALS.filter(x => out.get(x) > 0n).map(x => [x, Number(out.get(x))]);
+}
+const costText = items => items.length ? items.map(([m, n]) => `${n} ${m}`).join(', ') : 'nothing';
+
+// --- The territory book ---
+const PHASES = ['Held', 'Dug in 1', 'Dug in 2', 'Dug in 3', 'Contested', 'Freed', 'Restored', 'Thriving', 'Under threat', 'Retaken'];
+function phaseOf(state, fort, restore) {
+  switch (state) {
+    case 'occupied': return fort > 0 ? 'Dug in ' + Math.min(3, fort) : 'Held';
+    case 'clearing': return 'Contested';
+    case 'freed': return restore >= 3 ? 'Thriving' : restore === 2 ? 'Restored' : 'Freed';
+    case 'raided': return 'Under threat';
+    default: return 'Retaken';
+  }
+}
+function parseBook(text) {
+  const places = new Map();
+  let skipped = 0, header = false;
+  for (const s of splitLines(text).map(rawLine)) {
+    const line = s.replace(/\r$/, '');
+    if (!line) continue;
+    if (!header) { header = true; if (line.startsWith('territory ')) continue; }
+    // As a C++ stream reads: whole numbers one after another; the first that does not read ends it.
+    let at = 0, dead = false;
+    const word = re => {
+      if (dead) return null;
+      re.lastIndex = at;
+      const m = re.exec(line);
+      if (!m) { dead = true; return null; }
+      at = re.lastIndex;
+      return m[1];
+    };
+    const whole = (lo, hi) => {
+      const w = word(/[ \t\v\f\r]*([+-]?\d+)/y);
+      if (w === null) return null;
+      let v = BigInt(w.replace('+', ''));
+      if (lo === 0n && v < 0n && v >= -U64) v = BigInt.asUintN(64, v);
+      if (v < lo || v > hi) { dead = true; return null; }
+      return v;
+    };
+    const u64 = () => whole(0n, U64), int = () => whole(-(1n << 31n), (1n << 31n) - 1n);
+    const id = u64(), state = word(/[ \t\v\f\r]*([^ \t\v\f\r]+)/y);
+    int(); int(); u64();
+    if (dead || !['occupied', 'clearing', 'freed', 'raided', 'lost'].includes(state)) { ++skipped; continue; }
+    const p = { id, state, fort: 0, restore: 0, stock: 0n, heat: 0, visit: 0n };
+    const clamp = (v, hi) => Number(v < 0n ? 0n : v > hi ? hi : v);
+    const fort = int(), restore = int();
+    int();
+    if (!dead) {
+      p.fort = clamp(fort, 3n);
+      p.restore = clamp(restore, 3n);
+      const stock = u64(), heat = whole(-(1n << 63n), (1n << 63n) - 1n), visit = u64();
+      if (!dead) { p.stock = stock; p.heat = clamp(heat, 100000n); p.visit = visit; }
+    }
+    p.phase = phaseOf(p.state, p.fort, p.restore);
+    places.set(id, p);
+  }
+  return { places, skipped };
+}
+
+// --- The capture ---
+const regionOf = (borders, yCm) => { const y = Math.fround(yCm / 100); return y < borders[0] ? 'izuhara' : y < borders[1] ? 'toyotama' : 'kamiagata'; };
+const DEFAULT_BORDERS = [-2470, 2150];
+const CAPTURE_HEADER = '# villages_capture.txt: the villages and fortresses the mod has read, for tools/villages.html\n' +
+  '# (docs/VILLAGES.md). It holds names and positions from the game: keep it on this PC, never share it.\n';
+function parseCapture(text) {
+  const c = { borders: null, places: [], vendors: [], heres: [], kept: [] };
+  splitLines(text).map(rawLine).forEach((s, n) => {
+    const row = (n === 0 && s.startsWith(BOM) ? s.slice(3) : s).replace(/\r$/, ''), tok = tokens(row);
+    if (!tok.length) { if (row && !CAPTURE_HEADER.includes(row + '\n')) c.kept.push(row); return; }
+    if (!readCaptureLine(c, tok)) c.kept.push(row);
+  });
+  return c;
+}
+function readCaptureLine(c, tok) {
+  if (tok[0].quoted) return false;
+  const w = tok[0].text;
+  const value = (from, key) => { const k = tok.slice(from).find(t => !t.quoted && t.text.startsWith(key + '=')); return k ? k.text.slice(key.length + 1) : null; };
+  const number = (from, key) => { const v = value(from, key); return v === null ? null : numberFrom(v); };
+  const whole = (from, key) => { const v = number(from, key); return v !== null && Math.abs(v) <= 1e6 && Number.isInteger(v) ? v : null; };
+  const spot = from => { const s = { x: number(from, 'x'), y: number(from, 'y'), z: number(from, 'z') }; return s.x === null || s.y === null || s.z === null ? null : s; };
+  if (w === 'borders') {
+    const p = tok.length === 3 ? [numberFrom(tok[1].text), numberFrom(tok[2].text)] : [null, null];
+    if (p[0] === null || p[1] === null || !(p[0] < p[1])) return false;
+    c.borders = p;
+    return true;
+  }
+  if (tok.length < 3) return false;
+  const id = idFrom(tok[1].text);
+  if (id === null) return false;
+  if (w === 'village' || w === 'fortress') {
+    const p = { id, fortress: w === 'fortress', name: tok[2].text, area: whole(3, 'area'), region: lower(value(3, 'region') || ''), at: spot(3), type: value(3, 'type') || '' };
+    if (!tok[2].quoted || !p.at || p.area === null || !REGIONS.includes(p.region)) return false;
+    const old = c.places.findIndex(o => o.id === id);
+    if (old < 0) c.places.push(p); else c.places[old] = p;
+    return true;
+  }
+  if (w === 'near') {
+    const v = { place: id, kind: whole(2, 'kind'), at: spot(2), dist: whole(2, 'dist') || 0, type: value(2, 'type') || '' };
+    if (v.kind === null || !v.at) return false;
+    c.vendors.push(v);
+    return true;
+  }
+  if (w === 'here') {
+    const h = { n: Number(id), at: spot(2), yaw: number(2, 'yaw'), near: idFrom(value(2, 'near') || ''), dist: 0 };
+    if (id > 1000000n || !h.at) return false;
+    if (h.near !== null) h.dist = whole(2, 'dist') || 0;
+    c.heres.push(h);
+    return true;
+  }
+  return false;
+}
+
+// --- The campaign's tally: a region is liberated when all its villages and fortresses are yours ---
+const isFree = phase => ['Freed', 'Restored', 'Thriving', 'Under threat'].includes(phase);
+function tally(capture, book, region) {
+  const t = { villages: 0, villagesFree: 0, fortresses: 0, fortressesFree: 0, retaken: 0 };
+  for (const p of capture.places) {
+    if (regionOf(capture.borders || DEFAULT_BORDERS, p.at.y) !== region || (Math.abs(p.at.x) <= 1 && Math.abs(p.at.y) <= 1)) continue;
+    const phase = (book.places.get(p.id) || { phase: 'Held' }).phase, free = isFree(phase) ? 1 : 0;
+    ++t[p.fortress ? 'fortresses' : 'villages'];
+    t[p.fortress ? 'fortressesFree' : 'villagesFree'] += free;
+    t.retaken += phase === 'Retaken' ? 1 : 0;
+  }
+  t.liberated = t.villages + t.fortresses > 0 && t.villagesFree === t.villages && t.fortressesFree === t.fortresses && !t.retaken;
+  return t;
+}
+
+/* ===== 2. Editing the file ==============================================================================
+   Only the words that change are rewritten, in the line they stand in: comments, unknown words, spacing
+   and every other line stay as they are. Each edit is read back before it is kept. */
+
+const VENDOR_KEYS = { role: '', x: 'x=', y: 'y=', z: 'z=', yaw: 'yaw=', look: 'look=', tag: 'tag=', on: '' };
+const joinLines = lines => lines.map(l => l.s + l.eol).join('');
+
+// One field's word in a line: replaced where it stands, added after the words before it, or taken out (null).
+function setWord(line, reader, order, field, word) {
+  const bom = line.startsWith(BOM) ? 3 : 0, body = line.slice(bom), tok = tokens(body);
+  reader({ villages: [], vendors: [], problems: [] }, tok, 1);
+  const mine = tok.filter(k => k.field === field), edits = [];
+  if (field === 'name' && mine.length) {
+    const next = tok[tok.indexOf(mine[mine.length - 1]) + 1];
+    if (next && !next.quoted && nameWord(next.text) && !/^["-]/.test(word)) word = `"${word}"`;
+    edits.push({ at: mine[0].at, end: mine[mine.length - 1].end, word });
+  } else if (mine.length) {
+    mine.forEach((k, i) => edits.push({ at: k.at, end: k.end, word: i === mine.length - 1 ? word : null }));
+  } else if (word !== null) {
+    let after = tok[order.indexOf('id') >= 0 ? 0 : 2];
+    for (const k of tok) if (k.field && order.indexOf(k.field) < order.indexOf(field) && k.at > after.at) after = k;
+    edits.push({ at: after.end, end: after.end, word: ' ' + word, insert: true });
+  }
+  let out = body;
+  for (const e of edits.sort((p, q) => q.at - p.at)) {
+    let end = e.end, word2 = e.word;
+    const gap = /^[ \t]*/.exec(out.slice(end))[0].length, more = end + gap < out.length;
+    if (word2 === null) { end += gap; word2 = ''; if (!more) { out = out.slice(0, e.at).replace(/[ \t]+$/, ''); continue; } }
+    else if (more && gap > 1) {   // keep the columns lined up
+      end += gap;
+      word2 = word2.padEnd(Math.max(word2.length + 1, end - e.at));
+    } else if (e.insert && more && !gap) word2 += ' ';
+    out = out.slice(0, e.at) + word2 + out.slice(end);
+  }
+  return line.slice(0, bom) + out;
+}
+
+const VILLAGE_ORDER = ['id', 'name', 'region', 'trade', 'roles', 'cap', 'on'];
+const VENDOR_ORDER = ['vendor', 'village', 'role', 'x', 'y', 'z', 'yaw', 'look', 'tag', 'on'];
+const newVillage = (id, more) => ({ id, name: '', region: null, trade: null, roles: null, cap: null, on: null, ...more });
+const newVendor = (village, role, more) => ({ village, role, spot: null, yaw: null, look: '', tag: '', on: null, ...more });
+const villageDesign = v => v ? villageText(v) : '';
+const vendorDesign = v => v ? vendorText(v) : '';
+
+function insertLine(lines, at, s) {   // `at`: the index it goes to
+  const eol = (lines.find(l => l.eol) || { eol: '\n' }).eol;
+  if (at > 0 && !lines[at - 1].eol) lines[at - 1].eol = eol;
+  lines.splice(at, 0, { s, eol });
+}
+class EditError extends Error {}
+
+const checkName = name => {
+  const n = name.replace(/[\x00-\x1f"]/g, '').trim();
+  if (n.length > 80) throw new EditError('That name is too long.');
+  return n;
+};
+
+// `changes`: any of name region trade roles cap on; null puts a field back to its default.
+function setVillage(text, id, changes) {
+  const t = parse(text), old = t.villages.find(v => v.id === id), lines = splitLines(text);
+  if ('name' in changes) changes = { ...changes, name: checkName(changes.name) };
+  if ('cap' in changes && changes.cap !== null && !(Number.isInteger(changes.cap) && changes.cap >= LEAST_CAP && changes.cap <= MOST_CAP)) {
+    throw new EditError(`The cap is a whole number of hours, ${LEAST_CAP} to ${MOST_CAP}.`);
+  }
+  const want = newVillage(id, { ...(old || {}), ...changes });
+  if (!old) {
+    const last = Math.max(0, ...t.villages.map(v => Math.max(...v.lines))), firstVendor = Math.min(Infinity, ...t.vendors.map(v => Math.min(...v.lines)));
+    insertLine(lines, last || (firstVendor < Infinity ? firstVendor - 1 : lines.length), villageText(want));
+  } else {
+    const l = lines[old.line - 1];
+    for (const f of VILLAGE_ORDER) {
+      if (f in changes) l.s = setWord(l.s, readVillage, VILLAGE_ORDER, f, f === 'name' ? nameText(want.name) : want[f] === null ? null : FIELD_TEXT[f](want[f]));
+    }
+  }
+  const out = joinLines(lines), got = parse(out);
+  if (villageDesign(got.villages.find(v => v.id === id)) !== villageDesign(want) || got.vendors.length !== t.vendors.length ||
+      got.villages.length !== t.villages.length + (old ? 0 : 1)) throw new EditError('That change can\'t be written in this file.');
+  return out;
+}
+function removeVillage(text, id) {
+  const v = parse(text).villages.find(o => o.id === id), lines = splitLines(text);
+  return v ? joinLines(lines.filter((_, i) => !v.lines.includes(i + 1))) : text;
+}
+function checkVendor(v) {
+  for (const k of ['look', 'tag']) {
+    if (v[k] && !(/^[a-z0-9_]+$/.test(v[k]) && v[k].length <= MOST_WORD)) throw new EditError(`The ${k} is one word of letters, digits or _ (31 at most).`);
+  }
+  if (v.spot && ['x', 'y', 'z'].some(k => !Number.isFinite(v.spot[k]) || Math.abs(v.spot[k]) > MOST_COORD)) throw new EditError('A place is three numbers within 100 km (10,000,000 cm).');
+  if (v.yaw !== null && !Number.isFinite(v.yaw)) throw new EditError('The facing is a number of degrees.');
+}
+const tidyVendor = v => ({
+  ...v, look: lower(v.look), tag: lower(v.tag), yaw: v.yaw === null ? null : wrapYaw(Math.fround(v.yaw)),
+  spot: v.spot && { x: Math.fround(v.spot.x), y: Math.fround(v.spot.y), z: Math.fround(v.spot.z) },
+});
+const TWIN = 'Another vendor here already has that tag, or the same role, place and look. Give this one its own tag.';
+function addVendor(text, vendor) {
+  const t = parse(text), lines = splitLines(text), v = tidyVendor(vendor);
+  checkVendor(v);
+  const lineOf = list => Math.max(0, ...list.map(o => Math.max(...o.lines)));
+  insertLine(lines, lineOf(t.vendors.filter(o => o.village === v.village)) || lineOf(t.vendors) || lines.length, vendorText(v));
+  const out = joinLines(lines);
+  if (parse(out).vendors.length !== t.vendors.length + 1) throw new EditError(TWIN);
+  return out;
+}
+// `index`: its place in parse(text).vendors. `changes`: any of role spot yaw look tag on.
+function setVendor(text, index, changes) {
+  const t = parse(text), old = t.vendors[index], lines = splitLines(text), want = tidyVendor({ ...old, ...changes });
+  checkVendor(want);
+  const l = lines[old.line - 1], words = {};
+  if ('role' in changes) words.role = want.role;
+  if ('spot' in changes) for (const k of ['x', 'y', 'z']) words[k] = want.spot && floatText(want.spot[k]);
+  if ('yaw' in changes) words.yaw = want.yaw === null ? null : floatText(want.yaw);
+  if ('look' in changes) words.look = want.look || null;
+  if ('tag' in changes) words.tag = want.tag || null;
+  if ('on' in changes) words.on = want.on === null ? null : want.on ? 'on' : 'off';
+  for (const k of VENDOR_ORDER) if (k in words) l.s = setWord(l.s, readVendor, VENDOR_ORDER, k, words[k] === null ? null : VENDOR_KEYS[k] + words[k]);
+  // An older line for this same vendor would come back as another one once this line differs: set aside.
+  for (const n of old.lines) if (n !== old.line) lines[n - 1].s = '# (replaced) ' + lines[n - 1].s;
+  const out = joinLines(lines), got = parse(out);
+  if (got.vendors.length !== t.vendors.length) throw new EditError(TWIN);
+  if (!got.vendors.some(v => v.line === old.line && vendorDesign(v) === vendorDesign(want))) throw new EditError('That change can\'t be written in this file.');
+  return out;
+}
+function removeVendor(text, index) {
+  const v = parse(text).vendors[index];
+  return joinLines(splitLines(text).filter((_, i) => !v.lines.includes(i + 1)));
+}
+function freeTag(t, village, role) {
+  const used = new Set(t.vendors.filter(v => v.village === village).map(v => v.tag));
+  for (let n = 1; ; ++n) if (!used.has(`${role}_${n}`)) return `${role}_${n}`;
+}
+
+/* ===== 3. What changed: in words, line by line, and merged with a file that changed on disk ============ */
+
+// Pairs of the same vendor in two versions of the file: by tag, then unchanged ones, then by role, then by place.
+function pairVendors(p, q) {
+  const left = p.map((v, i) => i), right = q.map((v, i) => i), pairs = [];
+  for (const same of [(v, w) => v.tag && v.tag === w.tag, (v, w) => vendorDesign(v) === vendorDesign(w), (v, w) => v.role === w.role && (!v.tag || !w.tag), (v, w) => v.spot && sameSpot(v.spot, w.spot)]) {
+    for (const i of [...left]) {
+      const j = right.find(k => p[i].village === q[k].village && same(p[i], q[k]));
+      if (j === undefined) continue;
+      pairs.push([i, j]);
+      left.splice(left.indexOf(i), 1);
+      right.splice(right.indexOf(j), 1);
+    }
+  }
+  return { pairs, removed: left, added: right };
+}
+const VENDOR_FIELDS = ['role', 'spot', 'yaw', 'look', 'tag', 'on'];
+const sameField = (f, p, q) => f === 'spot' ? sameSpot(p, q) : Array.isArray(p) && Array.isArray(q) ? rolesText(p) === rolesText(q) : p === q;
+function compare(p, q) {   // two parsed tables -> [{on: 'village'|'vendor', act: 'set'|'add'|'remove', ...}]
+  const out = [];
+  for (const id of new Set([...p.villages, ...q.villages].map(v => v.id))) {
+    const v = p.villages.find(o => o.id === id), w = q.villages.find(o => o.id === id);
+    if (!w) out.push({ on: 'village', act: 'remove', id, was: v });
+    else for (const f of ['name', ...VILLAGE_FIELDS]) {
+      const was = v ? v[f] : f === 'name' ? '' : null;
+      if (!sameField(f, was, w[f])) out.push({ on: 'village', act: 'set', id, field: f, was, now: w[f] });
+    }
+    if (!v && w && !out.some(c => c.id === id)) out.push({ on: 'village', act: 'add', id });
+  }
+  const m = pairVendors(p.vendors, q.vendors);
+  for (const [i, j] of m.pairs) for (const f of VENDOR_FIELDS) {
+    if (!sameField(f, p.vendors[i][f], q.vendors[j][f])) out.push({ on: 'vendor', act: 'set', id: p.vendors[i].village, index: i, vendor: p.vendors[i], field: f, was: p.vendors[i][f], now: q.vendors[j][f] });
+  }
+  for (const i of m.removed) out.push({ on: 'vendor', act: 'remove', id: p.vendors[i].village, index: i, vendor: p.vendors[i] });
+  for (const j of m.added) out.push({ on: 'vendor', act: 'add', id: q.vendors[j].village, vendor: q.vendors[j] });
+  return out;
+}
+
+// Our changes since `base`, made again on `theirs`. A field both changed differently is a conflict; `pick`
+// says who wins each ('mine' unless it says 'theirs').
+function merge(base, ours, theirs, pick = {}) {
+  const B = parse(base), mine = compare(B, parse(ours)), other = compare(B, parse(theirs)), conflicts = [];
+  let text = theirs;
+  const wins = (key, c, their) => {
+    conflicts.push({ key, change: c, theirs: their });
+    return pick[key] !== 'theirs';
+  };
+  const removedByThem = c => other.find(o => o.act === 'remove' && o.on === c.on && (c.on === 'village' ? o.id === c.id : o.index === c.index));
+  for (const c of mine.filter(o => o.on === 'village')) {
+    const key = `v${c.id}${c.field || c.act}`;
+    if (c.act === 'remove') {
+      if (removedByThem(c)) continue;
+      const touched = other.find(o => o.on === 'village' && o.id === c.id);
+      if (!touched || wins(key, c, touched)) text = removeVillage(text, c.id);
+    } else if (c.act === 'add') text = parse(text).villages.some(v => v.id === c.id) ? text : setVillage(text, c.id, {});
+    else {
+      const gone = removedByThem(c);
+      if (gone) {   // they took the whole line out: ours comes back whole, if ours wins
+        if (conflicts.some(o => o.key === `v${c.id}gone`) || !wins(`v${c.id}gone`, c, gone)) continue;
+        const { name, region, trade, roles, cap, on } = parse(ours).villages.find(v => v.id === c.id);
+        text = setVillage(text, c.id, { name, region, trade, roles, cap, on });
+        continue;
+      }
+      const clash = other.find(o => o.on === 'village' && o.id === c.id && o.field === c.field && !sameField(c.field, o.now, c.now));
+      if (!clash || wins(key, c, clash)) text = setVillage(text, c.id, { [c.field]: c.now });
+    }
+  }
+  // A vendor of `base` found in theirs, by the same pairing; its index in the text as it is now.
+  const T = parse(theirs), pairs = new Map(pairVendors(B.vendors, T.vendors).pairs);
+  const lineNow = new Map(T.vendors.map((v, i) => [i, vendorDesign(v)]));
+  const find = i => { const j = pairs.get(i); return j === undefined ? -1 : parse(text).vendors.findIndex(v => v.village === B.vendors[i].village && vendorDesign(v) === lineNow.get(j)); };
+  const vendorKeys = new Set(mine.filter(o => o.on === 'vendor' && o.act !== 'add').map(o => o.index));
+  for (const i of vendorKeys) {
+    const cs = mine.filter(o => o.on === 'vendor' && o.index === i), at = find(i);
+    if (cs[0].act === 'remove') {
+      if (at < 0) continue;
+      const touched = other.find(o => o.on === 'vendor' && o.index === i);
+      if (!touched || wins(`n${i}remove`, cs[0], touched)) text = removeVendor(text, at);
+      continue;
+    }
+    if (at < 0) {   // they removed what we changed: ours comes back whole, if ours wins
+      const v = cs.reduce((o, c) => ({ ...o, [c.field]: c.now }), B.vendors[i]);
+      if (wins(`n${i}gone`, cs[0], removedByThem(cs[0]))) text = addVendor(text, { ...v, tag: v.tag });
+      continue;
+    }
+    const changes = {};
+    for (const c of cs) {
+      const clash = other.find(o => o.on === 'vendor' && o.index === i && o.field === c.field && !sameField(c.field, o.now, c.now));
+      if (!clash || wins(`n${i}${c.field}`, c, clash)) changes[c.field] = c.now;
+    }
+    if (!Object.keys(changes).length) continue;
+    const j = pairs.get(i), v = parse(text).vendors[at];
+    text = setVendor(text, at, changes);
+    lineNow.set(j, vendorDesign(tidyVendor({ ...v, ...changes })));
+  }
+  for (const c of mine.filter(o => o.on === 'vendor' && o.act === 'add')) {
+    const now = parse(text);
+    if (now.vendors.some(v => v.village === c.id && vendorDesign(v) === vendorDesign(c.vendor))) continue;
+    const taken = c.vendor.tag && now.vendors.some(v => v.village === c.id && v.tag === c.vendor.tag);
+    text = addVendor(text, taken ? { ...c.vendor, tag: freeTag(now, c.id, c.vendor.role) } : c.vendor);
+  }
+  return { text, conflicts };
+}
+
+function lineDiff(p, q) {   // [[' '|'-'|'+', line]]
+  const x = splitLines(p).map(l => l.s), y = splitLines(q).map(l => l.s);
+  let from = 0, end = 0;
+  while (from < x.length && from < y.length && x[from] === y[from]) ++from;
+  while (end < x.length - from && end < y.length - from && x[x.length - 1 - end] === y[y.length - 1 - end]) ++end;
+  const xs = x.slice(from, x.length - end), ys = y.slice(from, y.length - end), out = x.slice(0, from).map(s => [' ', s]);
+  if (xs.length * ys.length > 4e6) out.push(...xs.map(s => ['-', s]), ...ys.map(s => ['+', s]));
+  else {
+    const L = Array.from({ length: xs.length + 1 }, () => new Uint32Array(ys.length + 1));
+    for (let i = xs.length - 1; i >= 0; --i) for (let j = ys.length - 1; j >= 0; --j) L[i][j] = xs[i] === ys[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    let i = 0, j = 0;
+    while (i < xs.length || j < ys.length) {
+      if (i < xs.length && j < ys.length && xs[i] === ys[j]) { out.push([' ', xs[i++]]); ++j; }
+      else if (j >= ys.length || (i < xs.length && L[i + 1][j] >= L[i][j + 1])) out.push(['-', xs[i++]]);
+      else out.push(['+', ys[j++]]);
+    }
+  }
+  return out.concat(x.slice(x.length - end).map(s => [' ', s]));
+}
+
+/* ===== 4. The page ====================================================================================== */
+
+// The sample: every name, id and place here is invented. It is read by the same code as real files.
+const SAMPLE = {
+  capture: `borders -2470 2150
+village 0xA1 "Heron Ford" area=0 region=izuhara x=-41000 y=-655000 z=900 type=Town
+village 0xA2 "Lantern Rest" area=1 region=izuhara x=62000 y=-530000 z=2400 type=MajorHub
+village 0xA3 "Ash Hollow" area=2 region=izuhara x=-88000 y=-452000 z=1100 type=Town
+village 0xA4 "Two Bridges" area=3 region=izuhara x=21000 y=-338000 z=3100 type=Town
+village 0xB1 "Quarry End" area=4 region=toyotama x=-59000 y=-152000 z=400 type=Town
+village 0xB2 "Saltgrass" area=5 region=toyotama x=83000 y=-61000 z=200 type=MajorHub
+village 0xB3 "Crow Steps" area=6 region=toyotama x=-20000 y=74000 z=3600 type=Town
+village 0xC1 "Snowmelt" area=7 region=kamiagata x=-76000 y=296000 z=5200 type=Town
+village 0xC2 "High Kiln" area=8 region=kamiagata x=54000 y=381000 z=6100 type=Town
+village 0xC3 "Last Harbour" area=9 region=kamiagata x=-12000 y=512000 z=300 type=MajorHub
+fortress 0xF1 "Fort Tidewall" area=1 region=izuhara x=118000 y=-428000 z=2000 type=Castle
+fortress 0xF2 "Fort Ember" area=6 region=toyotama x=52000 y=121000 z=4000 type=Castle
+fortress 0xF3 "Fort Whitecap" area=9 region=kamiagata x=-98000 y=446000 z=5000 type=Castle
+near 0xA2 kind=15 type=Swordsmith x=64200 y=-531500 z=2410 dist=27
+near 0xA2 kind=18 type=GeneralStore x=59800 y=-526900 z=2390 dist=38
+near 0xB2 kind=16 type=Tailor x=84900 y=-63800 z=210 dist=34
+here 1 x=-39200 y=-654100 z=905 yaw=200 near=0xA1 dist=20
+`,
+  villages: `# villages.txt, a made-up sample: nothing here is from the game
+0x00000000000000A1  Heron Ford          izuhara     rice      headman,recruiter,smith          3h    on
+0x00000000000000A2  Lantern Rest        izuhara     weavers   headman,smith,trader             6h    on   # the crossroads
+0x00000000000000A4  Two Bridges         izuhara     rice      headman                          3h    off
+0x00000000000000B1  Quarry End          toyotama    mine      headman,smith                    3h    on
+0x00000000000000B2  Saltgrass           toyotama    silk      headman,trader                   4h    on
+0x00000000000000B3  Crow Steps          forge
+0x00000000000000C3  Last Harbour        kamiagata   mint      headman,trader                   12h   on
+vendor  0x00000000000000A1  smith     x=-39800 y=-655600 z=905 yaw=140 look=smith tag=smith_east on
+vendor  0x00000000000000A1  smith     x=-43100 y=-653900 z=900 yaw=320 look=smith tag=smith_west on
+vendor  0x00000000000000A1  recruiter x=-41500 y=-657300 z=910 yaw=90 on
+vendor  0x00000000000000B2  trader    x=80500 y=-59500 z=205 yaw=315 look=merchant on
+`,
+  book: `territory 3
+161 freed 1 0 0 0 3 0 9900000 0 0
+162 freed 1 0 0 0 2 0 16200000 0 0
+163 raided 1 0 0 0 1 0 2700000 40000 0
+164 freed 1 0 0 0 2 0 3600000 0 0
+177 freed 1 0 0 0 1 0 1500000 0 0
+178 lost 1 1 0 0 0 0 0 0 0
+179 clearing 0 0 0 1 0 1 0 0 0
+193 occupied 0 0 0 1 0 1 0 0 0
+194 occupied 0 0 0 3 0 4 0 0 0
+195 occupied 0 0 0 0 0 0 0 0 0
+241 freed 1 0 0 0 0 0 0 0 0
+242 occupied 0 0 0 2 0 2 0 0 0
+`,
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const NO_BOOK = { places: new Map(), skipped: 0 };
+const NO_CAPTURE = { borders: null, places: [], vendors: [], heres: [], kept: [] };
+const cap1 = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const REGION_NAME = { izuhara: 'Izuhara', toyotama: 'Toyotama', kamiagata: 'Kamiagata' };
+const UNSAVED = 'unsaved changes';
+
+const S = {
+  sample: true,
+  text: '', base: '',          // villages.txt as edited, and as it was when opened or saved (bytes)
+  hasFile: false,              // it is on the disk
+  dir: null,                   // the game folder (File System Access); null: files chosen one by one
+  picked: null,                // the villages.txt chosen as a file, to look at again before a download
+  capture: NO_CAPTURE, captureName: '',
+  books: [], bookAt: -1, book: NO_BOOK,
+  undo: [], redo: [],
+  view: 'map', village: null, vendor: null,   // the picked village's id; the picked vendor's index in the table
+  filter: { q: '', region: '', trade: '', phase: '' }, sort: { by: 'region', down: false },
+  cam: null, placing: null, changedOnDisk: null, remembered: null,
+};
+let T = parse('');             // the table of S.text
+
+// --- What each place is now -----------------------------------------------------------------------------
+
+function places() {
+  const byId = new Map(), row = id => { if (!byId.has(id)) byId.set(id, { id, at: null, posRegion: null, gameName: '' }); return byId.get(id); };
+  for (const p of S.capture.places) if (!p.fortress) Object.assign(row(p.id), { at: p.at, posRegion: p.region, gameName: p.name, type: p.type });
+  for (const v of T.villages) row(v.id);
+  for (const v of T.vendors) row(v.village);
+  const freed = {};
+  for (const r of REGIONS) freed[r] = tally(S.capture, S.book, r).fortressesFree;
+  return [...byId.values()].map(p => {
+    const d = designOf(T, p.id, p.posRegion), k = S.book.places.get(p.id), phase = k ? k.phase : null;
+    const name = u(d.name || p.gameName) || 'Village …' + idText(p.id).slice(-6);
+    const out = { ...p, ...d, line: T.villages.find(v => v.id === p.id) || null, name, phase, stock: k ? k.stock : 0n, vendors: T.vendors.map((v, i) => ({ v, i })).filter(o => o.v.village === p.id) };
+    const spots = out.vendors.map(o => o.v.spot).filter(Boolean), mean = k => spots.reduce((s, q) => s + q[k], 0) / spots.length;
+    // With no capture, a village with placed vendors is drawn among them.
+    out.mapAt = p.at || (spots.length ? { x: mean('x'), y: mean('y'), z: mean('z') } : null);
+    if (phase && d.trade) {
+      const forts = freed[d.region] || 0;
+      out.rate = d.on ? rate(phase, forts) : 0n;
+      out.toFull = msToFull(k.stock, phase, forts, d);
+      out.full = accrue(k.stock, 0n, phase, forts, d).full;
+      out.waiting = itemsOf(k.stock, d.trade, 1000n);
+      out.forts = forts;
+    }
+    return out;
+  });
+}
+const nameOf = id => (places().find(p => p.id === id) || { name: idText(id) }).name;
+function vendorName(i) {
+  const v = T.vendors[i];
+  return v.tag || (T.vendors.filter(o => o.village === v.village && o.role === v.role).length > 1 ? `${v.role} ${T.vendors.filter((o, j) => j <= i && o.village === v.village && o.role === v.role).length}` : v.role);
+}
+const duration = ms => { const m = Number((ms + 59999n) / 60000n), h = Math.floor(m / 60); return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`; };
+const perHour = (p, scale = 1) => tradeRow(p.trade).makes.map(([m, n]) => [m, n * Number(p.rate) / 1000 * scale]);
+const makesText = trade => tradeRow(trade).makes.map(([m, n]) => `${n} ${m}`).join(', ');
+const n1 = v => String(Math.round(v * 10) / 10);
+
+const PHASE_LOOK = {   // colour by who holds it, darker or lighter by how far; a mark inside, and always the word beside it
+  Held: ['held', ''], 'Dug in 1': ['dug1', '1'], 'Dug in 2': ['dug2', '2'], 'Dug in 3': ['dug3', '3'], Contested: ['fight', '×'], 'Under threat': ['fight', '!'],
+  Freed: ['freed', ''], Restored: ['restored', '✓'], Thriving: ['thriving', '★'], Retaken: ['retaken', '↩'], unknown: ['unknown', '?'],
+};
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
+function glyphInk(look) {
+  const light = isDark() ? ['dug1', 'dug2', 'dug3', 'retaken', 'thriving', 'restored', 'fight'] : ['held', 'freed', 'fight', 'unknown', 'dug1'];
+  return light.includes(look) ? 'var(--on-light)' : 'var(--on-dark)';
+}
+function marker(phase, fortress, r) {
+  const [look, glyph] = PHASE_LOOK[phase || 'unknown'], ink = phase ? glyphInk(look) : 'var(--ink-2)', edge = phase ? '' : ' style="stroke:var(--line-strong)"';
+  return (fortress ? `<rect class="dot" x="${-r}" y="${-r}" width="${2 * r}" height="${2 * r}" rx="2" fill="var(--${look})"${edge}/>` : `<circle class="dot" r="${r}" fill="var(--${look})"${edge}/>`) +
+    (glyph ? `<text class="glyph" style="fill:${ink};font-size:${r * (glyph === '×' || glyph === '!' ? 1.6 : 1.3)}px;font-weight:700;text-anchor:middle;dominant-baseline:central">${glyph}</text>` : '');
+}
+const phaseChip = (phase, word) => `<span class="phase"><svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true">${marker(phase, false, 7.5)}</svg>${esc(word || phase || 'Not known')}</span>`;
+
+// --- Changes ---------------------------------------------------------------------------------------------
+
+const dirty = () => S.text !== S.base;
+function setText(text) { S.text = text; T = parse(text); if (S.vendor !== null && S.vendor >= T.vendors.length) S.vendor = null; }
+let lastKey = '', lastAt = 0;
+// One step for undo. The same `key` again within 1.5 s (a held arrow key) is the same step.
+function commit(text, label, key = '') {
+  if (text === S.text) return true;
+  const now = Date.now();
+  if (!key || key !== lastKey || now - lastAt > 1500) { S.undo.push({ text: S.text, label }); if (S.undo.length > 300) S.undo.shift(); }
+  lastKey = key; lastAt = now;
+  S.redo = [];
+  setText(text);
+  return true;
+}
+function attempt(fn) {
+  try { fn(); } catch (e) { if (!(e instanceof EditError)) throw e; toast(e.message, true); }
+  render();
+}
+function step(from, to) {
+  const s = from.pop();
+  if (!s) return;
+  to.push({ text: S.text, label: s.label });
+  lastKey = '';
+  const v = S.vendor === null ? null : T.vendors[S.vendor], had = v && vendorDesign(v);
+  setText(s.text);
+  if (v) { const i = T.vendors.findIndex(o => o.village === v.village && (v.tag ? o.tag === v.tag : vendorDesign(o) === had)); S.vendor = i >= 0 ? i : null; }
+  toast(`${to === S.redo ? 'Undone' : 'Done again'}: ${s.label}`);
+  render();
+}
+let toastTimer = 0;
+function toast(msg, bad = false) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = bad ? 'bad' : '';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.textContent = ''; }, bad ? 9000 : 4500);
+}
+
+const editVillage = (id, changes, label) => attempt(() => {
+  // A new line carries the village's name, so the file can be read by people.
+  const p = places().find(o => o.id === id);
+  const first = p && !p.line && p.gameName && !('name' in changes) ? { name: p.gameName } : {};
+  commit(setVillage(S.text, id, { ...first, ...changes }), `${p ? p.name : idText(id)}: ${label}`);
+});
+function editVendor(i, changes, label, key) {
+  const v = T.vendors[i], line = v.line;
+  attempt(() => {
+    let text = setVendor(S.text, i, changes);
+    commit(text, `${nameOf(v.village)}, ${vendorName(i)}: ${label}`, key && `${key}:${line}`);
+    const at = T.vendors.findIndex(o => o.line === line);
+    S.vendor = at >= 0 ? at : null;
+  });
+}
+function newVendorAt(village, role, spot, yaw) {
+  attempt(() => {
+    const tag = freeTag(T, village, role), p = places().find(o => o.id === village);
+    let text = S.text, more = '';
+    // The role is what the village has; the vendor line says where it stands. So a new spot brings its role.
+    if (!p.roles.includes(role)) {
+      text = setVillage(text, village, { ...(!p.line && p.gameName ? { name: p.gameName } : {}), roles: [...p.roles, role] });
+      more = `, and ${role} added to its roles`;
+    }
+    text = addVendor(text, newVendor(village, role, { spot, yaw, tag, on: true }));
+    commit(text, `${p.name}: ${role} added`);
+    S.vendor = T.vendors.findIndex(v => v.village === village && v.tag === tag);
+    toast(`${cap1(role)} added at ${p.name}${more}.`);
+  });
+}
+function dropVendor(i) {
+  const v = T.vendors[i], label = `${nameOf(v.village)}: ${vendorName(i)} removed`;
+  attempt(() => { const text = removeVendor(S.text, i); S.vendor = null; commit(text, label); toast(label + '. Undo brings it back.'); });
+}
+
+// --- Drawing the page ------------------------------------------------------------------------------------
+// The whole page is drawn again after each change; the focus goes back to the control with the same data-k.
+// While a button is held down the drawing waits, or a click that follows an edit would land on nothing.
+
+let pressed = false, waiting = false;
+addEventListener('pointerdown', () => { pressed = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => setTimeout(() => { pressed = false; if (waiting) render(); }, 0), true);
+function render() {
+  if (pressed) { waiting = true; return; }
+  waiting = false;
+  const key = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
+  const list = places();
+  if (S.village !== null && !list.some(p => p.id === S.village)) S.village = null;
+  drawTop();
+  $('tabs').innerHTML = [['map', 'Map'], ['table', 'Table'], ['regions', 'Regions']].map(([k, w]) =>
+    `<button role="tab" data-k="tab-${k}" data-do="view" data-view="${k}" aria-selected="${S.view === k}" aria-controls="view" tabindex="${S.view === k ? 0 : -1}">${w}</button>`).join('');
+  if (!list.length) drawEmpty(); else ({ map: drawMapView, table: drawTable, regions: drawRegions })[S.view](list);
+  drawPanel(list);
+  if (sizeMap()) drawMap(list);   // the panel can bring a scroll bar, which narrows it
+  if (key) { const e = document.querySelector(`[data-k="${CSS.escape(key)}"]`); if (e && e !== document.activeElement) e.focus({ preventScroll: true }); }
+}
+
+function drawTop() {
+  document.title = `${dirty() && !S.sample ? '● ' : ''}Village editor`;
+  const book = S.books.length ? `<label>Save <select data-k="book" data-on="book" aria-label="The save shown">${S.books.map((k, i) => `<option value="${i}"${i === S.bookAt ? ' selected' : ''}>${esc(k.label)}</option>`).join('')}</select></label>` : '<span>No save opened</span>';
+  $('files').innerHTML = S.sample ? (dirty() ? '<span class="unsaved">sample changed (it can\'t be saved)</span>' : '') :
+    `<span><b>villages.txt</b> ${dirty() ? `<span class="unsaved" id="unsaved">${UNSAVED}</span>` : S.hasFile ? 'as on disk' : 'not there yet'}</span>
+     <span>${S.capture.places.length ? `<b>Capture</b> ${S.capture.places.filter(p => !p.fortress).length} villages` : 'No capture'}</span>${book}`;
+  const last = S.undo[S.undo.length - 1], next = S.redo[S.redo.length - 1];
+  $('acts').innerHTML = `
+    <button data-k="undo" data-do="undo" ${last ? `title="${esc(last.label)} (Ctrl+Z)"` : 'disabled'}>Undo</button>
+    <button data-k="redo" data-do="redo" ${next ? `title="${esc(next.label)} (Ctrl+Y)"` : 'disabled'}>Redo</button>
+    ${S.sample ? '' : '<button data-k="open" data-do="open">Open…</button>'}
+    <button data-k="save" data-do="save" class="${S.sample ? '' : 'primary'}" ${dirty() && !S.sample ? '' : 'disabled'}>Review and save…</button>
+    <button class="quiet" data-k="theme" data-do="theme" aria-label="${isDark() ? 'Light' : 'Dark'} colours" title="${isDark() ? 'Light' : 'Dark'} colours">${isDark() ? '☀' : '☾'}</button>`;
+  const notes = [];
+  if (S.sample) notes.push(`<p><b>This is a made-up sample.</b> The names, places and numbers are invented, so you can try everything. Open your own files to edit your villages.</p>
+    ${S.remembered ? `<button class="primary" data-k="again" data-do="reopen">Open “${esc(S.remembered.name)}” again</button>` : ''}
+    <button class="${S.remembered ? '' : 'primary'}" data-k="folder" data-do="folder">Open the game folder…</button><button data-k="choose" data-do="choose">Choose files…</button><button class="link" data-k="help" data-do="help">How this works</button>`);
+  if (S.changedOnDisk !== null) notes.push(`<p><b>villages.txt changed on disk</b> since you opened it.${dirty() ? ' You have changes of your own here too.' : ''}</p>
+    ${dirty() ? '<button class="primary" data-k="merge" data-do="merge">Merge both…</button>' : ''}<button data-k="reload" data-do="reload">${dirty() ? 'Drop mine and reload' : 'Reload it'}</button>`);
+  if (!S.sample) {
+    const bad = T.problems.filter(p => p.kind !== 'repeated');
+    if (bad.length) notes.push(`<p><b>${bad.length} thing${bad.length > 1 ? 's' : ''} in villages.txt the mod can't use.</b> ${bad.length > 1 ? 'They are kept as they are' : 'It is kept as it is'}.</p><button data-k="problems" data-do="problems">Show ${bad.length > 1 ? 'them' : 'it'}</button>`);
+  }
+  $('notes').innerHTML = notes.map(n => `<div class="note">${n}</div>`).join('');
+}
+
+function drawEmpty() {
+  $('view').innerHTML = `<div class="empty"><h2>No villages to show yet</h2>
+    <p>Your villages.txt names none, so every village uses the mod's defaults. That's how a new file starts.</p>
+    <p>The mod can list them for you: put an empty file named <code>villages_capture.txt</code> in the game folder, play for a minute, then open the game folder here again.</p>
+    <p>If you know a village's id you can add it now.</p><div class="row"><button data-k="addid" data-do="addid">Add a village by its id…</button></div></div>`;
+}
+
+// --- The map ---------------------------------------------------------------------------------------------
+// World centimetres: x to the right (east), y up (north). S.cam: the middle and the pixels a centimetre.
+
+const VENDOR_SCALE = 0.0022;   // from this zoom (0.22 px a metre) vendors are drawn one by one
+let mapSize = { w: 900, h: 600 }, dragging = null;
+function fitCam(points, most = 0.06) {
+  const xs = points.map(p => p.x), ys = points.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const k = Math.min((mapSize.w - 190) / Math.max(1, x1 - x0), (mapSize.h - 110) / Math.max(1, y1 - y0), most);
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, k: Math.max(k, 1e-5) };
+}
+const mapPoints = list => [...list.filter(p => p.mapAt).map(p => p.mapAt), ...S.capture.places.map(p => p.at)];
+const toScreen = p => [(p.x - S.cam.x) * S.cam.k + mapSize.w / 2, mapSize.h / 2 - (p.y - S.cam.y) * S.cam.k];
+const toWorld = (sx, sy) => ({ x: (sx - mapSize.w / 2) / S.cam.k + S.cam.x, y: (mapSize.h / 2 - sy) / S.cam.k + S.cam.y });
+function zoom(by, sx = mapSize.w / 2, sy = mapSize.h / 2) {
+  const p = toWorld(sx, sy);
+  S.cam.k = Math.min(0.5, Math.max(1e-5, S.cam.k * by));
+  S.cam.x = p.x - (sx - mapSize.w / 2) / S.cam.k;
+  S.cam.y = p.y + (sy - mapSize.h / 2) / S.cam.k;
+}
+function zoomTo(p) {
+  const near = [...p.vendors.filter(o => o.v.spot).map(o => o.v.spot), ...S.capture.vendors.filter(v => v.place === p.id).map(v => v.at), ...(p.at ? [p.at] : [])];
+  if (near.length) S.cam = fitCam([...near, ...near.flatMap(q => [{ x: q.x - 3000, y: q.y - 3000 }, { x: q.x + 3000, y: q.y + 3000 }])]);
+}
+
+function drawMapView(list) {
+  const where = mapPoints(list), noPlace = list.filter(p => !p.mapAt);
+  $('view').innerHTML = `
+    <div class="mapbox" id="mapbox" ${where.length ? '' : 'hidden'}>
+      <svg id="map" tabindex="0" data-k="map" role="group" aria-label="Map, north up. Arrow keys move it, plus and minus zoom, 0 shows everything."></svg>
+      <div class="placehint" id="placehint" hidden></div>
+      <div class="mapkeys"><button data-k="zin" data-do="zin" aria-label="Zoom in" title="Zoom in">+</button><button data-k="zout" data-do="zout" aria-label="Zoom out" title="Zoom out">−</button><button data-k="zfit" data-do="zfit" aria-label="Show everything" title="Show everything">⤢</button></div>
+    </div>
+    ${where.length ? '' : `<div class="empty"><h2>No places to draw yet</h2><p>villages.txt and the save don't say where the villages are. A capture from the game does; the table and the regions work without it.</p><div class="row"><button data-k="help2" data-do="help">How to make a capture</button><button data-k="totable" data-do="view" data-view="table">Show the table</button></div></div>`}
+    ${where.length ? `<div class="legend" aria-label="What the marks mean">${PHASES.map(p => phaseChip(p)).join('')}${list.some(p => !p.phase) ? phaseChip(null) : ''}<span><svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true">${marker('Held', true, 6.5)}</svg>Fortress (square)</span><span><span class="badge" style="width:18px;height:18px;font-size:11px">S</span>Your vendor (zoom in)</span></div>` : ''}
+    ${noPlace.length && where.length ? `<div class="noplace"><span class="dim">Not on the map, their place isn't known:</span><ul>${noPlace.map(p => `<li><button class="link" data-k="np${p.id}" data-do="village" data-id="${p.id}">${esc(p.name)}</button></li>`).join('')}</ul></div>` : ''}`;
+  if (!where.length) return;
+  sizeMap();
+  if (!S.cam) S.cam = fitCam(where);
+  drawMap(list);
+}
+function sizeMap() {   // true: its size is another than it was
+  const box = $('mapbox'), was = mapSize;
+  if (!box || box.hidden) return false;
+  mapSize = { w: Math.max(200, box.clientWidth), h: Math.max(200, box.clientHeight) };
+  return mapSize.w !== was.w || mapSize.h !== was.h;
+}
+
+function drawMap(list = places()) {
+  const svg = $('map');
+  if (!svg) return;
+  const { w, h } = mapSize, out = [], borders = S.capture.borders || DEFAULT_BORDERS, close = S.cam.k >= VENDOR_SCALE;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.classList.toggle('placing', !!S.placing);
+  // The regions, south to north, and where they meet.
+  const ys = [h + 1, ...borders.map(m => toScreen({ x: 0, y: m * 100 })[1]), -1], bands = ['--band-a', '--band-b', '--band-a'];
+  REGIONS.forEach((r, i) => {
+    const top = Math.max(0, ys[i + 1]), bottom = Math.min(h, ys[i]);
+    if (bottom <= top) return;
+    out.push(`<rect x="0" y="${top}" width="${w}" height="${bottom - top}" fill="var(${bands[i]})"/>`);
+    if (bottom - top > 26) out.push(`<text class="region" x="14" y="${bottom - 12}">${REGION_NAME[r]}</text>`);
+  });
+  ys.slice(1, 3).forEach(y => { if (y > 0 && y < h) out.push(`<line x1="0" x2="${w}" y1="${y}" y2="${y}" stroke="var(--line-strong)" stroke-dasharray="6 4"/>`); });
+  const nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(m => m * 100 * S.cam.k > 60) || 5000, len = nice * 100 * S.cam.k;
+  out.push(`<g aria-hidden="true"><path d="M${w - 20 - len} ${h - 16}h${len}m0 -4v8m${-len} -8v8" stroke="var(--ink-2)" fill="none"/><text class="sub" x="${w - 20 - len / 2}" y="${h - 22}" text-anchor="middle">${nice >= 1000 ? nice / 1000 + ' km' : nice + ' m'}, north is up</text></g>`);
+
+  // Places. Labels go where they meet nothing already drawn: right, left, below, above, else only the name on hover.
+  const boxes = [], hit = q => boxes.some(o => q[0] < o[2] && q[2] > o[0] && q[1] < o[3] && q[3] > o[1]);
+  const all = [...list.filter(p => p.at || (p.mapAt && !close)).map(p => ({ ...p, at: p.mapAt, guessed: !p.at, r: 9 })),
+    ...S.capture.places.filter(p => p.fortress).map(p => ({ id: p.id, at: p.at, fortress: true, name: u(p.name) || 'Fortress', phase: (S.book.places.get(p.id) || {}).phase || null, r: 7.5, vendors: [] }))];
+  for (const p of all) { const [x, y] = toScreen(p.at); boxes.push([x - p.r, y - p.r, x + p.r, y + p.r]); p.sx = x; p.sy = y; }
+  if (close) for (const v of T.vendors) if (v.spot) { const [x, y] = toScreen(v.spot); const a = (v.yaw || 0) * Math.PI / 180, ax = x + Math.cos(a) * 27, ay = y - Math.sin(a) * 27; boxes.push([x - 11, y - 11, x + 11, y + 11], [ax - 9, ay - 9, ax + 9, ay + 9]); }
+  const label = (x, y, r, name, sub) => {
+    for (const two of sub ? [sub, ''] : ['']) {   // both lines if they fit, else the name alone
+      const W = Math.max(name.length * 6.9, two.length * 6.3) + 4, H = two ? 29 : 15, mid = y - H / 2;
+      const spots = [[x + r + 5, mid, 'start'], [x - r - 5 - W, mid, 'end'], [x - W / 2, y + r + 3, 'middle'], [x - W / 2, y - r - 3 - H, 'middle']];
+      for (const far of [60, 120, 180]) for (const dy of [0, 16, -16]) spots.push([x + far, mid + dy, 'start', x + r, x + far - 3], [x - far - W, mid + dy, 'end', x - r, x - far + 3]);
+      for (const [bx, by, anchor, lx, tx2] of spots) {
+        const q = [bx, by, bx + W, by + H];
+        if (hit(q) || q[0] < 0 || q[1] < 0 || q[3] > h || q[2] > w - (q[1] < 140 ? 52 : 0)) continue;
+        boxes.push(q);
+        const tx = anchor === 'start' ? bx : anchor === 'end' ? bx + W : x;
+        return `${lx === undefined ? '' : `<line x1="${lx}" y1="${y}" x2="${tx2}" y2="${by + H / 2}" stroke="var(--line-strong)"/>`}<text x="${tx}" y="${by + 12}" text-anchor="${anchor}">${esc(name)}</text>${two ? `<text class="sub" x="${tx}" y="${by + 25}" text-anchor="${anchor}">${esc(two)}</text>` : ''}`;
+      }
+    }
+    return '';
+  };
+  const order = p => (p.id === S.village ? 0 : p.fortress ? 2 : 1);
+  for (const p of [...all].sort((a, c) => order(a) - order(c))) {
+    if (p.sx < -40 || p.sx > w + 40 || p.sy < -40 || p.sy > h + 40) continue;
+    const n = p.vendors.length, sub = `${p.phase || 'phase not known'}${!p.fortress && !p.on ? ', off' : ''}${p.guessed ? ', where its vendors are' : ''}`;
+    const says = `${p.name}, ${p.fortress ? 'fortress, ' : ''}${sub}${p.trade ? ', ' + p.trade : ''}${n ? `, ${n} vendor${n > 1 ? 's' : ''}` : ''}`;
+    out.push(`<g class="place${p.id === S.village ? ' sel' : ''}" ${p.fortress ? `role="img" aria-label="${esc(says)}"` : `role="button" tabindex="0" data-k="p${p.id}" data-place="${p.id}" aria-label="${esc(says)}"`}><title>${esc(says)}</title>
+      <g transform="translate(${p.sx} ${p.sy})"><circle class="ring" r="${p.r + 4}"/>${marker(p.phase, p.fortress, p.r)}</g>${label(p.sx, p.sy, p.id === S.village ? p.r + 5 : p.r, p.name, sub)}</g>`);
+  }
+  if (close) {
+    for (const v of S.capture.vendors) {
+      const [x, y] = toScreen(v.at);
+      out.push(`<g role="img" aria-label="The game's own ${esc(v.type)}"><path d="M${x} ${y - 7}l7 7l-7 7l-7 -7z" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.5"/>${label(x, y, 7, u(v.type || 'vendor'), "the game's")}</g>`);
+    }
+    for (const q of S.capture.heres) {
+      const [x, y] = toScreen(q.at);
+      out.push(`<g role="img" aria-label="here ${q.n}"><path d="M${x - 5} ${y - 5}l10 10m0 -10l-10 10" stroke="var(--ink-2)" stroke-width="2"/>${label(x, y, 6, `here ${q.n}`, '')}</g>`);
+    }
+    T.vendors.forEach((v, i) => {
+      if (!v.spot) return;
+      const live = dragging && dragging.vendor === i ? dragging : null, [x, y] = toScreen(live && live.spot ? { ...v.spot, ...live.spot } : v.spot);
+      const yaw = live && live.yaw !== undefined ? live.yaw : v.yaw, a = (yaw || 0) * Math.PI / 180, sel = S.vendor === i, name = vendorName(i);
+      const tip = [x + Math.cos(a) * 34, y - Math.sin(a) * 34];
+      out.push(`<g class="vend${sel ? ' sel' : ''}" role="button" tabindex="0" data-k="v${i}" data-vendor="${i}" aria-label="${esc(`${name}, ${v.role} of ${nameOf(v.village)}, facing ${yaw === null ? 'not set' : n1(yaw) + ' degrees'}${v.on === false ? ', off' : ''}. Arrow keys move, brackets turn, Delete removes.`)}">
+        <title>${esc(`${name} (${v.role})`)}</title>${yaw === null && !sel ? '' : `<line x1="${x}" y1="${y}" x2="${tip[0]}" y2="${tip[1]}" stroke="var(--ink)" stroke-width="2"/>${sel ? `<circle data-turn="${i}" cx="${tip[0]}" cy="${tip[1]}" r="7" fill="var(--surface)" stroke="var(--ink)" stroke-width="2" style="cursor:grab"><title>Drag to turn</title></circle>` : `<circle cx="${tip[0]}" cy="${tip[1]}" r="3" fill="var(--ink)"/>`}`}
+        <g transform="translate(${x} ${y})"><rect class="ring" x="-15" y="-15" width="30" height="30" rx="7"/><rect x="-11" y="-11" width="22" height="22" rx="5" fill="${v.on === false ? 'var(--ink-2)' : 'var(--ink)'}" stroke="var(--surface)" stroke-width="2"/><text class="glyph" style="fill:var(--surface);font-size:12.5px">${v.role[0].toUpperCase()}</text></g>${label(x, y, sel ? 16 : 13, name, v.on === false ? 'off' : '')}</g>`);
+    });
+  }
+  const focus = document.activeElement && svg.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+  svg.innerHTML = out.join('');
+  if (focus) { const e = svg.querySelector(`[data-k="${CSS.escape(focus)}"]`); if (e) e.focus({ preventScroll: true }); }
+  const hint = $('placehint');
+  hint.hidden = !S.placing;
+  if (S.placing) hint.innerHTML = `<span>${S.placing.move !== undefined ? 'Click the map where this vendor should stand.' : `Click the map where the ${S.placing.role} should stand.`} Esc stops.</span><button data-k="stopplace" data-do="stopplace">Cancel</button>`;
+}
+
+function mapPointer() {
+  const at = e => { const r = $('map').getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  $('view').addEventListener('pointerdown', e => {
+    const svg = e.target.closest('#map');
+    if (!svg || e.button !== 0) return;
+    const [sx, sy] = at(e), turn = e.target.closest('[data-turn]'), vend = e.target.closest('[data-vendor]');
+    if (turn) dragging = { turn: true, vendor: Number(turn.dataset.turn), sx, sy };
+    else if (vend && !S.placing) dragging = { vendor: Number(vend.dataset.vendor), sx, sy };
+    else { const place = e.target.closest('[data-place]'); dragging = { pan: true, sx, sy, cam: { ...S.cam }, place: place && !S.placing ? place.dataset.place : null }; }
+    svg.setPointerCapture(e.pointerId);
+  });
+  $('view').addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const [sx, sy] = at(e);
+    if (!dragging.moved && Math.hypot(sx - dragging.sx, sy - dragging.sy) < 4) return;
+    dragging.moved = true;
+    if (dragging.pan) { S.cam.x = dragging.cam.x - (sx - dragging.sx) / S.cam.k; S.cam.y = dragging.cam.y + (sy - dragging.sy) / S.cam.k; }
+    else {
+      const v = T.vendors[dragging.vendor], p = toWorld(sx, sy);
+      if (dragging.turn) dragging.yaw = Math.round(((Math.atan2(p.y - v.spot.y, p.x - v.spot.x) * 180 / Math.PI) + 360) % 360) % 360;
+      else dragging.spot = { x: v.spot.x + (sx - dragging.sx) / S.cam.k, y: v.spot.y - (sy - dragging.sy) / S.cam.k };
+    }
+    drawMap();
+  });
+  const done = e => {
+    if (!dragging) return;
+    const d = dragging, [sx, sy] = at(e);
+    dragging = null;
+    if (e.type === 'pointercancel') return drawMap();
+    if (d.pan) {
+      if (d.moved) return;
+      if (S.placing) return void placeAt(toWorld(sx, sy));
+      if (d.place) return pickVillage(BigInt(d.place));
+      return;
+    }
+    const v = T.vendors[d.vendor];
+    if (!d.moved) return pickVendor(d.vendor);
+    S.village = v.village;
+    if (d.turn) editVendor(d.vendor, { yaw: d.yaw }, 'turned');
+    else editVendor(d.vendor, { spot: { x: Math.round(d.spot.x), y: Math.round(d.spot.y), z: v.spot.z } }, 'moved');
+  };
+  $('view').addEventListener('pointerup', done);
+  $('view').addEventListener('pointercancel', done);
+  $('view').addEventListener('wheel', e => { if (!e.target.closest('#map')) return; e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0015), ...at(e)); drawMap(); }, { passive: false });
+  $('view').addEventListener('dblclick', e => { const g = e.target.closest('[data-place]'); if (g) { zoomTo(places().find(p => p.id === BigInt(g.dataset.place))); drawMap(); } });
+}
+function placeAt(p) {
+  const { village, role, move } = S.placing, home = places().find(o => o.id === village), old = move === undefined ? null : T.vendors[move];
+  const z = old && old.spot ? old.spot.z : home.at ? home.at.z : 0, spot = { x: Math.round(p.x), y: Math.round(p.y), z };
+  S.placing = null;
+  if (old) editVendor(move, { spot }, 'placed'); else newVendorAt(village, role, spot, 0);
+}
+function mapKeys(e) {
+  const g = e.target.closest('[data-vendor]'), arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+  if (g) {
+    const i = Number(g.dataset.vendor), v = T.vendors[i], far = e.shiftKey ? 1000 : 100;
+    if (arrow) editVendor(i, { spot: { ...v.spot, x: v.spot.x + arrow[0] * far, y: v.spot.y + arrow[1] * far } }, 'moved', 'move');
+    else if (e.key === '[' || e.key === ']') editVendor(i, { yaw: (v.yaw || 0) + (e.key === '[' ? 5 : -5) }, 'turned', 'turn');
+    else if (e.key === 'Delete') dropVendor(i);
+    else if (e.key === 'Enter' || e.key === ' ') pickVendor(i);
+    else return false;
+    const at = S.vendor === null ? $('map') : document.querySelector(`[data-k="v${S.vendor}"]`);
+    if (at) at.focus({ preventScroll: true });
+    return true;
+  }
+  if (e.target.closest('[data-place]') && (e.key === 'Enter' || e.key === ' ')) { pickVillage(BigInt(e.target.closest('[data-place]').dataset.place)); return true; }
+  if (!e.target.closest('#map')) return false;
+  if (arrow) { S.cam.x += arrow[0] * 60 / S.cam.k; S.cam.y += arrow[1] * 60 / S.cam.k; }
+  else if (e.key === '+' || e.key === '=') zoom(1.4);
+  else if (e.key === '-') zoom(1 / 1.4);
+  else if (e.key === '0') S.cam = fitCam(mapPoints(places()));
+  else return false;
+  drawMap();
+  return true;
+}
+function pickVillage(id) { S.village = id; S.vendor = null; S.placing = null; render(); reveal(); }
+function pickVendor(i) { S.village = T.vendors[i].village; S.vendor = i; render(); reveal(); }
+// With the panel under the view (a narrow window), a picked village is only useful once it is on screen.
+function reveal() { if (matchMedia('(max-width: 1080px)').matches && $('panel').getBoundingClientRect().top > innerHeight - 160) $('panel').scrollIntoView({ block: 'nearest' }); }
+
+// --- The table -------------------------------------------------------------------------------------------
+
+const COLUMNS = [
+  ['name', 'Village', p => p.name.toLowerCase()], ['region', 'Region', p => p.region ? REGIONS.indexOf(p.region) : 9], ['phase', 'Phase', p => p.phase ? PHASES.indexOf(p.phase) : 99],
+  ['trade', 'Trade', p => p.trade || '~'], ['roles', 'Roles', p => p.roles.length], ['vendors', 'Vendors', p => p.vendors.length], ['waiting', 'Waiting now', p => p.waiting ? p.waiting.reduce((s, x) => s + x[1], 0) : -1],
+  ['toFull', 'Full in', p => p.rate ? Number(p.toFull) : p.full ? 0 : Infinity], ['cap', 'Cap', p => p.cap], ['on', 'On', p => p.on ? 0 : 1],
+];
+const fullText = p => !p.phase || !p.trade ? '' : !p.on ? 'off' : p.full ? 'full' : !p.rate ? 'not producing' : duration(p.toFull);
+const orDefault = (set, text) => set ? esc(text) : `<span class="def" title="The mod's default: villages.txt doesn't say">${esc(text)}</span>`;
+function filtered(list) {
+  const f = S.filter, q = f.q.toLowerCase();
+  return list.filter(p => (!q || p.name.toLowerCase().includes(q) || idText(p.id).toLowerCase().includes(q)) && (!f.region || p.region === f.region) && (!f.trade || p.trade === f.trade) && (!f.phase || (p.phase || 'none') === f.phase));
+}
+function drawTable(list) {
+  const col = COLUMNS.find(c => c[0] === S.sort.by)[2], rows = filtered(list).sort((p, q) => {
+    const x = col(p), y = col(q), d = x < y ? -1 : x > y ? 1 : p.name < q.name ? -1 : 1;
+    return S.sort.down ? -d : d;
+  });
+  const pick = (k, word, opts) => `<label>${word} <select data-k="f-${k}" data-on="filter" data-f="${k}"><option value="">All</option>${opts.map(([v, w]) => `<option value="${v}"${S.filter[k] === v ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select></label>`;
+  const missing = list.filter(p => !p.line && p.region);
+  $('view').innerHTML = `<div class="bar"><label>Find <input type="search" data-k="f-q" data-on="find" value="${esc(S.filter.q)}" placeholder="name or id" size="12"></label>
+    ${pick('region', 'Region', REGIONS.map(r => [r, REGION_NAME[r]]))}${pick('trade', 'Trade', TRADES.map(t => [t.name, cap1(t.name)]))}${pick('phase', 'Phase', [...PHASES.map(p => [p, p]), ['none', 'Not known']])}
+    <span class="push small dim">${rows.length} of ${list.length} villages</span></div>
+  <div class="scroll"><table><caption class="vh">Villages. Pick a name to edit it.</caption><thead><tr>${COLUMNS.map(([k, w]) => `<th scope="col"${k === 'cap' || k === 'vendors' ? ' class="num"' : ''} aria-sort="${S.sort.by === k ? S.sort.down ? 'descending' : 'ascending' : 'none'}"><button data-k="s-${k}" data-do="sort" data-by="${k}">${w}</button></th>`).join('')}</tr></thead><tbody>
+  ${rows.map(p => `<tr class="${p.id === S.village ? 'sel' : ''}"><td><button class="link" data-k="t${p.id}" data-do="village" data-id="${p.id}">${esc(p.name)}</button></td>
+    <td>${p.region ? orDefault(p.line && p.line.region, REGION_NAME[p.region]) : '<span class="def">not known</span>'}</td><td>${phaseChip(p.phase)}</td>
+    <td>${p.trade ? orDefault(p.line && p.line.trade, cap1(p.trade)) : '<span class="def">not known</span>'}</td><td>${orDefault(p.line && p.line.roles, p.roles.length ? p.roles.join(', ') : 'none')}</td>
+    <td class="num">${p.vendors.length || '–'}</td><td>${p.waiting ? esc(costText(p.waiting)) : '–'}</td><td>${fullText(p) || '–'}</td><td class="num">${orDefault(p.line && p.line.cap, p.cap + ' h')}</td><td>${orDefault(p.line && p.line.on !== null, p.on ? 'On' : 'Off')}</td></tr>`).join('') || `<tr><td colspan="${COLUMNS.length}" class="dim">No village matches. <button class="link" data-k="clear" data-do="clearfilter">Show all</button></td></tr>`}
+  </tbody></table></div>
+  <div class="legend"><span><span><i class="def">Slanted</i>: the mod's default, not in villages.txt</span></span><span>“Waiting now” and “Full in” are as the save was written, without the Plunder perk</span>
+  ${missing.length ? `<button data-k="fill" data-do="fill">Write a line for the ${missing.length} village${missing.length > 1 ? 's' : ''} without one</button>` : ''}<button data-k="addid" data-do="addid">Add a village by its id…</button></div>`;
+}
+
+// --- The regions -----------------------------------------------------------------------------------------
+
+function drawRegions(list) {
+  const making = list.filter(p => p.on && p.trade), none = TRADES.filter(t => !making.some(p => p.trade === t.name));
+  const names = ps => ps.map(p => `<button class="link" data-k="r${p.id}" data-do="village" data-id="${p.id}">${esc(p.name)}</button>`).join(', ');
+  const card = r => {
+    const here = making.filter(p => p.region === r), t = S.capture.places.length && S.book !== NO_BOOK ? tally(S.capture, S.book, r) : null, total = new Map();
+    for (const p of here) if (p.rate) for (const [m, n] of perHour(p)) total.set(m, (total.get(m) || 0) + n);
+    const usual = TRADES.filter(x => x.region === r), other = TRADES.filter(x => x.region !== r && here.some(p => p.trade === x.name)), off = list.filter(p => p.region === r && !p.on);
+    return `<section class="region"><h3>${REGION_NAME[r]}</h3>
+      <p class="small">${t ? `${t.liberated ? '<b>Liberated.</b> ' : ''}${t.villagesFree} of ${t.villages} villages and ${t.fortressesFree} of ${t.fortresses} fortresses are yours${t.retaken ? `, ${t.retaken} retaken` : ''}.` : '<span class="dim">Who holds what needs both a capture and a save.</span>'}</p>
+      <h4>Its usual trades</h4><ul>${usual.map(x => { const ps = here.filter(p => p.trade === x.name); return `<li class="${ps.length ? '' : 'missing'}">${cap1(x.name)}: ${ps.length ? names(ps) : '<span class="warn">no village here has it</span>'}<div class="small dim">${makesText(x.name)} an hour</div></li>`; }).join('')}</ul>
+      ${other.length ? `<h4>Trades from elsewhere</h4><ul>${other.map(x => `<li>${cap1(x.name)}: ${names(here.filter(p => p.trade === x.name))}</li>`).join('')}</ul>` : ''}
+      <h4>Made each hour now</h4><p>${total.size ? MATERIALS.filter(m => total.get(m)).map(m => `${n1(total.get(m))} ${m}`).join(', ') : S.book === NO_BOOK ? '<span class="dim">Open a save to see it.</span>' : 'Nothing: no village here is yours and producing.'}</p>
+      ${off.length ? `<h4>Turned off</h4><p>${names(off)}</p>` : ''}</section>`;
+  };
+  const lost = list.filter(p => !p.region);
+  $('view').innerHTML = `<div class="overall">${none.length ? `<p class="warn"><b>No village anywhere has ${none.length > 1 ? 'these trades' : 'this trade'}: ${none.map(t => t.name).join(', ')}.</b></p>` : '<p><b>Every trade is made somewhere.</b></p>'}
+    ${lost.length ? `<p class="small dim">Region not known, so not counted below: ${names(lost)}</p>` : ''}</div><div class="regions">${[...REGIONS].reverse().map(card).join('')}</div>`;
+}
+
+// --- The panel: one village -----------------------------------------------------------------------------
+
+function drawPanel(list) {
+  const p = list.find(o => o.id === S.village), box = $('panel');
+  if (!p) {
+    box.innerHTML = list.length ? '<div class="empty"><h2>Pick a village</h2><p class="dim">Click one on the map or in the table to see what it makes, who stands there, and to change it.</p></div>' : '';
+    box.hidden = !list.length;
+    return;
+  }
+  box.hidden = false;
+  const L = p.line, reset = (f, word) => L && (f === 'name' ? L.name : L[f] !== null) ? `<button class="link reset" data-k="d-${f}" data-do="default" data-f="${f}" aria-label="${word}: use the default" title="Take it out of villages.txt: the mod's default is used">Use default</button>` : '<span class="pill" title="villages.txt doesn\'t say, so the mod\'s default is used">default</span>';
+  const opts = (values, now) => values.map(([v, w]) => `<option value="${v}"${v === now ? ' selected' : ''}>${esc(w)}</option>`).join('');
+  const blank = '<option value="" selected>not known</option>', row = p.trade && tradeRow(p.trade), game = S.capture.vendors.filter(v => v.place === p.id), heres = S.capture.heres.filter(q => q.near === p.id);
+  const lonely = ROLES.filter(r => !p.roles.includes(r) && p.vendors.some(o => o.v.role === r));
+  box.innerHTML = `<div class="phead"><div><h2 id="ptitle">${esc(p.name)}</h2><p class="small dim mono">${idText(p.id)}</p><p style="margin-top:4px">${phaseChip(p.phase)}</p></div>
+      ${p.mapAt ? '<button data-k="zoomto" data-do="zoomto">Show on map</button>' : ''}<button class="quiet" data-k="close" data-do="close" aria-label="Close this village">✕</button></div>
+  <section><h3>Right now</h3><p>${!p.phase ? '<span class="dim">Not in the save that is open, so its stock isn\'t known.</span>' : !p.trade ? '<span class="dim">Its trade isn\'t known until its region is.</span>' :
+      `${esc(cap1(costText(p.waiting)))} waiting. ${!p.on ? 'It is off: it makes nothing and nothing can be collected.' : p.full ? 'It is full.' : p.rate ? `Full in ${duration(p.toFull)} of play.` : p.phase === 'Under threat' ? 'It makes nothing while under threat.' : 'It makes nothing until it is freed.'}`}</p>
+      ${p.rate ? `<p class="small dim">${perHour(p).map(([m, n]) => `${n1(n)} ${m}`).join(', ')} an hour (${p.phase} ×${Number(PHASE_RATE[p.phase]) / 1000}${p.forts ? `, ${p.forts} freed fortress${p.forts > 1 ? 'es' : ''} in the region +${25 * Math.min(4, p.forts)}%` : ''})</p>` : ''}</section>
+  <section><h3>What it is</h3>
+    <div class="field"><label for="i-name">Name</label><input type="text" id="i-name" data-k="i-name" data-on="name" maxlength="80" value="${esc(u(L ? L.name : ''))}" placeholder="${esc(u(p.gameName) || 'none')}">${reset('name', 'Name')}</div>
+    <div class="field"><label for="i-region">Region</label><select id="i-region" data-k="i-region" data-on="region">${p.region ? '' : blank}${opts(REGIONS.map(r => [r, REGION_NAME[r]]), p.region)}</select>${reset('region', 'Region')}
+      ${p.posRegion && p.region !== p.posRegion ? `<p class="hint">It stands in ${REGION_NAME[p.posRegion]}; this moves it on purpose.</p>` : ''}</div>
+    <div class="field"><label for="i-trade">Trade</label><select id="i-trade" data-k="i-trade" data-on="trade">${p.trade ? '' : blank}${REGIONS.map(r => `<optgroup label="Usual in ${REGION_NAME[r]}">${opts(TRADES.filter(t => t.region === r).map(t => [t.name, cap1(t.name)]), p.trade)}</optgroup>`).join('')}</select>${reset('trade', 'Trade')}
+      ${row ? `<p class="hint">${makesText(p.trade)} an hour when Restored.</p>` : ''}${row && p.region && row.region !== p.region ? `<p class="hint warn">Usually made in ${REGION_NAME[row.region]}. That's allowed.</p>` : ''}</div>
+    <div class="field" role="group" aria-labelledby="l-roles"><span class="lab" id="l-roles">Roles</span><div class="checks">${ROLES.map(r => `<label><input type="checkbox" data-k="role-${r}" data-on="roles" value="${r}"${p.roles.includes(r) ? ' checked' : ''}>${cap1(r)}</label>`).join('')}</div>${reset('roles', 'Roles')}
+      ${lonely.length ? `<p class="hint warn">A ${lonely.join(' and a ')} stands here, but it isn't among the roles.</p>` : ''}</div>
+    <div class="field"><label for="i-cap">Cap</label><span><input type="number" id="i-cap" data-k="i-cap" data-on="cap" min="1" max="48" step="1" value="${p.cap}" style="width:80px"> hours of stock</span>${reset('cap', 'Cap')}</div>
+    <div class="field"><span class="lab">Trading</span><label class="tick"><input type="checkbox" data-k="i-on" data-on="on"${p.on ? ' checked' : ''}>On</label>${reset('on', 'Trading')}</div>
+  </section>
+  <section><h3>Vendors you placed</h3>
+    ${p.vendors.length ? `<ul class="vlist">${p.vendors.map(o => vendorItem(o.v, o.i, p, heres)).join('')}</ul>` : '<p class="small dim">None. A role without one stands at the game\'s own vendor, or in the middle of the village.</p>'}
+    <div class="row"><label>Add a <select id="newrole" data-k="newrole">${ROLES.map(r => `<option value="${r}"${r === (S.newRole || 'smith') ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
+      ${mapPoints(list).length ? '<button data-k="v-place" data-do="vplace">Click on the map…</button>' : ''}${p.at ? '<button data-k="v-centre" data-do="vcentre">In the middle</button>' : ''}${heres.length ? `<select data-k="v-here" data-on="vhere" aria-label="At a spot you logged in the headset"><option value="">At a logged spot…</option>${heres.map(q => `<option value="${q.n}">here ${q.n}, ${q.dist} m away</option>`).join('')}</select>` : ''}
+      ${!p.at ? '<button data-k="v-type" data-do="vtype">By typing its place</button>' : ''}</div>
+    ${game.length ? `<h3 style="margin-top:16px">The game's own vendors near</h3><p class="small dim">${game.map(v => `${esc(u(v.type))}, ${v.dist} m`).join('; ')}</p>` : ''}</section>
+  <section><details data-k="lines"${S.lines ? ' open' : ''}><summary data-k="linesum">Its lines in villages.txt</summary><pre class="mono">${esc(u(ownLines(p).join('\n')) || 'None: everything is the default.')}</pre>
+    ${L ? '<div class="row"><button class="danger" data-k="drop" data-do="dropvillage">Remove its line (all defaults)</button></div>' : ''}</details></section>`;
+}
+function ownLines(p) {
+  const lines = splitLines(S.text), at = [...(p.line ? p.line.lines : []), ...p.vendors.flatMap(o => o.v.lines)].sort((x, y) => x - y);
+  return at.map(n => lines[n - 1].s);
+}
+function vendorItem(v, i, p, heres) {
+  const open = S.vendor === i, home = p.at && v.spot ? Math.round(Math.hypot(v.spot.x - p.at.x, v.spot.y - p.at.y) / 100) : null;
+  const where = v.spot ? home === null ? 'placed' : `${home} m from the middle` : 'no place of its own';
+  const text = (k, word, hint) => `<div class="field"><label for="i-${k}">${word}</label><input type="text" id="i-${k}" data-k="i-${k}" data-on="v${k}" maxlength="31" value="${esc(v[k])}" placeholder="${hint}" spellcheck="false"><span></span></div>`;
+  return `<li class="${open ? 'open' : ''}"><button class="vrow" data-k="vr${i}" data-do="vendor" data-i="${i}" aria-expanded="${open}"><span class="badge" aria-hidden="true">${v.role[0].toUpperCase()}</span><span><b>${esc(vendorName(i))}</b> <span class="small dim">${v.tag ? v.role + ', ' : ''}${where}${v.on === false ? ', off' : ''}</span></span></button>
+  ${open ? `<div class="vbody"><div class="field"><label for="i-vrole">Role</label><select id="i-vrole" data-k="i-vrole" data-on="vrole">${ROLES.map(r => `<option${r === v.role ? ' selected' : ''}>${r}</option>`).join('')}</select><span></span></div>
+    <div class="three">${['x', 'y', 'z'].map(k => `<label>${{ x: 'East (x)', y: 'North (y)', z: 'Height (z)' }[k]}, cm<input type="number" step="any" data-k="i-${k}" data-on="spot" data-axis="${k}" value="${v.spot ? floatText(v.spot[k]) : ''}"></label>`).join('')}</div>
+    <div class="row"><label>Facing <input type="number" step="any" data-k="i-yaw" data-on="yaw" value="${v.yaw === null ? '' : floatText(v.yaw)}" placeholder="0">°</label><button data-k="left" data-do="turn" data-by="15" aria-label="Turn left 15 degrees">↺ 15°</button><button data-k="right" data-do="turn" data-by="-15" aria-label="Turn right 15 degrees">↻ 15°</button></div>
+    <p class="small dim">0° faces east, 90° faces north.</p>
+    ${text('look', 'Look', "the role's own")}${text('tag', 'Tag', 'none')}
+    <div class="row"><label class="tick"><input type="checkbox" data-k="i-von" data-on="von"${v.on === false ? '' : ' checked'}>On</label>
+      ${mapPoints([p]).length ? '<button data-k="v-move" data-do="vmove">Place on the map…</button>' : ''}${heres.length ? `<select data-k="v-to" data-on="vto" aria-label="Move to a spot you logged in the headset"><option value="">Move to a logged spot…</option>${heres.map(q => `<option value="${q.n}">here ${q.n}</option>`).join('')}</select>` : ''}
+      ${v.spot ? '<button data-k="v-nospot" data-do="vnospot">No place</button>' : ''}<button class="danger" data-k="v-del" data-do="vdel">Remove</button></div></div>` : ''}</li>`;
+}
+
+// --- What changed, in words -----------------------------------------------------------------------------
+
+function valueWords(field, v) {
+  if (field === 'spot') return v ? `${floatText(v.x)}, ${floatText(v.y)}, ${floatText(v.z)}` : 'no place of its own';
+  if (v === null || v === '') return field === 'tag' || field === 'name' ? 'none' : field === 'yaw' ? 'not set' : 'the default';
+  return field === 'on' ? (v ? 'on' : 'off') : field === 'roles' ? (v.length ? v.join(', ') : 'none') : field === 'cap' ? `${v} h` : field === 'yaw' ? `${floatText(v)}°` : u(v);
+}
+const FIELD_WORDS = { name: 'name', region: 'region', trade: 'trade', roles: 'roles', cap: 'cap', on: 'on or off', role: 'role', spot: 'place', yaw: 'facing', look: 'look', tag: 'tag' };
+function changeWords(c) {
+  const who = nameOf(c.id), v = c.vendor && `${c.vendor.tag || c.vendor.role}`;
+  if (c.on === 'village') return c.act === 'remove' ? `${who}: its line removed (all defaults)` : c.act === 'add' ? `${who}: a line added` : `${who}: ${FIELD_WORDS[c.field]} ${valueWords(c.field, c.was)} → ${valueWords(c.field, c.now)}`;
+  return c.act === 'remove' ? `${who}: vendor ${v} removed` : c.act === 'add' ? `${who}: ${c.vendor.role} added${c.vendor.tag ? ` (${c.vendor.tag})` : ''}` : `${who}, ${v}: ${FIELD_WORDS[c.field]} ${valueWords(c.field, c.was)} → ${valueWords(c.field, c.now)}`;
+}
+function diffHtml(p, q) {
+  const d = lineDiff(p, q), keep = d.map((_, i) => d.slice(Math.max(0, i - 2), i + 3).some(l => l[0] !== ' ')), out = [];
+  d.forEach(([k, s], i) => {
+    if (keep[i]) out.push(`<div class="${k === '-' ? 'del' : k === '+' ? 'ins' : ''}">${k === '-' ? '−' : k} ${esc(u(s)) || ' '}</div>`);
+    else if (i === 0 || keep[i - 1]) out.push('<div class="gap">  …</div>');
+  });
+  return `<div class="diff" tabindex="0" role="region" aria-label="The file, line by line: minus is the old line, plus the new one">${out.join('') || '<div>No line differs.</div>'}</div>`;
+}
+
+// --- Dialogs --------------------------------------------------------------------------------------------
+
+function dialog(title, body, actions) {   // actions: [[word, value, class?]]; resolves to the value, null for Esc
+  const old = $('dlg'), d = old.cloneNode(false);   // a new one each time: nothing of the last can answer this one
+  if (old.open) old.close();
+  d.removeAttribute('open');
+  old.replaceWith(d);
+  d.innerHTML = `<form><div class="dbody"><h2 id="dlgTitle">${title}</h2>${body}</div><div class="dacts">${actions.map(([w, v, c]) => `<button type="${v ? 'submit' : 'button'}" value="${v}" class="${c || ''}" data-dlg="${v}">${w}</button>`).join('')}</div></form>`;
+  d.showModal();
+  const first = d.querySelector('input[type=text]') || d.querySelector('.dacts .primary');
+  if (first) first.focus();
+  return new Promise(done => {
+    const end = v => { d.close(); done(v || null); };
+    d.oncancel = e => { e.preventDefault(); end(null); };
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); end(e.submitter ? e.submitter.value : null); };
+    for (const c of d.querySelectorAll('.dacts [type=button]')) c.onclick = () => end(null);
+  });
+}
+const HELP = `<p>This page changes one file, <code>villages.txt</code>: what each village makes, its roles, and where your vendors stand. A running game picks up a saved change within a few seconds. It never touches your save.</p>
+  <p><b>Open the game folder</b> reads villages.txt, the capture and your saves in one go, and can write villages.txt back. Chrome and Edge refuse folders inside <code>Program Files</code>, where Steam installs by default. If yours is there, use <b>Choose files</b>: pick any of these, then put the downloaded villages.txt back yourself.</p>
+  <ul class="changes"><li><code>villages.txt</code>, in the game folder (beside GhostOfTsushima.exe)</li><li><code>villages_capture.txt</code>, in <code>TsushimaVR Save\\(a number)\\TsushimaVR Territory</code></li><li>your save's book, a .txt in that same folder; <code>current.txt</code> is the newest</li></ul>
+  <p><b>To make a capture</b> (so the map has places): put an empty file named <code>villages_capture.txt</code> in the game folder and play for a minute. To log a spot for a vendor, stand there, face the way it should face, and click both sticks together. It shows up here as “here 1”, “here 2”.</p>`;
+
+async function addById() {
+  const r = await dialog('Add a village by its id', '<p>The id is in the mod\'s log and in the save\'s book, such as 0x00000000000000A1 or a whole number.</p><label>Id <input type="text" id="newid" size="24" autocomplete="off" spellcheck="false"></label>', [['Cancel', ''], ['Add', 'add', 'primary']]);
+  if (r !== 'add') return;
+  const id = idFrom($('newid').value.trim());
+  if (id === null) return toast('That is not an id: 0x and up to 16 digits or letters A to F, or a whole number.', true);
+  if (!places().some(p => p.id === id)) attempt(() => commit(setVillage(S.text, id, { on: true }), `${idText(id)} added`));
+  S.village = id;
+  render();
+}
+
+/* ===== 5. Files ========================================================================================= */
+
+const readBytes = async file => fromBytes(new Uint8Array(await file.arrayBuffer()));
+const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const stamp = (d = new Date()) => `${d.getFullYear()}${[d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('')}-${[d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join('')}`;
+const NAME = 'villages.txt', CAPTURE = 'villages_capture.txt', SAVES = 'TsushimaVR Save', BOOKS = 'TsushimaVR Territory';
+async function childOf(dir, name, kind) {   // null when it is not there
+  try { return await (kind === 'dir' ? dir.getDirectoryHandle(name) : dir.getFileHandle(name)); }
+  catch (e) { if (e.name === 'NotFoundError' || e.name === 'TypeMismatchError') return null; throw e; }
+}
+async function diskText() {   // villages.txt as it is on the disk now; null: not there
+  const h = S.dir && await childOf(S.dir, NAME);
+  return h ? readBytes(await h.getFile()) : null;
+}
+
+// Everything a game folder holds for this page. The mod's folders are looked for by name, nothing else is read.
+async function readFolder(dir) {
+  const got = { text: null, captures: [], books: [], isGame: false };
+  const own = await childOf(dir, NAME);
+  if (own) got.text = await readBytes(await own.getFile());
+  got.isGame = !!own || !!(await childOf(dir, 'GhostOfTsushima.exe')) || !!(await childOf(dir, SAVES, 'dir'));
+  const saves = await childOf(dir, SAVES, 'dir');
+  if (saves) for await (const player of saves.values()) {
+    if (player.kind !== 'directory') continue;
+    const books = await childOf(player, BOOKS, 'dir');
+    if (books) for await (const h of books.values()) {
+      if (h.kind !== 'file' || !/\.txt$/i.test(h.name)) continue;
+      const file = await h.getFile();
+      sortFile(got, h.name, await readBytes(file), file.lastModified, player.name);
+    }
+  }
+  return got;
+}
+const looksLikeBook = text => /^territory \d/.test(text) || /^\d+ (occupied|clearing|freed|raided|lost) \d/.test(text);
+const looksLikeCapture = text => { const c = parseCapture(text); return c.places.length + c.heres.length > 0; };
+function sortFile(got, name, text, at, player = '') {   // false: not one of ours
+  if (looksLikeBook(text)) got.books.push({ name, text, at, player });
+  else if (looksLikeCapture(text)) got.captures.push({ name, text, at });
+  else return false;
+  return true;
+}
+function takeExtras(got) {
+  if (got.captures.length) {
+    const c = got.captures.sort((p, q) => q.at - p.at)[0];
+    S.capture = parseCapture(c.text);
+    S.captureName = c.name;
+  }
+  if (got.books.length) {
+    const many = new Set(got.books.map(k => k.player)).size > 1;
+    S.books = got.books.sort((p, q) => q.at - p.at).map(k => ({ ...k, label: `${k.name.replace(/\.txt$/i, '')}${many ? ` (${k.player})` : ''}, ${when(k.at)}` }));
+    pickBook(0);
+  }
+}
+function pickBook(i) { S.bookAt = i; S.book = parseBook(S.books[i].text); }
+function leaveSample() {
+  if (!S.sample) return;
+  Object.assign(S, { sample: false, capture: NO_CAPTURE, books: [], bookAt: -1, book: NO_BOOK, village: null, vendor: null, undo: [], redo: [], hasFile: false, base: '', picked: null });
+  setText('');
+}
+function takeVillages(text) {   // villages.txt read fresh: null when there is none
+  S.hasFile = text !== null;
+  S.base = text || '';
+  S.undo = []; S.redo = []; lastKey = '';
+  S.changedOnDisk = null;
+  setText(S.base);
+}
+async function keepUnsaved() {   // before other files replace what is open
+  if (S.sample || !dirty()) return true;
+  return await dialog('You have unsaved changes', '<p>Opening other files drops them.</p>', [['Keep editing', '', 'primary'], ['Drop my changes', 'drop', 'danger']]) === 'drop';
+}
+async function openFolder(dir) {
+  const got = await readFolder(dir);
+  if (!got.isGame && await dialog('Is this the game folder?', `<p>“${esc(dir.name)}” has no villages.txt, no GhostOfTsushima.exe and no “${SAVES}” folder. villages.txt belongs beside GhostOfTsushima.exe.</p>`, [['Choose another folder', '', 'primary'], ['Use it anyway', 'use']]) !== 'use') return;
+  leaveSample();
+  Object.assign(S, { dir, picked: null, capture: NO_CAPTURE, books: [], bookAt: -1, book: NO_BOOK, cam: null, village: null, vendor: null });
+  takeExtras(got);
+  takeVillages(got.text);
+  remember(dir);
+  if (!mapPoints(places()).length && S.view === 'map') S.view = 'table';
+  toast(`Opened “${dir.name}”: ${got.text === null ? 'no villages.txt yet (saving makes it)' : 'villages.txt'}${S.capture.places.length ? ', a capture' : ', no capture'}${S.books.length ? `, ${S.books.length} save${S.books.length > 1 ? 's' : ''}` : ''}.`);
+  render();
+}
+async function openPicker() {
+  if (!window.showDirectoryPicker) { await dialog('This browser can\'t open a folder', '<p>Chrome and Edge can. Here you can still choose the files one by one, and download the result.</p>', [['Choose files…', 'choose', 'primary'], ['Cancel', '']]) === 'choose' && $('pick').click(); return; }
+  if (!await keepUnsaved()) return;
+  try { await openFolder(await showDirectoryPicker({ id: 'villages', mode: 'readwrite' })); }
+  catch (e) {
+    if (e.name !== 'AbortError') toast(`The folder could not be read: ${e.message}`, true);
+    else toast('No folder opened. If the browser refused it (Program Files), use “Choose files…”.');
+  }
+}
+async function openFiles(files) {
+  const got = { captures: [], books: [] }, odd = [];
+  let text = null, picked = null;
+  for (const f of files) {
+    const t = await readBytes(f);
+    if (sortFile(got, f.name, t, f.lastModified)) continue;
+    const p = parse(t);
+    if (/^villages(?!_capture).*\.txt/i.test(f.name) || p.villages.length || p.vendors.length) { text = t; picked = f; } else odd.push(f.name);
+  }
+  if (text !== null && !S.sample && dirty() && !S.dir && text !== S.base) {   // the same file chosen again after it changed
+    S.picked = picked;
+    takeExtras(got);
+    S.changedOnDisk = text;
+    render();
+    return;
+  }
+  if (text !== null && text !== S.base && !await keepUnsaved()) return;
+  if (text !== null || got.captures.length || got.books.length) {
+    leaveSample();
+    takeExtras(got);
+    if (text !== null && !(dirty() && text === S.base)) { S.dir = null; takeVillages(text); }
+    if (picked) S.picked = picked;
+    S.cam = null;
+    if (!mapPoints(places()).length && S.view === 'map') S.view = 'table';
+  }
+  toast(odd.length ? `Not a file this page knows: ${odd.join(', ')}` : 'Files opened. “Choose files” again adds more.', odd.length > 0);
+  render();
+}
+
+// Something else wrote villages.txt: never saved over unseen.
+async function lookAtDisk() {
+  if (S.sample || !S.dir || $('dlg').open) return;
+  try {
+    const now = await diskText(), was = S.hasFile ? S.base : null, changed = now === was ? null : now === null ? '' : now;
+    if (changed !== S.changedOnDisk) { S.changedOnDisk = changed; render(); }
+  } catch { /* no permission until the next click */ }
+}
+async function reloadDisk() {
+  const now = S.dir ? await diskText() : S.changedOnDisk;
+  takeVillages(now);
+  toast('Reloaded from the disk.');
+  render();
+}
+async function mergeDisk() {
+  const disk = S.dir ? (await diskText()) || '' : S.changedOnDisk, first = merge(S.base, S.text, disk);
+  const list = first.conflicts.map((c, i) => `<fieldset><legend>${esc(changeWords({ ...c.change, was: c.change.was }).split(':')[0])}</legend>
+    <label class="tick"><input type="radio" name="c${i}" value="mine" checked> Mine: ${esc(changeWords(c.change).replace(/^[^:]*: /, ''))}</label><br><label class="tick"><input type="radio" name="c${i}" value="theirs"> On the disk: ${esc(changeWords(c.theirs).replace(/^[^:]*: /, ''))}</label></fieldset>`).join('');
+  const r = await dialog('Merge with the file on the disk', `<p>Your changes are made again on the newer file. Everything else in it stays as it is there.</p>${list ? `<p><b>Both changed ${first.conflicts.length === 1 ? 'the same thing' : 'the same things'}.</b> Pick which to keep:</p>${list}` : '<p>Nothing was changed in both.</p>'}`, [['Cancel', ''], ['Merge', 'merge', 'primary']]);
+  if (r !== 'merge') return false;
+  const pick = Object.fromEntries(first.conflicts.map((c, i) => [c.key, $('dlg').querySelector(`input[name=c${i}]:checked`).value]));
+  const text = merge(S.base, S.text, disk, pick).text;
+  S.vendor = null;
+  S.undo.push({ text: S.text, label: 'merged with the file on the disk' });
+  S.redo = [];
+  S.base = disk;
+  S.hasFile = true;
+  S.changedOnDisk = null;
+  setText(text);
+  toast('Merged. Look it over, then save.');
+  render();
+  return true;
+}
+
+async function save() {
+  if (S.sample || !dirty()) return;
+  let disk = S.hasFile ? S.base : null;
+  try {
+    if (S.dir) {
+      if (S.dir.requestPermission && await S.dir.requestPermission({ mode: 'readwrite' }) !== 'granted') return toast('The browser did not allow writing to the folder. Nothing was saved.', true);
+      disk = await diskText();
+    } else if (S.picked) disk = await readBytes(S.picked);
+  } catch (e) {
+    if (S.dir) return toast(`The folder can't be read now: ${e.message}. Nothing was saved.`, true);
+    // The browser refuses to read a chosen file that changed after it was chosen.
+    await dialog('villages.txt changed since you chose it', '<p>Choose it again, so your changes can be merged with the new version. They are kept here meanwhile.</p>', [['Later', ''], ['Choose it…', 'choose', 'primary']]) === 'choose' && $('pick').click();
+    return;
+  }
+  if (disk !== (S.hasFile ? S.base : null)) {
+    S.changedOnDisk = disk || '';
+    render();
+    const r = await dialog('villages.txt changed on disk', `<p>Something else ${disk === null ? 'removed' : 'wrote'} it since you opened it. Nothing has been saved yet.</p>${diffHtml(S.base, disk || '')}<p class="small dim">Minus is what you opened, plus is what is there now.</p>`,
+      [['Cancel', ''], ['Drop mine and reload', 'reload', 'danger'], ['Merge both…', 'merge', 'primary']]);
+    if (r === 'reload') return reloadDisk();
+    if (r !== 'merge' || !await mergeDisk() || !dirty()) return;
+    return save();
+  }
+  const changes = compare(parse(S.base), T).map(changeWords), back = `${NAME}.bak-${stamp()}`, old = S.hasFile, bad = T.problems.filter(p => p.kind !== 'repeated').length;
+  const r = await dialog('Review and save', `<ul class="changes">${changes.map(c => `<li>${esc(c)}</li>`).join('') || '<li>Only spacing or comments differ.</li>'}</ul>${diffHtml(S.base, S.text)}
+    <p class="small">${S.dir ? old ? `The old file is kept beside it as <code>${back}</code>.` : 'There is no villages.txt yet: this makes it.' : `This browser can't write to the game folder, so you get ${old ? 'two downloads: the old file as a backup, and ' : ''}the new <code>villages.txt</code>. Put it in the game folder, beside GhostOfTsushima.exe, over the old one. If the browser calls it something like “villages (1).txt”, rename it.`}${bad ? ` ${bad} thing${bad > 1 ? 's' : ''} the mod can't use stay in it as they are.` : ''}</p>`,
+    [['Cancel', ''], [S.dir ? 'Save' : 'Download', 'save', 'primary']]);
+  if (r !== 'save') return;
+  try {
+    if (S.dir) {
+      if (await diskText() !== (old ? S.base : null)) { toast('villages.txt changed on disk just now. Nothing was saved: save again to look at both.', true); return lookAtDisk(); }
+      if (old) await writeFile(back, S.base);
+      await writeFile(NAME, S.text);
+      toast(`Saved.${old ? ` The old file is ${back}.` : ''}`);
+    } else {
+      if (old) downloads(back, S.base);
+      downloads(NAME, S.text);
+      S.picked = null;
+      toast('Downloaded. Now put villages.txt in the game folder, over the old one.');
+    }
+  } catch (e) { return toast(`Not saved: ${e.message}`, true); }
+  S.base = S.text;
+  S.hasFile = true;
+  S.changedOnDisk = null;
+  render();
+}
+async function writeFile(name, text) {   // written, then read back
+  const h = await S.dir.getFileHandle(name, { create: true }), w = await h.createWritable();
+  await w.write(toBytes(text));
+  await w.close();
+  if (await readBytes(await h.getFile()) !== text) throw new Error(`${name} did not read back the same`);
+}
+let downloads = download;   // (the tests listen in here)
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([toBytes(text)], { type: 'application/octet-stream' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// The folder opened last, offered again next time (the browser still asks). Kept by the browser, on this PC.
+const store = (mode, fn) => new Promise((ok, no) => {
+  const q = indexedDB.open('villages', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('k');
+  q.onerror = () => no(q.error);
+  q.onsuccess = () => { const r = fn(q.result.transaction('k', mode).objectStore('k')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); };
+});
+const remember = dir => window.FileSystemDirectoryHandle && dir instanceof FileSystemDirectoryHandle && store('readwrite', s => s.put(dir, 'dir')).catch(() => {});
+async function reopen() {
+  const dir = S.remembered;
+  if (await dir.requestPermission({ mode: 'readwrite' }) !== 'granted') return toast('The browser did not allow that folder.', true);
+  try { await openFolder(dir); } catch (e) { toast(`The folder could not be read: ${e.message}`, true); }
+}
+
+// --- The controls ---------------------------------------------------------------------------------------
+
+const newRole = () => { S.newRole = $('newrole').value; return S.newRole; };
+const DO = {
+  undo: () => step(S.undo, S.redo), redo: () => step(S.redo, S.undo), save, folder: openPicker, choose: () => $('pick').click(), help: () => dialog('How this works', HELP, [['Close', 'close', 'primary']]),
+  reopen, merge: mergeDisk, addid: addById,
+  reload: async () => { if (!dirty() || await dialog('Drop your changes?', '<p>villages.txt is read again from the disk, and your unsaved changes are gone.</p>', [['Keep them', '', 'primary'], ['Drop them', 'drop', 'danger']]) === 'drop') await reloadDisk(); },
+  open: async () => { const r = await dialog('Open files', `<p>Open the whole game folder, or pick the files yourself. Chrome and Edge refuse folders inside Program Files: choose files then.</p>`, [['Cancel', ''], ['Choose files…', 'choose'], ['Open the game folder…', 'folder', 'primary']]); if (r === 'folder') await openPicker(); else if (r) $('pick').click(); },
+  theme: () => { const t = isDark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.villagesTheme = t; } catch { /* not kept */ } render(); },
+  problems: () => dialog('What the mod can\'t use', `<p>These parts of villages.txt are skipped or fall back to the default. This page leaves them as they are; fix them in a text editor, or set that field here.</p><ul class="changes">${T.problems.filter(p => p.kind !== 'repeated').map(p => `<li>${esc(u(`Line ${p.line}: ${p.what}`))}</li>`).join('')}</ul>`, [['Close', 'close', 'primary']]),
+  view: e => { S.view = e.dataset.view; S.placing = null; render(); }, village: e => pickVillage(BigInt(e.dataset.id)), close: () => { S.village = S.vendor = S.placing = null; render(); },
+  sort: e => { S.sort = { by: e.dataset.by, down: S.sort.by === e.dataset.by && !S.sort.down }; render(); }, clearfilter: () => { S.filter = { q: '', region: '', trade: '', phase: '' }; render(); },
+  zin: () => { zoom(1.5); drawMap(); }, zout: () => { zoom(1 / 1.5); drawMap(); }, zfit: () => { S.cam = fitCam(mapPoints(places())); drawMap(); },
+  zoomto: () => { S.view = 'map'; render(); zoomTo(places().find(p => p.id === S.village)); drawMap(); $('mapbox').scrollIntoView({ block: 'nearest' }); },
+  default: e => { const f = e.dataset.f; editVillage(S.village, { [f]: f === 'name' ? '' : null }, `${FIELD_WORDS[f]} back to the default`); },
+  dropvillage: () => { const id = S.village, n = nameOf(id); attempt(() => commit(removeVillage(S.text, id), `${n}: its line removed`)); },
+  fill: () => attempt(() => {
+    let text = S.text;
+    const rows = places().filter(p => !p.line && p.region);
+    for (const p of rows) text = setVillage(text, p.id, { name: p.gameName, region: p.region, trade: p.trade, roles: p.roles, cap: p.cap, on: p.on });
+    commit(text, `${rows.length} lines written`);
+  }),
+  vendor: e => { const i = Number(e.dataset.i); S.vendor = S.vendor === i ? null : i; render(); },
+  vplace: () => { S.placing = { village: S.village, role: newRole() }; DO.zoomto(); }, vmove: () => { S.placing = { village: S.village, move: S.vendor, role: T.vendors[S.vendor].role }; DO.zoomto(); },
+  stopplace: () => { S.placing = null; drawMap(); },
+  vcentre: () => {
+    const p = places().find(o => o.id === S.village), at = { ...p.at };
+    while (p.vendors.some(o => o.v.spot && Math.hypot(o.v.spot.x - at.x, o.v.spot.y - at.y) < 150)) at.x += 200;   // beside the ones already there
+    newVendorAt(p.id, newRole(), at, 0);
+  },
+  vtype: () => newVendorAt(S.village, newRole(), null, 0),
+  vnospot: () => editVendor(S.vendor, { spot: null }, 'its place taken off'), vdel: () => dropVendor(S.vendor), turn: e => editVendor(S.vendor, { yaw: (T.vendors[S.vendor].yaw || 0) + Number(e.dataset.by) }, 'turned', 'turn'),
+};
+const hereAt = n => S.capture.heres.find(q => q.n === Number(n));
+const ON = {
+  book: e => { pickBook(Number(e.value)); render(); }, filter: e => { S.filter[e.dataset.f] = e.value; render(); },
+  name: e => editVillage(S.village, { name: b(e.value.trim()) }, 'name'), region: e => editVillage(S.village, { region: e.value }, `region ${REGION_NAME[e.value]}`), trade: e => editVillage(S.village, { trade: e.value }, `trade ${e.value}`),
+  roles: () => editVillage(S.village, { roles: [...document.querySelectorAll('[data-on=roles]:checked')].map(c => c.value) }, 'roles'), cap: e => editVillage(S.village, { cap: e.value.trim() === '' ? null : Number(e.value) }, `cap ${e.value} h`), on: e => editVillage(S.village, { on: e.checked }, e.checked ? 'on' : 'off'),
+  vrole: e => editVendor(S.vendor, { role: e.value }, `role ${e.value}`), vlook: e => editVendor(S.vendor, { look: e.value.trim() }, 'look'), vtag: e => editVendor(S.vendor, { tag: e.value.trim() }, 'tag'), von: e => editVendor(S.vendor, { on: e.checked }, e.checked ? 'on' : 'off'),
+  yaw: e => editVendor(S.vendor, { yaw: e.value.trim() === '' ? null : Number(e.value) }, 'turned'),
+  spot: () => {
+    const v = [...document.querySelectorAll('[data-on=spot]')].map(i => i.value.trim());
+    if (v.some(s => s === '')) return;   // all three first
+    editVendor(S.vendor, { spot: { x: Number(v[0]), y: Number(v[1]), z: Number(v[2]) } }, 'moved');
+  },
+  vhere: e => { const q = hereAt(e.value); if (q) newVendorAt(S.village, newRole(), q.at, q.yaw); }, vto: e => { const q = hereAt(e.value); if (q) editVendor(S.vendor, { spot: q.at, ...(q.yaw === null ? {} : { yaw: q.yaw }) }, `moved to here ${q.n}`); },
+};
+function start() {
+  document.addEventListener('click', e => { const t = e.target.closest('[data-do]'); if (t && !t.disabled) DO[t.dataset.do](t); });
+  document.addEventListener('change', e => { const f = ON[e.target.dataset.on]; if (f) f(e.target); });
+  document.addEventListener('input', e => { if (e.target.dataset.on === 'find') { S.filter.q = e.target.value; const at = e.target.selectionStart; render(); const i = document.querySelector('[data-k=f-q]'); i.setSelectionRange(at, at); } });
+  document.addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.k === 'lines') S.lines = e.target.open; }, true);
+  document.addEventListener('keydown', e => {
+    if ($('dlg').open) return;
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox', k = e.key.toLowerCase();
+    if (e.ctrlKey && k === 's') { e.preventDefault(); if (document.activeElement) document.activeElement.blur(); save(); }
+    else if (e.ctrlKey && !typing && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); DO.redo(); }
+    else if (e.ctrlKey && !typing && k === 'z') { e.preventDefault(); DO.undo(); }
+    else if (e.ctrlKey || e.altKey || e.metaKey) return;
+    else if (e.key === 'Escape' && S.placing) DO.stopplace();
+    else if (e.target.getAttribute('role') === 'tab' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const all = ['map', 'table', 'regions'];
+      S.view = all[(all.indexOf(S.view) + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+      render();
+      document.querySelector(`[data-k=tab-${S.view}]`).focus();
+    } else if (!typing && mapKeys(e)) e.preventDefault();
+  });
+  mapPointer();
+  $('pick').addEventListener('change', async e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) await openFiles(files); });
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', async e => { e.preventDefault(); if (e.dataTransfer.files.length) await openFiles([...e.dataTransfer.files]); });
+  addEventListener('beforeunload', e => { if (!S.sample && dirty()) e.preventDefault(); });
+  addEventListener('focus', lookAtDisk);
+  setInterval(lookAtDisk, 5000);
+  let sizing = 0;
+  addEventListener('resize', () => { clearTimeout(sizing); sizing = setTimeout(render, 120); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+  try { if (localStorage.villagesTheme) document.documentElement.dataset.theme = localStorage.villagesTheme; } catch { /* not kept */ }
+  loadSample();
+  store('readonly', s => s.get('dir')).then(dir => { if (dir && S.sample) { S.remembered = dir; render(); } }).catch(() => {});
+}
+function loadSample() {
+  Object.assign(S, { sample: true, dir: null, picked: null, capture: parseCapture(b(SAMPLE.capture)), books: [{ name: 'sample', text: SAMPLE.book, at: 0, label: 'sample' }], undo: [], redo: [], cam: null, village: 0xA1n, vendor: null, hasFile: true, changedOnDisk: null, view: 'map' });
+  pickBook(0);
+  S.base = b(SAMPLE.villages);
+  setText(S.base);
+  render();
+}
+
+/* ===== 6. The tests: tools/villages.html?test ===========================================================
+   The shared cases first (tests/data/village_cases.json), then the editing, merging and saving. */
+
+const yesNo = v => v ? 'yes' : 'no';
+const RUN = {
+  parse(c) {
+    const t = parse(b(c.text)), f = v => v === null || v === '' ? '-' : v;
+    return [
+      ...t.villages.map(v => `village ${idText(v.id)} name="${v.name}" region=${f(v.region)} trade=${f(v.trade)} roles=${v.roles ? rolesText(v.roles) : '-'} cap=${f(v.cap)} on=${v.on === null ? '-' : yesNo(v.on)} line=${v.line}`),
+      ...t.vendors.map(v => `vendor ${idText(v.village)} role=${v.role} spot=${v.spot ? ['x', 'y', 'z'].map(k => floatText(v.spot[k])).join() : '-'} yaw=${v.yaw === null ? '-' : floatText(v.yaw)} look=${f(v.look)} tag=${f(v.tag)} on=${v.on === null ? '-' : yesNo(v.on)} line=${v.line}`),
+      ...t.problems.map(p => `${p.kind}: line ${p.line}: ${p.what}`),
+      'lines ' + t.lines,
+      ...splitLines(write(t)).map(l => '> ' + l.s),
+    ];
+  },
+  number(c) { const v = numberFrom(c.text); return [v === null ? '-' : floatText(v)]; },
+  design(c) {
+    const t = parse(b(c.text));
+    return c.ids.map(i => { const d = designOf(t, idFrom(i), c.region); return `${idText(d.id)} ${d.region} ${d.trade} ${rolesText(d.roles)} ${d.cap}h ${d.on ? 'on' : 'off'} ${d.fromFile ? 'file' : 'default'}`; });
+  },
+  economy(c) {
+    const plan = { on: c.on, cap: Number(c.cap) }, stock = BigInt(c.stock), forts = Number(c.fortresses), a = accrue(stock, BigInt(c.elapsed), c.phase, forts, plan);
+    const plunder = plunderPermille(Number(c.plunder));
+    return [`rate ${plan.on ? rate(c.phase, forts) : 0}`, `accrue ${a.stock} +${a.added} full=${yesNo(a.full)}`, `to full ${msToFull(stock, c.phase, forts, plan)}`,
+      `waiting ${costText(itemsOf(stock, c.trade, plunder))}`, `raid held ${costText(itemsOf(stock, c.trade, 1500n * plunder / 1000n))}`];
+  },
+  book(c) {
+    const k = parseBook(b(c.text));
+    return [...[...k.places.values()].map(p => `${idText(p.id)} ${p.phase} fort=${p.fort} stock=${p.stock} heat=${p.heat} visit=${p.visit}`), 'skipped ' + k.skipped];
+  },
+  capture(c) {
+    const k = parseCapture(b(c.text)), at = s => `x=${floatText(s.x)} y=${floatText(s.y)} z=${floatText(s.z)}`, type = v => v.type ? ` type=${v.type}` : '';
+    return [
+      ...(k.borders ? [`borders ${k.borders.map(floatText).join(' ')}`] : []),
+      ...k.places.map(p => `${p.fortress ? 'fortress ' : 'village  '}${idText(p.id)} "${p.name}" area=${p.area} region=${p.region} ${at(p.at)}${type(p)}`),
+      ...k.vendors.map(v => `near ${idText(v.place)} kind=${v.kind}${type(v)} ${at(v.at)} dist=${v.dist}`),
+      ...k.heres.map(h => `here ${h.n} ${at(h.at)}${h.yaw === null ? '' : ' yaw=' + floatText(h.yaw)}${h.near === null ? '' : ` near=${idText(h.near)} dist=${h.dist}`}`), ...k.kept];
+  },
+  tally(c) {
+    const cap = parseCapture(b(c.capture)), book = parseBook(b(c.book));
+    return REGIONS.map(r => { const t = tally(cap, book, r); return `${r} villages ${t.villagesFree}/${t.villages} fortresses ${t.fortressesFree}/${t.fortresses} retaken ${t.retaken} liberated=${yesNo(t.liberated)}`; });
+  },
+};
+const runCase = c => RUN[c.kind] ? RUN[c.kind](c).map(u) : ['unknown kind'];
+
+const results = [];
+const check = (name, ok, more = '') => { results.push({ name, ok: !!ok, more }); };
+const same = (name, got, want) => check(name, got === want, got === want ? '' : `\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
+
+function testEditing() {
+  const file = '\xEF\xBB\xBF# mine\r\n0xA1  Heron Ford   izuhara   rice   smith  3h  on  future=1   # the first\r\n\r\n0xB2 Ash rce mint 0h\r\nvendor 0xA1 smith x=1 y=2 z=3 yaw=90 hat=red on # by the well\r\nvendor 0xA1 smith x=9 y=9 z=9';
+  same('edit: one word, the columns, the unknown word and the comment kept', setVillage(file, 0xA1n, { trade: 'mint' }), file.replace('rice  ', 'mint  '));
+  same('edit: a longer word takes the spare room', setVillage(file, 0xA1n, { trade: 'weavers' }), file.replace('rice   smith', 'weavers smith'));
+  same('edit: a field back to its default', setVillage(file, 0xA1n, { cap: null }), file.replace('3h  ', ''));
+  same('edit: a field added in its order', setVillage(file, 0xB2n, { on: false }), file.replace('0h\r', '0h off\r'));
+  same('edit: a bad value is replaced, an unknown word is not', setVillage(file, 0xB2n, { cap: 6 }), file.replace('0h\r', '6h\r'));
+  same('edit: a name', setVillage(file, 0xA1n, { name: b('the Ōld mill') }), file.replace('Heron Ford   ', b('"the Ōld mill" ')));
+  same('edit: a new village after the last one', setVillage(file, 0xC3n, { trade: 'silk' }), file.replace('0h\r\n', `0h\r\n${villageText(newVillage(0xC3n, { trade: 'silk' }))}\r\n`));
+  same('edit: a vendor moved', setVendor(file, 0, { spot: { x: 5.5, y: -2, z: 3 } }), file.replace('x=1 y=2 z=3', 'x=5.5 y=-2 z=3'));
+  same('edit: a vendor turned and tagged', setVendor(file, 0, { yaw: -90, tag: 'East' }), file.replace('yaw=90 ', 'yaw=270 tag=east '));
+  same('edit: a vendor added after its village\'s last, at a file with no last line end', addVendor(file, newVendor(0xA1n, 'smith', { tag: 'smith_3', on: true })), file + '\r\nvendor  0x00000000000000A1  smith     tag=smith_3 on\r\n');
+  same('edit: a vendor removed', removeVendor(file, 0), file.replace(/vendor 0xA1 smith x=1.*\r\n/, ''));
+  const refused = fn => { try { fn(); return false; } catch (e) { return e instanceof EditError; } };
+  check('edit: a twin is refused', refused(() => setVendor(file, 1, { spot: { x: 1, y: 2, z: 3 } })) && refused(() => addVendor(file, newVendor(0xA1n, 'smith', { spot: { x: 9, y: 9, z: 9 } }))));
+  check('edit: bad values are refused', refused(() => setVillage(file, 0xA1n, { cap: 49 })) && refused(() => setVillage(file, 0xA1n, { cap: 2.5 })) && refused(() => setVendor(file, 0, { tag: 'a-b' })) && refused(() => setVendor(file, 0, { spot: { x: 2e7, y: 0, z: 0 } })) && refused(() => setVendor(file, 0, { yaw: NaN })));
+  const twice = 'vendor 1 smith x=1 y=2 z=3\nvendor 1 smith x=1 y=2 z=3 off\n';
+  same('edit: an older line of the same vendor does not come back', setVendor(twice, 0, { spot: { x: 4, y: 2, z: 3 } }), '# (replaced) vendor 1 smith x=1 y=2 z=3\nvendor 1 smith x=4 y=2 z=3 off\n');
+  same('edit: removing takes every line of it', removeVendor(twice, 0) + removeVillage('1 One\n# c\n1 Uno\n', 1n), '# c\n');
+  same('edit: bytes that are not UTF-8 stay', setVillage('1 A\xff\xfe rice\n', 1n, { trade: 'mint' }), '1 A\xff\xfe mint\n');
+
+  // Many random edits: each keeps every other line, and reads back as asked (the edits check that themselves).
+  let seed = 7;
+  const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n, any = a => a[rnd(a.length)];
+  let text = file, ok = true, why = '', done = 0;
+  for (let i = 0; i < 3000 && ok; ++i) {
+    const t = parse(text), before = text, id = BigInt(1 + rnd(6));
+    try {
+      switch (rnd(6)) {
+        case 0: case 1: { const f = any(['name', ...VILLAGE_FIELDS]); text = setVillage(text, id, { [f]: { name: any(['', 'Heron', 'two words', 'Big Rock', '-', 'rice', '#1']), region: any([null, ...REGIONS]), trade: any([null, 'silk', 'forge']), roles: any([null, [], ['smith'], ROLES]), cap: any([null, 1, 48]), on: any([null, true, false]) }[f] }); break; }
+        case 2: text = addVendor(text, newVendor(id, any(ROLES), { spot: rnd(4) ? { x: rnd(1e6) / 7, y: -rnd(1e6), z: rnd(9) } : null, yaw: any([null, 45, 720.5]), tag: any(['', '', 'a', 'b_' + rnd(9)]), look: any(['', 'Elder']) })); break;
+        case 3: if (t.vendors.length) text = setVendor(text, rnd(t.vendors.length), any([{ spot: { x: rnd(1e7) / 3, y: 1, z: 2 } }, { spot: null }, { yaw: -rnd(9999) / 10 }, { tag: any(['', 'c', 'a']) }, { role: any(ROLES) }, { on: any([null, true, false]) }, { look: any(['', 'ronin']) }])); break;
+        case 4: if (t.vendors.length > 6) text = removeVendor(text, rnd(t.vendors.length)); break;
+        default: if (rnd(4) === 0) text = removeVillage(text, id);
+      }
+      ++done;
+    } catch (e) { if (!(e instanceof EditError)) throw e; text = before; }
+    const d = lineDiff(before, text).filter(l => l[0] !== ' ');
+    if (!text.includes('# mine\r\n') || !text.includes('future=1') || d.length > 4) { ok = false; why = `step ${i}: ${JSON.stringify(d)}`; }
+    if (joinLines(splitLines(text)) !== text) { ok = false; why = 'lines do not join back'; }
+  }
+  check(`edit: 3000 random edits (${done} taken), no other line touched`, ok && done > 2000, why);
+}
+
+function testMerging() {
+  const base = '# note\n1 One rice 3h\n2 Two mint\nvendor 1 smith x=1 y=1 z=1\nvendor 1 trader x=2 y=2 z=2 tag=t\n';
+  const ours = setVendor(setVillage(base, 1n, { trade: 'silk' }), 0, { yaw: 90 });
+  const theirs = base.replace('# note', '# their note').replace('3h', '6h').replace('vendor 1 smith', 'vendor 1 smith x=7 y=7 z=7\nvendor 1 smith');
+  const m = merge(base, ours, theirs);
+  same('merge: both sides\' changes, their comment, their new vendor', m.text, '# their note\n1 One silk 6h\n2 Two mint\nvendor 1 smith x=7 y=7 z=7\nvendor 1 smith x=1 y=1 z=1 yaw=90\nvendor 1 trader x=2 y=2 z=2 tag=t\n');
+  check('merge: no conflict there', m.conflicts.length === 0);
+  const clash = base.replace('rice', 'bamboo'), c = merge(base, ours, clash);
+  check('merge: the same field changed in both is a conflict', c.conflicts.length === 1 && c.conflicts[0].change.field === 'trade' && c.text.includes('One silk'));
+  check('merge: theirs, when picked', merge(base, ours, clash, { [c.conflicts[0].key]: 'theirs' }).text.includes('One bamboo'));
+  const gone = merge(base, ours, '# all gone\n');
+  check('merge: what they removed and we changed comes back only if ours wins', gone.conflicts.length === 2 && gone.text.includes('One') && gone.text.includes('yaw=90') &&
+    merge(base, ours, '# all gone\n', Object.fromEntries(gone.conflicts.map(q => [q.key, 'theirs']))).text === '# all gone\n');
+  const add = tag => addVendor(base, newVendor(1n, 'smith', { spot: { x: tag, y: 0, z: 0 }, tag: 'smith_1' }));
+  const both = parse(merge(base, add(5), add(6)).text).vendors.filter(v => v.role === 'smith');
+  check('merge: two new vendors with one tag both stay', both.length === 3 && both.some(v => v.tag === 'smith_1') && both.some(v => v.tag === 'smith_2'));
+  same('merge: nothing of ours', merge(base, base, theirs).text, theirs);
+  same('merge: nothing of theirs', merge(base, ours, base).text, ours);
+  same('merge: a removal', merge(base, removeVendor(removeVillage(base, 2n), 1), theirs).text, theirs.replace('2 Two mint\n', '').replace(/vendor 1 trader.*\n/, ''));
+}
+
+// A game folder in memory, with the parts of the browser's folder handles this page uses.
+class FakeFile { constructor(name, text) { this.kind = 'file'; this.name = name; this.text = b(text); this.at = 1; }
+  async getFile() { const t = this.text; return { name: this.name, lastModified: this.at, arrayBuffer: async () => toBytes(t).buffer }; }
+  async createWritable() { let t = ''; return { write: async a => { t += fromBytes(a); }, close: async () => { this.text = t; ++this.at; } }; } }
+class FakeDir { constructor(name, items) { this.kind = 'directory'; this.name = name; this.items = items; }
+  async get(name, kind, make) { const h = this.items.find(i => i.name === name); if (h && h.kind === kind) return h; if (make) { const n = new FakeFile(name, ''); this.items.push(n); return n; } throw Object.assign(new Error('no ' + name), { name: 'NotFoundError' }); }
+  getFileHandle(name, o = {}) { return this.get(name, 'file', o.create); }
+  getDirectoryHandle(name) { return this.get(name, 'directory'); }
+  async *values() { yield* this.items; }
+  async requestPermission() { return 'granted'; } }
+
+const by = k => document.querySelector(`[data-k="${CSS.escape(k)}"]`);
+const press = k => { const e = by(k); if (!e) throw new Error('no control ' + k); if (e.disabled) throw new Error(k + ' is disabled'); e.click(); };
+const enter = (k, v) => { const e = by(k); if (!e) throw new Error('no field ' + k); if (typeof v === 'boolean') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); };
+const tick = () => new Promise(r => setTimeout(r, 0));
+async function answer(v, inside) {   // waits for a dialog, looks at it, answers it
+  for (let i = 0; i < 200 && !$('dlg').open; ++i) await tick();
+  if (!$('dlg').open) throw new Error('no dialog came');
+  const text = $('dlg').innerText;
+  if (inside) inside($('dlg'));
+  $('dlg').querySelector(`[data-dlg="${v}"]`).click();
+  for (let i = 0; i < 20; ++i) await tick();
+  return text;
+}
+const unnamed = () => [...document.querySelectorAll('button, input:not([hidden]), select, [role=button]')].filter(e => !(e.getAttribute('aria-label') || e.textContent.trim() || (e.labels && e.labels.length))).map(e => e.outerHTML.slice(0, 90));
+
+async function testPage() {
+  loadSample();
+  check('page: the sample says it is made up', $('notes').innerText.includes('made-up sample'));
+  check('page: ten villages and three fortresses on the map', document.querySelectorAll('#map .place').length === 13);
+  check('page: the sample can\'t be saved', by('save').disabled);
+  same('page: what waits at Heron Ford', $('panel').innerText.match(/[\d]+ Supplies waiting/)?.[0], `${itemsOf(9900000n, 'rice', 1000n)[0][1]} Supplies waiting`);
+  enter('i-trade', 'bamboo');
+  check('page: a trade picked is in the text', u(S.text).includes('izuhara     bamboo    headman,recruiter,smith'));
+  press('undo'); same('page: undo', S.text, S.base);
+  press('redo'); check('page: redo', S.text.includes('bamboo'));
+  press('d-trade'); check('page: back to the default', parse(S.text).villages[0].trade === null);
+  $('newrole').value = 'smith';
+  press('v-centre'); press('v-centre');
+  check('page: two more smiths in one village, each its own tag and place', T.vendors.filter(v => v.village === 0xA1n && v.role === 'smith').length === 4 && new Set(T.vendors.filter(v => v.village === 0xA1n).map(v => vendorDesign(v))).size === 5);
+  $('newrole').value = 'trader';
+  press('v-centre');
+  check('page: a new role comes with its vendor', T.villages[0].roles.includes('trader'));
+  enter('i-tag', 'smith_1'); check('page: a tag twice is refused, and said', $('toast').innerText.includes('Another vendor') && T.vendors[S.vendor].tag === 'trader_1');
+  enter('i-yaw', '-90'); same('page: facing wraps', T.vendors[S.vendor].yaw, 270);
+  enter('v-to', '1'); check('page: moved to a logged spot', T.vendors[S.vendor].spot.x === -39200 && T.vendors[S.vendor].yaw === 200);
+  press('zoomto');
+  const i = S.vendor, was = { ...T.vendors[i].spot };
+  by('v' + i).focus();
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowUp']) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  same('page: arrow keys move a vendor', JSON.stringify(T.vendors[S.vendor].spot), JSON.stringify({ x: was.x + 200, y: was.y + 100, z: was.z }));
+  check('page: and keep the focus on it', document.activeElement.dataset.k === 'v' + S.vendor);
+  const steps = S.undo.length;
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+  check('page: a bracket turns it, as its own step', T.vendors[S.vendor].yaw === 195 && S.undo.length === steps + 1);
+  // A drag with the pointer, to where the map says.
+  const e = by('v' + S.vendor), r = $('map').getBoundingClientRect(), [sx, sy] = toScreen(T.vendors[S.vendor].spot), from = { ...T.vendors[S.vendor].spot };
+  $('map').setPointerCapture = () => {};
+  const fire = (t, on, dx, dy) => on.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, pointerId: 1, clientX: r.left + sx + dx, clientY: r.top + sy + dy }));
+  fire('pointerdown', e, 0, 0); fire('pointermove', $('map'), 30, 40); fire('pointermove', $('map'), 60, 80); fire('pointerup', $('map'), 60, 80);
+  await tick(); await tick();
+  const to = T.vendors[S.vendor].spot;
+  check('page: a drag moves it east and south', Math.abs(to.x - from.x - 60 / S.cam.k) < 2 && Math.abs(from.y - to.y - 80 / S.cam.k) < 2 && to.z === from.z);
+  $('newrole').value = 'recruiter';
+  press('v-place'); check('page: placing says what to do', !$('placehint').hidden);
+  fire('pointerdown', $('map'), 100, -60); fire('pointerup', $('map'), 100, -60);
+  await tick(); await tick();
+  check('page: a click on the map places one', T.vendors[S.vendor].role === 'recruiter' && T.vendors[S.vendor].tag === 'recruiter_1' && !S.placing);
+  press('v-del'); check('page: removed', !T.vendors.some(v => v.tag === 'recruiter_1'));
+  press('tab-regions');
+  check('page: the regions flag what no village makes', $('view').innerText.includes('No village anywhere has these trades') && document.querySelectorAll('.region .missing').length > 0);
+  let names = unnamed();
+  press('tab-table');
+  same('page: the table has every village', document.querySelectorAll('tbody tr').length, 10);
+  enter('f-region', 'toyotama'); same('page: filtered', document.querySelectorAll('tbody tr').length, 3);
+  enter('f-region', ''); press('s-name'); press('s-name');
+  same('page: sorted by name, down', document.querySelector('tbody button').innerText, 'Two Bridges');
+  press('fill'); check('page: a line for every village', T.villages.length === 10 && places().every(p => p.line));
+  names = names.concat(unnamed());
+  check('page: every control has a name', !names.length, names.join('\n'));
+  check('page: no sideways scroll', document.documentElement.scrollWidth <= innerWidth, `${document.documentElement.scrollWidth} in ${innerWidth}`);
+}
+
+async function testSaving() {
+  loadSample();
+  const old = '# hand written, keep me\n0xA1 Heron Ford rice   # note\nvendor 0xA1 smith x=1 y=2 z=3\n';
+  const file = new FakeFile(NAME, old), books = new FakeDir(BOOKS, [new FakeFile('slot1.txt', 'territory 3\n161 occupied 0 0 0 0 0 0 0 0 0\n'), new FakeFile('current.txt', SAMPLE.book), new FakeFile(CAPTURE, SAMPLE.capture)]);
+  books.items[1].at = 5;
+  const game = new FakeDir('Made-up game', [file, new FakeFile(CAPTURE, ''), new FakeDir(SAVES, [new FakeDir('123', [books])])]);
+  await openFolder(game);
+  check('files: the folder is read: text, capture, the newest book', !S.sample && S.text === b(old) && S.capture.places.length === 13 && S.books.length === 2 && S.books[0].name === 'current.txt' && S.book.places.size === 12);
+  check('files: nothing to save yet', by('save').disabled && !$('unsaved'));
+  pickVillage(0xA1n);
+  enter('i-trade', 'mint');
+  check('files: unsaved is marked', $('unsaved') && document.title.startsWith('●') && !by('save').disabled);
+  press('save');
+  let said = await answer('', () => {});
+  check('files: the review shows the change and the lines', said.includes('trade rice → mint') && said.includes('− 0xA1 Heron Ford rice') && said.includes('+ 0xA1 Heron Ford mint'));
+  same('files: cancelled, nothing written', file.text, b(old));
+  press('save'); await answer('save');
+  same('files: saved, the comments kept', file.text, b(old.replace('rice', 'mint')));
+  const backs = () => game.items.filter(f => f.name.startsWith(NAME + '.bak-'));
+  check('files: the old file is kept beside it, with its time', backs().length === 1 && backs()[0].text === b(old) && /\.bak-\d{8}-\d{6}$/.test(backs()[0].name));
+  check('files: clean again', !dirty() && !$('unsaved'));
+
+  // Someone else writes it while there are changes here.
+  enter('i-cap', '9');
+  const other = file.text.replace('mint', 'mint on').replace('# hand', '# HAND');
+  file.text = other;
+  await lookAtDisk();
+  check('files: a change on the disk is said', $('notes').innerText.includes('changed on disk'));
+  press('save');
+  said = await answer('');
+  check('files: saving over it is stopped', said.includes('changed on disk') && file.text === other);
+  press('save'); await answer('merge'); await answer('merge'); await answer('save');
+  same('files: merged, then saved', file.text, b('# HAND written, keep me\n0xA1 Heron Ford mint 9h on   # note\nvendor 0xA1 smith x=1 y=2 z=3\n'));
+
+  // Both change the same thing; theirs is picked.
+  enter('i-cap', '12');
+  file.text = file.text.replace('9h', '24h');
+  press('save'); await answer('merge');
+  await answer('merge', d => { d.querySelector('input[value=theirs]').checked = true; });
+  check('files: a conflict, theirs picked: the disk\'s value, nothing left to save', T.villages[0].cap === 24 && !dirty());
+  enter('i-cap', '2');
+  file.text = file.text.replace('24h', '5h');
+  await lookAtDisk();
+  press('reload'); await answer('drop');
+  check('files: reloaded, mine dropped', T.villages[0].cap === 5 && !dirty() && file.text === S.text);
+
+  // It changes between the review and the click on Save.
+  enter('i-cap', '7');
+  press('save');
+  await answer('save', () => { file.text += '# late\n'; });
+  check('files: a change in the last moment is not written over', file.text.endsWith('5h on   # note\nvendor 0xA1 smith x=1 y=2 z=3\n# late\n') && dirty());
+
+  // No villages.txt yet, and no capture.
+  S.base = S.text;
+  await openFolder(new FakeDir('New game', [new FakeFile('GhostOfTsushima.exe', '')]));
+  check('files: a game with no villages.txt starts empty and says what to do', S.text === '' && $('view').innerText.includes('No villages to show yet'));
+  press('addid'); await answer('add', d => { d.querySelector('#newid').value = '0xD4'; });
+  check('files: a village added by its id', T.villages.length === 1 && T.villages[0].id === 0xD4n);
+  press('save'); await answer('save');
+  same('files: villages.txt made, no backup of nothing', S.dir.items.map(f => f.name).join(), 'GhostOfTsushima.exe,villages.txt');
+
+  // Files chosen one by one: downloads, and a file that changed after it was chosen.
+  const sent = [], real = download;
+  downloads = (name, text) => sent.push([name, text]);
+  await openFiles([new File([old], NAME)]);
+  check('files: chosen alone, without a capture or a save, the table comes up', !S.dir && S.view === 'table' && document.querySelectorAll('tbody tr').length === 1);
+  pickVillage(0xA1n); enter('i-trade', 'silk');
+  press('save'); await answer('save');
+  check('files: the backup and the new file as downloads', sent.length === 2 && sent[0][0].startsWith(NAME + '.bak-') && sent[0][1] === b(old) && sent[1][0] === NAME && sent[1][1] === b(old.replace('rice', 'silk')));
+  await openFiles([new File([old], NAME)]);
+  enter('i-trade', 'silk');
+  S.picked = { arrayBuffer: async () => { throw Object.assign(new Error('changed'), { name: 'NotReadableError' }); } };
+  press('save');
+  check('files: a chosen file that changed since is not trusted', (await answer('')).includes('changed since you chose it') && sent.length === 2);
+  await openFiles([new File([old.replace('# note', '# new note')], NAME)]);
+  check('files: chosen again, both are offered for merging', S.changedOnDisk !== null && dirty() && !!by('merge'));
+  press('merge'); await answer('merge');
+  check('files: and merged', u(S.text).includes('silk   # new note'));
+  downloads = real;
+  S.base = S.text;
+  await openFiles([new File(['on'], CAPTURE), new File(['hello'], 'readme.md')]);
+  check('files: other files are named and left alone', $('toast').innerText.includes('villages_capture.txt, readme.md'));
+}
+
+async function runTests() {
+  let cases = null;
+  try { cases = await (await fetch('../tests/data/village_cases.json')).json(); } catch { /* a page opened from the disk may not read it */ }
+  if (!cases) {
+    $('view').innerHTML = '<div class="empty"><h2>Choose the shared cases</h2><p>The browser won\'t let a page read a file by itself. Pick <code>tests/data/village_cases.json</code>.</p><div class="row"><input type="file" id="casefile" aria-label="village_cases.json"></div></div>';
+    cases = await new Promise(done => { $('casefile').onchange = async e => done(JSON.parse(await e.target.files[0].text())); });
+  }
+  for (const c of cases.cases) {
+    let got;
+    try { got = runCase(c); } catch (e) { got = [String(e)]; }
+    same(`case, ${c.kind}: ${c.name}`, got.join('\n'), c.expect.join('\n'));
+  }
+  const shared = results.length;
+  check('cases: there are some', shared > 100);
+  for (const f of [testEditing, testMerging, testPage, testSaving]) {
+    try { await f(); } catch (e) { check(`${f.name} ran to its end`, false, e.stack); }
+  }
+  const net = performance.getEntriesByType('resource').map(r => r.name).filter(n => !n.endsWith('village_cases.json') && !n.startsWith('data:'));
+  check('page: nothing asked from the network', !net.length, net.join());
+  const failed = results.filter(r => !r.ok);
+  S.base = S.text;
+  loadSample();
+  document.title = failed.length ? `FAIL ${failed.length}` : 'PASS';
+  $('view').innerHTML = `<div class="empty"><h2>${failed.length ? `${failed.length} failed` : 'All passed'}</h2><pre id="test-result">villages.html: ${results.length} checks (${shared} shared cases), ${failed.length} failures\n${failed.map(r => esc(`FAIL ${r.name} ${r.more}`)).join('\n')}</pre></div>`;
+}
+
+start();
+if (new URLSearchParams(location.search).has('test')) runTests();
+</script>
+</body>
+</html>

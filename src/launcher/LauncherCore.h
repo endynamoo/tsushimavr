@@ -791,6 +791,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
+        // The village editor's capture (VillagesCapture.h, docs/VILLAGES.md): the villages, fortresses and
+        // vendors the mod has read, written beside the territory book; both stick clicks log a spot.
+        L"villages_capture.txt",
         // Every fast-travel location shown discovered on the map for the session, at runtime only
         // (the save's task graph is handed the real values; the save folder is backed up first);
         // dry, kinds <Kind...>, skip <Kind...>, off (FastTravelUnlock.h, docs/FAST-TRAVEL-UNLOCK.md).

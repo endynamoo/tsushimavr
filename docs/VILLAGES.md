@@ -1,6 +1,30 @@
-# Villages: the table, the capture and the editor (design, for review)
+# Villages: the table, the capture and the editor
 
-Status: design (2026-12-21), the owner's answers folded in. Step 1 (the table and loader) built, untested in the game: see "As built" at the end. The owner asked for "a tool to track and manipulate these
+## How to use the editor
+
+1. **Open `tools/villages.html`** in Chrome or Edge (double-click it). It needs nothing installed and asks
+   nothing from the network. It starts on a made-up sample you can play with.
+2. **Open your files.** `Open the game folder` reads everything and can save back. Chrome and Edge refuse any
+   folder inside `Program Files`, where Steam installs by default. If the game is there, use `Choose files`
+   and pick `villages.txt` (beside GhostOfTsushima.exe), then `villages_capture.txt` and `current.txt` (both
+   in `TsushimaVR Save\<number>\TsushimaVR Territory`). Any of them alone works too.
+3. **Change things.** Pick a village on the map or in the table. Set its trade, roles, cap and on/off; add
+   vendors, drag them on the map, drag the arrow to turn them. Slanted values and the word "default" mean
+   villages.txt doesn't say, so the mod's own default counts. `Regions` shows which trades nobody has.
+4. **`Review and save`** shows what changes, then saves, keeping the old file as `villages.txt.bak-<time>`. With
+   `Choose files` you get downloads instead: put `villages.txt` in the game folder yourself. A running game
+   reads the new file within a few seconds.
+
+**To get the map (the capture):** put an empty file named `villages_capture.txt` in the game folder and play
+for a minute. The mod writes the villages, fortresses and the game's own vendors to a file of the same name in
+the `TsushimaVR Territory` folder. **To log a spot for a vendor:** stand there, face the way it should face, and
+click both sticks together (this also shows or hides the debug panel). It appears in the editor as `here 1`,
+`here 2`. The capture holds names and places from the game: it stays on your PC, never in the repository.
+
+## The design
+
+Status: designed 2026-12-21 with the owner's answers folded in; steps 1 to 4 are built and untested in the game
+(see "As built" at the end). The owner asked for "a tool to track and manipulate these
 villages and control what they produce"; the editor is a web page on the PC.
 
 ## Why
@@ -93,13 +117,13 @@ on the mod's worker, never on the game or XR threads), so the editor's changes s
 
 A development switch, `villages_capture.txt` (registered in LauncherCore.h and uninstall.ps1, shipped off):
 while on, the mod writes `TsushimaVR Territory\villages_capture.txt` with every village and fortress it has
-read: id, the game's name, kind, the game's region index, position (x, y, z), the vendors within 100 m
-(Swordsmith 15, Tailor 16, GeneralStore 18, by HERODESTK kind) and the Ki region from the borders. One pass
-around the map in the headset fills it (or a save that has seen the whole island).
+read: id, the game's name, kind, the village area's index, position (x, y, z), the vendors within 100 m
+(Swordsmith 15, Tailor 16, GeneralStore 18, by HERODESTK kind) and the Ki region from the borders. The game
+lists all its map locations at once, so a minute of play should fill it.
 
 The capture stays on the owner's PC: it holds game-derived names and positions and is never committed. The
 editor reads it to draw the map and to start `villages.txt` (one line per captured village with its
-default trade and roles).
+default trade and roles). Its lines are described at the top of `src/game/VillagesCapture.h`.
 
 ## The editor: `tools/villages.html`
 
@@ -117,7 +141,7 @@ browser's folder access asks you to allow it), and it reads three files.
 - **Map:** every village as a dot by its position, coloured by phase, with the Ki region borders; click one
   to open it.
 - **Table:** one row per village: name, region, phase, trade, roles, stock waiting (in items, by the
-  economy's own numbers), time until full, cap, on. Sort and filter by region, trade or phase.
+  economy's own numbers), time until full, cap, on. Sort by any column, filter by region, trade or phase.
 - **Region summary:** each region's trades (a missing trade is flagged), production per hour now, and the
   campaign's liberation tally (Campaign.h's rule).
 
@@ -131,8 +155,8 @@ browser's folder access asks you to allow it), and it reads three files.
   book again on the next load. Game memory is never written from the browser.
 
 **The numbers match the game**: the editor's stock and payout maths is a JavaScript copy of Economy.h's
-rules. A shared table of test cases (stock, phase, trade, expected items) is checked by `economy_selftest`
-and by the editor's own test page, so the two can't drift.
+rules. A shared table of made-up cases (`tests/data/village_cases.json`) is checked by
+`village_cases_selftest` and by the page itself (`tools/villages.html?test`), so the two can't drift.
 
 ## The order of work
 
@@ -178,3 +202,34 @@ and by the editor's own test page, so the two can't drift.
 - **Reload**: `src/game/VillagesGame.cpp`, a feature-table row on the control thread: the file's time and
   size are looked at every 2 s, and a change reads it again and logs the summary and each problem.
   `villages::Current()` gives the last table to any thread. Nothing in play uses it yet.
+
+## As built: steps 2 to 4 (2026-12-22, untested in the game)
+
+- **Capture**: `src/game/VillagesCapture.h` (pure; `tests/villages_capture_selftest.cpp`) writes, reads and
+  merges the file; `VillagesCaptureGame.cpp` reads the game. The map locations can only be read on the game's
+  thread (`OccupationGame.h`), so a compact copy is taken there every 15 s of play and the rest (merging,
+  writing) is done on the control thread, where `villages.txt` is read.
+- **Nothing is lost**: a second session adds to the file. A place keeps its first position (a map marker can
+  follow the player after a reload); lines a newer mod wrote are kept; a file that can't be read is not
+  written over.
+- **`area`** is the territory book's village-area index (`Liberation.h AssignRegions`), the game having no
+  link of its own between camps and villages. **The name** is the game's text for the location's map label;
+  that the label is a text id is a guess until a capture shows names. Without one the editor shows the id.
+- **"here"** is the existing chord of both stick clicks, only listened to while the switch is on.
+- **The page's copy of the rules** sits at the top of `tools/villages.html`, each part naming its C++ file.
+  Change a rule in the C++ first, add a case, fill in its answer from `village_cases_selftest --print` (read it
+  before you keep it), then change the page until its tests pass too:
+
+  ```
+  chrome --headless=new --user-data-dir=<a temporary folder> --allow-file-access-from-files
+         --virtual-time-budget=60000 --dump-dom "file:///<repo>/tools/villages.html?test"
+  ```
+
+  The page's title becomes `PASS` or `FAIL <n>`. Opened by hand, it asks for the cases file.
+- **Edits** rewrite only the changed words of a line: comments, unknown words and spacing stay. A new vendor
+  gets a tag of its own (`smith_1`), and its role is added to the village's roles if it was not there.
+- **Saving** reads the disk again first, and once more just before writing. If the file changed, it offers
+  to reload or to merge; a value changed on both sides is asked about.
+- **The fortress bonus** in "Full in" counts the freed fortresses of the village's region by the campaign's
+  tally (`Campaign.h`). The economy's game side has to count them the same way when it is wired in.
+- **Not built**: editing live save state (step 7), vendor points and people (steps 5 and 6).

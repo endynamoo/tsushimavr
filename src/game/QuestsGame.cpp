@@ -1949,6 +1949,8 @@ TableRowFeature g_tableRow;
 
 }  // namespace
 
+std::string GameText(uint64_t textId) { return TitleOf(textId); }
+
 feature::Feature& TableRow() { return g_tableRow; }
 
 }  // namespace tsv::quests
