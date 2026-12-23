@@ -620,6 +620,7 @@ is better for every report.
 - [Stylistme.com: "Mods VR : les 10 meilleurs mods PC VR à installer en 2026"](https://stylistme.com/vr-ar-jeu-tuto/mods-vr) (in French, 2026-12-13), ranks Genkō **#3 of the 10 best PC VR mods** (NSFW site)
 - [VirtualGo: "MODS VR du 20 décembre 2026 : Genkō, Rayman et Metro 2033"](https://www.virtualgo.fr/blog/mods-vr-du-20-decembre-2026-genko-rayman-et-metro-2033) (in French, 2026-12-20), the weekly VR mod roundup leads with Genkō
 - [VR Xtrem: "The Witcher 3 VR Is Finally Out + Death Stranding VR | PCVR Mod News #12"](https://www.youtube.com/watch?v=x0-cAWCVbBQ&t=221s), the beta, v0.4.0 Kuji, from 3:41
+- [VR Xtrem: "God of War Ragnarök Is Now First-Person in VR + Armored Core 6 VR | PCVR Mod News #13"](https://www.youtube.com/watch?v=CSdEMPD6a-c&t=241s), v0.4.1 and its real cuts, from 4:01
 - [Graham W. Hendrey: "VR mod spotlight" on v0.3.3 Ryōgan](https://x.com/HendreyW/status/2132788821901103544) (2026-12-15)
 - [Bozoid on X](https://x.com/bozoid/status/2128581464803643765) (2026-12-03): "especially nice sheathing the katana"
 
