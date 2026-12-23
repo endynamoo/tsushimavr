@@ -1,6 +1,6 @@
 > **⛩ Out now: v0.4.1, Tameshigiri 試し斬り, the mesh slicing update.** ✅ Cut a killed enemy apart wherever your blade goes, again and again. ✅ Your gear follows the save you load. Plus 🧪 eight new deaths, 🧪 villages that produce goods, 🧪 food and morale, 🧪 a new war horn. [Release notes](docs/release-notes/v0.4.1.md)
 >
-> **🤖 Our next VR mod: [Rubicon Eyes](https://github.com/endynamoo/rubiconvr), for Armored Core VI.** See through your AC's own eyes. In development: [star it and follow along](https://github.com/endynamoo/rubiconvr).
+> **🤖 Our second VR mod is out: [Rubicon Eyes](https://github.com/endynamoo/rubiconvr), Armored Core 6 in VR.** See through your AC's own eyes. [Download the first test version](https://github.com/endynamoo/rubiconvr/releases).
 
 <p align="center">
   <img src="assets/mesh-slicing.gif" width="66%" alt="At night by a watchtower, the katana takes a shieldman apart in the air: the head and shoulders come off, the next enemy is cut the same way, and both lie in pieces on the path">
@@ -17,9 +17,11 @@
 
 # Genkō: Fallen Tsushima
 
+**🌐 [Genkō's own page](https://endynamoo.github.io/poiesis/genko/)**: what a total conversion is, clips, and how to get in.
+
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling beta: v0.4.1, Tameshigiri 試し斬り (mesh slicing)** · Total working hours: **197** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling beta: v0.4.1, Tameshigiri 試し斬り (mesh slicing)** · Total working hours: **208.5** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -44,17 +46,18 @@ shoot the bow, throw gadgets, and cast jutsu with hand signs.
 There's no flesh inside a cut yet and some cuts can show holes: that comes next. [Release notes](docs/release-notes/v0.4.1.md) ·
 [how it works](docs/MESH-SLICING.md)
 
-## Our next mod: Rubicon Eyes
+## Our second mod: Rubicon Eyes, Armored Core 6 in VR
 
 <p align="center">
-  <a href="https://github.com/endynamoo/rubiconvr"><img src="https://raw.githubusercontent.com/endynamoo/rubiconvr/main/assets/arms-firing.gif" width="66%" alt="Rubicon Eyes, a test build recorded from the game window: seen from the AC's head, its arms follow the motion controllers and fire"></a>
+  <a href="https://github.com/endynamoo/rubiconvr"><img src="https://raw.githubusercontent.com/endynamoo/rubiconvr/main/assets/illegal-entry-boss.gif" width="66%" alt="Rubicon Eyes: seen from the AC's head, a huge flying boss comes at you firing, and the green sword sweeps across it in a line of sparks"></a>
 </p>
 
-**[Rubicon Eyes](https://github.com/endynamoo/rubiconvr)** is a VR mod in development for **Armored Core VI: Fires of Rubicon** on PC. You see the
-battlefield through your AC's own eyes, in true native stereo: both eyes are drawn from the same game frame. The AC's
-arms follow your motion controllers. *(A test build, recorded from the game window.)*
+**[Rubicon Eyes](https://github.com/endynamoo/rubiconvr)** is a free VR mod for **Armored Core VI: Fires of Rubicon** on PC. You see the
+battlefield through your AC's own eyes, in true native stereo: both eyes are drawn from the same game frame. You point the
+gun, swing the sword and load the magazine with your own hands.
 
-There's nothing to download yet. **[Star the repo and follow along](https://github.com/endynamoo/rubiconvr).**
+The first test version, Grid 135 Cleanup, came out on December 22, 2026. Expect jank.
+**[Download it here](https://github.com/endynamoo/rubiconvr/releases)**, or see [its page](https://endynamoo.github.io/poiesis/armored-core-6-vr/).
 
 ## The beta is out: v0.4.0, Kuji 九字
 
