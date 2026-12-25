@@ -608,6 +608,7 @@ is better for every report.
 ### Reviews and listings
 
 - [UnflatVR: Genkō: Fallen Tsushima](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/), graded B (86/100), updated for the beta on 2026-12-20
+- [UnflatVR: "Best VR Mods for PC Games (2026)"](https://unflatvr.com/best-pcvr-mods/): Genkō is its **top PCVR pick for the game** (2026-12-24)
 - [Game Mashups: "TsushimaVR Open Alpha Puts Jin's Katana in Your Hands"](https://game-mashups.com/blog/tsushimavr-open-alpha/), article (2026-12-07)
 - [NotAGameAddict: "VR Performance / New VR Mod with 6DOF Motion Controls"](https://www.youtube.com/watch?v=r-rB4dXRovU), gameplay and performance on the first public build, video by [NotAGameAddict](https://www.youtube.com/@NotAGameAddict)
 - [Full Dive: "TsushimaVR: A Physical Katana, an Open Alpha, and One Modder"](https://www.youtube.com/watch?v=OHwaacyrmtE), video by [Full Dive](https://www.youtube.com/@FullDiveVRNews)
