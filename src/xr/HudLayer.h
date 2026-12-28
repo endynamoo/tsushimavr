@@ -54,6 +54,14 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             bool neutralUi = false);
 void Release();
 
+// The headset frame sent with the images drawn before (xr/EyeRedraw.h). NewDrawing: a frame is
+// drawn anew (before Record, whether or not that is called). Keep, in place of Record and Release: the
+// HUD's last image, when the last drawing made one, is shown again by Layers. Lingering: the quad is
+// fading by its own clock (vr_ui.txt hud_linger), so its image changes without a new game image.
+void NewDrawing();
+void Keep();
+bool Lingering();
+
 // hud.txt snapshot (xr/HudSnapshot.h): the runtime's image Record drew this frame (in
 // RENDER_TARGET, until Release), or null when nothing was drawn; `chain` (optional) gets the
 // HUD's swapchain either way. Chain: the HUD's swapchain (XR_NULL_HANDLE without one).

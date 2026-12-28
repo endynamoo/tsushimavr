@@ -4522,6 +4522,10 @@ tsv_selftest(fps_cap_selftest)
 # (src/xr/RefreshRate.h, headset_rate.txt).
 #   build\bin\refresh_rate_selftest.exe
 tsv_selftest(refresh_rate_selftest)
+# When the headset's eyes are drawn again and when the images drawn before are sent
+# (src/xr/EyeRedraw.h, eye_redraw.txt, docs/FRAME-TIME.md).
+#   build\bin\eye_redraw_selftest.exe
+tsv_selftest(eye_redraw_selftest)
 # The OpenXR suggested bindings for every controller profile (src/xr/ControllerBindings.h,
 # docs/STEAM-FRAME.md, controller_profiles.txt).
 #   build\bin\controller_bindings_selftest.exe
