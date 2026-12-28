@@ -274,6 +274,7 @@ add_library(tsushimavr SHARED
     src/platform/MemoryScan.cpp
     src/platform/PageGuard.cpp
     src/platform/FocusGuard.cpp
+    src/platform/FrameTimeMeter.cpp
     src/platform/PatternScan.cpp
     externals/safetyhook/safetyhook.cpp
     externals/safetyhook/Zydis.c
@@ -4533,6 +4534,20 @@ tsv_selftest(fps_cap_selftest)
 # (src/xr/RefreshRate.h, headset_rate.txt).
 #   build\bin\refresh_rate_selftest.exe
 tsv_selftest(refresh_rate_selftest)
+# When the headset's eyes are drawn again and when the images drawn before are sent
+# (src/xr/EyeRedraw.h, eye_redraw.txt, docs/FRAME-TIME.md).
+#   build\bin\eye_redraw_selftest.exe
+tsv_selftest(eye_redraw_selftest)
+# The frame-time meter: the GPU's stamps, the threads' busy shares, a pair's command lists
+# (src/core/FrameTime.h, perf_meter.txt, docs/FRAME-TIME.md).
+#   build\bin\frame_time_selftest.exe
+tsv_selftest(frame_time_selftest)
+# The meter itself (src/platform/FrameTimeMeter.cpp) on the software device: the stamps round the
+# mod's lists, a pair's lists run with stamps between them and read back, the threads' line.
+#   build\bin\frame_time_gpu_selftest.exe
+tsv_selftest(frame_time_gpu_selftest SOURCES src/platform/FrameTimeMeter.cpp)
+target_compile_definitions(frame_time_gpu_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_link_libraries(frame_time_gpu_selftest PRIVATE d3d12 dxgi)
 # The OpenXR suggested bindings for every controller profile (src/xr/ControllerBindings.h,
 # docs/STEAM-FRAME.md, controller_profiles.txt).
 #   build\bin\controller_bindings_selftest.exe

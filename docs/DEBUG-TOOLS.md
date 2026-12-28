@@ -6,6 +6,8 @@ lines mean. Everything here only logs or reads: no diagnostic changes how the ga
 | Tool | What it is for |
 |---|---|
 | The launcher's **Debug** tab | Every diagnostic switch, by group, with presets for a bout |
+| `tools/debug/frame_time.py` | Where a bout's time went: pairs a second, the GPU and the game's thread, the game's images by the headset's loop rate, the frame-time lines ([FRAME-TIME.md](FRAME-TIME.md)) |
+| `tools/debug/gpu_share.ps1` | What each program takes of the GPU while the game is played (Windows' own counters, no administrator) |
 | `tools/debug/bout_report.py` | One page on a bout's log: crashes, hits and misses, hand-overs, guards, attackers at once, arrows, frame rate, what was not ready |
 | `tools/debug/compare_bouts.py` | The same numbers for several bouts side by side (A/B tests) |
 | `tools/debug/crash_report.py` | What a crash dump (`tsushimavr_crash.dmp`) says, read as data |
@@ -329,7 +331,9 @@ in [STATUS.md](STATUS.md), "Live settings". Their logs and probes:
 | `menu_button.txt` | Shipped `vr`, `pause on`, `screen on` | the in-game menu's state in the log ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
 | `flat_ff.txt` | `auto` with an empty file; read only with `flat_mode.txt` | the flat cutscene fast-forward (`flat_ff_selftest`) |
 | `place.txt` | Off | `x y z [yaw]` moves Jin there once each time the text changes ([PLACE-JIN.md](PLACE-JIN.md)) |
-| `perf_meter.txt` | Measures with no file; the word `off` stops it | perf/game-thread (2026-12-14): the mod's own time on the game's thread. Every 10 s one `perf: 10 s:` line: the ticks and ms a tick, the mod's total per tick (first half and native stereo's second render apart), the other threads' total, the meter's own cost, and the top 15 by their own ms a tick (calls a tick, worst ms). Slots: each feature row's `image`/`blend`/`body` hook, the hub's steps (`hub: ...`), Jin's pose steps (`pose: ...`), the mod's mid hooks (`<file>: <hook>`), the mod's ray casts, log lines, the heap tripwire's checks (`src/core/PerfMeter.h`, `perf_meter_selftest`) |
+| `perf_meter.txt` | Measures with no file; the word `off` stops it | perf/game-thread (2026-12-14): the mod's own time on the game's thread. Every 10 s one `perf: 10 s:` line: the ticks and ms a tick, the mod's total per tick (first half and native stereo's second render apart), the other threads' total, the meter's own cost, and the top 15 by their own ms a tick (calls a tick, worst ms). Slots: each feature row's `image`/`blend`/`body` hook, the hub's steps (`hub: ...`), Jin's pose steps (`pose: ...`), the mod's mid hooks (`<file>: <hook>`), the mod's ray casts, log lines, the heap tripwire's checks (`src/core/PerfMeter.h`, `perf_meter_selftest`). `off` also stops the frame-time meter (`frame time:` lines: the GPU's time on the mod's own lists, each thread's busy share); `lists` adds one pair every 10 s with the GPU's clock between the game's command lists ([FRAME-TIME.md](FRAME-TIME.md), `src/core/FrameTime.h`, `frame_time_selftest`) |
+| `eye_redraw.txt` | The eyes are drawn when their picture changed, with no file | `always`: drawn every headset frame, as before 2026-12-28 (an A/B, live; `xr eyes: 10 s:`, [FRAME-TIME.md](FRAME-TIME.md), `src/xr/EyeRedraw.h`) |
+| `xr_preview.txt` | Off; read at start | Both eyes read back every 45 drawn frames into `%TEMP%\tsushimavr\xr_preview.bmp`, and the `eye diff` line ([XR-PIPELINE.md](XR-PIPELINE.md)); it costs the GPU 62 MB each time |
 
 **Recordings (2026-12-06):** the bout recordings now take the sound of every audio device, so
 the game's sound is there whichever device it plays to (the session's recording setup;

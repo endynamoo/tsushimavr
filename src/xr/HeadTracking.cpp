@@ -61,6 +61,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -182,8 +183,10 @@
 #include "platform/CrashGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
+#include "platform/FrameTimeMeter.h"
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
+#include "xr/EyeRedraw.h"
 #include "xr/LayerStall.h"
 #include "xr/LoopTiming.h"
 #include "xr/ViGEmGamepad.h"
@@ -226,6 +229,9 @@ UINT64 g_fenceValue = 0;
 
 // Where the XR thread's time goes (xr/LoopTiming.h): XR thread only.
 looptiming::Meter g_meter;
+// Whether the eyes are drawn again this headset frame, or sent as they were (xr/EyeRedraw.h,
+// eye_redraw.txt): XR thread only.
+eyeredraw::Keeper g_eyeKeeper;
 // xrEndFrame's time by the layers given (xr/LayerStall.h), and the stall guard (XR thread).
 layerstall::EndMeter g_endMeter;
 layerstall::Guard g_stallGuard;
@@ -10273,6 +10279,7 @@ bool VrPromptLine(float share) {
 
 // While the headset's frame is recorded: the right (or only) image's edges.
 void RecordHud(bool haveGame) {
+    hudlayer::NewDrawing();
     if (haveGame) hudlayer::SetGameSize(g_frames[1].width, g_frames[1].height);  // vr_ui.txt hud_texture
     if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
         !hudlayer::Wanted()) {
@@ -10858,6 +10865,7 @@ bool CreateSwapchain() {
     // (MakePipelines). In safe mode only the blit.
     CreateBlitRoot();
     Log("xr: creating the swapchains (%ux%u)", g_swapchainWidth, g_swapchainHeight);
+    g_eyeKeeper.Forget();  // new images: nothing drawn in them yet
 
     XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     createInfo.usageFlags =
@@ -10952,7 +10960,16 @@ bool CreateSwapchain() {
     const bool fourBytes = g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
                            g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM ||
                            g_swapchainFormat == DXGI_FORMAT_B8G8R8A8_UNORM;
-    for (int eye = 0; eye < 2 && fourBytes; ++eye) {
+    // The browser preview (docs/XR-PIPELINE.md) is a developer's tool: both whole eye images copied
+    // to the CPU every 45 headset frames, 62 MB at 2688 x 2880, on the queue the headset draws on.
+    // Every player paid for it until 2026-12-28; now only with xr_preview.txt (read here). The
+    // letterbox test on the same copy has never been true (WritePreviewBmp: at most a quarter of a
+    // row's pixels are counted and three quarters asked for; no log has its line), so nothing in
+    // play is lost with it.
+    const bool preview = fourBytes && switches::SwitchOn(g_exeDir, L"xr_preview.txt");
+    Log("xr: the browser preview: %s", preview ? "ON (xr_preview.txt): both eyes read back every 45 drawn frames"
+                                               : "off (no xr_preview.txt): nothing of the eyes is read back");
+    for (int eye = 0; eye < 2 && preview; ++eye) {
         if (FAILED(g_device->CreateCommittedResource(
                 &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback[eye])))) {
@@ -11222,12 +11239,82 @@ float WorldUiShare() {
     return share;
 }
 
+// The calibration prompt's panel is up in the eyes (DrawCalibrationPrompt's own test).
+bool CalibrationPromptUp() {
+    std::lock_guard lock(g_promptMutex);
+    return g_promptTick && GetTickCount64() - g_promptTick <= 500 && g_promptView.visible && g_promptView.alpha > 0.0f;
+}
+
+// What this headset frame would show (xr/EyeRedraw.h): the two game images, and what moves over
+// them by itself. `still` is false while anything is up that follows the hands, a clock of its own
+// or a recording; those frames are drawn as they always were.
+eyeredraw::Picture EyePicture(float uiShare, const comfort::Shape& vignetteShape) {
+    eyeredraw::Picture p;
+    p.chain = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(g_eyeSwapchain[0]));
+    const bool eyes = g_frames[1].slot >= 0 && g_frames[1].view.vr && !g_screenFromHead && g_blitPso && g_srvHeap;
+    for (int eye = 0; eye < 2; ++eye) p.image[eye] = g_frames[eye].slot >= 0 ? g_frames[eye].sequence : 0;
+    float ringFill = 0.0f, ringAlpha = 0.0f;
+    bool skipping = false;
+    p.still = eyes && !g_reproject && !PanelMode() && !ProjectionTest() && !ProjectionSliceOne() && !DebugOverlay() &&
+              !fsrfg::ShowingMade(0) && !fsrfg::ShowingMade(1) && !gamefg::Active() && !(g_vrMenu.alpha() > 0.0f) &&
+              !CalibrationPromptUp() && !cutsceneskip::Ring(&ringFill, &ringAlpha, &skipping) &&
+              !xrcapture::Active() && !hudlayer::Lingering() &&
+              uiwindowlayer::CurrentMode() == uiwindow::Mode::Hidden;
+    // Every member after `draw` is a float (comfort::Shape): no padding in between.
+    static_assert((sizeof(comfort::Shape) - offsetof(comfort::Shape, innerTan)) % sizeof(float) == 0);
+    p.moving = eyeredraw::HashFloats(&uiShare, 1);
+    if (vignetteShape.draw) {
+        p.moving = eyeredraw::HashFloats(
+            &vignetteShape.innerTan,
+            (sizeof(comfort::Shape) - offsetof(comfort::Shape, innerTan)) / sizeof(float), p.moving);
+    }
+    return p;
+}
+
+// eye_redraw.txt, once a second, and the 10 s line of what the keeper did.
+void EyeRedrawTick() {
+    static uint64_t nextRead = 0, since = 0;
+    static int said = -1;
+    const uint64_t now = GetTickCount64();
+    if (now >= nextRead) {
+        nextRead = now + 1000;
+        const bool on = eyeredraw::KeepsFromText(switches::SwitchText(g_exeDir, eyeredraw::kSwitchFile));
+        g_eyeKeeper.SetOn(on);
+        if (said != (on ? 1 : 0)) {
+            said = on ? 1 : 0;
+            Log("xr eyes: %s", on ? "drawn again only when their picture changed (eye_redraw.txt `always` draws every "
+                                    "headset frame); every frame is still sent"
+                                  : "drawn every headset frame (eye_redraw.txt)");
+        }
+    }
+    if (!since) since = now;
+    if (now - since < 10000) return;
+    uint64_t counts[eyeredraw::kWhys];
+    g_eyeKeeper.Take(counts);
+    char text[400];
+    eyeredraw::Describe(counts, static_cast<double>(now - since) / 1000.0, text, sizeof(text));
+    since = now;
+    Log("xr eyes: 10 s: %s", text);
+}
+
 bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     if (g_eyeSwapchain[0] == XR_NULL_HANDLE || g_eyeSwapchain[1] == XR_NULL_HANDLE ||
         !g_list) {
         return false;
     }
     MakePipelines();  // before the images are taken: it may take a while
+    const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
+    g_worldUiShare = uiShare;
+    const comfort::Shape vignetteShape = VignetteShape();  // one for both eyes
+    EyeRedrawTick();
+    const eyeredraw::Picture picture = EyePicture(uiShare, vignetteShape);
+    if (g_eyeKeeper.Ask(picture, GetTickCount64()) == eyeredraw::Why::Keep) {
+        // The images drawn before are the picture still: they are sent again (OpenXR takes a
+        // swapchain's last released image), and so is the HUD's.
+        hudlayer::Keep();
+        return true;
+    }
+    g_eyeKeeper.Forget();  // until this one is drawn and released
     xrcapture::BeginFrame();  // xr_capture.txt: whether this frame is recorded
     StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
@@ -11266,6 +11353,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
 
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
+    const int timed = frametime::Begin(frametime::Work::Eyes, g_queue, g_list);  // docs/FRAME-TIME.md
 
     // Build the proxy pipeline on the XR render thread so Initialize() and Draw()
     // share one thread; the game present thread only feeds the swapchain copies.
@@ -11302,8 +11390,6 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         sharpen > 0.0f && blit == g_blitPso && g_blitSharpPso ? g_blitSharpPso : nullptr;
     const bool stereo = ShowingPair();
     const bool panel = PanelMode() && haveGame;
-    const float uiShare = WorldUiShare();  // the game's UI in the eyes, out of a fight
-    g_worldUiShare = uiShare;
     // Native stereo: each eye is warped from the one middle image (its views were moved to the
     // eyes by the caller), so the overlays take this eye's view too.
     const bool reproject = g_reproject && haveGame && !panel;  // bound by the caller
@@ -11639,7 +11725,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 // about where this image is looked at from (comfort_vignette.txt).
                 if (vignette::Ready()) {
                     vignette::Draw(g_list, ShownFrustum(views, perEye ? eye : 1u, perEye),
-                                   VignetteShape());
+                                   vignetteShape);
                 }
                 DrawCalibrationPrompt(overlayView);
                 DrawVrMenu(overlayView);  // the VR menu, over all of it (docs/VR-MENU.md)
@@ -11676,6 +11762,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     if (capture) {
         CapturePreview(targets);
     }
+    frametime::End(frametime::Work::Eyes, timed, g_list);
     g_list->Close();
     clock.Lap(looptiming::Stage::Record);
 
@@ -11722,6 +11809,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     hudlayer::Release();  // the HUD in VR
     uiwindowlayer::Release();  // vr-ui-layer
     clock.Lap(looptiming::Stage::Images);
+    g_eyeKeeper.Drawn(picture, GetTickCount64());
     return true;
 }
 
@@ -12379,6 +12467,7 @@ void EndTick(const layerstall::Set& set, uint32_t endUs, bool inPlay) {
 }
 
 void ThreadMain() {
+    frametime::NameThread(L"TsushimaVR headset");
     // The headset may connect after the game starts (Virtual Desktop). Retry
     // instead of giving up, so plugging in mid-session brings VR up without a
     // game restart.
@@ -12920,6 +13009,14 @@ void ThreadMain() {
                         endInfo.layerCount, hudlayer::Chain());
         const uint64_t endStartUs = NowUs();
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
+        // A session that is gone is no answer about the images.
+        const bool sessionGone = endResult == XR_ERROR_SESSION_LOST || endResult == XR_ERROR_INSTANCE_LOST ||
+                                 endResult == XR_ERROR_SESSION_NOT_RUNNING;
+        if (g_eyeKeeper.Ended(XR_SUCCEEDED(endResult) || sessionGone)) {
+            Log("xr eyes: the runtime refused a frame sent with the images drawn before (%d): every frame is drawn "
+                "from here on",
+                static_cast<int>(endResult));
+        }
         clock.Lap(looptiming::Stage::End);
         EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
         RefreshTick(waitUs, NowUs() - endStartUs);

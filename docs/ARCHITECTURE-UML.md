@@ -548,7 +548,9 @@ sequenceDiagram
         XR->>RT: xrWaitFrame, xrBeginFrame
         XR->>RT: xrLocateViews (predicted head)
         XR->>Cap: Acquire newest left and right (or middle) slots
-        alt native stereo depth warp
+        alt the picture has not changed (EyeRedraw.h)
+            Note over XR,HQ: nothing drawn: the images released before are sent again
+        else native stereo depth warp
             XR->>HQ: StereoReproject: middle image and depth into both eyes
         else one image per eye
             XR->>HQ: blit each eye's image into its swapchain

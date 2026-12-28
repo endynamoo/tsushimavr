@@ -35,6 +35,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 
 - [NATIVE-STEREO.md](NATIVE-STEREO.md): stereo: AER in 0.2, and the path to native stereo.
 - [XR-ENDFRAME-STALL.md](XR-ENDFRAME-STALL.md): xrEndFrame stalls, the frame cap, and the rule never to lower the frame rate.
+- [FRAME-TIME.md](FRAME-TIME.md): where a stereo pair's time goes, what holds it back, the meter's lines, what could come next.
 - [UPSCALE.md](UPSCALE.md): sharpening, the game's FSR and FSR 4 (`upscale.txt`).
 - [HEADSET-RESOLUTION.md](HEADSET-RESOLUTION.md): the game at the headset's own resolution (experimental).
 - [STEADY-RENDER.md](STEADY-RENDER.md): steady quality in cutscenes and big battles (`steady_render.txt`).

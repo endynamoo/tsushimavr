@@ -126,6 +126,7 @@ bool g_ready = false;
 
 bool g_acquired = false;  // an image is held until Release()
 bool g_drawn = false;     // ... and was drawn this frame
+bool g_kept = false;      // the last drawing (NewDrawing) made one: Keep may show it again
 uint32_t g_index = 0;     // the acquired image's index (hud.txt snapshot: DrawnImage)
 
 hud::Settings g_settings;
@@ -570,6 +571,7 @@ bool MakeHeld() {
 
 // The swapchain and its views; the pipelines stay.
 void DestroyChain() {
+    g_kept = false;  // a new chain has no released image to show again
     DestroyHeld();
     if (g_swapchain != XR_NULL_HANDLE) {
         xrDestroySwapchain(g_swapchain);
@@ -1733,6 +1735,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         }
     }
     g_drawn = true;
+    g_kept = true;
     g_promptShare = prompt;
     // A notice taken out: no banner quad, unless only the card's rows are out (hud.hlsl bit 32).
     g_bannerOn = banner && (!(g_heldBits & 16) || (g_heldBits & 32));
@@ -1936,6 +1939,12 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     return true;
 }
 
+void NewDrawing() { g_kept = false; }
+
+void Keep() { g_drawn = g_kept && g_swapchain != XR_NULL_HANDLE; }
+
+bool Lingering() { return g_presence.lingering; }
+
 void Release() {
     if (!g_acquired) {
         return;
@@ -2138,6 +2147,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
 
 void Destroy() {
     g_drawn = false;
+    g_kept = false;
     g_acquired = false;
     DestroyChain();
     g_chainWanted = vrui::HudImage{};
