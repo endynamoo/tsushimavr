@@ -915,6 +915,29 @@ void Install(uintptr_t base, bool waveHook) {
                        : "NOT made (the code differs)");
 }
 
+void StrikeNow(uintptr_t person, uint64_t ms) {
+    if (!person || !ms) return;
+    const uint64_t until = GetTickCount64() + ms;
+    for (int i = 0; i < kStrikers; ++i) {  // his slot from the last time
+        if (g_striker[i].load(std::memory_order_relaxed) == person) {
+            g_strikeUntil[i].store(until, std::memory_order_release);
+            return;
+        }
+    }
+    const uint32_t i = g_strikerNext.fetch_add(1, std::memory_order_relaxed) % kStrikers;
+    g_strikeUntil[i].store(0, std::memory_order_release);
+    g_striker[i].store(person, std::memory_order_relaxed);
+    g_strikeUntil[i].store(until, std::memory_order_release);
+    // What came of it: how often the scheduler took him past his turn, and how many attacks began.
+    static std::atomic<uint64_t> said{0};
+    const uint64_t now = GetTickCount64();
+    uint64_t was = said.load(std::memory_order_relaxed);
+    if (now - was >= 10000 && said.compare_exchange_strong(was, now)) {
+        Log("rescue: striking back: so far told to attack now %u time(s), %u attack(s) began",
+            g_strikeTold.load(std::memory_order_relaxed), g_strikeBegan.load(std::memory_order_relaxed));
+    }
+}
+
 void NoteAttacker(uintptr_t attacker) {
     if (!attacker) return;
     g_lastAttacker.store(attacker, std::memory_order_relaxed);
