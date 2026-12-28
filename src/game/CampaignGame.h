@@ -19,6 +19,10 @@ void ReadSwitch(const std::wstring& dir);
 // Every image of the main view, the game's thread, after the territory book's loop.
 void NoteImage(bool gameplay, bool menu);
 
+// The progress reached (Campaign.h Chapter), as of the last look at the book. Any thread.
+struct Progress;
+Progress Reached();
+
 // The feature table's row (src/feature/Features.cpp).
 feature::Feature& TableRow();
 

@@ -235,4 +235,6 @@ rules. A shared table of made-up cases (`tests/data/village_cases.json`) is chec
 - **The fortress bonus** in "Full in" counts the fortresses of the village's region that are yours and not
   under a raid, as the game does (`EconomyPlay.h FortressesFreed`). The page does not show Food or morale's share
   of the work yet (docs/MORALE.md), so a Steady or Loyal village fills a little sooner than it says.
-- **Not built**: editing live save state (step 7), vendor points and people (steps 5 and 6).
+- **Vendor points** (step 5): walking up to one opens its talk ([DIALOGUE.md](DIALOGUE.md), 2026-12-28, untested in the
+  headset). No marker is drawn there yet.
+- **Not built**: editing live save state (step 7), vendor people (step 6).

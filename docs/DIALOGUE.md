@@ -1,15 +1,19 @@
-# Talking to the people of a freed village (WP5, the pure half)
+# Talking to the people of a freed village (WP5)
 
 The owner, 2026-12-18: "dialogue systems (traders, smiths, recruiters) to spend resources". The plan is
 [MACRO-LOOP.md](MACRO-LOOP.md) section 6 and WP5; who stands where is [VILLAGES.md](VILLAGES.md); voices
 (v2) are [DIALOGUE-VOICE-RESEARCH.md](DIALOGUE-VOICE-RESEARCH.md).
 
-**State (2026-12-22):** the rules, the words and the page are built and self-tested. **Nothing in the game
-opens a talk yet**: no hook, no switch file, nothing seen in a headset. What the talk is about is real: the stock,
-the Food and how the people live are the running economy's ([MORALE.md](MORALE.md)).
+**State (2026-12-28):** wired into the game and self-tested. **Untested in the headset.** Walk up to the headman,
+recruiter, smith or trader of a freed village, look at them and press the right trigger: the Talk page opens, and what
+is picked happens at once in the running economy ([MORALE.md](MORALE.md)), the smith's purse or the tales. Hire stays
+greyed ("nobody to send yet") until the followers are there. Nobody is seen at the spots yet: that is other work.
 
 | File | What it is |
 |---|---|
+| `src/game/DialogueGame.cpp` | the game side: who is in reach, the prompt, the facts, the payments, the log |
+| `src/game/DialoguePlay.h` | its rules, pure: `dialogue.txt`, the spots, the facts from the book, one talk (`Session`) |
+| `src/game/Walkup.h` `TalkGate` | whose the right trigger is |
 | `src/game/DialogueLines.h` | every line, with when it is true |
 | `src/game/Dialogue.h` | facts, the graph, the requests, prices, memory |
 | `src/game/InGameMenuTalk.h` | the page (`Page(view, facts)`) |
@@ -102,53 +106,110 @@ The plan left the trader open. `Prices` and `kGoods` in `Dialogue.h`; the hire p
 Nothing is bought back for Supplies, so no round of trades gains anything, and no good is cheaper than the
 village that makes it: riding the circuit stays the better way (`dialogue_selftest` Trades).
 
-## What the game side has to do
+## In play
 
-Not built. In the order a talk needs them:
+### Who stands where
 
-1. **The page.** Add `kPageTalk` with `AddPage` after the seven. `InGameMenu.h`'s machine already keeps it off
-   the first page and closes the menu on Back and B (`HiddenPage`), but `InGameMenuGame.cpp OpenLocked` still
-   cuts its own list to `kMaxPages`: that must skip hidden pages the same way, or Talk is the page dropped.
-2. **The start.** The walk-up (or the prompt at a `vendor` spot) fills `Facts`, calls `Open`, then
-   `ingamemenu::OpenPage(kPageTalk, ...)`. False from `Open`: show no prompt.
-3. **Facts**, on opening and a few times a second while the page is up (then `Update`):
+`villages.txt`'s `vendor` lines first, each one person at its spot (`off`: nobody). A role with no line of its own
+stands where the plan says, unless the village's line names its roles and leaves it out:
 
-   | Field | From |
-   |---|---|
-   | phase, name, timesLost | the territory book (`PhaseOf`) |
-   | plan, waiting, perHour, full | `FillEconomy(stockMs, villages::PlanOf(...), fortresses freed, Plunder)` |
-   | purse | the craft bank or the ledger, whichever pays |
-   | food, needs, mood, feedLot, foodEach, hiresLeft, fighters | `economy::PeopleOf` and `FoodCarried` (EconomyGame.h), through `FillFolk` |
-   | waitingFood, foodPerHour | `FillEconomy`, with the rest of the stock |
-   | chapter, regionFree, trialOpen | `campaign::Update` |
-   | heldNear, nearName, nearDir, nearM, nearFort | the raids' threat reach (`raids.txt threat`), nearest first |
-   | raids | raids beaten **at this village** since it was freed: the book does not count these yet; leave -1 |
-   | daysFree | days of the game's clock; leave -1 while there is no reader |
-   | party, fallen, warband | WP6; party -1 greys Hire ("nobody to send yet") |
-   | can | `AskBit`s of the requests this build carries out |
+| Role | Without a line | From |
+|---|---|---|
+| Headman | the village's centre (the map's own point for it) | Freed |
+| Recruiter | 6 m east of it | Restored |
+| Smith | the game's swordsmith within 100 m, else its tailor, else 6 m west of the centre | Thriving |
+| Trader | the game's merchant within 100 m, else 6 m north of the centre | Thriving |
 
-4. **The requests** (`Choose` gives one; carry it out, `Update` with fresh facts, then `Resolve(seq, result)`).
-   Call `Refusal(request, facts)` with facts read under the book's lock **right before paying**; not empty:
-   `Resolve` with `ok` false and that text. `ok` false must mean nothing changed hands.
+**The shipped `villages.txt` has no vendor lines**, so today everyone stands at these default places, and the headman of
+every freed village can be spoken to without editing anything. Put a spot closer to a house with the editor
+([VILLAGES.md](VILLAGES.md)).
 
-   | Request | Do | Result |
-   |---|---|---|
-   | Collect | `economy::Collect` in one step with the book's stock, then pay it in | `got`: what was paid |
-   | Trade | take `pay`, give `get`, both or neither | |
-   | Feed | `FeedVillage(id, &given)` | `food`: what was given |
-   | Hire | `HireFrom(id, request.food)`, spawn one follower (WP6); `FighterGone` and `GiveFood` if the spawn fails | |
-   | OpenSmith | open the Equipment page's smith view | ends the talk |
-   | MarkCamp | mark `place` on the map and the War page | |
-   | News | read the held places near again | |
+- **The prompt**, on the banners' strip: "Headman: right trigger to talk", within 3 m of a placed spot or 8 m of a default
+  one at the centre (a map point is not an exact place), looked at within 40 degrees. With a blade in the hand it says to
+  put it away. None in a fight, in the saddle, with the bow or a gadget out, or with `menu_button.txt game`.
+- **The trigger** is the talk's from the least squeeze until it is let go. Loot, a door, a way through, an activity and the
+  horse in reach go first. A prompt of the game's that no row of `Walkup.h` names does not (its merchant's, for all we know:
+  the talk and vendor text ids are still unknown); a hand's touch still does that one. The log names its text id.
+- **On coming near** a banner says where the headman is, once a village and again after 15 minutes: "Azamo: the headman is
+  40 m north. Walk up to talk".
+- **It ends** with Leave or B (a farewell on the strip), a fight, a cutscene, a load, 4 m more than the reach away, or 8 s
+  after a raid's or a lost village's one line: a raid does not wait for a reader.
 
-5. **The memory:** `Load` with the slot's territory book, `Save` when a talk ends.
-6. **Closing:** Leave and B close the menu (`Action::Close`): then call `Choose("leave", ...)`. When
-   `view().ended` for another reason (the smith's page opened, the player was moved away), close it.
-   `view().text` is then the farewell: a banner, or a voice line in v2 (`view().voice` says which kind fits).
-7. **The log:** `AskLine` and `ResultLine`, one each per press:
-   `dialogue: headman of Azamo: "Collect" asked (#1 Collect): gives 34 Supplies`, then
-   `dialogue: headman of Azamo: #1 Collect -> 34 Supplies`.
-8. **The switch:** `dialogue.txt`, registered like the others (ShippedDefaults.h, LauncherCore.h, uninstall.ps1).
+### When it is paid, and why at once
+
+The War page's Collect waits until the menu closes, because that page stops the game's time, and with it the game's thread,
+which makes every payment (bout 400, 17:16:04.909: "0.0 second renders/s" under a full stop). A talk goes on from what
+was just paid (collect, then feed; swap, then buy), so it cannot wait. The Talk page holds the game at a near stop
+instead (`KeepPlayView`, x0.01), as the Samurai page does: there the game's thread kept coming 40 times a second (bout 410,
+12:08:25.018: "40.0 pairs/s"), and the headset keeps the play view in native stereo. Under a full stop it goes to the flat
+floating screen after half a second (bout 400, 17:15:46.426: `play -> menu, map or loading (camera not posed for a while)`).
+
+So a press is carried out at the game's next image, **once**:
+
+1. The menu's thread puts the request in a queue of one; until it is answered no other can be asked (`Session::Press`).
+2. The game's thread takes it out (`Take`), reads every fact again and asks `Refusal` again.
+3. The payment looks a last time in the one step that makes it: the book's own lock for the stock (`Book::TakeStock`), the
+   purse's for a trade (`GearGame.h TradeMaterials`), the larder's for Food. The bank may say no (the game's own counts
+   refuse a full count or a kind never had): the goods come first, so nothing was taken for them, and a part that had
+   moved is put back (`GearForge.h TradeThrough`, `GiveThrough`). A village not paid in full keeps its stock.
+4. A load in between drops it unpaid. A game that stands still for 5 s has it taken back out of the queue: "the game does
+   not answer: nothing was paid". When the page is gone by the time it is paid, a banner says what came of it.
+
+Goods go through `gear::GiveMaterials` and the forge's purse: the mod's ledger, or the bank set with `SetForgeBank`. Food is
+always the mod's own. Nothing here writes the game's memory or its save itself.
+There is no page without a headset ("Play flat"): the menu is the headset's.
+
+### What each request does
+
+| Request | Does | Refused when |
+|---|---|---|
+| Collect | `economy::CollectFrom`: the stock out of the book, into the purse, remembered over a reload as the War page's | raid, lost, nothing waiting, gear off |
+| Trade | `gear::TradeMaterials` | too little to pay with, no room for it, the bank refuses the kind |
+| Feed | `economy::FeedVillage` | no Food, larder full |
+| News | the held places near, read again | |
+| MarkCamp | picks the place's tale, as the War page does (guiding wind and all) | offered only for a place on an open tale (dug in, `quests.txt` on) |
+| OpenSmith | turns the panel to Equipment, whose pieces have the smith's work | `perks.txt off` |
+| Hire | `HireOne` in `DialogueGame.cpp`, **the one call site**: Food taken, then `Hiring::hire(village, 1, food, &why)`; all given back when it says no | until `SetHiring` was called: "nobody to send yet" |
+
+Not known, so nobody speaks of it: raids beaten at this village, days since it was freed, night, and the regions' trials
+(no trial can be fought yet).
+
+### The memory
+
+`<slot>.talk` beside each of the territory book's files, written and read with it (`BookWatcher`), so a load takes it back
+or forward with the save. It holds its own play clock ("you were gone long", the trader's shelf). A save from before has
+none: nobody is known. A talk that is on when a load comes is over first, and writes nothing into the other game's.
+
+### dialogue.txt
+
+Shipped on. `off`; `no_news` (no banner for the headman); `reach <m>` 1 to 10 (3); `centre <m>` 3 to 30 (8);
+`facing <deg>` 10 to 180 (40); `stop <x>` 0.001 to 0.25 (0.01).
+
+### Log lines
+
+```
+dialogue: in Azamo (Freed): headman at (...), the village's centre; recruiter ..., not there yet; ... you are at (...)
+dialogue: the headman in reach: 6.2 m from the village's centre, 12 deg off: the prompt
+dialogue: the headman in reach (5.1 m) but not looked at (80 deg off): no prompt
+dialogue: headman of Azamo: talk 3 begins, 6.0 m from the village's centre: Freed; waiting 34 Supplies; you carry ...
+dialogue: headman of Azamo: "Collect" asked (#1 Collect): gives 34 Supplies
+dialogue: headman of Azamo: "Collect" -> 34 Supplies (#1)
+dialogue: headman of Azamo: the talk is over after 14.2 s, 3 answer(s): left
+```
+
+### To check in the headset
+
+A freed village is needed. Without one: `dev` in `fortress_react.txt` adds **Win** to the War page (the nearest place won);
+back up the save first.
+
+1. Ride into the village. A banner says where the headman is. Go there and look around: the prompt comes up on the strip
+   and the right hand ticks. (Is the spot reachable, and 8 m right? The log has both places.)
+2. Right trigger: the Talk page, the village still in view behind it, no floating screen. Pick **Collect**: the goods show
+   on the page at once. The Materials page has them, once.
+3. **Feed**, **News**, **Leave**: the farewell on the strip. Talk again: other words, and Collect is greyed.
+4. Save, talk and collect, then load that save: the headman says what was said before it, the Supplies are not paid twice.
+5. A Restored or Thriving village: the recruiter (Hire greyed, "nobody to send yet"), the smith (**Forge** opens
+   Equipment), the trader (buy Steel for 20). Where the game's own merchant stands: which prompt won?
 
 ## The page
 

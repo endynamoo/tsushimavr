@@ -85,6 +85,11 @@ void ReadSwitch(const std::wstring& /*dir*/) {
     for (const std::string& l : lines) Log("%s", l.c_str());
 }
 
+Progress Reached() {
+    std::lock_guard lock(g_mutex);
+    return g_progress;
+}
+
 void NoteImage(bool gameplay, bool menu) {
     static uint64_t next = 0, unreadSince = 0;
     static uint32_t seenLoad = 0;

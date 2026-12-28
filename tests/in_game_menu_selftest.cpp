@@ -278,6 +278,24 @@ void TestMachine() {
         ig::Machine many;
         many.Open({"a", "b", "c", "d", "e", "f", "g"});
         Check("at most kMaxPages pages", many.pages().size() == static_cast<size_t>(ig::kMaxPages));
+        // The Talk page is added last, after the seven (DialogueGame.cpp): it is not the one cut, wherever it
+        // stands, and the game side's own list (InGameMenuGame.cpp OpenLocked) is this one, place by place.
+        for (const size_t place : {size_t{0}, size_t{3}, size_t{7}, size_t{9}}) {
+            std::vector<std::string> names = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+            names.insert(names.begin() + static_cast<std::ptrdiff_t>(place), ig::kPageTalk);
+            const std::vector<size_t> kept = ig::OpenedPages(names);
+            many.Open(names);
+            bool same = kept.size() == many.pages().size() && kept.size() == static_cast<size_t>(ig::kMaxPages) + 1;
+            int talk = -1;
+            for (size_t i = 0; same && i < kept.size(); ++i) {
+                same = names[kept[i]] == many.pages()[i];
+                if (many.pages()[i] == ig::kPageTalk) talk = static_cast<int>(i);
+            }
+            Check("a hidden page is kept besides the kMaxPages", same && talk >= 0);
+            Check("a hidden page opens by its place", many.ShowPage(talk) && many.OnHidden() && many.added() == talk);
+        }
+        Check("nothing added, nothing opened", ig::OpenedPages({}).empty());
+        many.Open({"a", "b", "c", "d", "e", "f", "g"});
         for (const auto& b : many.Buttons()) {
             Check("every button on the panel", b.x0 >= 0 && b.y0 >= 0 && b.x1 <= ig::kWidth && b.y1 <= ig::kHeight);
         }

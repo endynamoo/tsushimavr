@@ -428,6 +428,8 @@ No NPCs are spawned for this. The roles ride the **game's own places and people*
 
 ### 6.2 How a conversation works in VR
 
+(Built 2026-12-28, untested in the headset: [DIALOGUE.md](DIALOGUE.md) "In play".)
+
 - **Starting it:** walk up and press the walk-up gesture you already use for prompts. The talk and
   vendor rows of `Walkup.h` get their prompt text ids (`+0x2E8`) from a walk-past probe. Until those
   ids are known, being within 3 m of the role's location point while facing it shows the panel's

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/GearForge.h"
 #include "game/Morale.h"
 
 namespace tsv::feature {
@@ -28,6 +29,19 @@ void ReadSwitch(const std::wstring& dir);
 // Every image of the main view, the game's thread, after the territory book's loop.
 void NoteImage(bool gameplay, bool menu);
 
+// The headman's Collect (DialogueGame.cpp), made at once: village `id`'s stock taken from the book and paid
+// into the purse, everything looked at again in that one step (Book::TakeStock), the way the War page's
+// Collect is paid. `there`: the onryō stands before its headman, so the ride there is not asked for (a
+// headman may be put anywhere, villages.txt). `ok` false: nothing changed hands. No banner of its own: the
+// one who asked tells it. The game's thread.
+struct Collected {
+    bool ok = false;
+    forge::Cost items;
+    int food = 0;
+    std::string why;
+};
+Collected CollectFrom(uint64_t id, bool there);
+
 // --- The villages' people (Morale.h, docs/MORALE.md) and the Food carried ---------------------------
 //
 // Kept beside each of the book's files (<slot>.folk), so a load takes both back together.
@@ -35,8 +49,8 @@ void NoteImage(bool gameplay, bool menu);
 // The Food the player carries; -1 with the economy off. Any thread.
 int FoodCarried();
 // Food given to village `id` by the onryō standing in it (the headman's Feed; the War page has its own
-// row). "" when it was (`given`: how much), else why not. The game's thread.
-std::string FeedVillage(uint64_t id, int* given);
+// row). "" when it was (`given`: how much), else why not. `there`: as CollectFrom's. The game's thread.
+std::string FeedVillage(uint64_t id, int* given, bool there = false);
 // How a village's people are, as of the last step; false when it is not the onryō's, or morale is off.
 // Any thread. (Dialogue.h FillFolk takes both.)
 bool PeopleOf(uint64_t id, morale::Folk* folk, morale::Sight* sight);

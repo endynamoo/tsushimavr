@@ -17,6 +17,7 @@
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
 #include "game/DismemberGame.h"
+#include "game/DialogueGame.h"
 #include "game/DodgeWindowGame.h"
 #include "game/EconomyGame.h"
 #include "game/EnemyDefendGame.h"
@@ -318,6 +319,9 @@ void Build(Registry& r) {
     // lines stand on the War page in this order.
     r.Add(&campaign::TableRow(), {{"liberation"}});
     r.Add(&economy::TableRow(), {{"raids", "liberation", "villages"}});
+    // Talking to the people of a freed village (dialogue.txt, DialogueGame.h, docs/DIALOGUE.md): after the
+    // economy, whose stock, people and chapter it speaks of and asks to pay.
+    r.Add(&dialogue::TableRow(), {{"economy", "campaign"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

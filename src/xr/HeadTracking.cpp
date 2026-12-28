@@ -105,6 +105,7 @@
 #include "game/ThumbSense.h"
 #include "game/SenseControls.h"
 #include "game/ControlsCard.h"
+#include "game/DialogueGame.h"
 #include "game/DirectAsk.h"
 #include "game/PadInjectGame.h"
 #include "game/KageKubi.h"
@@ -3540,6 +3541,7 @@ automount::Seen g_autoSeen;  // under g_autoSeenMutex, as the tick
 uint64_t g_autoSeenTick = 0;
 
 bool InteractFight(uint64_t now);
+bool g_vrPromptUp = false;  // VrPromptLine: LOW HEALTH or DOWNED is on the banners' strip (the XR thread)
 
 namespace ai = interaction;
 
@@ -3919,6 +3921,30 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         b.riding = ridingNow;
         b.fist = fist;
         b.fight = r.on && r.autoOn && InteractFight(now);
+    }
+    // Someone of a freed village to talk to (dialogue.txt, game/DialogueGame.h; Walkup.h TalkGate): the right
+    // trigger begins the talk. Loot, a door, a way through, an activity and the horse in reach go first; the
+    // game's own talk, and a prompt no row names (its merchants', for all we know), do not: a hand's touch
+    // still does those.
+    if (dialogue::Wanted()) {
+        const ai::Sample& h = f.sample[static_cast<int>(ai::Kind::Horse)];
+        dialogue::XrIn talk;
+        talk.trigger = rightTrigger;
+        talk.blocked = blocked;
+        talk.theirs = (h.present && h.reach <= 1.0f) ||
+                      (target && promptKind != ai::Kind::Prompt && promptKind != ai::Kind::Talk);
+        talk.blade = swordOut;
+        talk.busy = bowUp || gadget || fist || rightGrip || ridingNow;
+        talk.fight = InteractFight(now);
+        talk.stripTaken = g_vrPromptUp;
+        talk.gameText = target ? target->facts.text : 0;
+        const dialogue::XrOut said = dialogue::XrTick(talk);
+        if (said.took) {
+            chihomura::TriggerSpent("a talk's");  // its hold is not Chi-Homura's
+            rightTrigger = 0.0f;
+            pad->rightTrigger = 0.0f;
+        }
+        if (said.tick) PulseHand(1, 0.15f, 15000000);
     }
     ai::Decision d[ai::kKindCount];
     ai::TriggerIn trigger;
@@ -10256,7 +10282,7 @@ bool VrPromptLine(float share) {
     const bool want = share > 0.0f && vrui::VrPrompts(vrui::Current(g_exeDir));
     if (!want) {
         if (shown) Log("hud: the prompt line in the mod's words: gone (the need is past)");
-        shown = false;
+        shown = g_vrPromptUp = false;
         return false;
     }
     const uint64_t now = GetTickCount64();
@@ -10272,7 +10298,7 @@ bool VrPromptLine(float share) {
                                                                                : "LOW HEALTH (the game's line kept off its quad)")
                                                             : "the strip is taken (a new item): the game's line instead");
     }
-    shown = up;
+    shown = g_vrPromptUp = up;
     lastDowned = g_promptDowned;
     return up;
 }

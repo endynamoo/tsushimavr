@@ -92,6 +92,67 @@ inline void GiveTo(int stock[kMaterials], const Cost& c) {
     }
 }
 
+// A trade in one step (the trader's shelf and swaps, Dialogue.h): `pay` out and `get` in, both or neither.
+// nullptr: done. Else why not, and nothing moved: too little to pay with, or no room for what comes (the
+// count would be cut at kMostStock, and that part paid for nothing).
+inline const char* Exchange(int stock[kMaterials], const Cost& pay, const Cost& get) {
+    for (int m = 0; m < kMaterials; ++m) {
+        const int out = pay.n[m] > 0 ? pay.n[m] : 0, in = get.n[m] > 0 ? get.n[m] : 0;
+        if (stock[m] < out) return "you have too little to pay with";
+        if (static_cast<long long>(stock[m]) - out + in > gear::kMostStock) return "you can carry no more of it";
+    }
+    PayFrom(stock, pay);
+    GiveTo(stock, get);
+    return nullptr;
+}
+
+// --- Through a bank that may say no --------------------------------------------------------------
+//
+// The game's own counts (the craft bank, CraftBank.h Adjust) can refuse a kind, a full count or one the
+// player never had, and may have moved part of it before it says so. So a gift or a trade is only done
+// when all of it is; else what moved is found by reading again, and put back.
+//   read(Purse*)  what is there now; false: not known
+//   give(Cost), take(Cost)  false: not, or not all of it
+struct Moved {
+    const char* why = nullptr;  // nullptr: done, all of it. Else a few plain words, and nothing changed hands
+    bool back = true;           // ... unless this is false: what had moved could not be put back
+};
+template <typename Read, typename Give, typename Take>
+inline bool PutBack(const Purse& before, Read&& read, Give&& give, Take&& take) {
+    Purse now;
+    if (!read(&now)) return false;
+    Cost extra, missing;
+    for (int m = 0; m < kMaterials; ++m) {
+        extra.n[m] = now.have[m] > before.have[m] ? now.have[m] - before.have[m] : 0;
+        missing.n[m] = before.have[m] > now.have[m] ? before.have[m] - now.have[m] : 0;
+    }
+    if (!missing.Empty()) give(missing);
+    if (!extra.Empty()) take(extra);
+    if (!read(&now)) return false;
+    for (int m = 0; m < kMaterials; ++m) {
+        if (now.have[m] != before.have[m]) return false;
+    }
+    return true;
+}
+template <typename Read, typename Give, typename Take>
+inline Moved GiveThrough(const Cost& get, Read&& read, Give&& give, Take&& take) {
+    Purse before;
+    if (!read(&before)) return {"what you carry could not be read", true};
+    if (give(get)) return {};
+    return {"you cannot carry it", PutBack(before, read, give, take)};
+}
+// The goods come first and are paid for once they are there: a refusal of them has taken nothing.
+template <typename Read, typename Give, typename Take>
+inline Moved TradeThrough(const Cost& pay, const Cost& get, Read&& read, Give&& give, Take&& take) {
+    Purse before;
+    if (!read(&before)) return {"what you carry could not be read", true};
+    Purse tried = before;
+    if (const char* no = Exchange(tried.have, pay, get)) return {no, true};
+    if (!give(get)) return {"you cannot carry it", PutBack(before, read, give, take)};
+    if (!take(pay)) return {"the payment was refused", PutBack(before, read, give, take)};
+    return {};
+}
+
 // The material an item's work takes (docs/MACRO-LOOP.md 4.6): a katana Steel; armour Leather
 // (Common to Rare) or Silk (Epic and Legendary); a charm Silver (Gold at Legendary); a pouch Cloth;
 // a kept enemy weapon Ore.

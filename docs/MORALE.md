@@ -5,8 +5,8 @@ we should develop a morale system too, just something that goes up if theyre nee
 have food,water,shelter,and supplies."
 
 **State (2026-12-22):** wired as far as the economy is (production, needs, saving, the War page, the log) and
-self-tested. **Untested in the headset.** Hiring itself waits for the followers (WP6), and the Talk page is not
-opened by anything in the game yet ([DIALOGUE.md](DIALOGUE.md)); until then food is given from the War page.
+self-tested. **Untested in the headset.** Hiring itself waits for the followers (WP6). Food is given from the War
+page or to the headman ([DIALOGUE.md](DIALOGUE.md)).
 
 | File | What it is |
 |---|---|

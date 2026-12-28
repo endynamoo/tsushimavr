@@ -292,6 +292,12 @@ void NoteImage(bool gameplay, bool menu) {
     }
 }
 
+float ThreatM() {
+    if (!g_on.load(std::memory_order_relaxed)) return -1.0f;
+    std::lock_guard lock(g_mutex);
+    return g_settings.threatM;
+}
+
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
     const std::string text = switches::SwitchText(dir, L"raids.txt", &present);

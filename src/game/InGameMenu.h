@@ -417,6 +417,20 @@ inline constexpr int kMaxPages = 7;
 inline constexpr int kRoomyPages = 5;
 inline constexpr int kPageStep = 62, kPageH = 52;
 inline constexpr int kMaxLines = 10;  // a page's text lines
+
+// Which of the pages added (`names`, in the order added) the panel opens with: the first kMaxPages that
+// have a button on the first page, and every hidden one besides (HiddenPage: the Talk page takes none of
+// their places). By place in `names`, in its order. The machine and the game side (InGameMenuGame.cpp
+// OpenLocked) both ask here: a page is found by its place, so the two lists must be one and the same. The
+// game side cut its own at kMaxPages before, and the Talk page, added last, was the one cut.
+inline std::vector<size_t> OpenedPages(const std::vector<std::string>& names) {
+    std::vector<size_t> out;
+    int listed = 0;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (HiddenPage(names[i]) || listed++ < kMaxPages) out.push_back(i);
+    }
+    return out;
+}
 inline constexpr int kMaxRows = 6;
 inline constexpr int kLineH = 28;     // a text line (scale 2)
 inline constexpr int kRowsBottom = 500;  // the status line under them (506)
@@ -735,10 +749,7 @@ public:
     // opened it, a trigger already held). `pages`: the added pages' names (the right column).
     void Open(const std::vector<std::string>& pages) {
         pages_.clear();
-        size_t listed = 0;
-        for (const std::string& p : pages) {  // the first kMaxPages with a button; the hidden ones besides
-            if (HiddenPage(p) || listed++ < static_cast<size_t>(kMaxPages)) pages_.push_back(p);
-        }
+        for (const size_t i : OpenedPages(pages)) pages_.push_back(pages[i]);
         page_ = Page::Main;
         added_ = -1;
         content_ = PageContent{};
