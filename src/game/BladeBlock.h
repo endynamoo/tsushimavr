@@ -623,6 +623,7 @@ inline bool DeadAttacker(float health, float most) {
 //   - coming at Jin: the attacker's blade moves toward Jin's chest at kAtJin cm/s or more
 //     (`towardJin`, cm/s; kTowardNotAsked where the hit itself tells, NaN when not known).
 inline constexpr float kPerfectApart = 25.0f;      // cm between the blades
+inline constexpr float kMetApart = 40.0f;          // cm (times the weapon's reach): farther apart at the hit is no parry
 inline constexpr float kPerfectSoonApart = 50.0f;  // cm, while they meet in kPerfectSoon
 inline constexpr float kPerfectSoon = 0.03f;       // s
 inline constexpr float kAtJin = 200.0f;            // cm/s of the attacker's blade toward Jin

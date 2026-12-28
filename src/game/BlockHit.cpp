@@ -1868,6 +1868,18 @@ bool Meets(uintptr_t request) {
                 blade::PerfectWhyName(why), at.distance, blade::kPerfectApart * ReachOf(*weapon));
             if (why != blade::PerfectWhy::Meets) guard = blade::Guard::Soft;
         }
+        // Blades that never came near each other do not meet (BladeBlock.h kMetApart). The owner, 2026-12-28:
+        // "Some blocks are wierd as well": all of that session's soft parries came with the blades 40 to 71 cm apart.
+        if (guard != blade::Guard::None && at.distance > blade::kMetApart * ReachOf(*weapon)) {
+            blade::Crossing latest;
+            float eta = 0.0f;
+            const bool closing = weapon->recent.Closing(now, &latest, &eta) &&
+                                 blade::MeetsSoon(latest.distance, eta, blade::kMetApart * ReachOf(*weapon));
+            Log("block: at the hit by %llX the blades are %.1f cm apart (they meet within %.0f): %s",
+                static_cast<unsigned long long>(owner), at.distance, blade::kMetApart * ReachOf(*weapon),
+                closing ? "closing in, a frame or two from it: it counts" : "no contact, so no parry");
+            if (!closing) guard = blade::Guard::None;
+        }
         // Magnetic blocks (MagneticBlock.h): the blade captured the attack (near its path, across
         // it), so the blades meet; a guard held there blocks (hold_blocks), parries stay parries.
         // Its nearest crossing, or the newest when nearer (a frame from meeting).
@@ -2677,6 +2689,15 @@ void SetPoleParry(const blade::PoleParry& p) {
             p.perfectOff, p.softSwing, p.blockOff, p.reach, p.softLead * 1000.0f,
             p.perfectLead * 1000.0f);
     }
+}
+
+bool Striking(uintptr_t owner) {
+    if (!owner) return false;
+    const ULONGLONG now = GetTickCount64();
+    for (const Weapon& w : g_weapons) {
+        if (w.weapon && w.open && now - w.tick <= 1000 && OwnerOf(w.weapon) == owner) return true;
+    }
+    return false;
 }
 
 void WindowChanged(uintptr_t weapon, bool open) {

@@ -199,6 +199,25 @@ bool Matches(uintptr_t offset, const uint8_t* bytes, size_t size) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + offset), bytes, size) == 0;
 }
 
+// StrikeNow's men and until when (GetTickCount64). A slot's time is cleared before its man changes.
+constexpr int kStrikers = 6;
+std::atomic<uintptr_t> g_striker[kStrikers] = {};
+std::atomic<uint64_t> g_strikeUntil[kStrikers] = {};
+std::atomic<uint32_t> g_strikerNext{0};
+std::atomic<uint32_t> g_strikeTold{0}, g_strikeBegan{0};
+
+bool StrikesNow(uintptr_t actor) {
+    if (!actor) return false;
+    const uint64_t now = GetTickCount64();
+    for (int i = 0; i < kStrikers; ++i) {
+        if (g_strikeUntil[i].load(std::memory_order_acquire) > now &&
+            g_striker[i].load(std::memory_order_relaxed) == actor) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int RescuerIndex(uintptr_t actor) {
     if (!actor) return -1;
     const int n = g_count.load(std::memory_order_relaxed);
@@ -211,6 +230,14 @@ int RescuerIndex(uintptr_t actor) {
 // At +0xCCD40D (the AI thread): a rescuer who is a role-0 attacker goes to the game's "attack
 // now", past the wave's cap and gap.
 void OnCap(SafetyHookContext& ctx) {
+    if (StrikesNow(ctx.r13)) {
+        int32_t due = 0;
+        if (Read(ctx.rdi + 8, &due, sizeof(due)) && TellNow(true, static_cast<int32_t>(ctx.rax), due)) {
+            g_strikeTold.fetch_add(1, std::memory_order_relaxed);
+            ctx.rip = g_base + kTellNowAt;
+        }
+        return;
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerIndex(ctx.r13);
     if (i < 0) return;
@@ -233,6 +260,11 @@ void OnReach(SafetyHookContext& ctx) {
     uintptr_t person = 0;
     if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
         brutepress::Count(brutepress::Event::Try, person);
+        int32_t own = 0;
+        if (StrikesNow(person) && Read(ctx.rbx + kBrainState, &own, sizeof(own)) && own != 5) {
+            ctx.rip = g_base + kClearAt;
+            return;
+        }
     }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
@@ -259,6 +291,12 @@ void OnStarted(SafetyHookContext& ctx) {
     uintptr_t person = 0;
     if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
         brutepress::Count(brutepress::Event::Attack, person);
+        for (int i = 0; i < kStrikers; ++i) {  // one attack each: his turn is over
+            if (g_striker[i].load(std::memory_order_relaxed) == person &&
+                g_strikeUntil[i].exchange(0, std::memory_order_acq_rel) > GetTickCount64()) {
+                g_strikeBegan.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
     }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);

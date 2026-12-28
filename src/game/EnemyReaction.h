@@ -161,7 +161,8 @@ struct Person {
 // Why he may not play the reaction `code` now, or nullptr. A block plays only when he is idle
 // (no move of his, no pair: the game would fight over his body); the kill at Kage-Kubi's cut
 // takes him in a move of his, never in a pair.
-inline const char* Refused(const Person& p, int code) {
+// `overMove`: he breaks an attack of his own off for it (EnemyAIReact.h break_off), as the game's own hurt does.
+inline const char* Refused(const Person& p, int code, bool overMove = false) {
     if (!p.person) return "not a person on foot";
     if (p.removing) return "he is being removed";
     if (!p.animator) return "he has no animator";
@@ -169,7 +170,7 @@ inline const char* Refused(const Person& p, int code) {
     if (!p.alive) return "he is dead";
     if (!p.comp) return "his melee component cannot be read";
     if (p.pairState != -1) return "he is in a pair";
-    if (code != kKill && p.moveState != -1) return "he is in a move of his own";
+    if (code != kKill && !overMove && p.moveState != -1) return "he is in a move of his own";
     return nullptr;
 }
 

@@ -9,11 +9,13 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "game/BlockHit.h"
 #include "game/CombatStatesGame.h"
 #include "game/EnemyDodge.h"
 #include "game/EnemyReactionGame.h"
 #include "game/EnemySidestep.h"
 #include "game/FakeAttack.h"
+#include "game/RescueGame.h"
 
 namespace tsv::enemyai::react {
 namespace {
@@ -187,6 +189,7 @@ Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3]
         if (velocity) in.shape = ShapeOf(velocity, toJin);
     }
     in.guardUp = fakeattack::GuardWindow(foe) == 1;
+    in.striking = in.attacking && blockhit::Striking(foe);
     const bool dodgeOn = enemydodge::On();
     in.dodgeChance = dodgeOn ? enemydodge::ChanceFor(archetype) : 0.0f;
     in.dodgeCooldownMs = enemydodge::CooldownMs();
@@ -199,6 +202,7 @@ Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3]
         in.parryRoll = Roll();
         in.defendRoll = Roll();
         in.pickRoll = Roll();
+        in.breakRoll = Roll();
         Memory* m = g_book.Of(foe, now);
         if (!m) return started;
         out = Plan(g_settings, *m, in);
@@ -226,8 +230,10 @@ Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3]
     char shownText[160] = "";
     if (code >= 0) {
         const bool ok = enemyreaction::OnAsked(foe, jin, code,
-                                               code == kShowReversed ? "soft parry, at the swing's start"
-                                                                     : "guard, at the swing's start");
+                                               out.brokeOff            ? "his attack broken off, at the swing's start"
+                                               : code == kShowReversed ? "soft parry, at the swing's start"
+                                                                       : "guard, at the swing's start",
+                                               out.brokeOff);
         std::lock_guard lock(g_lock);
         Memory* m = g_book.Find(foe);
         // His Blocked from the last swing still plays (it is his "move" now, so a new one is refused):
@@ -344,6 +350,28 @@ ContactOut AtContact(uintptr_t target, ContactIn in) {
     return Decide(g_settings, *m, in);
 }
 
+namespace {
+
+// After his parry, his dodge or his guard he strikes back: the attack he has ready starts now, past his turn in
+// the wave (rescue::StrikeNow). `share` of `counter`.
+void StrikeBack(uintptr_t foe, float share, const char* after) {
+    float chance = 0.0f, roll = 1.0f;
+    {
+        std::lock_guard lock(g_lock);
+        chance = g_settings.on ? g_settings.counter * share : 0.0f;
+        roll = Roll();
+    }
+    if (!(roll < chance)) return;
+    rescue::StrikeNow(foe, kStrikeBackMs);
+    static int logged = 0;
+    if (logged++ < 200) {
+        Log("react: %llX strikes back after he %s: his next attack starts at once (counter, chance %.2f; for %llu ms)",
+            static_cast<unsigned long long>(foe), after, chance, static_cast<unsigned long long>(kStrikeBackMs));
+    }
+}
+
+}  // namespace
+
 void Keep(uintptr_t target, uint32_t swing, Outcome outcome, const char* why, const char* animation) {
     if (!target || outcome == Outcome::None) return;
     const uint64_t now = GetTickCount64();
@@ -365,6 +393,9 @@ void Keep(uintptr_t target, uint32_t swing, Outcome outcome, const char* why, co
         }
         g_tally.Add(outcome);
     }
+    if (outcome == Outcome::Parried || outcome == Outcome::Guarded) {
+        StrikeBack(target, outcome == Outcome::Parried ? 1.0f : kCounterGuardShare, OutcomeName(outcome));
+    }
     if (Landed(outcome)) combatstates::NoteHurt(target);
     static int logged = 0;
     if (logged++ < 600) {
@@ -381,10 +412,13 @@ void Keep(uintptr_t target, uint32_t swing, Outcome outcome, const char* why, co
 
 void NoteDodge(uintptr_t person) {
     if (!person) return;
-    std::lock_guard lock(g_lock);
-    if (Memory* m = g_book.Of(person, GetTickCount64())) {
-        react::NoteDodge(*m, GetTickCount64());
+    {
+        std::lock_guard lock(g_lock);
+        if (Memory* m = g_book.Of(person, GetTickCount64())) {
+            react::NoteDodge(*m, GetTickCount64());
+        }
     }
+    StrikeBack(person, 1.0f, "DODGED");
 }
 
 Outcome Kept(uintptr_t target, uint32_t swing) {

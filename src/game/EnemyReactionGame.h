@@ -39,8 +39,8 @@ bool OnKicked(uintptr_t person, uintptr_t jin, int code);
 
 // The game thread, the guard stagger (GuardStagger.h, guard_stagger.txt, its switch): he plays his
 // own reaction `code` (9 Blocked, 1 Break), alone. `what` is said in the log line. True if it
-// started.
-bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what);
+// started. `overMove`: over an attack of his own that he breaks off (EnemyAIReact.h break_off).
+bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what, bool overMove = false);
 
 // The game thread: the resource id of his own reaction `code` (his half of that outcome: the lookup
 // +0xB4ED70 the game's Describe uses), without playing it; 0 when he has none or it cannot be read.

@@ -62,6 +62,14 @@ inline constexpr float kDefendDefault = 0.8f;       // an alerted sword, spear o
 inline constexpr float kArcherDefault = 0.4f;       // an alerted bow or bomb man steps back
 inline constexpr uint64_t kDodgeGapDefault = 3000;  // ms between two dodges of his
 inline constexpr float kFirstDefault = 0.0f;        // a normal man defends a swing before he is alerted
+// The owner, 2026-12-28 (bout 411): "I can spam attacks and the enemy should be able to soft parry me or dodge and
+// counter attack me". The log: 49 of about 120 swings were answered "he is attacking: his attack goes on", the most
+// common answer by far (47 of them not a hurt read as an attack), 1 soft parry and 1 dodge in all. In a big fight
+// almost everybody is in an attack, so a man who is may now break it off while its blade is not yet striking.
+inline constexpr float kBreakOffDefault = 0.55f;   // he breaks his attack off to parry or guard
+inline constexpr float kCounterDefault = 0.7f;     // after his parry or his dodge he strikes back at once
+inline constexpr float kCounterGuardShare = 0.5f;  // of that, after his guard
+inline constexpr uint64_t kStrikeBackMs = 1500;    // how long his next attack may start past his turn
 // No answer this soon after the blade landed on him: his hurt plays. The tail of the cut that hit
 // him (or the other hand's blade) is a new swing number, a contact lets it be told at once, and that
 // very contact had made him alerted: bout 405 18:15:06.165 HURT, and 69 ms later "alerted (the blade
@@ -92,13 +100,16 @@ struct Settings {
     bool hurtWay = true;                  // his Stumble goes the way the blow drove him
     int hurtSound = kHurtSoundMissing;    // the game's flesh cue when none of the game's was heard
     float flinchBelow = 0.0f;             // a blow under this power gets his Flinch (0: never)
+    float breakOff = kBreakOffDefault;    // 0: an attack of his always goes on
+    float counter = kCounterDefault;      // 0: he waits for his turn after a parry or a dodge
     bool operator==(const Settings& o) const {
         return on == o.on && parry == o.parry && repeat == o.repeat && most == o.most &&
                chase == o.chase && dodgeCm == o.dodgeCm && safeMs == o.safeMs && front == o.front &&
                reachCm == o.reachCm && alertMs == o.alertMs && defend == o.defend &&
                archer == o.archer && dodgeGapMs == o.dodgeGapMs && first == o.first &&
                hurtHoldMs == o.hurtHoldMs &&
-               hurtWay == o.hurtWay && hurtSound == o.hurtSound && flinchBelow == o.flinchBelow;
+               hurtWay == o.hurtWay && hurtSound == o.hurtSound && flinchBelow == o.flinchBelow &&
+               breakOff == o.breakOff && counter == o.counter;
     }
 };
 
@@ -106,16 +117,16 @@ struct Settings {
 // "dodge_cm <0 or 100..600>", "safe <0..1500>", "front yes|no", "reach <0 or 150..600>",
 // "alert <0..15000>", "defend <0..1>", "archer <0..1>", "dodge_gap <0..10000>", "first <0..1>",
 // "hurt_hold <0..1000>", "hurt_way yes|no", "hurt_sound yes|no|always", "flinch <0..3>" (HurtReact.h).
-// Anything else is left alone.
+// "break_off <0..1>", "counter <0..1>". Anything else is left alone.
 inline Settings Parse(const std::string& text, bool exists) {
     Settings s;
     if (!exists) {
         return s;  // shipped on: no file is the defaults
     }
-    std::string words[48];
+    std::string words[64];
     int count = 0;
     std::string word;
-    for (size_t i = 0; i <= text.size() && count < 48; ++i) {
+    for (size_t i = 0; i <= text.size() && count < 64; ++i) {
         const char ch = i < text.size() ? text[i] : ' ';
         if (ch == '#') {
             while (i < text.size() && text[i] != '\n') ++i;
@@ -185,6 +196,10 @@ inline Settings Parse(const std::string& text, bool exists) {
             s.hurtHoldMs = static_cast<uint64_t>(v);
         } else if (w == "flinch" && v >= 0.0f && v <= kFlinchMost) {
             s.flinchBelow = v;
+        } else if (w == "break_off" && v >= 0.0f && v <= 1.0f) {
+            s.breakOff = v;
+        } else if (w == "counter" && v >= 0.0f && v <= 1.0f) {
+            s.counter = v;
         }
     }
     return s;
@@ -421,6 +436,7 @@ struct Memory {
     uint32_t shownSwing = 0;      // the swing whose answer the mod showed at its start
     Answer shown = Answer::None;  // Guard (his Blocked) or Parry (his Reversed), started
     uint64_t shownAt = 0;
+    uint32_t brokeOff = 0;        // the swing he broke an attack of his off for
     uint32_t swing = 0;           // the swing whose outcome is kept
     Outcome outcome = Outcome::None;
 };
@@ -508,6 +524,7 @@ struct StartIn {
     uint64_t now = 0;
     bool alive = true;
     bool attacking = false;  // his move state is not -1
+    bool striking = false;   // and its hit window is open: the blade is on its way through
     bool reacting = false;   // his pair state is not -1
     bool sees = true;        // Jin within his front (EnemySidestep.h Sees)
     bool guardUp = false;    // his guard window open now (the game's guard pose)
@@ -522,6 +539,7 @@ struct StartIn {
     float parryRoll = 1.0f;   // [0, 1): the soft parry's own chance
     float defendRoll = 1.0f;  // [0, 1): whether he defends
     float pickRoll = 1.0f;    // [0, 1): which defence (guard, parry, sidestep by his style's shares)
+    float breakRoll = 1.0f;   // [0, 1): whether he breaks his attack off
 };
 
 struct StartOut {
@@ -533,6 +551,7 @@ struct StartOut {
     bool chased = false;
     bool outOfReach = false;
     bool inHurt = false;  // his hurt plays: the game is not told the swing either
+    bool brokeOff = false;  // he breaks his attack off for it
     char why[220] = "";
 };
 
@@ -585,7 +604,33 @@ inline StartOut Plan(const Settings& s, Memory& m, const StartIn& in) {
     // moment: that is not an attack of his.
     const bool ownMove = m.shownAt != 0 && in.now >= m.shownAt && in.now - m.shownAt < kShownMs;
     if (in.attacking && !ownMove) {
-        say("he is attacking: his attack goes on, the blade decides");
+        // Breaking it off: only from the front, within reach, before its blade strikes (or after it passed), and
+        // into a defence his class can show. The same swing again and again makes it surer.
+        const float parryShare = ParryShare(in.style, in.who.rank);
+        const bool parried = m.parriedAt != 0 && in.now - m.parriedAt < kAfterParryMs;
+        const Answer into = parryShare > 0.0f && !parried       ? Answer::Parry
+                            : CanOf(in.style).guard > 0.0f      ? Answer::Guard
+                                                                : Answer::None;
+        if (s.breakOff <= 0.0f || into == Answer::None || in.reacting || !in.sees ||
+            (s.reachCm > 0.0f && in.distanceCm > s.reachCm)) {
+            say("he is attacking: his attack goes on, the blade decides");
+            return out;
+        }
+        if (in.striking) {
+            say("he is attacking and his blade strikes now: his attack goes on, the blade decides");
+            return out;
+        }
+        const float often = s.repeat * static_cast<float>(m.same > 1 ? m.same - 1 : 0);
+        const float off = std::fmin(s.breakOff + often, std::fmax(s.breakOff, s.most));
+        if (in.breakRoll < off) {
+            answer(into, Source::Mod);
+            out.brokeOff = true;
+            m.brokeOff = in.swing;
+            std::snprintf(out.why, sizeof(out.why), "he BREAKS OFF his attack (chance %.2f, %d %s in a row): his %s", off,
+                          m.same, ShapeName(in.shape), AnswerName(into));
+            return out;
+        }
+        std::snprintf(out.why, sizeof(out.why), "he is attacking and holds to it (break_off %.2f): the blade decides", off);
         return out;
     }
     if (in.reacting) {

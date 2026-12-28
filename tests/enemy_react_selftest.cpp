@@ -864,8 +864,61 @@ void HurtSound() {
 
 }  // namespace
 
+// He breaks his attack off to defend (the owner, 2026-12-28: "I can spam attacks and the enemy should be able to soft
+// parry me or dodge and counter attack me"; 49 of that session's answers were "he is attacking").
+void TestBreakOff() {
+    const auto ask = [](const Settings& s, Style style, float roll, bool striking, bool sees, float cm, Memory* m = nullptr) {
+        Memory own;
+        StartIn in = Start(900, 900000);
+        in.style = style;
+        in.attacking = true;
+        in.striking = striking;
+        in.sees = sees;
+        in.distanceCm = cm;
+        in.breakRoll = roll;
+        return Plan(s, m ? *m : own, in);
+    };
+    Settings s;
+    const StartOut yes = ask(s, Style::Sword, 0.1f, false, true, 180.0f);
+    Check("break off: a sword man parries out of his attack", yes.answer == Answer::Parry && yes.brokeOff && yes.source == Source::Mod);
+    Check("break off: a shield man guards", ask(s, Style::Shield, 0.1f, false, true, 180.0f).answer == Answer::Guard);
+    Check("break off: the roll says no: his attack goes on", ask(s, Style::Sword, 0.99f, false, true, 180.0f).answer == Answer::None);
+    Check("break off: never as his blade strikes", ask(s, Style::Sword, 0.0f, true, true, 180.0f).answer == Answer::None);
+    Check("break off: not from behind", ask(s, Style::Sword, 0.0f, false, false, 180.0f).answer == Answer::None);
+    Check("break off: not for a swing out of reach", ask(s, Style::Sword, 0.0f, false, true, 400.0f).answer == Answer::None);
+    Check("break off: a heavy and an archer have nothing to show", ask(s, Style::Heavy, 0.0f, false, true, 180.0f).answer == Answer::None &&
+                                                                    ask(s, Style::Archer, 0.0f, false, true, 180.0f).answer == Answer::None);
+    Memory lately;
+    lately.parriedAt = 900000 - 500;
+    Check("break off: just parried, so he guards", ask(s, Style::Sword, 0.1f, false, true, 180.0f, &lately).answer == Answer::Guard);
+    Memory again;
+    again.shape = Shape::Unknown;
+    Settings never;
+    never.breakOff = 0.0f;
+    Check("break_off 0: as before", ask(never, Style::Sword, 0.0f, false, true, 180.0f).answer == Answer::None);
+    // The same cut again and again: surer each time, never past `most`.
+    Memory m;
+    int first = 0, tenth = 0;
+    for (int k = 1; k <= 10; ++k) {
+        StartIn in = Start(1000 + k, 1000000 + 100 * k);
+        in.style = Style::Shield;
+        in.attacking = true;
+        in.distanceCm = 180.0f;
+        in.shape = Shape::Down;
+        in.breakRoll = 0.65f;
+        const bool off = Plan(s, m, in).brokeOff;
+        if (k == 1) first = off;
+        if (k == 10) tenth = off;
+    }
+    Check("break off: a repeated cut is read", !first && tenth);
+    const Settings words = Parse("break_off 0.8\ncounter 0.25", true);
+    Check("break_off and counter: read", words.breakOff == 0.8f && words.counter == 0.25f);
+    Check("break_off and counter: out of range left alone", Parse("break_off 2 counter -1", true) == Settings{});
+}
+
 int main() {
     Words();
+    TestBreakOff();
     Styles();
     Shapes();
     Answers();

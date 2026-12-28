@@ -288,9 +288,9 @@ const char* CodeName(int code) {
 
 // He plays his own reaction for outcome `code` against Jin. True if it was launched. `what`
 // is said in the log line.
-bool Play(uintptr_t person, uintptr_t jin, int code, const char* what) {
+bool Play(uintptr_t person, uintptr_t jin, int code, const char* what, bool overMove = false) {
     const Person p = ReadPerson(person);
-    if (const char* refused = Refused(p, code)) {
+    if (const char* refused = Refused(p, code, overMove)) {
         Log("reaction: %s: %llX does not play his %s reaction (%d): %s", what,
             static_cast<unsigned long long>(person), CodeName(code), code, refused);
         return false;
@@ -507,11 +507,11 @@ uint64_t ReactionId(uintptr_t person, uintptr_t jin, int code) {
     return id;
 }
 
-bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what) {
+bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what, bool overMove) {
     if (!Ready() || !person || code < 0) {
         return false;
     }
-    return Play(person, jin, code, what);
+    return Play(person, jin, code, what, overMove);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

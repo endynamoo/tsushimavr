@@ -240,3 +240,21 @@ order is not as read.
   voice, if that is what is missing, is not a cue this file knows.
 - A guarded or parried swing keeps what it had (the guard's sparks and the game's guard sound, the
   shield's own sound): not touched.
+
+## Breaking an attack off, and striking back (2026-12-28, bout 411; untested in the headset)
+
+The owner: "I can spam attacks and the enemy should be able to soft parry me or dodge and counter attack me". The log of
+that session: of about 120 swings, 49 were answered "he is attacking: his attack goes on" (47 of them with no hurt just
+before, so real attacks), and there was 1 soft parry and 1 sidestep. In a big fight nearly everybody is in an attack.
+
+- **`break_off` (0.55):** a man in an attack may break it off to answer a swing: his soft parry if his class has one (not
+  twice in 1.5 s), else his guard. Not while his blade strikes (its hit window open, `blockhit::Striking`), not from
+  behind, not for a swing out of reach. The same cut again and again makes it surer (`repeat`, up to `most`). His reaction
+  is started over his move, as his Kill reaction already is. [guess: that the game drops the attack cleanly]
+- **`counter` (0.7):** after his parry or sidestep, and half as often after his guard, the attack he has ready starts at once,
+  past his turn in the wave and his cooldown (`rescue::StrikeNow`, 1.5 s, one attack).
+- **The samurai's own parry needs the blades near each other:** farther apart than 40 cm (times the weapon's reach) at the
+  hit, and not closing in within 50 ms, is no parry (`BladeBlock.h kMetApart`). All six soft parries of that session came
+  at 40 to 71 cm.
+
+Log: `he BREAKS OFF his attack`, `strikes back after he PARRIED`, `block: at the hit by X the blades are N cm apart`.

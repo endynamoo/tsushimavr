@@ -30,4 +30,8 @@ void OnImage(const feature::ImageCtx& ctx);
 // lines (LockBreak.h): who struck the samurai in a kill move.
 void NoteAttacker(uintptr_t attacker);
 
+// Any thread: `person` may start the attack he has ready now, past the wave's cap and his own cooldown, for `ms`
+// (EnemyAIReact.h `counter`: he strikes back after a parry or a dodge). The rescue itself need not run.
+void StrikeNow(uintptr_t person, uint64_t ms);
+
 }  // namespace tsv::rescue

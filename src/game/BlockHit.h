@@ -272,6 +272,8 @@ void SetParrySwing(float soft, float perfect);
 // How a pole's thrust is parried (PoleParry.h). pole_parry.txt.
 void SetPoleParry(const blade::PoleParry& pole);
 
+// The game thread: a weapon of `owner`'s has its hit window open now: his blade is on its way through.
+bool Striking(uintptr_t owner);
 // Any thread: a weapon's hit window opened or closed (+0x87C470), enemies' too.
 void WindowChanged(uintptr_t weapon, bool open);
 // Any thread: the game began to grade `weapon`'s attack on Jin (DodgeWindowGame.cpp): the
