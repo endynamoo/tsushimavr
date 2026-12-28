@@ -88,6 +88,7 @@ freed one. What falls first are farmsteads and roadblocks, which the book calls 
 | of no known place, standing nearest a place you hold (250 m, `town`) | yes, by the share |
 | the same, on a road that is open to travellers | yes |
 | the same, nearest an enemy place, or far from every freed one | no |
+| a body of the roadside dead | yes, anywhere |
 | anybody while the spirit start runs, at the title, or in a new game | no |
 
 | Phase | Village | Camp (it has no shops to wait for) |
@@ -110,6 +111,33 @@ in the logs) are capped to 0 on the overrun island. While the player is nearest 
 50 m later than they open; a group already out stays until the game takes it. The mixed pools (1, 2, 8 and 13)
 were never capped and still are not: their Japanese and Ronin groups come as before, now with their villagers
 on free ground.
+
+**The people of the road groups were refused too, and so were the dead.** Joining every occupation dump's rosters with
+their encounters (a systemic encounter's mission is its proxy's id):
+
+| Encounter | Before overrun's `peds` (12-06 to 12-09 14:00) | Since (12-09 15:00) |
+|---|---|---|
+| Japanese camp (JapaneseTertiary) | 15 rosters, none empty, 50 members | 14 of 15 empty in the last one (12-18) |
+| Roadside dead (JapaneseDead) | none empty | all empty in nearly every dump (573 of 674 rosters over all dumps) |
+
+So a friendly encounter was placed and nobody made for it, even in the pools overrun never capped. The dead were
+never meant (`battlefield.txt` opens their pool up); their bodies are villagers' kinds. They are now let in
+everywhere, except while the spirit start runs. HutBuilder's three encounters have their missions Unavailable in
+every task table: that pool gives nobody, whatever its cap.
+
+**Bout 411, the follower probe** (refusals lifted 09:47:29.422 to 09:55:26):
+
+- Settled: the two villagers made at 09:47:37.066 came with a JapaneseDead encounter (the pawns were 25 for the 7 s
+  after the travellers were placed, then 27): bodies, not travellers.
+- Settled: ronin "never drawn" rests on some 35 s of play. The game stood still from about 09:50:40 to 09:55:20.
+- Settled: the enemies staggered "by another person" from 09:48:27 were a Halberdman, a DualSword, an Eaglemaster and
+  a BanditArcher at one spot, with 0 allies in the world's list: Bandits against Mongols.
+- Open: whether the travellers' and the camp's people were made. At the camp's point there were 8 pawns in the whole
+  world, so its 50 were not standing there; the rosters had been ending in waves since 09:48:48 (1083 to 1376).
+  Groups are followed in the log now, and say it.
+- The probe cannot see all friends: `FollowerProbe.h JudgeDonor` calls a person hostile when the side test says the
+  enemies' side, even if the game says ALLIED. That test (`+0x847D80`) only compares a team byte. And it logs nobody
+  it calls hostile, dead or animal.
 
 **The slot's book is read early.** The game starts rosters while it loads, 3 to 6 s before the player is in the world
 (bout 410: slot read 12:22:00.599, load seen 12:22:03.632). So the book beside a slot is looked at the moment the game reads
@@ -226,6 +254,10 @@ The file is read live. Words can come in any order, and `#` starts a comment.
   village: `0 of 14 people let in ..., 14 refused: 14 the enemy holds their place`.
   The game starts a place's rosters some 150 m from it (2026-12-28 09:48: a roadblock's 12 up at 139 m, none at
   167 m), so the first line often says `nobody of its own asked for yet`; the next has the numbers.
+- `overrun: friendly group: Japanese (0x...) at (x, y), 120 m from you: so far after 8 s: 9 of 9 roster(s) up, 14
+  member(s), 0 person(s) made, 0 alive`, then `its people are in the world ...` or `GONE: the game took it
+  away after 25 s`, with how the game and the side test see the nearest one: every friendly or ronin group the
+  game puts on the road.
 - `overrun: roads: OPEN to friendly travellers: camp Farmstead 0x... (Restored) 180 m away, the nearest
   enemy place 561 m`, then a line for each pool: `pool 11 (Japanese, cap 0): the roads are open: cap 1
   (its own 4)`.

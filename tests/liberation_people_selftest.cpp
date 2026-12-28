@@ -196,6 +196,26 @@ void TestWhose() {
     }
     Check("whose: a new game's book lets nobody in", !any);
 
+    // The roadside dead are villagers' kinds, and no friends of anybody: on an island all held too.
+    PedAsk body = Ped(7, 0xDEAD);
+    body.encounter = 2;
+    Check("whose: a body of the dead lies there", p.Ask(fresh, body, s).why == Why::Dead && Lets(Why::Dead));
+    Check("whose: before the book is in too", Judge(Ground(), body, s).why == Why::Dead);
+    body.story = true;
+    Check("whose: not in the spirit start", Judge(fresh, body, s).why == Why::Story);
+    PedAsk traveller = Stands(8, 1050, 4000);
+    traveller.encounter = 0;
+    Check("whose: living travellers go by the ground", Judge(g, traveller, s).why == Why::HeldGround);
+    traveller.probe = true;
+    Check("whose: the follower probe lets them", Judge(g, traveller, s).why == Why::Probe && Lets(Why::Probe));
+    Check("whose: no reason after those lets anybody", !Lets(Why::HeldBack) && !Lets(Why::NotReady));
+    bool kinds = true;
+    for (int k = -1; k < 20; ++k) {
+        kinds = kinds && DeadEncounter(k) == (k == 2 || k == 6 || k == 10 || k == 14) && !(DeadEncounter(k) && FollowedEncounter(k));
+    }
+    Check("whose: the dead's kinds", kinds && FollowedEncounter(0) && FollowedEncounter(1) && FollowedEncounter(11) &&
+                                         FollowedEncounter(19) && !FollowedEncounter(3) && !FollowedEncounter(-1));
+
     // Raided, lost, being fought over.
     Check("whose: under raid", Judge(Of(TheBook(State::Raided, 2)), Ped(1, kFarmLife), s).why == Why::Raid);
     Check("whose: lost", Judge(Of(TheBook(State::Lost, 0)), Ped(1, kFarmLife), s).why == Why::Held);
@@ -326,6 +346,35 @@ void TestRoads() {
     Check("roads: never more than the pool's own", RoadCap(1, true, Parse("road_groups 4", true)) == 1 && RoadCap(0, true, s) == 0);
 }
 
+void TestGroups() {
+    Groups gs;
+    bool done = false;
+    const auto step = [&](size_t i, const GroupSeen& s, uint64_t now) { return gs.Step(gs.All()[i], s, "Japanese", 0, 0, now, &done); };
+    gs.Started(0x11, 0, 1, true, 3000, 4000, 1000);
+    gs.Started(0x11, 0, 2, true, 3000, 4000, 1500);
+    gs.Started(0x22, 1, 3, false, 0, 0, 1600);
+    Check("groups: one mission's rosters are one group", gs.All().size() == 2 && gs.All()[0].rosters.size() == 2);
+    GroupSeen s;
+    s.rosters = 2, s.members = 5;
+    Check("groups: quiet at first", step(0, s, 3000).empty() && !done);
+    const std::string so = step(0, s, 9200);
+    Check("groups: nobody made yet is said once", so.find("so far after 8 s: 2 of 2 roster(s) up, 5 member(s), 0 person(s) made, 0 alive") != std::string::npos &&
+                                                      so.find("(3000, 4000), 50 m from you") != std::string::npos && step(0, s, 11000).empty());
+    s.persons = 3, s.alive = 2, s.nearestM = 40.0f;
+    Check("groups: then that they stand", step(0, s, 12000).find("its people are in the world after 11 s") != std::string::npos && !done);
+    Check("groups: once", step(0, s, 13000).empty());
+    const GroupSeen gone;
+    Check("groups: the end is said", step(0, gone, 20000).find("GONE") != std::string::npos && done);
+    Check("groups: a minute is enough", step(1, s, 1600 + 1000).find("in the world") != std::string::npos && step(1, s, 1600 + 60000).find("the last look") != std::string::npos && done);
+    Check("groups: a place that did not read", so.find("did not read") == std::string::npos && step(1, gone, 70000).find("did not read") != std::string::npos);
+    gs.Started(0x11, 0, 9, true, 0, 0, 90000);
+    Check("groups: the same encounter later is another group", gs.All().size() == 3);
+    for (uint64_t m = 0x100; m < 0x120; ++m) gs.Started(m, 0, m, true, 0, 0, 100000);
+    Check("groups: only so many followed", gs.All().size() == Groups::kMost);
+    gs.Clear();
+    Check("groups: a load forgets them", gs.All().empty());
+}
+
 void TestLines() {
     const Settings s = On();
     const Ground g = Of(TheBook(State::Freed, 0, State::Occupied, 0));
@@ -382,6 +431,7 @@ int main() {
     TestStands();
     TestShares();
     TestRoads();
+    TestGroups();
     TestLines();
     std::printf("liberation_people_selftest: %d checks, %d failure(s)\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

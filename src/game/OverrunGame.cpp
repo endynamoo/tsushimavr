@@ -23,6 +23,7 @@
 #include "feature/Feature.h"
 #include "game/Fortress.h"
 #include "game/FortressReactGame.h"
+#include "game/GhostClones.h"
 #include "game/IntroHorde.h"
 #include "game/LiberationPeople.h"
 #include "game/MoreEnemies.h"
@@ -137,6 +138,7 @@ std::mutex g_peopleMutex;
 ppl::People g_people;                        // g_peopleMutex
 std::set<uintptr_t> g_letRosters;            // g_peopleMutex: those let come, for the count of who stands
 uint32_t g_peopleReads = 0;                  // g_peopleMutex: the ground the counts are of (its load)
+ppl::Groups g_groups;                        // g_peopleMutex: the friendly groups the game put on the road
 
 void Say(const std::string& line) {
     std::lock_guard lock(g_mutex);
@@ -218,6 +220,48 @@ uint64_t MissionOfRoster(uintptr_t roster) {
     return 0;
 }
 
+// The kind of the roaming encounter a mission is (a systemic proxy's id is its mission's: CAMPS-AND-
+// FORTRESSES.md), -1 for none: the manager's own table of its proxies, walked as +0x9FDC20 does.
+int EncounterOf(uint64_t mission) {
+    const uintptr_t mgr = mission ? systemicdump::ManagerNow() : 0;
+    const uint32_t buckets = mgr ? Get<uint32_t>(mgr + systemicdump::kMgrProxyBucketCount) : 0;
+    const uintptr_t table = mgr ? Get<uintptr_t>(mgr + systemicdump::kMgrProxyBuckets) : 0;
+    if (!buckets || buckets > 65536 || !table) return -1;
+    const uint32_t hash = static_cast<uint32_t>(mission >> 32) ^ static_cast<uint32_t>(mission);
+    uintptr_t node = Get<uintptr_t>(table + static_cast<uintptr_t>(hash % buckets) * 8);
+    for (int i = 0; node && i < 256; ++i) {
+        if (Get<uint64_t>(node + systemicdump::kProxyId) == mission) {
+            const int kind = Get<int32_t>(node + systemicdump::kProxyKind, -1);
+            return kind >= 0 && kind < systemicdump::kEncounterKinds ? kind : -1;
+        }
+        node = Get<uintptr_t>(node + systemicdump::kProxyNext);
+    }
+    return -1;
+}
+
+// A save was read since the last ask: its world's people are counted from here. Under g_peopleMutex.
+void PeopleOfLoad(uint32_t load) {
+    if (load == g_peopleReads) return;
+    g_peopleReads = load;
+    g_people.Clear();
+    g_letRosters.clear();
+    g_groups.Clear();
+}
+
+// A roster starts (its first member is asked for, whatever its kind): one of a friendly group's is
+// followed, for the log.
+void FollowGroup(uintptr_t roster) {
+    const uint64_t mission = MissionOfRoster(roster);
+    const int kind = EncounterOf(mission);
+    if (!ppl::FollowedEncounter(kind)) return;
+    float at[3] = {};
+    const bool placed = occupation::PlaceOf(roster, at) && territory::Book::RealSpot(at[0], at[1]);
+    const uint32_t load = territory::SlotReads();
+    std::lock_guard lock(g_peopleMutex);
+    PeopleOfLoad(load);
+    g_groups.Started(mission, kind, roster, placed, at[0], at[1], GetTickCount64());
+}
+
 // May this villager come? By whose it is, else by the ground it stands on (LiberationPeople.h Judge).
 bool LetPerson(uintptr_t roster, int index) {
     const std::shared_ptr<const ppl::Ground> ground = territory::PeopleGround();
@@ -237,6 +281,8 @@ bool LetPerson(uintptr_t roster, int index) {
     a.roster = hash ? hash ^ ((a.mission ^ spot) * 0x9E3779B97F4A7C15ull) : static_cast<uint64_t>(roster);
     a.inFreedVillage = territory::JinInFreedTown();
     a.story = g_storyHeld.load(std::memory_order_relaxed);
+    a.probe = g_letFriendlies.load(std::memory_order_relaxed);
+    a.encounter = EncounterOf(a.mission);
     if (const auto it = ground->life.find(a.mission); a.mission && it != ground->life.end()) {
         const ppl::Spot& t = ground->spots[static_cast<size_t>(it->second.spot)];
         a.liberated = t.phase == territory::Phase::Contested && t.slot >= 0 &&
@@ -245,11 +291,7 @@ bool LetPerson(uintptr_t roster, int index) {
     const liberation::Settings s = territory::Current();
     const uint32_t load = territory::SlotReads();
     std::lock_guard lock(g_peopleMutex);
-    if (load != g_peopleReads) {  // a save was read: its world's people are counted from here
-        g_peopleReads = load;
-        g_people.Clear();
-        g_letRosters.clear();
-    }
+    PeopleOfLoad(load);
     const bool let = ppl::Lets(g_people.Ask(*ground, a, s).why);
     if (let && g_letRosters.size() < 1024) g_letRosters.insert(roster);
     return let;
@@ -664,6 +706,54 @@ int StandingAt(const std::set<uintptr_t>& rosters, float x, float y, float cm, f
     return n;
 }
 
+// The friendly groups the game put on the road: a line when their people stand, when none do after a few
+// seconds, and when the group goes. With the first one alive, how the game and the mod's side test see
+// it: the two may differ (the side test is a team byte). Under g_peopleMutex.
+void LookAtGroups(const float jin[3], uint64_t now) {
+    std::vector<ppl::Groups::Group>& all = g_groups.All();
+    for (size_t k = 0; k < all.size();) {
+        ppl::Groups::Group& g = all[k];
+        ppl::GroupSeen seen;
+        uintptr_t one = 0;
+        for (uintptr_t r : g.rosters) {
+            if (!spawnsys::IsRoster(r) || MissionOfRoster(r) != g.mission) continue;
+            ++seen.rosters;
+            const uintptr_t list = Get<uintptr_t>(r + horde::kMembers);
+            const int32_t members = Get<int32_t>(r + horde::kMemberCount);
+            for (int i = 0; list && i < members && i < 64; ++i) {
+                const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8);
+                const uintptr_t who = member ? Get<uintptr_t>(member + horde::kMemberPerson) : 0;
+                seen.members += member ? 1 : 0;
+                float at[3] = {};
+                if (!who || !Copy(who + horde::kPlace, at, sizeof(at))) continue;
+                ++seen.persons;
+                if (Get<int32_t>(who + horde::kLife, -1) != 0) continue;
+                ++seen.alive;
+                const float m = liberation::FlatMeters(at[0], at[1], jin[0], jin[1]);
+                if (seen.nearestM < 0.0f || m < seen.nearestM) seen.nearestM = m, one = who;
+            }
+        }
+        bool done = false;
+        std::string line = g_groups.Step(g, seen, systemicdump::EncounterKindName(g.kind), jin[0], jin[1], now, &done);
+        if (!line.empty()) {
+            if (one) {
+                const ghostclones::SideRead s = ghostclones::ReadSide(one, occupation::JinNow());
+                char b[160];
+                std::snprintf(b, sizeof(b), "; that one: archetype %d, team %d, the game says %s to you, the side test %s",
+                              s.archetype, s.team, s.towards == 1 ? "ALLIED" : s.towards == 2 ? "HOSTILE" : s.towards == 0 ? "no side" : "(not read)",
+                              s.enemySide ? "the enemies' side" : "not the enemies' side");
+                line += b;
+            }
+            Say("overrun: friendly group: " + line);
+        }
+        if (done) {
+            all.erase(all.begin() + static_cast<std::ptrdiff_t>(k));
+        } else {
+            ++k;
+        }
+    }
+}
+
 void SayVisit(const std::string& line, float nearestM) {
     std::string out = "overrun: people: " + line;
     if (nearestM >= 0.0f) out += ", the nearest " + std::to_string(static_cast<int>(nearestM)) + " m from you";
@@ -676,11 +766,8 @@ void LookAtPeople(const float jin[3], uint64_t now) {
     const uint32_t load = territory::SlotReads();
     // Held for the look: the roster starts wait for it at most this once a second, a few microseconds.
     std::lock_guard lock(g_peopleMutex);
-    if (load != g_peopleReads) {  // a save was read and its world asked for nobody
-        g_peopleReads = load;
-        g_people.Clear();
-        g_letRosters.clear();
-    }
+    PeopleOfLoad(load);
+    LookAtGroups(jin, now);
     if (g_peopleLoadAt && now >= g_peopleLoadAt) {
         g_peopleLoadAt = 0;
         const ppl::Count c = g_people.All();
@@ -1168,9 +1255,10 @@ void LetFriendlies(bool let) {
 
 bool RefuseStart(uint64_t kind, uintptr_t roster, int index) {
     if (!g_pedsLive.load(std::memory_order_relaxed)) return false;
-    if (g_letFriendlies.load(std::memory_order_relaxed)) return false;
+    if (index == 0) FollowGroup(roster);
     if (!RefuseKind(true, false, true, HasPedKind(kind))) return false;
-    // The people of the places taken back come (liberation.txt); nobody else.
+    // The people of the places taken back come (liberation.txt), and the roadside dead; while the
+    // follower probe runs, everybody. Nobody else.
     if (LetPerson(roster, index)) {
         g_pedsLet.fetch_add(1, std::memory_order_relaxed);
         return false;

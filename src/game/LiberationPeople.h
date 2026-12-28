@@ -328,6 +328,8 @@ enum class Why : uint8_t {
     Ground,       // of no known place, standing on the onryō's ground
     Road,         // of no known place, on an open road
     InVillage,    // of no known place, standing nobody knows where, the player in a freed village
+    Dead,         // a body of the roadside dead (battlefield.txt's), not one of the living
+    Probe,        // the follower probe asked for the friendly people
     // kept out
     HeldBack,     // of a place of the onryō's: more come in its next phase
     Held,         // of a place the enemy holds
@@ -342,7 +344,7 @@ enum class Why : uint8_t {
 };
 inline constexpr int kWhys = static_cast<int>(Why::kCount);
 
-inline bool Lets(Why w) { return w <= Why::InVillage; }
+inline bool Lets(Why w) { return w <= Why::Probe; }
 
 inline const char* WhyText(Why w) {
     switch (w) {
@@ -351,6 +353,8 @@ inline const char* WhyText(Why w) {
         case Why::Ground: return "on freed ground";
         case Why::Road: return "travellers on a free road";
         case Why::InVillage: return "near you in a freed village";
+        case Why::Dead: return "bodies of the roadside dead";
+        case Why::Probe: return "let through for the follower probe";
         case Why::HeldBack: return "held back till the place is further restored";
         case Why::Held: return "the enemy holds their place";
         case Why::Raid: return "their place is under raid";
@@ -389,7 +393,15 @@ struct PedAsk {
                              // (a camp's: it was just freed)
     bool inFreedVillage = false;  // the player is in a freed village
     bool story = false;      // the spirit start is armed or runs
+    int encounter = -1;      // the kind of the game's roaming encounter it belongs to, -1 none
+    bool probe = false;      // the follower probe lets the friendly people through
 };
+
+// The game's roaming encounters (SystemicDump.h EncounterKindName): the dead (Japanese 2, Mongol 6,
+// Bandit 10, Ronin 14) are bodies, though many are villagers; the friendly ones (Japanese 0,
+// JapaneseTertiary 1, HutBuilder 19) and the ronin (11..13) are followed for the log (Groups).
+inline bool DeadEncounter(int kind) { return kind == 2 || kind == 6 || kind == 10 || kind == 14; }
+inline bool FollowedEncounter(int kind) { return kind == 0 || kind == 1 || kind == 19 || (kind >= 11 && kind <= 13); }
 
 struct Verdict {
     Why why = Why::NotReady;
@@ -398,7 +410,12 @@ struct Verdict {
 
 // The rules, before a place's share is counted (People::Ask).
 inline Verdict Judge(const Ground& g, const PedAsk& a, const Settings& s) {
+    if (a.probe) return {Why::Probe, -1};
     if (a.story) return {Why::Story, -1};
+    // The roadside dead: overrun never meant to take them out (its pools leave them), but their
+    // bodies are villagers' kinds, so `peds` had emptied them since the day it came (2026-12-09 15:00,
+    // occupation dump 58: 3 of 3 rosters empty; before it none ever was).
+    if (DeadEncounter(a.encounter)) return {Why::Dead, -1};
     if (!g.ready) return {Why::NotReady, -1};
     if (a.mission) {
         const auto it = g.life.find(a.mission);
@@ -555,6 +572,94 @@ private:
     }
     std::map<uint64_t, Group> groups_;
     std::map<uint64_t, int> order_;  // a place -> its groups so far
+};
+
+// --- The friendly groups the game puts on the road, followed for the log --------------------------------
+//
+// Placed is not standing: in bout 411 the game put travellers and a camp where the follower probe asked,
+// the player walked to both points, and nothing in the log could say whether their people had been
+// refused, never made, taken away again, or taken for enemies. So each group is followed: its rosters,
+// its members, its persons, and its end.
+
+struct GroupSeen {
+    int rosters = 0;   // of it, still up
+    int members = 0;   // people the game made places for
+    int persons = 0;   // of them, in the world
+    int alive = 0;
+    float nearestM = -1.0f;  // the nearest one alive
+};
+
+class Groups {
+public:
+    static constexpr size_t kMost = 8;
+    static constexpr uint64_t kSameMs = 5000;    // rosters of one mission this close together: one group
+    static constexpr uint64_t kFirstMs = 8000;
+    static constexpr uint64_t kLastMs = 60000;
+
+    struct Group {
+        uint64_t mission = 0;
+        int kind = -1;
+        bool placed = false;
+        float x = 0, y = 0;
+        uint64_t since = 0, lastStart = 0;
+        std::set<uintptr_t> rosters;
+        bool first = false, people = false;
+    };
+
+    void Clear() { all_.clear(); }
+    void Started(uint64_t mission, int kind, uintptr_t roster, bool placed, float x, float y, uint64_t now) {
+        for (Group& g : all_) {
+            if (g.mission != mission || now - g.lastStart > kSameMs) continue;
+            g.rosters.insert(roster);
+            g.lastStart = now;
+            if (!g.placed && placed) g.placed = true, g.x = x, g.y = y;
+            return;
+        }
+        if (all_.size() >= kMost) all_.erase(all_.begin());
+        Group g;
+        g.mission = mission, g.kind = kind, g.placed = placed, g.x = x, g.y = y;
+        g.since = g.lastStart = now;
+        g.rosters.insert(roster);
+        all_.push_back(g);
+    }
+
+    // Once a second for each; the line worth saying, "" for none. A group that ended, or has been
+    // followed for a minute, is followed no more (`done`).
+    std::string Step(Group& g, const GroupSeen& s, const char* kindName, float jinX, float jinY, uint64_t now, bool* done) {
+        *done = false;
+        const uint64_t age = now - g.since;
+        const char* what = nullptr;
+        if (!s.rosters) {
+            what = "GONE: the game took it away";
+            *done = true;
+        } else if (s.alive && !g.people) {
+            what = "its people are in the world";
+            g.people = g.first = true;
+        } else if (!g.first && age >= kFirstMs) {
+            what = "so far";
+            g.first = true;
+        } else if (age >= kLastMs) {
+            what = "the last look";
+            *done = true;
+        }
+        if (!what) return {};
+        char at[96] = "at a place that did not read";
+        if (g.placed) {
+            std::snprintf(at, sizeof(at), "at (%.0f, %.0f), %.0f m from you", g.x, g.y, FlatMeters(g.x, g.y, jinX, jinY));
+        }
+        char closest[48] = "";
+        if (s.nearestM >= 0.0f) std::snprintf(closest, sizeof(closest), ", the nearest %.0f m from you", s.nearestM);
+        char b[420];
+        std::snprintf(b, sizeof(b), "%s (0x%016llX) %s: %s after %.0f s: %d of %d roster(s) up, %d member(s), %d person(s) "
+                      "made, %d alive%s",
+                      kindName, static_cast<unsigned long long>(g.mission), at, what, static_cast<double>(age) / 1000.0,
+                      s.rosters, static_cast<int>(g.rosters.size()), s.members, s.persons, s.alive, closest);
+        return b;
+    }
+    std::vector<Group>& All() { return all_; }
+
+private:
+    std::vector<Group> all_;
 };
 
 // --- The log's one line for a place the player comes to -----------------------------------------------

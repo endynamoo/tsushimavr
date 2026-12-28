@@ -45,7 +45,8 @@
 //                  own MaySpawn answer: the game's own "the spawn manager said no" path, so no
 //                  member is made and none is ever freed (bout 241). The kinds learned are kept in
 //                  overrun_state.txt, so the next launch refuses them from the start. Not refused:
-//                  the people of a place the onryō holds (LiberationPeople.h).
+//                  the people of a place the onryō holds, and the bodies of the roadside dead
+//                  (LiberationPeople.h).
 //
 // Story and side-tale missions (their people) are kept unavailable by the story stamp
 // (docs/STORY-STAMP.md), not here: OverrunGame.h's FriendliesOut() is its hook.

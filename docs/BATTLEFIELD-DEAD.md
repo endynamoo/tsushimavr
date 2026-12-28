@@ -143,6 +143,9 @@ Removal: past a far radius (200 m), and at a load.
   dumps) and gives it `dead_cap` slots, with more_enemies.txt on or off (its groups multiplier is for the
   fighting pools). The game's own count is 2 (the log's "8 groups may live at once, not 2 (kind
   0)" under more_enemies "16 8 4"): the dumps' "cap 8" was more_enemies'.
+- **overrun's `peds` emptied every dead encounter from 2026-12-09 15:00 to 2026-12-28**: their bodies are
+  villagers' kinds, refused at their rosters' start ([LIBERATION.md](LIBERATION.md) "Its people"). Whatever was judged of the
+  roadside dead between those days was judged without them.
 - overrun: `pools` never caps a dead encounter (`Overrun.h` `kDeadKinds`: JapaneseDead,
   MongolDead, BanditDead, RoninDead are neither friendly nor other; a pool of them is "the dead:
   left").
