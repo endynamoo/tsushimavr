@@ -11,8 +11,8 @@ trace, **[guess]** neither. **Nothing changed here has been in the headset yet.*
 
 1. **The GPU holds the pairs back.** In bout410 it had the next image waiting in all 95 full windows [log].
 2. **About 30% of the GPU does not work for the game at all.** Each headset frame costs it about 2.5 ms, whether or not there is a new
-   pair, and there are 117 of them a second for 32 pairs [worked out, below]. Virtual Desktop's own program takes only 2.6%,
-   so it is spent inside the game's process: our drawing of the eyes, and what the OpenXR runtime does there.
+   pair, and there are 117 of them a second for 32 pairs [worked out below from how the rates move together, not timed]. Virtual Desktop's
+   own program takes only 2.6%, so most of it is spent inside the game's process: our drawing of the eyes, and what the OpenXR runtime does there.
 3. **The game's thread is close behind.** A pair takes 31 ms there, two serial renders and a simulation. How much of that is work and how
    much is waiting, no log could say until now.
 4. **72 pairs a second is not in reach by removing waste.** It needs an image in at most 5 ms of GPU time (11 today) *and* a tick in
@@ -119,8 +119,8 @@ None of ours runs at a steady pace in play with the shipped files [read].
 | PsysIndexGame `ScanThread` | once, when an art asks for an effect's index: 5.7 GB in 1.75 s (bout409) | yes |
 
 The two scans walk about 4700 regions on a below-normal thread. They can explain a hitch in the first seconds (worst pair 92 ms in that
-window), not the steady rate. The spirit scan ended with nothing in every bout looked at; whether it still earns its 9 seconds is its
-owner's question.
+window), not the steady rate. The spirit scan's last pass found no context in 36 of 38 starts and one in 2 (bouts 368 to 410) [log]; whether
+that earns its 9 seconds is its owner's question.
 
 - Toolhelp snapshots: PageGuard (only with a watch armed), the module lists at the start; since today one a minute from the frame-time meter.
 - SuspendThread: PageGuard with a watch armed. Hooks freeze threads only while they are made.
