@@ -642,7 +642,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_grips.txt", L"camera_pitch.txt",
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
         L"heap_net.txt",  // `watch 0`: the small-block heap's tripwire off (HeapWatch.h); on without it
-        L"perf_meter.txt",  // perf/game-thread: the word `off` stops the perf meter (PerfMeter.h); measures without it
+        L"perf_meter.txt",  // perf/game-thread: the word `off` stops the perf meter (PerfMeter.h) and the frame-time meter; `lists` times the game's command lists (FrameTimeMeter.h); measures without it
         L"eye_redraw.txt",  // `always`: the headset's eyes drawn every headset frame, as before 2026-12-28; without it only when their picture changed (xr/EyeRedraw.h)
         L"xr_preview.txt",  // both eyes read back every 45 drawn frames into %TEMP%\\tsushimavr\\xr_preview.bmp, a developer's view (read at start)
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)

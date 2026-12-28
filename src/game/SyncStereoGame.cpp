@@ -1073,10 +1073,12 @@ bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool
             const uintptr_t rdx =
                 (c.flags & kFromContext) ? *reinterpret_cast<const uintptr_t*>(c.rdx) : c.rdx;
             LARGE_INTEGER a{}, b{};
+            const uint64_t cycles = stereoperf::StepCycles();
             QueryPerformanceCounter(&a);
             reinterpret_cast<GameFn>(c.fn)(rcx, rdx);
             QueryPerformanceCounter(&b);
             clock->Add(first + i, b.QuadPart - a.QuadPart);
+            if (cycles) clock->AddBusy(first + i, b.QuadPart - a.QuadPart, stereoperf::StepCycles() - cycles);
         }
         *at = -1;
         if (names) g_stepNow.store("", std::memory_order_relaxed);

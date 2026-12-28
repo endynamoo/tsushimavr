@@ -63,6 +63,7 @@
 #include "core/GameWrite.h"
 #include "game/GameWriteGame.h"
 #include "platform/ExitGuard.h"
+#include "platform/FrameTimeMeter.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
 #include "render/HeadsetResolutionGame.h"
@@ -29369,6 +29370,7 @@ RigScanStats ScanRigWindow(float headX, float headY, float headZ) {
 
 void RigScanThread() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    frametime::NameThread(L"TsushimaVR rig scan");
     Log("rigscan: off unless rig_scan.txt exists (budget=%llu MB and %llu ms per pass, "
         "module=%p..%p)",
         static_cast<unsigned long long>(kRigBytesPerPass / (1024 * 1024)),
@@ -29900,6 +29902,7 @@ void ControlThread() {
     const std::wstring boomPath = g_dir + L"camera_boom.txt";
     const std::wstring firstPersonPath = g_dir + L"first_person.txt";
     const std::wstring eyeHeightPath = g_dir + L"camera_eye.txt";
+    frametime::NameThread(L"TsushimaVR control");
     while (g_controlRunning.load(std::memory_order_relaxed)) {
         if (exitguard::Exiting()) {  // the game is closing: park (ExitGuard.h)
             Sleep(50);
@@ -30344,7 +30347,10 @@ void ControlThread() {
         // perf/game-thread: perf_meter.txt with the word `off` stops the perf meter (no file:
         // it measures, and writes its "perf: 10 s:" line; core/PerfMeter.h).
         {
-            const bool on = perf::OnFromText(switches::SwitchText(g_dir, L"perf_meter.txt"));
+            const std::string meterText = switches::SwitchText(g_dir, L"perf_meter.txt");
+            const bool on = perf::OnFromText(meterText);
+            // Its word `lists`, and the meter of the GPU and the threads (platform/FrameTimeMeter.h).
+            frametime::SetOn(on, frametime::WordIn(meterText, "lists"));
             static bool said = false;
             // The first half and native stereo's second render apart (syncstereo::InSecondRender).
             perf::Global().SetSecondProbe(&syncstereo::InSecondRender);
@@ -32797,6 +32803,7 @@ void Start(const std::wstring& moduleDir) {
     }
 
     g_controlRunning.store(true);
+    frametime::Start();
     g_controlThread = std::thread(ControlThread);
     autocal::Start(moduleDir);
     g_rigCursor = 0;

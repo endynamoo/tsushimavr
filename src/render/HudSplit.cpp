@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "platform/FrameTimeMeter.h"
 #include "platform/Probe.h"
 #include "platform/VTable.h"
 #include "render/HudSplitRules.h"
@@ -944,6 +945,7 @@ void UiDraw(List* self, bool indexed, bool indirect, UINT count, UINT instances)
 HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocator,
                                     ID3D12PipelineState* pso) {
     uicapture::OnReset(self);  // vr-ui-capture
+    if (frametime::Noting()) frametime::NoteReset(self);
     {
         Recording& r = RecordingOf(self);
         r.target = nullptr;
@@ -1060,6 +1062,7 @@ void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT 
         return;
     }
     if (g_trace) TraceDraw(self, false, false, vertices, instances);
+    if (frametime::Noting()) frametime::NoteDraw(self);
     UiDraw(self, false, false, vertices, instances);
     Original<Fn>(self, kDraw)(self, vertices, instances, firstVertex, firstInstance);
     uicapture::AfterDraw(self, vertices, instances, firstVertex, 0, firstInstance, false);  // vr-ui-capture
@@ -1073,6 +1076,7 @@ void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances,
         return;
     }
     if (g_trace) TraceDraw(self, true, false, indices, instances);
+    if (frametime::Noting()) frametime::NoteDraw(self);
     UiDraw(self, true, false, indices, instances);
     Original<Fn>(self, kDrawIndexed)(self, indices, instances, firstIndex, baseVertex, firstInstance);
     uicapture::AfterDraw(self, indices, instances, firstIndex, baseVertex, firstInstance, true);  // vr-ui-capture
@@ -1089,11 +1093,30 @@ void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signatur
         return;
     }
     if (g_trace) TraceDraw(self, false, true, maxCount, 1);
+    if (frametime::Noting()) frametime::NoteDraw(self);
     UiDraw(self, false, true, maxCount, 1);
     Original<Fn>(self, kIndirect)(self, signature, maxCount, arguments, argumentOffset, countBuffer,
                                   countOffset);
     uicapture::AfterIndirect(self, signature, maxCount, arguments, argumentOffset, countBuffer,
                              countOffset);  // vr-ui-capture
+}
+
+// perf_meter.txt `lists` (platform/FrameTimeMeter.h): what the list draws into from here on.
+void NoteTimedTarget(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
+                     const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
+    frametime::Target t;
+    D3D12_RESOURCE_DESC desc{};
+    if (dsv && SafeDesc(FindView(dsv->ptr), &desc)) {
+        t.width = static_cast<uint32_t>(desc.Width);
+        t.height = desc.Height;
+        t.depth = static_cast<uint32_t>(desc.Format);
+    }
+    if (count && rtvs && SafeDesc(FindView(rtvs[0].ptr), &desc)) {
+        t.width = static_cast<uint32_t>(desc.Width);
+        t.height = desc.Height;
+        t.colour = static_cast<uint32_t>(desc.Format);
+    }
+    frametime::NoteTarget(self, t);
 }
 
 void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
@@ -1103,6 +1126,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
         self, count, rtvs, single, dsv);
     if (uicapture::Inside()) return;  // vr-ui-capture: the capture's own binding
     uicapture::OnOtherBind(self);     // vr-ui-capture: OnUiBind below when it is the UI's
+    if (frametime::Noting()) NoteTimedTarget(self, count, rtvs, dsv);
     if (g_trace) TraceBind(self, count, rtvs, dsv);
     Recording& r = RecordingOf(self);
     r.target = nullptr;

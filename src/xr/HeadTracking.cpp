@@ -183,6 +183,7 @@
 #include "platform/CrashGuard.h"
 #include "platform/PatternScan.h"
 #include "platform/FocusGuard.h"
+#include "platform/FrameTimeMeter.h"
 #include "platform/Probe.h"
 #include "render/FrameCapture.h"
 #include "xr/EyeRedraw.h"
@@ -11352,6 +11353,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
 
     g_allocator->Reset();
     g_list->Reset(g_allocator, nullptr);
+    const int timed = frametime::Begin(frametime::Work::Eyes, g_queue, g_list);  // docs/FRAME-TIME.md
 
     // Build the proxy pipeline on the XR render thread so Initialize() and Draw()
     // share one thread; the game present thread only feeds the swapchain copies.
@@ -11760,6 +11762,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     if (capture) {
         CapturePreview(targets);
     }
+    frametime::End(frametime::Work::Eyes, timed, g_list);
     g_list->Close();
     clock.Lap(looptiming::Stage::Record);
 
@@ -12464,6 +12467,7 @@ void EndTick(const layerstall::Set& set, uint32_t endUs, bool inPlay) {
 }
 
 void ThreadMain() {
+    frametime::NameThread(L"TsushimaVR headset");
     // The headset may connect after the game starts (Virtual Desktop). Retry
     // instead of giving up, so plugging in mid-session brings VR up without a
     // game restart.

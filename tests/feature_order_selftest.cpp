@@ -988,7 +988,7 @@ const std::vector<std::string> kStartBefore = {
     "safetyhook::create_mid(base + kBuilderEntry, &OnBuilderEntry)",
     "safetyhook::create_mid(base + kBuilderReturn, &OnBuilderReturn)",
     "safetyhook::create_mid(base + 0xAB412E, &OnRenderCamera)",
-    "autocal::Start(moduleDir)",
+    "frametime::Start()" /* 2026-12-28, docs/FRAME-TIME.md */, "autocal::Start(moduleDir)",
 };
 
 // Stop() before P3: the hand list, in order (then the table's RemoveAll, whose rows then had no

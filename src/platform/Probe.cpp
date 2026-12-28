@@ -61,6 +61,7 @@
 #include "platform/MemoryScan.h"
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
+#include "platform/FrameTimeMeter.h"
 #include "render/HudSplit.h"
 #include "render/UiCapture.h"  // vr-ui-capture
 #include "render/MainDepth.h"
@@ -1138,6 +1139,8 @@ void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* self, UINT co
     SweepUploadsForCamera();
     ApplyViewPatch();
     drawtrace::OnExecute(self, count, lists);
+    // perf_meter.txt `lists`: one pair every 10 s runs with the GPU's clock between its lists.
+    if (frametime::Taking() && frametime::Execute(self, count, lists, g_executeCommandLists)) return;
     g_executeCommandLists(self, count, lists);
 }
 

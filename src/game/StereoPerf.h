@@ -110,10 +110,26 @@ inline bool KeepsLeftView(uintptr_t view, const uintptr_t* views, int count, boo
 
 // The second render's calls timed one by one (the clock's ticks), summed over 10 s.
 inline constexpr int kMostSteps = 96;  // the calls (at most 80, SyncStereoGame.cpp) and the tail
+inline constexpr uint32_t kBusyEvery = 8;  // the steps' cycles are read in one render of so many
 
 struct StepClock {
     int64_t ticks[kMostSteps] = {};
     uint32_t runs[kMostSteps] = {};
+    // Of the runs whose thread's CPU cycles were read too (one render in kBusyEvery): their time,
+    // and the cycles. A step that works has as many as its time holds; one that waits has few.
+    int64_t busyTicks[kMostSteps] = {};
+    uint64_t busyCycles[kMostSteps] = {};
+    void AddBusy(int step, int64_t t, uint64_t cycles) {
+        if (step < 0 || step >= kMostSteps || t < 0) return;
+        busyTicks[step] += t;
+        busyCycles[step] += cycles;
+    }
+    // The share of the step's time its thread was running, 0 to 1; below 0 when not read.
+    double Busy(int step, double cyclesPerTick) const {
+        if (step < 0 || step >= kMostSteps || busyTicks[step] <= 0 || cyclesPerTick <= 0.0) return -1.0;
+        return std::min(1.0, static_cast<double>(busyCycles[step]) /
+                                 (static_cast<double>(busyTicks[step]) * cyclesPerTick));
+    }
     void Add(int step, int64_t t) {
         if (step < 0 || step >= kMostSteps || t < 0) return;
         ticks[step] += t;
@@ -148,14 +164,23 @@ inline int TopSteps(const StepClock& c, int n, int* out) {
 // from the end of the last second render to this frame end), the hook's own work before the
 // second render (`hook`), the checks before its calls (`pre`), our own work around the calls
 // (`ours`), the calls (`calls`).
+// `firstCycles` and `secondCycles`: the CPU cycles the game's thread itself ran in the first half,
+// and from this frame end to the second render's end: the rest of that time it waited.
 struct TickParts {
     int64_t period = 0, firstHalf = 0, hook = 0, pre = 0, ours = 0, calls = 0;
+    uint64_t firstCycles = 0, secondCycles = 0;
 };
 
 struct TickWindow {
     uint64_t ticks = 0;
     int64_t period = 0, firstHalf = 0, hook = 0, pre = 0, ours = 0, calls = 0;
     int64_t worstPeriod = 0;
+    uint64_t firstCycles = 0, secondCycles = 0;
+    // The share of `time` ticks the thread was running, 0 to 1.
+    static double Share(uint64_t cycles, int64_t time, double cyclesPerTick) {
+        if (time <= 0 || cyclesPerTick <= 0.0) return 0.0;
+        return std::min(1.0, static_cast<double>(cycles) / (static_cast<double>(time) * cyclesPerTick));
+    }
     void Add(const TickParts& p) {
         if (p.period <= 0) return;
         ++ticks;
@@ -165,6 +190,8 @@ struct TickWindow {
         pre += p.pre;
         ours += p.ours;
         calls += p.calls;
+        firstCycles += p.firstCycles;
+        secondCycles += p.secondCycles;
         worstPeriod = std::max(worstPeriod, p.period);
     }
     void Clear() { *this = TickWindow{}; }
@@ -195,6 +222,12 @@ struct GpuWindow {
     uint64_t intervals[2] = {0, 0};
     double intervalMs[2] = {0.0, 0.0};
     double oursMs = 0.0, presentMs = 0.0, worstPresentMs = 0.0;
+    // How long the GPU can have been out of work before each image (2026-12-28): from when it passed
+    // the last image to when this one's Present returned, all of its work given by then. At most: the
+    // work is given in the last moments before the Present. `behind` alone cannot tell: the game gives
+    // a whole image at once at its end, so the GPU is always still drawing it at the Present, also
+    // when it had nothing to do before (menus held at 90 by our cap were called GPU-bound).
+    double dryMs = 0.0, spanMs = 0.0;
     int64_t lastDone = 0;
     bool haveLast = false;
 
@@ -209,6 +242,10 @@ struct GpuWindow {
         const double p = static_cast<double>(m.present) / ticksPerMs;
         presentMs += p;
         worstPresentMs = std::max(worstPresentMs, p);
+        if (haveLast && m.done > lastDone) {
+            spanMs += static_cast<double>(m.done - lastDone) / ticksPerMs;
+            dryMs += std::max(0.0, static_cast<double>(m.signal - lastDone) / ticksPerMs);
+        }
         const bool isBehind = lat > kBehindMs;
         if (isBehind) ++behind;
         if (isBehind && haveLast && m.done > lastDone) {
@@ -222,6 +259,8 @@ struct GpuWindow {
     double BehindShare() const {
         return presents ? static_cast<double>(behind) / static_cast<double>(presents) : 0.0;
     }
+    // The share of the time the GPU can have been out of work, 0 to 1.
+    double DryShare() const { return spanMs > 0.0 ? std::min(1.0, dryMs / spanMs) : 0.0; }
     double EyeMs(int e) const { return intervals[e] ? intervalMs[e] / intervals[e] : 0.0; }
     void Clear() {
         const int64_t keep = lastDone;
@@ -236,18 +275,22 @@ struct GpuWindow {
 // thread (the GPU waits for it), or not known (too few presents).
 enum class Bound : uint8_t { Unknown, Gpu, Cpu, Mixed };
 
+inline constexpr double kDryLittle = 0.05;  // out of work for less than this: it never waited
+inline constexpr double kDryMuch = 0.25;    // for more: the images came too slowly for it
+
 inline Bound Judge(const GpuWindow& g) {
     if (g.presents < 20) return Bound::Unknown;
     const double s = g.BehindShare();
-    if (s >= 0.8) return Bound::Gpu;
-    if (s <= 0.2) return Bound::Cpu;
+    const double dry = g.DryShare();
+    if (s <= 0.2 || dry >= kDryMuch) return Bound::Cpu;
+    if (s >= 0.8 && dry <= kDryLittle) return Bound::Gpu;
     return Bound::Mixed;
 }
 
 inline const char* BoundName(Bound b) {
     switch (b) {
-        case Bound::Gpu: return "the GPU (it was still drawing at most presents)";
-        case Bound::Cpu: return "the game's thread (the GPU had finished at most presents)";
+        case Bound::Gpu: return "the GPU (it always had the next image waiting)";
+        case Bound::Cpu: return "the game's thread or the cap (the GPU waited for images)";
         case Bound::Mixed: return "both by turns";
         default: return "not known (too few presents)";
     }

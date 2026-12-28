@@ -26,6 +26,9 @@ bool IsShadowView(uintptr_t view);
 int64_t Now();
 // The frame end's hook began (every tick).
 void FrameEndEntry(int64_t now);
+// The calling thread's CPU cycles so far, when this second render's steps are to be read for busy
+// and waiting (one render in kBusyEvery); 0 otherwise.
+uint64_t StepCycles();
 // The second render's calls add their times here (the calls at 0.., the tail's at kTailFirst..).
 inline constexpr int kTailFirst = 88;
 StepClock* Steps();

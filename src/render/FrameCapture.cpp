@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "game/CameraMath.h"
 #include "platform/CrashGuard.h"
+#include "platform/FrameTimeMeter.h"
 #include "render/ControllerOverlay.h"
 #include "render/ControllerPainter.h"
 #include "render/GadgetMesh.h"
@@ -907,6 +908,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         return;
     }
 
+    const int timed = frametime::Begin(frametime::Work::Capture, presentQueue, slot.list.Get());  // docs/FRAME-TIME.md
 
     // The slot texture rests in COMMON: the XR thread's shader read promotes it
     // implicitly and it decays back once that submission completes.
@@ -1237,6 +1239,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
     slot.list->ResourceBarrier(2, end);
+    frametime::End(frametime::Work::Capture, timed, slot.list.Get());
     if (const HRESULT hr = slot.list->Close(); FAILED(hr)) {
         skip(recovery::Step::Close, hr);
         return;

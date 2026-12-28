@@ -127,6 +127,7 @@ void Gpu() {
     Check(g.presents == 40 && g.right == 20, "counted");
     Check(Near(g.BehindShare(), 1.0), "always behind");
     Check(Judge(g) == Bound::Gpu, "GPU-bound");
+    Check(g.DryShare() == 0.0, "never out of work: each image was given before the last was done");
     Check(Near(g.EyeMs(0), 12.0, 1e-3) && Near(g.EyeMs(1), 13.0, 1e-3), "each eye's GPU time");
     Check(g.intervals[0] == 19 && g.intervals[1] == 20, "the first present has no interval");
     Check(Near(g.latencyMs / g.presents, 20.0, 1e-3), "the latency");
@@ -149,6 +150,7 @@ void Gpu() {
         c.Add(Mark(t, t + 0.2, (i % 2) == 1), perMs);
     }
     Check(Judge(c) == Bound::Cpu, "CPU-bound");
+    Check(c.DryShare() > 0.95, "nearly all the time out of work");
     Check(c.intervals[0] == 0 && c.intervals[1] == 0, "no GPU time while not behind");
     // Mixed, and too few.
     GpuWindow m;
@@ -156,7 +158,16 @@ void Gpu() {
         const double t = 20.0 * i;
         m.Add(Mark(t, t + ((i % 2) ? 5.0 : 0.2), false), perMs);
     }
-    Check(Judge(m) == Bound::Mixed, "half behind: both");
+    Check(Judge(m) == Bound::Cpu, "half behind, out of work most of the time: the game's thread");
+    // 90 images a second held by the cap, each 9.3 ms of GPU work given at its end (bout407's menus,
+    // called GPU-bound until 2026-12-28): behind at every present, and 1.8 ms of 11.1 out of work.
+    GpuWindow capped;
+    for (int i = 0; i < 60; ++i) capped.Add(Mark(11.1 * i, 11.1 * i + 9.3, false), perMs);
+    Check(Near(capped.BehindShare(), 1.0) && Judge(capped) == Bound::Mixed, "held by the cap: not the GPU alone");
+    // The same at 6 ms of work: the GPU waits for the images.
+    GpuWindow idle;
+    for (int i = 0; i < 60; ++i) idle.Add(Mark(11.1 * i, 11.1 * i + 6.0, false), perMs);
+    Check(Judge(idle) == Bound::Cpu && Near(idle.DryShare(), 5.1 / 11.1, 0.01), "the GPU waits for the images");
     GpuWindow few;
     few.Add(Mark(0, 10, false), perMs);
     Check(Judge(few) == Bound::Unknown, "too few presents");
@@ -168,7 +179,39 @@ void Gpu() {
 
 }  // namespace
 
+namespace {
+
+// Busy and waiting (2026-12-28): the thread's CPU cycles against the time, 4 cycles a clock tick.
+void Busy() {
+    StepClock c;
+    Check(c.Busy(3, 4.0) < 0.0, "a step whose cycles were not read");
+    c.AddBusy(3, 1000, 4000);
+    c.AddBusy(3, 1000, 0);
+    Check(Near(c.Busy(3, 4.0), 0.5, 1e-9), "half its time it waited");
+    c.AddBusy(4, 100, 500);
+    Check(Near(c.Busy(4, 4.0), 1.0, 1e-9), "never over all of it");
+    Check(c.Busy(3, 0.0) < 0.0 && c.Busy(kMostSteps, 4.0) < 0.0, "no rate, or no such step");
+    TickParts p;
+    p.period = 3000;
+    p.firstHalf = 1500;
+    p.calls = 1400;
+    p.firstCycles = 5400;
+    p.secondCycles = 2800;
+    TickWindow w;
+    w.Add(p);
+    w.Add(p);
+    Check(Near(TickWindow::Share(w.firstCycles, w.firstHalf, 4.0), 0.9, 1e-9), "the first half's share");
+    Check(Near(TickWindow::Share(w.secondCycles, w.calls, 4.0), 0.5, 1e-9), "the second render's share");
+    Check(TickWindow::Share(1, 0, 4.0) == 0.0, "no time");
+    p.period = 0;
+    w.Add(p);
+    Check(w.ticks == 2 && w.firstCycles == 10800, "a tick with no first half is left out");
+}
+
+}  // namespace
+
 int main() {
+    Busy();
     Words_();
     ShadowRule();
     Steps_();

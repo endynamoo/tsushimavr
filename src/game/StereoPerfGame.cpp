@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <d3d12.h>
 
+#include <intrin.h>
+
 #include <atomic>
 #include <cstdio>
 #include <mutex>
@@ -14,6 +16,7 @@
 #include "game/SyncStereo.h"
 #include "game/SyncStereoGame.h"
 #include "platform/ExitGuard.h"
+#include "platform/FrameTimeMeter.h"
 #include "platform/Probe.h"
 
 namespace tsv::stereoperf {
@@ -33,6 +36,16 @@ TickWindow g_ticks;
 int64_t g_lastEntry = 0;      // the frame end's hook began, this tick
 int64_t g_prevEntry = 0;      // and the tick before
 int64_t g_lastSecondEnd = 0;  // the last second render ended
+uint64_t g_entryCycles = 0;      // this thread's CPU cycles at g_lastEntry
+uint64_t g_secondEndCycles = 0;  // and at g_lastSecondEnd
+uint32_t g_renders = 0;          // second renders so far, for kBusyEvery
+int64_t g_rateQpc = 0;           // the time stamp counter against the clock, since the last line
+uint64_t g_rateTsc = 0;
+
+uint64_t ThreadCycles() {
+    ULONG64 cycles = 0;
+    return QueryThreadCycleTime(GetCurrentThread(), &cycles) ? cycles : 0;
+}
 uint64_t g_lastLog = 0;
 std::atomic<DWORD> g_gameThread{0};
 
@@ -52,6 +65,7 @@ GpuWindow g_gpu;
 uint64_t g_onGameThread = 0, g_skippedMarks = 0;
 
 DWORD WINAPI Waiter(void*) {
+    frametime::NameThread(L"TsushimaVR present fence");
     uint64_t seen = 0;
     while (!exitguard::Exiting()) {
         const uint64_t published = g_published.load(std::memory_order_acquire);
@@ -113,10 +127,9 @@ bool MakeFence(ID3D12CommandQueue* queue) {
 }
 
 void OnPresentTimed(int64_t ours, int64_t present) {
-    if (!g_installed.load(std::memory_order_relaxed) ||
-        g_fenceBroken.load(std::memory_order_relaxed) || exitguard::Exiting()) {
-        return;
-    }
+    if (!g_installed.load(std::memory_order_relaxed)) return;
+    frametime::OnPresent(syncstereo::InSecondRender());  // perf_meter.txt `lists`
+    if (g_fenceBroken.load(std::memory_order_relaxed) || exitguard::Exiting()) return;
     ID3D12CommandQueue* queue = probe::PresentQueue();
     if (!queue) return;
     std::lock_guard presentLock(g_presentMutex);
@@ -198,7 +211,10 @@ void FrameEndEntry(int64_t now) {
     g_gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     g_prevEntry = g_lastEntry;
     g_lastEntry = now;
+    g_entryCycles = ThreadCycles();
 }
+
+uint64_t StepCycles() { return g_renders % kBusyEvery == 0 ? ThreadCycles() : 0; }
 
 StepClock* Steps() { return &g_steps; }
 
@@ -210,6 +226,11 @@ void SecondRan(int64_t entry, int64_t ours0, int64_t calls0, int64_t calls1, int
     p.pre = ours0 - entry;
     p.ours = (calls0 - ours0) + (end - calls1);
     p.calls = calls1 - calls0;
+    const uint64_t cycles = ThreadCycles();
+    if (g_secondEndCycles && g_entryCycles > g_secondEndCycles) p.firstCycles = g_entryCycles - g_secondEndCycles;
+    if (g_entryCycles && cycles > g_entryCycles) p.secondCycles = cycles - g_entryCycles;
+    g_secondEndCycles = cycles;
+    ++g_renders;
     // A tick that had no second render before it (a menu, a skip) has no first half to measure.
     if (p.firstHalf == 0 || p.period > static_cast<int64_t>(g_ticksPerMs * 1000.0)) p.period = 0;
     g_ticks.Add(p);
@@ -239,6 +260,14 @@ void Log10s(const char* const* callNames, int callCount, const char* const* tail
     const StepClock steps = g_steps;
     g_ticks.Clear();
     g_steps.Clear();
+    // Windows counts a thread's cycles with the time stamp counter: its rate against our clock.
+    const int64_t rateQpc = Now();
+    const uint64_t rateTsc = __rdtsc();
+    const double cyclesPerTick = g_rateQpc && rateQpc > g_rateQpc
+                                     ? static_cast<double>(rateTsc - g_rateTsc) / static_cast<double>(rateQpc - g_rateQpc)
+                                     : 0.0;
+    g_rateQpc = rateQpc;
+    g_rateTsc = rateTsc;
     if (!g_perfLog.load(std::memory_order_relaxed)) return;
     const double n = t.ticks ? static_cast<double>(t.ticks) : 1.0;
     const double period = Ms(t.period) / n, first = Ms(t.firstHalf) / n;
@@ -253,8 +282,11 @@ void Log10s(const char* const* callNames, int callCount, const char* const* tail
         const int i = idx[k];
         const char* name = i >= kTailFirst ? (i - kTailFirst < tailCount ? tailNames[i - kTailFirst] : "?")
                                            : (i < callCount ? callNames[i] : "?");
-        const int w = snprintf(top + at, sizeof(top) - at, "%s%s %.2f", k ? ", " : "",
-                               name ? name : "?", Ms(steps.ticks[i]) / n);
+        char busy[24] = "";
+        const double share = steps.Busy(i, cyclesPerTick);
+        if (share >= 0.0) snprintf(busy, sizeof(busy), " (%.0f%% busy)", 100.0 * share);
+        const int w = snprintf(top + at, sizeof(top) - at, "%s%s %.2f%s", k ? ", " : "",
+                               name ? name : "?", Ms(steps.ticks[i]) / n, busy);
         if (w > 0) at += static_cast<size_t>(w);
     }
     const Bound bound = Judge(gpu);
@@ -262,10 +294,12 @@ void Log10s(const char* const* callNames, int callCount, const char* const* tail
     Log("sync stereo: B13 10 s: %llu ticks with a second render: a pair every %.2f ms (worst "
         "%.2f) = %.1f pairs/s; the game's thread: first half (simulation + left eye) %.2f ms, "
         "second render %.2f ms (its calls %.2f, our own work around them %.2f, the checks before "
-        "%.2f, the hook before %.2f); its steps (ms a render): %s",
+        "%.2f, the hook before %.2f); its steps (ms a render): %s; the game's thread itself ran for %.0f%% of the "
+        "first half and %.0f%% of the second render (the rest it waited)",
         static_cast<unsigned long long>(t.ticks), period, Ms(t.worstPeriod),
         period > 0.0 ? 1000.0 / period : 0.0, first, pre + ours + calls, calls, ours, pre, hook,
-        count ? top : "none");
+        count ? top : "none", 100.0 * TickWindow::Share(t.firstCycles, t.firstHalf, cyclesPerTick),
+        100.0 * TickWindow::Share(t.secondCycles, t.hook + t.pre + t.ours + t.calls, cyclesPerTick));
     if (g_fenceBroken.load(std::memory_order_relaxed) || gpu.presents == 0) {
         Log("sync stereo: B13 10 s: presents and GPU: %s",
             g_fenceBroken.load() ? "NOT timed (no fence)" : "no presents timed");
@@ -275,14 +309,16 @@ void Log10s(const char* const* callNames, int callCount, const char* const* tail
         "thread%s): the mod's present work %.2f ms, Present itself %.2f ms (worst %.2f); the GPU "
         "behind at %.0f%% of them (done %.2f ms after the present on average, worst %.2f): "
         "while behind, the GPU took %.2f ms a left image (%llu) and %.2f ms a right image "
-        "(%llu), so the GPU alone allows %.1f pairs/s; held back by %s",
+        "(%llu), so the GPU alone allows %.1f pairs/s; it was out of work for at most %.2f ms an image (%.0f%%); "
+        "held back by %s",
         static_cast<unsigned long long>(gpu.presents), static_cast<unsigned long long>(gpu.right),
         static_cast<unsigned long long>(onGame), skipped ? ", some dropped" : "",
         gpu.oursMs / pres, gpu.presentMs / pres, gpu.worstPresentMs, 100.0 * gpu.BehindShare(),
         gpu.latencyMs / pres, gpu.worstLatencyMs, gpu.EyeMs(0),
         static_cast<unsigned long long>(gpu.intervals[0]), gpu.EyeMs(1),
         static_cast<unsigned long long>(gpu.intervals[1]),
-        PairsPerSecond(gpu.EyeMs(0), gpu.EyeMs(1), 0.0), BoundName(bound));
+        PairsPerSecond(gpu.EyeMs(0), gpu.EyeMs(1), 0.0), gpu.dryMs / pres, 100.0 * gpu.DryShare(),
+        BoundName(bound));
 }
 
 }  // namespace tsv::stereoperf

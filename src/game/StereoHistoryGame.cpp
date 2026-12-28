@@ -12,6 +12,7 @@
 #include "common/Log.h"
 #include "game/StereoHistory.h"
 #include "game/SyncStereoGame.h"
+#include "platform/FrameTimeMeter.h"
 #include "render/FrameCapture.h"
 
 namespace tsv::stereohistory {
@@ -253,6 +254,7 @@ void OnPresentId(SafetyHookContext& ctx) {
 // flushed, so the log has it if the game is then closed by force). With hang_guard=1 the crash
 // guard is still there, so the next start sees it (B8).
 void HangWatch() {
+    frametime::NameThread(L"TsushimaVR hang watch");
     uint64_t since = 0;
     uint64_t runsAt = 0;
     uint64_t lastLog = 0;
