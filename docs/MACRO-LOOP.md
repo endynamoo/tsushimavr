@@ -476,7 +476,10 @@ The party size is never more than `roommove::kMostLed` = 8 (one Lead slot each).
   11) are native allies with the right team. Overrun removes them (`overrun.txt no_friendlies` →
   `Overrun.h FriendlyMask`). So:
   - **allow the friendly pools inside a freed region** (a region the onryō has freed has friendly
-    ronin about: it fits the story);
+    ronin about: it fits the story). *Built 2026-12-28, untested: within 400 m of a freed place with no
+    enemy place within 300 m, and anywhere in a region all taken back, one group for each of the
+    Japanese, JapaneseTertiary and HutBuilder pools ([LIBERATION.md](LIBERATION.md) "Its people"). No
+    pool of the game's is Ronin alone: RoninOnly comes from the mixed pools 1 and 2, never capped*;
   - **or** place a `zones.txt` zone of kind 0 or 11 at the recruiter, which seeds the donor.
   - Then `spawnsys::Spawn` with a new `Caller::Followers`, `Faction::Ally`, and `ghostclones::TurnToJin`.
     The existing `RELATIONSHIP_TOWARDS` check (`+0x69CBD0`) one second later decides.

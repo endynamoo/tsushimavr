@@ -60,9 +60,74 @@ is judged by play style (Unseen, Swift, Unbroken, Warband). Built, NOT run in th
 3. **The region's village.** A village whose region has camps or fortresses is freed once none of
    them is still the Mongols'. A lost camp holds the village. A village with no camps in its region is
    cleared like a camp, by its own garrison.
-4. **Its people.** While Jin is within 250 m (`town`) of a freed village, overrun.txt `peds` lets
-   villagers start again. These are the game's own villagers, and the mod spawns none. overrun.txt
-   `towns` gives a freed village no new garrison.
+4. **Its people.** A freed place gets its own people back: see "Its people" below. These are the
+   game's own villagers, and the mod spawns none. overrun.txt `towns` gives a freed village no new
+   garrison.
+
+## Its people (2026-12-28, untested in the headset)
+
+**Why nobody came.** The game does bring a freed place its people: the place's own *life* mission (its
+NotOccupied, Ambient mission; a town's `_cleared` and `_shops`) turns on and starts its rosters.
+overrun.txt `peds` then refused every one of them, unless the player was within 250 m of a freed
+**village**. That never happened: a village falls with the last camp of its region, and no log has a
+freed one. What falls first are farmsteads and roadblocks, which the book calls camps.
+
+- Bout 407, 18:50:09: the freed farmstead's life mission came on; the refusals went from 784 to 820, and
+  one woman of a kind not learned yet was made by 18:50:11 (where she stood is not logged; her kind was
+  refused from then on).
+- Bout 409, the player standing in that farmstead: its life mission had **13 rosters up, all 13 with no
+  members** (occupation dumps 333 to 336). In Komatsu (dump 267): 25 of 29 empty, and 4 of 4 merchants'.
+
+**What decides now** (`src/game/LiberationPeople.h`, pure): whose people they are, not where the player is.
+
+| A villager the game asks for | Comes? |
+|---|---|
+| of the life mission of a place you hold | yes, by the phase's share (below) |
+| of a freed town's shops mission (the merchants) | yes, whenever the game turns the shops on |
+| of a place held, dug in, contested, raided or retaken | no |
+| of no known place, standing nearest a place you hold (250 m, `town`) | yes, by the share |
+| the same, on a road that is open to travellers | yes |
+| the same, nearest an enemy place, or far from every freed one | no |
+| anybody while the spirit start runs, at the title, or in a new game | no |
+
+| Phase | Village | Camp (it has no shops to wait for) |
+|---|---|---|
+| Freed | 50% (`people_freed`) | 50% |
+| Restored | 75% (`people_restored`) | all |
+| Thriving | all | - |
+
+A group comes whole or not at all, and nobody who was back is missing in a later phase. A phase that rises
+shows at the next start of the place's rosters (ride away and back, or a load), so nobody pops in.
+
+**When it empties.** The mod takes nobody away. A raided or lost place gets nobody new; its life mission
+goes off with the retake (fortress.txt), and the game's own cleanup takes those who stand there once the player is
+70 m away and not looking ([CORPSE-LIFETIME.md](CORPSE-LIFETIME.md) "The queue"). No roster is ended or released.
+
+**Friendly travellers.** The friendly pools (Japanese 0, JapaneseTertiary 1, HutBuilder 19: pools 7, 11 and 14
+in the logs) are capped to 0 on the overrun island. While the player is nearest a place they hold, within 400 m of it
+(`roads`; anywhere in a region all taken back) and no enemy place is within 300 m, each may have **one** group
+(`road_groups`), never more than its own cap. The game puts it within 150 m of the player. They close again
+50 m later than they open; a group already out stays until the game takes it. The mixed pools (1, 2, 8 and 13)
+were never capped and still are not: their Japanese and Ronin groups come as before, now with their villagers
+on free ground.
+
+**The slot's book is read early.** The game starts rosters while it loads, 3 to 6 s before the player is in the world
+(bout 410: slot read 12:22:00.599, load seen 12:22:03.632). So the book beside a slot is looked at the moment the game reads
+the slot, for its people only.
+
+**Where the places are.** `TsushimaVR Territory\places.txt` keeps each place's position, its life mission and its
+liberation's state slot, as read on this PC (never in the repository). A marker can follow the player after a
+load (bout 409: the freed farmstead read 99 m off, 45 m from the player), so only a reading from more than
+150 m away is *sure*; the book uses the sure one, and a place that is not sure never opens a road. A first launch has no
+file: people then come to a place ridden to, or from the next load on.
+
+**A new game starts its book fresh.** The title reads the last save's slot for its own background and a new game reads none
+(bout 254), so the new game kept the last save's book. Now it starts with every place occupied, and the old book is
+kept as `before_new_game.txt`.
+
+**Not done.** Eleven of the 14 villages have no mission of their own on the map's data, so their people come only by where they
+stand, and only if the game has their life mission on. `fortress_react.txt` turns that on for Komatsu
+and Azamo alone. The log's `mission 0x..., of no known place: N villager(s) by <village>` lines collect the missing links.
 
 ## Phases (docs/MACRO-LOOP.md 2.1)
 
@@ -116,13 +181,18 @@ The file is read live. Words can come in any order, and `#` starts a comment.
 |---|---|
 | *(empty)* or `on` | Everything above, with the defaults. |
 | `off` | Same as having no file. |
-| `no_repopulate` | Freed villages stay empty: peds keeps refusing villagers. |
+| `no_repopulate` | Freed places stay empty, and no friendly travellers. |
+| `people_freed <%>` | How many of a place's people are back when it is Freed (50; 0..100). |
+| `people_restored <%>` | The same for a Restored village (75; never under `people_freed`). |
+| `roads <m>` | Friendly travellers within this of a freed place (400; 0..3000). |
+| `road_groups <n>` | Their groups at one time, for each friendly pool (1; 0..4). |
+| `no_roads` | No friendly travellers. |
 | `villagers` | Logs only: what a villager spawn of our own would add (`would spawn 4 villager(s) at ...`). |
 | `clear <m>` | How near Jin must be for a fight to start clearing a place (120). |
 | `leave <m>` | How far Jin can go before an unfinished clearing is dropped (400). |
 | `camp <m>` | How near a Mongol must be to count as standing in a place (80). |
 | `region <m>` | How near a camp must be to its village (1500). |
-| `town <m>` | How near Jin must be to a freed village for its villagers to come back (250). |
+| `town <m>` | The ground of a place: how near it people of no known place must stand to count as there (250). |
 | `by_distance` | The garrison counted by distance for every place, as before 2026-12-18. |
 | `no_rewards` | No play-style verdicts, banner or Unbroken softening on a fall. |
 | `swift <s>` | Swift: the fall this soon after the first alarm (90). |
@@ -146,8 +216,19 @@ The file is read live. Words can come in any order, and `#` starts a comment.
 - `territory: phase: camp ...: Contested -> Freed (held by you)`
 - `territory: camp ... occupied (Jin rode off before it fell) (clearing -> occupied)`
 - `territory: village Town 0x... freed (its region's 3 camp(s) and fortress(es) are free) ...`
-- `territory: village ...: its villagers may come back ...`, then `Jin is in a freed village: its
-  villagers may start again`.
+- `territory: people: the game reads auto.sav: its book looked at for the people of the load: 3 place(s)
+  yours of 72, 25 life mission(s) known of 72 place(s)`: the early look.
+- `overrun: people: this load: 246 villager(s) asked for by the game: 36 let in (36 of a freed place), 0
+  held back ..., 210 refused (...)`: 15 s after a load.
+- `overrun: people: you came to camp Farmstead 0x... (240 m): Restored (held by you): 36 of 36 people let
+  in, in 13 group(s) (100% come in this phase); standing there now: 0`: on coming within 250 m of a village
+  or a freed place, and again 20 s later or when the numbers change (at most 5 lines a visit). A held
+  village: `0 of 14 people let in ..., 14 refused: 14 the enemy holds their place`.
+  The game starts a place's rosters some 150 m from it (2026-12-28 09:48: a roadblock's 12 up at 139 m, none at
+  167 m), so the first line often says `nobody of its own asked for yet`; the next has the numbers.
+- `overrun: roads: OPEN to friendly travellers: camp Farmstead 0x... (Restored) 180 m away, the nearest
+  enemy place 561 m`, then a line for each pool: `pool 11 (Japanese, cap 0): the roads are open: cap 1
+  (its own 4)`.
 - `fortress:   left: ...: freed in the territory book (liberation.txt)` and
   `overrun:   camp left: ...: freed in the territory book`: a freed camp was not put back.
 - `territory: the book saved with the game's auto.sav (...)`: at most once a minute.
@@ -158,11 +239,8 @@ The file is read live. Words can come in any order, and `#` starts a comment.
   either way.
 - Whether the garrison count is right in a fight: Mongols that run far from the place, and archers
   on towers.
-- Whether the game's villagers do come back to a freed village once peds lets them. Overrun's `pools`
-  (not shipped) and the story stamp may still keep them out. Our own villager spawn is not built:
-  it would need a villager roster to host the members.
+- Whether the people let in stand and walk about as they should: nothing of "Its people" has been seen in
+  the headset. Whether a roster's own place reads right (it decides only for people of no known place).
 - A freed village still shows as occupied on the map wherever the game shows it so. overrun.txt
   `map` (off) also keeps drawing it until the next load.
 - Region sizes: 1500 m is a guess. The load line says how many camps fall in no region.
-- A new game started from the title after another save was played in the same launch keeps the old
-  book, because no slot is read.

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -22,6 +23,8 @@
 #include "feature/Feature.h"
 #include "game/Fortress.h"
 #include "game/FortressReactGame.h"
+#include "game/IntroHorde.h"
+#include "game/LiberationPeople.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
@@ -45,10 +48,14 @@
 namespace tsv::overrun {
 namespace {
 
+namespace ppl = liberation::people;
+
 constexpr uint64_t kSettleMs = 8000;      // play after a load before the camps run
 constexpr uint64_t kPoolsMs = 2000;       // the pools looked at
 constexpr uint64_t kPedsMs = 5000;        // the villager kinds learned
 constexpr uint64_t kTownsMs = 1000;       // the garrisons
+constexpr uint64_t kPeopleMs = 1000;      // the places the player comes to, for the log
+constexpr uint64_t kPeopleLoadMs = 15000; // this long into a load: who was asked for, in one line
 constexpr uint64_t kSummaryMs = 10000;    // the log's summary
 constexpr uint64_t kNoHostSayMs = 60000;  // "no host" said once a minute a place
 constexpr int kMostHosts = 32;
@@ -119,7 +126,17 @@ Tally g_tally;                           // (under g_mutex)
 std::atomic<uint64_t> g_pedKinds[kMostPedKinds] = {};
 std::atomic<int> g_pedCount{0};
 std::atomic<uint64_t> g_pedsRefused{0};
+std::atomic<uint64_t> g_pedsLet{0};
 std::mutex g_pedWrite;
+
+// The spirit start (story.txt stamp) is armed or runs: as if no place had ever been freed.
+std::atomic<bool> g_storyHeld{false};
+// Who was asked for since the last load, by whose people they are (LiberationPeople.h). The roster
+// starts write it on whatever thread the game runs them.
+std::mutex g_peopleMutex;
+ppl::People g_people;                        // g_peopleMutex
+std::set<uintptr_t> g_letRosters;            // g_peopleMutex: those let come, for the count of who stands
+uint32_t g_peopleReads = 0;                  // g_peopleMutex: the ground the counts are of (its load)
 
 void Say(const std::string& line) {
     std::lock_guard lock(g_mutex);
@@ -155,6 +172,87 @@ bool AddPedKind(uint64_t kind) {
     g_pedKinds[n].store(kind, std::memory_order_relaxed);
     g_pedCount.store(n + 1, std::memory_order_release);
     return true;
+}
+
+// --- A villager asked for (any thread) ---------------------------------------------------------------
+
+constexpr uintptr_t kRosterOwner = 0xD8;          // the word of the task that owns it (CAMPS-AND-FORTRESSES.md)
+constexpr uintptr_t kDataHash = 0x18;             // its data's own hash: the same each time it is made
+constexpr uintptr_t kTaskArray = 0x33C9D18, kNodeArray = 0x33C9D28;
+constexpr uintptr_t kTaskSlot = 0xA, kNodeParent = 0xC, kNodeType = 0x8;
+// +0x6CD560, a word's mission: the walk below is this code's (its two arrays are the ones above).
+constexpr uintptr_t kMissionOfFn = 0x6CD560;
+constexpr uint8_t kMissionOfCode[] = {0x4C, 0x8B, 0xC9, 0x66, 0x83, 0xFA, 0xFF, 0x74, 0x40, 0x48, 0x8B,
+                                      0x05, 0xA8, 0xC7, 0xCF, 0x02, 0x48, 0x0F, 0xBF, 0xD2, 0x4C, 0x8B,
+                                      0x04, 0xD0, 0x4D, 0x85, 0xC0, 0x74, 0x2C, 0x49, 0x0F, 0xBF};
+
+bool MissionCodeOk() {
+    static const bool ok = [] {
+        uint8_t now[sizeof(kMissionOfCode)] = {};
+        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        const bool same = Copy(base + kMissionOfFn, now, sizeof(now)) && std::memcmp(now, kMissionOfCode, sizeof(now)) == 0;
+        Say(same ? "overrun: people: whose a villager is can be read (the roster's owner word and its mission)"
+                 : "overrun: people: whose a villager is can NOT be read: the owner word's code is not this build's; "
+                   "they go by where they stand");
+        return same;
+    }();
+    return ok;
+}
+
+// The mission that owns a roster (0: not known), as +0x6CD560 walks from its owner word: the task's
+// slot, then the nodes up to the first that is a mission. Reads only.
+uint64_t MissionOfRoster(uintptr_t roster) {
+    if (!MissionCodeOk()) return 0;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const uint16_t word = Get<uint16_t>(roster + kRosterOwner, 0xFFFF);
+    const uintptr_t tasks = Get<uintptr_t>(base + kTaskArray), nodes = Get<uintptr_t>(base + kNodeArray);
+    if (word >= 0x8000 || !tasks || !nodes) return 0;
+    const uintptr_t task = Get<uintptr_t>(tasks + static_cast<uintptr_t>(word) * 8);
+    int16_t slot = task ? Get<int16_t>(task + kTaskSlot, -1) : static_cast<int16_t>(-1);
+    for (int step = 0; slot >= 0 && step < 64; ++step) {
+        const uintptr_t node = Get<uintptr_t>(nodes + static_cast<uintptr_t>(slot) * 8);
+        if (!node) return 0;
+        if (Get<uint8_t>(node + kNodeType, 1) == 0) return Get<uint64_t>(node);
+        slot = Get<int16_t>(node + kNodeParent, -1);
+    }
+    return 0;
+}
+
+// May this villager come? By whose it is, else by the ground it stands on (LiberationPeople.h Judge).
+bool LetPerson(uintptr_t roster, int index) {
+    const std::shared_ptr<const ppl::Ground> ground = territory::PeopleGround();
+    ppl::PedAsk a;
+    const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData);
+    a.mission = MissionOfRoster(roster);
+    a.index = index;
+    float at[3] = {};
+    a.placed = occupation::PlaceOf(roster, at) && territory::Book::RealSpot(at[0], at[1]);
+    a.x = at[0], a.y = at[1];
+    // The roster's data names it for good (the object is made anew each time), with its mission and
+    // where it stands (to the metre), as one set of data may be placed more than once.
+    const uint64_t hash = data ? Get<uint64_t>(data + kDataHash) : 0;
+    const uint64_t spot = a.placed ? static_cast<uint64_t>(static_cast<int64_t>(std::floor(at[0] / 100.0f))) * 2654435761ull ^
+                                         static_cast<uint64_t>(static_cast<int64_t>(std::floor(at[1] / 100.0f)))
+                                   : 0;
+    a.roster = hash ? hash ^ ((a.mission ^ spot) * 0x9E3779B97F4A7C15ull) : static_cast<uint64_t>(roster);
+    a.inFreedVillage = territory::JinInFreedTown();
+    a.story = g_storyHeld.load(std::memory_order_relaxed);
+    if (const auto it = ground->life.find(a.mission); a.mission && it != ground->life.end()) {
+        const ppl::Spot& t = ground->spots[static_cast<size_t>(it->second.spot)];
+        a.liberated = t.phase == territory::Phase::Contested && t.slot >= 0 &&
+                      occupation::StateNow(static_cast<int16_t>(t.slot)) == liberation::kMissionComplete;
+    }
+    const liberation::Settings s = territory::Current();
+    const uint32_t load = territory::SlotReads();
+    std::lock_guard lock(g_peopleMutex);
+    if (load != g_peopleReads) {  // a save was read: its world's people are counted from here
+        g_peopleReads = load;
+        g_people.Clear();
+        g_letRosters.clear();
+    }
+    const bool let = ppl::Lets(g_people.Ask(*ground, a, s).why);
+    if (let && g_letRosters.size() < 1024) g_letRosters.insert(roster);
+    return let;
 }
 
 // --- The game thread's ----------------------------------------------------------------------------
@@ -398,14 +496,17 @@ struct Capped {
     int index = -1;
     uint64_t name = 0;
     int32_t original = 0;
+    int32_t put = 0;  // the cap the mod gave it: 0, or the roads'
 };
 std::vector<Capped> g_capped;
+bool g_roadsOpen = false;
+bool g_roadSaid = false;
 
 uintptr_t PoolAt(uintptr_t mgr, int i) {
     return Get<uintptr_t>(mgr + systemicdump::kMgrPools) + static_cast<uintptr_t>(i) * systemicdump::kPoolStride;
 }
 
-// Put the caps back (pools off, or overrun off): only a pool still at 0, of the same manager.
+// Put the caps back (pools off, or overrun off): only a pool still at the mod's, of the same manager.
 void RestorePools(const char* why) {
     if (g_capped.empty()) return;
     const uintptr_t mgr = systemicdump::ManagerNow();
@@ -413,7 +514,7 @@ void RestorePools(const char* why) {
     for (const Capped& c : g_capped) {
         const uintptr_t pool = mgr == c.manager ? PoolAt(mgr, c.index) : 0;
         if (pool && Get<uint64_t>(pool + systemicdump::kPoolName) == c.name &&
-            Get<int32_t>(pool + systemicdump::kPoolCap, -1) == 0 && Put(pool + systemicdump::kPoolCap, c.original)) {
+            Get<int32_t>(pool + systemicdump::kPoolCap, -1) == c.put && Put(pool + systemicdump::kPoolCap, c.original)) {
             ++back;
         } else {
             ++gone;
@@ -425,7 +526,32 @@ void RestorePools(const char* why) {
     g_capped.clear();
 }
 
+// The friendly travellers: their pools have a small cap while the player is on ground the onryō holds
+// with no enemy place near, 0 elsewhere (LiberationPeople.h RoadAt). A group already out stays until the
+// game takes it away.
+void LookAtRoads(const float at[3], bool story) {
+    const std::shared_ptr<const ppl::Ground> ground = territory::PeopleGround();
+    const ppl::Look l = ppl::LookAt(*ground, at[0], at[1]);
+    const ppl::RoadWhy why = ppl::RoadAt(*ground, l, territory::Current(), story, g_roadsOpen);
+    const bool open = why == ppl::RoadWhy::Open;
+    if (open == g_roadsOpen && g_roadSaid) return;
+    g_roadsOpen = open;
+    g_roadSaid = true;
+    std::string where = "no place known near";
+    if (l.nearest >= 0) {
+        const ppl::Spot& t = ground->spots[static_cast<size_t>(l.nearest)];
+        char b[240];
+        std::snprintf(b, sizeof(b), "%s (%s) %.0f m away, the nearest enemy place %s%.0f m", t.name.c_str(),
+                      territory::PhaseName(t.phase), l.distM, l.heldM > 100000.0f ? "over " : "",
+                      l.heldM > 100000.0f ? 100000.0f : l.heldM);
+        where = b;
+    }
+    Say(std::string("overrun: roads: ") + (open ? "OPEN to friendly travellers" : "closed to friendly travellers") +
+        (open ? "" : std::string(" (") + ppl::RoadWhyText(why) + ")") + ": " + where);
+}
+
 void LookAtPools() {
+    const liberation::Settings lib = territory::Current();
     const uintptr_t mgr = systemicdump::ManagerNow();
     if (!mgr) return;
     if (!g_capped.empty() && g_capped.front().manager != mgr) g_capped.clear();  // a new world's manager
@@ -450,7 +576,14 @@ void LookAtPools() {
                     "): " + PoolWhyText(why));
             }
         }
-        if (why != PoolWhy::Friendly) continue;
+        if (why != PoolWhy::Friendly && !(why == PoolWhy::Capped && known)) continue;
+        // Its own cap before the mod's: what the roads give is never more than that.
+        Capped* mine = nullptr;
+        for (Capped& c : g_capped) {
+            if (c.manager == mgr && c.index == i) mine = &c;
+        }
+        const int32_t want = ppl::RoadCap(mine ? mine->original : cap, g_roadsOpen, lib);
+        if (mine && cap == want) continue;
         const std::string what = "overrun:   pool " + std::to_string(i) + " (" +
                                  systemicdump::MaskNames(mask, systemicdump::kEncounterKinds,
                                                          systemicdump::EncounterKindName) +
@@ -460,11 +593,16 @@ void LookAtPools() {
             if (drySaid.insert({mgr, i}).second) Say(what + ": would be capped to 0 (dry)");
             continue;
         }
-        if (!Put(pool + systemicdump::kPoolCap, 0)) continue;
+        if (!Put(pool + systemicdump::kPoolCap, want)) continue;
         if (!known) {
-            g_capped.push_back({mgr, i, Get<uint64_t>(pool + systemicdump::kPoolName), cap});
-            Say(what + ": " + PoolWhyText(why));
+            g_capped.push_back({mgr, i, Get<uint64_t>(pool + systemicdump::kPoolName), cap, want});
+            Say(what + (want ? ": friendly, the roads are open: cap set to " + std::to_string(want)
+                             : std::string(": ") + PoolWhyText(why)));
             ++zeroed;
+        } else {
+            mine->put = want;
+            Say(what + ": " + (want ? "the roads are open: cap " : "the roads are closed: cap ") + std::to_string(want) +
+                " (its own " + std::to_string(mine->original) + ")");
         }
     }
     if (zeroed || mixed) {
@@ -486,12 +624,95 @@ void LearnPeds() {
         if (!AddPedKind(kinds[i].kind)) continue;
         ++added;
         Say("overrun: peds: a villager's kind learned: " + Hex(kinds[i].kind) + " (" +
-            animal::kTable[kinds[i].archetype].name + "); its roster starts refuse it from now on" +
+            animal::kTable[kinds[i].archetype].name + "); refused from now on, but for the people of a freed place" +
             (g_now.dry ? " (dry: not refused)" : ""));
         std::lock_guard lock(g_mutex);
         if (g_state.peds.size() < kMostPedKinds && g_state.peds.insert(kinds[i].kind).second) g_stateDirty = true;
     }
     (void)added;
+}
+
+// --- people: the log of who came -----------------------------------------------------------------
+
+ppl::Visits g_visits;
+uint64_t g_lastPeople = 0;
+uint64_t g_peopleLoadAt = 0;  // when this load's one line is due (0: said)
+
+// The villagers standing within `cm` of a place, of the rosters let come. Reads only.
+int StandingAt(const std::set<uintptr_t>& rosters, float x, float y, float cm, float jinX, float jinY, float* nearestM) {
+    int n = 0;
+    *nearestM = -1.0f;
+    for (uintptr_t r : rosters) {
+        if (!spawnsys::IsRoster(r)) continue;
+        const uintptr_t list = Get<uintptr_t>(r + horde::kMembers);
+        const int32_t members = Get<int32_t>(r + horde::kMemberCount);
+        for (int i = 0; list && i < members && i < 64; ++i) {
+            const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8);
+            const uintptr_t who = member ? Get<uintptr_t>(member + horde::kMemberPerson) : 0;
+            float at[3] = {};
+            if (!who || !CivilianArchetype(Get<int32_t>(who + horde::kArchetype, -1)) ||
+                Get<int32_t>(who + horde::kLife, -1) != 0 || !Copy(who + horde::kPlace, at, sizeof(at))) {
+                continue;
+            }
+            const float dx = at[0] - x, dy = at[1] - y;
+            if (!(dx * dx + dy * dy <= cm * cm)) continue;
+            ++n;
+            const float m = liberation::FlatMeters(at[0], at[1], jinX, jinY);
+            if (*nearestM < 0.0f || m < *nearestM) *nearestM = m;
+        }
+    }
+    return n;
+}
+
+void SayVisit(const std::string& line, float nearestM) {
+    std::string out = "overrun: people: " + line;
+    if (nearestM >= 0.0f) out += ", the nearest " + std::to_string(static_cast<int>(nearestM)) + " m from you";
+    Say(out);
+}
+
+void LookAtPeople(const float jin[3], uint64_t now) {
+    const std::shared_ptr<const ppl::Ground> ground = territory::PeopleGround();
+    const liberation::Settings s = territory::Current();
+    const uint32_t load = territory::SlotReads();
+    // Held for the look: the roster starts wait for it at most this once a second, a few microseconds.
+    std::lock_guard lock(g_peopleMutex);
+    if (load != g_peopleReads) {  // a save was read and its world asked for nobody
+        g_peopleReads = load;
+        g_people.Clear();
+        g_letRosters.clear();
+    }
+    if (g_peopleLoadAt && now >= g_peopleLoadAt) {
+        g_peopleLoadAt = 0;
+        const ppl::Count c = g_people.All();
+        const std::string let = g_people.Reasons(true), no = g_people.Reasons(false);
+        Say("overrun: people: this load: " + std::to_string(c.All()) + " villager(s) asked for by the game: " +
+            std::to_string(c.let) + " let in" + (let.empty() ? "" : " (" + let + ")") + ", " +
+            std::to_string(c.heldBack) + " " + ppl::WhyText(ppl::Why::HeldBack) + ", " + std::to_string(c.refused) +
+            " refused" + (no.empty() ? "" : " (" + no + ")") +
+            (ground->ready ? "" : std::string("; the ground is not known: ") + ground->why));
+        for (const ppl::People::Stray& t : g_people.Strays(*ground, s.townM, 6)) {
+            char b[260];
+            std::snprintf(b, sizeof(b), "overrun: people:   mission 0x%016llX, of no known place: %d villager(s) by %s (%.0f m)",
+                          static_cast<unsigned long long>(t.mission), t.people,
+                          ground->spots[static_cast<size_t>(t.spot)].name.c_str(), t.distM);
+            Say(b);
+        }
+    }
+    if (!ground->ready) return;
+    for (const ppl::Spot& t : ground->spots) {
+        if (!t.placed) continue;
+        const float m = liberation::FlatMeters(jin[0], jin[1], t.x, t.y);
+        const bool about = m <= s.townM + ppl::kSlackM;
+        const ppl::Count c = about ? g_people.Of(t.id) : ppl::Count{};
+        // Every village, every place of the onryō's, and a held camp only if somebody was asked for.
+        if (about && t.kind != territory::Kind::Village && !ppl::Yours(t.phase) && !c.All()) continue;
+        const ppl::Visits::Say say = g_visits.Step(t.id, m, s.townM, c, t.phase, now);
+        if (say == ppl::Visits::Say::No) continue;
+        float nearest = -1.0f;
+        const int standing = StandingAt(g_letRosters, t.x, t.y, s.townM * 100.0f, jin[0], jin[1], &nearest);
+        SayVisit((say == ppl::Visits::Say::Came ? "you came to " : "") + ppl::VisitLine(t, m, g_people, s, standing),
+                 nearest);
+    }
 }
 
 // --- towns: the garrisons ------------------------------------------------------------------------
@@ -945,12 +1166,15 @@ void LetFriendlies(bool let) {
             : "overrun: the follower probe is over: friendly pools and villagers as overrun.txt says again");
 }
 
-bool RefuseStart(uint64_t kind) {
+bool RefuseStart(uint64_t kind, uintptr_t roster, int index) {
     if (!g_pedsLive.load(std::memory_order_relaxed)) return false;
     if (g_letFriendlies.load(std::memory_order_relaxed)) return false;
     if (!RefuseKind(true, false, true, HasPedKind(kind))) return false;
-    // 0.2b: Jin in a freed village: its villagers come back (liberation.txt).
-    if (territory::JinInFreedTown()) return false;
+    // The people of the places taken back come (liberation.txt); nobody else.
+    if (LetPerson(roster, index)) {
+        g_pedsLet.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
     g_pedsRefused.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
@@ -1004,6 +1228,9 @@ void NoteImage(bool gameplay, bool menu) {
     if (g_watch.Update(now, jin, jin != 0, gameplay && !menu, static_cast<uint32_t>(kSettleMs))) {
         g_loadDue = true;
         g_loadSince = now;
+        g_visits.Clear();
+        g_roadSaid = false;
+        g_peopleLoadAt = now + kPeopleLoadMs;
         MapClear(false);  // a new load: the old locations are not refreshed
         g_places.clear();
         g_campJobs.clear();
@@ -1014,6 +1241,7 @@ void NoteImage(bool gameplay, bool menu) {
     // complete the whole prologue mid-ride, bout 253). The load stays due: the camps run once
     // it is over.
     const bool held = !taskgate::Allows(taskgate::Writer::Overrun);
+    g_storyHeld.store(held, std::memory_order_relaxed);
     if (g_loadDue && held && !g_saidHeld) {
         g_saidHeld = true;
         Say("overrun: the camps wait: the spirit start (story.txt stamp) is armed or running");
@@ -1027,8 +1255,15 @@ void NoteImage(bool gameplay, bool menu) {
         if (g_letFriendlies.load(std::memory_order_relaxed)) {
             RestorePools("the follower probe runs");
         } else {
+            float at[3] = {};
+            if (occupation::PlaceOf(jin, at)) LookAtRoads(at, held || enemies::HordeBigBattle());
             LookAtPools();
         }
+    }
+    if (g_now.Peds() && play && now - g_lastPeople >= kPeopleMs) {
+        g_lastPeople = now;
+        float at[3] = {};
+        if (occupation::PlaceOf(jin, at)) LookAtPeople(at, now);
     }
     if (g_now.Peds() && play && now - g_lastPeds >= kPedsMs) {
         g_lastPeds = now;
@@ -1121,6 +1356,7 @@ void ReadSwitch(const std::wstring& dir) {
             g_stateDirty = false;
         }
         g_tally.pedsRefused = g_pedsRefused.load(std::memory_order_relaxed);
+        g_tally.pedsLet = g_pedsLet.load(std::memory_order_relaxed);
         g_tally.pedKinds = g_pedCount.load(std::memory_order_relaxed);
         g_tally.mapOverrides = g_mapOverrides.load(std::memory_order_relaxed);
         tally = g_tally;

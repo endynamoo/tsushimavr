@@ -28,8 +28,10 @@ void NoteView(const float eye[3], float yaw);
 bool LastView(float eye[3], float* yaw);
 
 // The roster start's spawn answer hook (MoreEnemies.cpp, any thread the game starts rosters on):
-// true when a member of `kind` is to be refused (peds on, the kind learned as a villager's).
-bool RefuseStart(uint64_t kind);
+// true when a member of `kind` is to be refused: peds on, the kind learned as a villager's, and not
+// one of the people of a place the onryō has freed (LiberationPeople.h). `roster`: the one starting;
+// `index`: which of its people. Reads only, and only for a villager's kind.
+bool RefuseStart(uint64_t kind, uintptr_t roster, int index);
 
 // The follower probe (FollowerProbe.h, docs/MACRO-PROBES.md): while `let`, the friendly pools have
 // their own caps back and no villager is refused at a roster's start, whatever overrun.txt says; then

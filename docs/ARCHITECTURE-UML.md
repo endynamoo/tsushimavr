@@ -1012,6 +1012,8 @@ flowchart LR
     RF -->|"HandOffWaves"| FG
     RF --> SS["SpawnSystem: the Relief caller"]
     TG --> WT["WarTable: the phases page"]
+    TG -->|"PeopleGround: who holds what, whose life mission"| OV["Overrun: villagers and travellers let in"]
+    ME["MoreEnemies: a roster's start asks for each member"] --> OV
     GR["Gear: perks by rarity"] --> GF["GearForge: upgrade, reroll, salvage"]
     GF --> MEN["InGameMenuEquipment: the Smith row"]
 ```

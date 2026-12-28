@@ -217,6 +217,18 @@ public:
         return -1.0f;
     }
 
+    // A place moved to where it is surely known to be (LiberationPeople.h KnownPlaces: read with the
+    // player far from it), when its first reading was not. False: unknown, or not a place.
+    bool SetPlace(uint64_t id, float x, float y, float z) {
+        if (!RealSpot(x, y)) return false;
+        std::lock_guard<std::mutex> lock(mu_);
+        Place* p = FindLocked(id);
+        if (!p) return false;
+        p->x = x; p->y = y; p->z = z;
+        p->placed = true;
+        return true;
+    }
+
     // A reading of the ground that is a place (not the origin an unplaced object reads, not NaN).
     static bool RealSpot(float x, float y) {
         if (!(x == x) || !(y == y) || x < -1.0e8f || x > 1.0e8f || y < -1.0e8f || y > 1.0e8f) return false;

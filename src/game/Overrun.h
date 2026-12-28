@@ -35,14 +35,17 @@
 //   pools          the game's systemic pools whose encounters are all friendly (Japanese,
 //                  JapaneseTertiary, HutBuilder; RoninX with `ronin`) get cap 0, so
 //                  they start no new encounter. Nothing alive is touched; a mixed pool (friendly
-//                  and Mongol) is left. The caps are put back when the word goes. The dead
+//                  and Mongol) is left. The caps are put back when the word goes. On ground the
+//                  onryō has taken back they get a small cap instead, for travellers on the roads
+//                  (LiberationPeople.h RoadAt; liberation.txt `roads`). The dead
 //                  (JapaneseDead, MongolDead, BanditDead, RoninDead) are never friendly or other:
 //                  a pool of the dead is left (battlefield.txt opens it up, BattlefieldDead.h).
 //   peds           a roster's start is refused a member whose kind was seen to make a villager
 //                  (PedMale or PedFemale: the archetype's civilian flag 0x20000), at the roster's
 //                  own MaySpawn answer: the game's own "the spawn manager said no" path, so no
 //                  member is made and none is ever freed (bout 241). The kinds learned are kept in
-//                  overrun_state.txt, so the next launch refuses them from the start.
+//                  overrun_state.txt, so the next launch refuses them from the start. Not refused:
+//                  the people of a place the onryō holds (LiberationPeople.h).
 //
 // Story and side-tale missions (their people) are kept unavailable by the story stamp
 // (docs/STORY-STAMP.md), not here: OverrunGame.h's FriendliesOut() is its hook.
@@ -650,6 +653,7 @@ struct Tally {
     int campsFresh = 0, campsRetaken = 0, campsLeft = 0, campsRefused = 0;
     int poolsZeroed = 0, poolsMixed = 0, poolsRestored = 0;
     uint64_t pedsRefused = 0;
+    uint64_t pedsLet = 0;
     int pedKinds = 0;
     int garrisonsStarted = 0, garrisonsNoHost = 0;
     int mongolsMade = 0, oniMade = 0, membersRefused = 0;
@@ -661,7 +665,8 @@ struct Tally {
 inline bool Same(const Tally& a, const Tally& b) {
     return a.campsFresh == b.campsFresh && a.campsRetaken == b.campsRetaken && a.campsLeft == b.campsLeft &&
            a.campsRefused == b.campsRefused && a.poolsZeroed == b.poolsZeroed && a.poolsMixed == b.poolsMixed &&
-           a.poolsRestored == b.poolsRestored && a.pedsRefused == b.pedsRefused && a.pedKinds == b.pedKinds &&
+           a.poolsRestored == b.poolsRestored && a.pedsRefused == b.pedsRefused && a.pedsLet == b.pedsLet &&
+           a.pedKinds == b.pedKinds &&
            a.garrisonsStarted == b.garrisonsStarted && a.garrisonsNoHost == b.garrisonsNoHost &&
            a.mongolsMade == b.mongolsMade && a.oniMade == b.oniMade && a.membersRefused == b.membersRefused &&
            a.refilled == b.refilled && a.mapMarkers == b.mapMarkers && a.mapOverrides == b.mapOverrides;
@@ -671,11 +676,13 @@ inline std::string SummaryLine(const Tally& t) {
     char b[640];
     std::snprintf(b, sizeof(b),
                   "%s: camps %d fresh requested, %d freed put back, %d left, %d refused (save); "
-                  "pools %d friendly capped, %d mixed left, %d restored; peds %llu refused (%d kinds); "
+                  "pools %d friendly capped, %d mixed left, %d restored; peds %llu refused, %llu let in to freed "
+                  "places (%d kinds); "
                   "garrisons %d started, %d with no host; %d Mongols and %d Oni made, %d refused, %d put back; "
                   "map %d markers, %llu refreshes drawn occupied",
                   kTag, t.campsFresh, t.campsRetaken, t.campsLeft, t.campsRefused, t.poolsZeroed,
                   t.poolsMixed, t.poolsRestored, static_cast<unsigned long long>(t.pedsRefused),
+                  static_cast<unsigned long long>(t.pedsLet),
                   t.pedKinds, t.garrisonsStarted, t.garrisonsNoHost, t.mongolsMade, t.oniMade,
                   t.membersRefused, t.refilled, t.mapMarkers, static_cast<unsigned long long>(t.mapOverrides));
     return b;

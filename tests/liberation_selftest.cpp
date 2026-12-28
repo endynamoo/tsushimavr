@@ -49,6 +49,19 @@ void TestParse() {
     s = Parse("off", true, &bad);
     Check("off", !s.on);
     Check("describe off", Describe(s) == "off");
+    s = Parse("", true);
+    Check("people: the defaults", s.peopleFreed == 50 && s.peopleRestored == 75 && s.roadsM == 400.0f && s.roadGroups == 1);
+    Check("people: described", Describe(s).find("get their own people back (50% when Freed, 75% when Restored, then all) and "
+                                                "friendly travellers within 400 m (1 group(s) a pool)") != std::string::npos);
+    s = Parse("people_freed 30 people_restored 60 roads 600 road_groups 2", true, &bad);
+    Check("people: the words", s.peopleFreed == 30 && s.peopleRestored == 60 && s.roadsM == 600.0f && s.roadGroups == 2 && bad == 0);
+    s = Parse("people_freed 90", true, &bad);
+    Check("people: restored is never fewer than freed", s.peopleFreed == 90 && s.peopleRestored == 90 && bad == 0);
+    s = Parse("no_roads", true, &bad);
+    Check("people: no_roads", s.roadsM == 0.0f && bad == 0 && Describe(s).find("no friendly travellers") != std::string::npos);
+    s = Parse("no_repopulate", true, &bad);
+    Check("people: no_repopulate says so", Describe(s).find("stay empty (no_repopulate)") != std::string::npos);
+    s = Settings{};
     Check("describe on", Describe(Parse("", true)).find("clear 120 m") != std::string::npos);
 }
 
@@ -222,6 +235,11 @@ void TestSource() {
     Check("fast travel -> keep", ChooseSource(true, false, false) == Source::Keep);
     Check("no feed, first -> current", ChooseSource(false, false, true) == Source::Current);
     Check("no feed, later -> keep", ChooseSource(false, true, false) == Source::Keep);
+    // The title reads the last save's slot; "Continue" reads one again (every bout), a new game none
+    // (bout 254): its book is not the last save's.
+    Check("title, then a new game -> fresh", ChooseSource(true, false, false, true) == Source::Fresh);
+    Check("title, then Continue -> its file", ChooseSource(true, true, false, true) == Source::SlotFile);
+    Check("no feed: the title says nothing", ChooseSource(false, false, false, true) == Source::Keep);
 }
 
 void TestDebounceAndLimit() {

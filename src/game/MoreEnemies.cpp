@@ -470,7 +470,8 @@ void OnMayStart(SafetyHookContext& ctx) {
         return;
     }
     const uint64_t kind = *reinterpret_cast<const uint64_t*>(ctx.r14);  // the game just read it
-    if (overrun::RefuseStart(kind)) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
+    if (overrun::RefuseStart(kind, static_cast<uintptr_t>(ctx.rbp),
+                             static_cast<int>(static_cast<uint32_t>(ctx.rbx)))) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
 }
 
 void OnRosterEnd(SafetyHookContext& ctx) {

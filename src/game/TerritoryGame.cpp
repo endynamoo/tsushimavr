@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "game/FortressReact.h"
 #include "game/FortressReactGame.h"
 #include "game/Liberation.h"
+#include "game/LiberationPeople.h"
 #include "game/ModSaveGame.h"
 #include "game/MoreEnemies.h"
 #include "game/Occupation.h"
@@ -29,6 +31,7 @@
 #include "game/QuestsGame.h"
 #include "game/SpawnSystem.h"
 #include "game/SpiritGame.h"
+#include "game/StoryProbeGame.h"
 
 namespace tsv::territory {
 
@@ -40,12 +43,18 @@ Book& Global() {
 namespace {
 
 namespace lib = liberation;
+namespace ppl = liberation::people;
 
 constexpr const wchar_t* kSwitch = L"liberation.txt";
 constexpr const wchar_t* kFolder = L"TsushimaVR Territory";
 // The last book written: <folder>\current.txt (the stem only here: a literal file name ending
 // in .txt reads as a switch to launcher_selftest).
 constexpr const wchar_t* kCurrent = L"current";
+// Where the places are and which mission is each one's life (LiberationPeople.h KnownPlaces): one
+// file for every save, the game's own data as read on this PC.
+constexpr const wchar_t* kPlaces = L"places";
+// The book in memory when a new game starts from the title (the last save's).
+constexpr const wchar_t* kBefore = L"before_new_game";
 constexpr uint64_t kReadEveryMs = 1500;     // the locations and the loop
 constexpr uint64_t kQuietMs = 2000;         // the book written this long after its last change
 constexpr uint64_t kSameLineMs = 2000;      // one transition line per place at most this often
@@ -61,6 +70,8 @@ std::atomic<bool> g_on{false};
 std::atomic<bool> g_inFreedTown{false};
 std::atomic<uint32_t> g_loadSeq{0};   // the game thread: a new Jin (a load)
 std::atomic<uint32_t> g_bookSeq{0};   // the control thread: the book is ready for that load
+std::atomic<bool> g_loadTitle{false};    // that load is the title world's
+std::atomic<uint32_t> g_loadReads{0};    // the slots the game had read by then
 
 std::mutex g_mutex;                // everything below
 lib::Settings g_settings;
@@ -92,6 +103,19 @@ struct Hook {
 };
 std::vector<Hook> g_hooks;               // g_mutex
 std::vector<FallListener> g_fallListeners;  // g_mutex
+
+// Who may stand where (LiberationPeople.h): the places as known, and the ground made of them and
+// the book. The control thread makes it (at a slot's read, a load, a change); the roster starts
+// read it on any thread, so it is handed out whole and never changed.
+ppl::KnownPlaces g_known;  // g_mutex
+std::mutex g_groundMutex;  // only the pointer below: never held over anything else
+std::shared_ptr<const ppl::Ground> g_ground = std::make_shared<const ppl::Ground>();
+
+void Publish(ppl::Ground ground) {
+    auto next = std::make_shared<const ppl::Ground>(std::move(ground));
+    std::lock_guard lock(g_groundMutex);
+    g_ground.swap(next);
+}
 
 // The book's transitions: a line each, and a write soon after.
 void Listen() {
@@ -201,13 +225,100 @@ uint64_t g_seenRevision = 0;  // the book's Revision() last written or loaded (f
 uint32_t g_readsAtLastLoad = 0;
 uint32_t g_handledWrites = 0;
 bool g_firstLoad = true;
+bool g_titleBefore = false;    // the last load was the title world's
+uint32_t g_peekedReads = 0;    // the slot reads whose book was already looked at for its people
+
+std::atomic<bool> g_groundAsked{false};  // liberation.txt changed
+
+// The ground of the book in memory. The control thread.
+uint64_t g_groundBook = ~0ull, g_groundKnown = ~0ull;  // the revisions it was made of
+bool g_groundTitle = false;                            // the title world: no save's people
+
+void GroundNow(const char* from) {
+    std::lock_guard lock(g_mutex);
+    g_groundBook = Global().Revision();
+    g_groundKnown = g_known.Revision();
+    Publish(ppl::Build(Global().Snapshot(), g_known, g_settings, false, from));
+}
+
+// The game read a slot: the world it loads next starts its rosters seconds before the player is
+// in it (bout 410: the slot read at 12:22:00.599, the load seen at 12:22:03.632, some 210 villagers
+// asked for between), so its book is read now, for its people only. The book itself still loads
+// with the load.
+void PeekSlot(const std::wstring& folder, const equipment::SlotFeed& feed) {
+    const std::string stem = lib::SlotStem(feed.lastRead);
+    std::string text;
+    const bool there = !stem.empty() && equipment::ReadText(std::filesystem::path(folder + Wide(stem) + L".txt"), &text);
+    Book slot;
+    if (there) slot.Load(text);
+    ppl::Ground ground;
+    size_t known = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        ground = ppl::Build(slot.Snapshot(), g_known, g_settings, true, "the slot being loaded");
+        known = g_known.Count();
+    }
+    int yours = 0;
+    for (const ppl::Spot& t : ground.spots) yours += ppl::Yours(t.phase);
+    Log("territory: people: the game reads %s: its book looked at for the people of the load: %d place(s) yours of %zu, "
+        "%zu life mission(s) known of %zu place(s)%s%s",
+        feed.lastRead.c_str(), yours, ground.spots.size(), ground.life.size(), known,
+        ground.ready ? "" : "; nobody comes: ", ground.ready ? "" : ground.why);
+    g_groundTitle = false;
+    Publish(std::move(ground));
+}
+
+// The places' file: read once the folder is known, written after a change.
+void PlacesFile(const std::wstring& folder) {
+    static bool read = false;
+    static uint64_t written = 0;
+    const std::filesystem::path path(folder + kPlaces + L".txt");
+    if (!read) {
+        read = true;
+        std::string text;
+        if (equipment::ReadText(path, &text)) {
+            std::lock_guard lock(g_mutex);
+            const uint64_t was = g_known.Revision();
+            const int bad = g_known.Load(text);
+            written = was ? was : g_known.Revision();  // only the file's own places: nothing to write
+            Log("territory: people: %zu place(s) known from before (%d surely placed), %d line(s) not understood",
+                g_known.Count(), g_known.Sure(), bad);
+        } else {
+            Log("territory: people: no places known yet: they are read at the first load, so the people of a freed "
+                "place come when you ride to it, or from the next load on");
+        }
+    }
+    std::string text;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_known.Revision() == written) return;
+        written = g_known.Revision();
+        text = g_known.Text();
+    }
+    std::string err;
+    if (!equipment::WriteAtomic(path, text, &err)) {
+        Log("territory: people: the known places could NOT be written: %s", err.c_str());
+    }
+}
 
 void OnLoad(const std::wstring& folder, uint32_t seq) {
     const equipment::SlotFeed feed = equipment::SlotFeedNow();
-    const bool readSince = feed.reads != g_readsAtLastLoad;
-    g_readsAtLastLoad = feed.reads;
-    lib::Source src = lib::ChooseSource(feed.hooked, readSince, g_firstLoad);
+    // The reads as they stood when this load's pawn appeared (the game's thread), not as they stand
+    // now: "Continue" may read its slot before this thread comes to the title's load (bout 410: 0.3 s
+    // after it), and counted here it would leave the next load looking like a new game.
+    const uint32_t reads = g_loadReads.load(std::memory_order_relaxed);
+    const bool readSince = reads != g_readsAtLastLoad;
+    g_readsAtLastLoad = reads;
+    const bool title = g_loadTitle.load(std::memory_order_relaxed);
+    const bool newGame = g_titleBefore && !title;  // out of the title into a world, if no slot was read
+    lib::Source src = lib::ChooseSource(feed.hooked, readSince, g_firstLoad, newGame);
+    if (src == lib::Source::Fresh && newGame) {
+        const bool kept = Global().Snapshot().empty() || WriteBook(folder, kBefore, std::string(), "before a new game");
+        Log("territory: load %u: a new game (no save read since the title): its book starts fresh; the last save's is "
+            "%s", seq, kept ? "kept beside the others (before_new_game)" : "NOT kept (the file could not be written)");
+    }
     g_firstLoad = false;
+    g_titleBefore = title;
     LoadedBook book;
     book.load = seq;
     book.source = src;
@@ -243,6 +354,15 @@ void OnLoad(const std::wstring& folder, uint32_t seq) {
     }
     g_seenRevision = Global().Revision();
     g_handledWrites = feed.writes;
+    // Its people. The title world shows the last save's, and a new game from it reads no slot: nobody
+    // comes until one is read (unless "Continue" read one already).
+    if (title && g_peekedReads <= reads) {
+        g_groundTitle = true;
+        Publish(ppl::NotReady("the title: no save read yet"));
+    } else if (!title) {
+        g_groundTitle = false;
+        GroundNow("the book in play");
+    }
     g_bookSeq.store(seq, std::memory_order_release);
 }
 
@@ -298,8 +418,13 @@ void Files(const std::wstring& dir) {
         }
     }
     if (folder.empty()) return;
+    PlacesFile(folder);
     // The game wrote a slot: the book goes beside it, as it is now.
     const equipment::SlotFeed feed = equipment::SlotFeedNow();
+    if (feed.hooked && feed.reads != g_peekedReads) {
+        g_peekedReads = feed.reads;
+        PeekSlot(folder, feed);
+    }
     if (feed.writes != g_handledWrites) {
         g_handledWrites = feed.writes;
         const std::string stem = lib::SlotStem(feed.lastWritten);
@@ -313,6 +438,17 @@ void Files(const std::wstring& dir) {
                     lib::Tally(Global().Snapshot()).c_str());
             }
         }
+    }
+    // The ground follows the book and what is known of the places. Not between a slot's read and its
+    // load: the book in memory is still the world's before it.
+    const bool settled = load && !g_groundTitle && feed.reads == g_readsAtLastLoad;
+    if (settled) {
+        bool moved = false;
+        {
+            std::lock_guard lock(g_mutex);
+            moved = g_groundBook != Global().Revision() || g_groundKnown != g_known.Revision();
+        }
+        if (moved || g_groundAsked.exchange(false, std::memory_order_relaxed)) GroundNow("the book in play");
     }
     // A change that is not a move (fortress_react.txt's levels and restore stages): written too.
     if (const uint64_t rev = Global().Revision(); rev != g_seenRevision) {
@@ -359,6 +495,11 @@ struct Seen {
 void Populate(const std::vector<occupation::Location>& locations) {
     std::vector<Place> places;
     std::map<uint64_t, bool> ids;
+    float jinAt[3] = {};
+    const uintptr_t jin = occupation::JinNow();
+    const bool haveJin = jin && occupation::PlaceOf(jin, jinAt);
+    int lives = 0, followed = 0;
+    std::map<uint64_t, bool> sureOf;
     for (const occupation::Location& l : locations) {
         Kind kind;
         if (l.classId != 0x116 || !l.dataRead || !l.posRead || !lib::KindOf(l.kind, &kind)) continue;
@@ -372,6 +513,36 @@ void Populate(const std::vector<occupation::Location>& locations) {
         p.x = l.pos[0];
         p.y = l.pos[1];
         p.z = l.pos[2];
+        // Where it is and whose life it has, kept for the people (LiberationPeople.h).
+        ppl::Known k;
+        k.id = id;
+        k.kind = kind;
+        k.x = p.x, k.y = p.y, k.z = p.z;
+        const occupation::Task& occ = l.task[occupation::kOccupied];
+        const occupation::Task& life = l.task[occupation::kNotOccupied];
+        if (occ.set && occ.read) k.slot = occ.slot;
+        if (life.set && life.read && life.headRead && life.id != id &&
+            occupation::NodeMissionKind(life) == fortress::kMsnkAmbient) {
+            k.life = life.id;
+        }
+        if (const int town = fortressreact::TownOf(id); town >= 0) {
+            k.life = fortressreact::kTowns[town].cleared;
+            k.shops = fortressreact::kTowns[town].shops;
+        }
+        lives += k.life != 0;
+        const bool away = haveJin && lib::FlatMeters(p.x, p.y, jinAt[0], jinAt[1]) > ppl::kFollowM;
+        {
+            std::lock_guard lock(g_mutex);
+            g_known.Note(k, away);
+            // A marker read beside the player may be following them: its sure place, if there is one
+            // (bout 409: a freed farmstead read 99 m off, at the player's side).
+            const ppl::Known* sure = g_known.Find(id);
+            sureOf[id] = sure && sure->sure;
+            if (sure && sure->sure && lib::FlatMeters(p.x, p.y, sure->x, sure->y) > ppl::kSameM) {
+                ++followed;
+                p.x = sure->x, p.y = sure->y, p.z = sure->z;
+            }
+        }
         places.push_back(p);
     }
     lib::AssignRegions(&places, g_now.regionM);
@@ -379,6 +550,11 @@ void Populate(const std::vector<occupation::Location>& locations) {
     std::string movedNames;
     for (const Place& p : places) {
         const float drift = Global().Know(p);
+        // Its first place this launch was read beside the player, and it is surely known now.
+        if (drift > ppl::kSameM && sureOf[p.id]) {
+            Global().SetPlace(p.id, p.x, p.y, p.z);
+            continue;
+        }
         if (drift > 30.0f) {
             ++moved;
             if (moved <= 3) movedNames += (movedNames.empty() ? "" : ", ") + p.name + " " + std::to_string(static_cast<int>(drift)) + " m";
@@ -387,6 +563,15 @@ void Populate(const std::vector<occupation::Location>& locations) {
     if (moved) {
         Say("territory: " + std::to_string(moved) + " marker(s) read away from their first place this load (" + movedNames +
             (moved > 3 ? ", ..." : "") + "): each keeps its first place (a marker can follow the onryō after a reload)");
+    }
+    if (followed) {
+        Say("territory: " + std::to_string(followed) + " marker(s) read away from where they were surely read before: "
+            "the sure place is used");
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        g_lines.push_back("territory: people: " + std::to_string(lives) + " place(s) with a life mission of their own; " +
+                          std::to_string(g_known.Sure()) + " of " + std::to_string(g_known.Count()) + " surely placed");
     }
     const std::vector<Place> all = Global().Snapshot();
     int n[4] = {};
@@ -417,8 +602,8 @@ int HostilesAt(const Place& p, float distM) {
 void VillageFreed(const Place& p) {
     char b[200];
     if (g_now.repopulate) {
-        std::snprintf(b, sizeof(b), "territory: %s: its villagers may come back (the game's own, let start while Jin is "
-                      "within %.0f m of it)", p.name.c_str(), g_now.townM);
+        std::snprintf(b, sizeof(b), "territory: %s: its people may come back (the game's own, as its life mission starts "
+                      "them: %d%% now, more as it is restored)", p.name.c_str(), g_now.peopleFreed);
         Say(b);
     }
     if (g_now.villagers) {
@@ -545,7 +730,7 @@ void Loop(const std::vector<occupation::Location>& locations, uint64_t now) {
     }
     const bool was = g_inFreedTown.exchange(inTown && g_now.repopulate, std::memory_order_relaxed);
     if (was != (inTown && g_now.repopulate)) {
-        Say(inTown && g_now.repopulate ? "territory: Jin is in a freed village: its villagers may start again"
+        Say(inTown && g_now.repopulate ? "territory: Jin is in a freed village: people nobody can place may start too"
                                        : "territory: Jin left the freed village");
     }
 }
@@ -730,6 +915,13 @@ bool AbandonAtDeath(uint64_t id, const char* why) {
     return true;
 }
 
+std::shared_ptr<const liberation::people::Ground> PeopleGround() {
+    std::lock_guard lock(g_groundMutex);
+    return g_ground;
+}
+
+uint32_t SlotReads() { return equipment::SlotFeedNow().reads; }
+
 bool JinInFreedTown() { return g_on.load(std::memory_order_relaxed) && g_inFreedTown.load(std::memory_order_relaxed); }
 
 namespace {
@@ -783,6 +975,8 @@ void ReadSwitch(const std::wstring& dir) {
             g_settings = s;
             g_dir = dir;
         }
+        g_groundAsked.store(true, std::memory_order_relaxed);
+        if (!s.on) Publish(ppl::NotReady("liberation.txt is off"));
         g_on.store(s.on, std::memory_order_release);
     }
     std::vector<std::string> lines;
@@ -816,7 +1010,11 @@ void NoteImage(bool gameplay, bool menu) {
         g_nextRead = 0;
         g_jinPlaced = false;
         g_inFreedTown.store(false, std::memory_order_relaxed);
-        if (jin) g_loadSeq.fetch_add(1, std::memory_order_acq_rel);
+        if (jin) {
+            g_loadTitle.store(storyprobe::InTitleWorld(), std::memory_order_relaxed);
+            g_loadReads.store(equipment::SlotFeedNow().reads, std::memory_order_relaxed);
+            g_loadSeq.fetch_add(1, std::memory_order_acq_rel);
+        }
     }
     if (!gameplay || menu || !jin) return;
     // The book for this load first (the control thread reads its file).

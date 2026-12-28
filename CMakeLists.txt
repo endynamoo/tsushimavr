@@ -4370,6 +4370,8 @@ target_compile_definitions(dialogue_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 #   build\bin\reinforce_selftest.exe
 tsv_selftest(reinforce_selftest)
 tsv_selftest(liberation_selftest)
+# Whose villagers come back, and where travellers may walk (src/game/LiberationPeople.h).
+tsv_selftest(liberation_people_selftest)
 # A new item without a stop (src/game/ItemBanner.h): item_banner.txt, the banner's text, and the
 # pairing of a time stop, a reward screen and the HUD's card.
 #   build\bin\item_banner_selftest.exe

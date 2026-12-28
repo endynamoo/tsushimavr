@@ -2,9 +2,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "game/Liberation.h"
+#include "game/LiberationPeople.h"
 #include "game/Territory.h"
 
 namespace tsv::feature {
@@ -33,8 +35,16 @@ uint64_t IdOf(const occupation::Location& l);
 // towns) leave it. Any thread.
 bool KeepsFreed(uint64_t id);
 
-// Jin is within `town` m of a freed village and liberation.txt lets its villagers come back:
-// overrun.txt `peds` refuses no villager then. Any thread.
+// Who holds what, and whose people are whose (LiberationPeople.h): what overrun.txt's `peds` and
+// `pools` go by. Never null; not ready (with the reason) before a save's book is in, at the title and
+// with liberation.txt off or `no_repopulate`. Any thread; it is never changed, only replaced.
+std::shared_ptr<const liberation::people::Ground> PeopleGround();
+
+// The slots the game has read so far (a cheap number): another one, another load's people. Any thread.
+uint32_t SlotReads();
+
+// Jin is within `town` m of a freed village and liberation.txt lets its people come back: a villager
+// whose place cannot be told (no known mission, no place read) is let through then. Any thread.
 bool JinInFreedTown();
 
 // liberation.txt's settings as last read, and whether it is on. Any thread.

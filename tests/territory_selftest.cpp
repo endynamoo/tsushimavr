@@ -234,6 +234,18 @@ void TestFirstPlace() {
 }
 
 // The economy's hold on the stock: the phase and the stock read and changed in one step.
+// A place first read beside the player, then surely known: moved (LiberationPeople.h KnownPlaces).
+void TestSetPlace() {
+    Book b;
+    Place p;
+    p.id = 7;
+    p.x = 100.0f, p.y = 200.0f, p.z = 3.0f;
+    b.Know(p);
+    Check("set place: moved", b.SetPlace(7, 9000.0f, 8000.0f, 5.0f) && b.Get(7, &p) && p.x == 9000.0f && p.y == 8000.0f);
+    Check("set place: the origin is no place", !b.SetPlace(7, 0.0f, 0.0f, 0.0f) && b.Get(7, &p) && p.x == 9000.0f);
+    Check("set place: not known", !b.SetPlace(8, 9000.0f, 8000.0f, 5.0f));
+}
+
 void TestStock() {
     Book b;
     b.Know(MakePlace(1, Kind::Village, 0));
@@ -259,6 +271,7 @@ void TestStock() {
 }  // namespace
 
 int main() {
+    TestSetPlace();
     TestStock();
     TestMoves();
     TestBook();

@@ -14,8 +14,9 @@
 //      Occupied when Jin rides off (`leave` m) before it falls.
 //   3. A village (Town, MajorHub) whose region holds camps or fortresses is freed when none of
 //      them is occupied any more; a village with none is cleared like a camp.
-//   4. A freed village gets its people back (overrun.txt `peds` lets villagers start again while
-//      Jin is within `town` m of it); `villagers` only logs what a spawn of our own would add.
+//   4. A freed place gets its people back: the game's own, let start again (LiberationPeople.h,
+//      which overrun.txt `peds` and `pools` ask); `villagers` only logs what a spawn of our own
+//      would add.
 //
 // No game or Windows code here (liberation_selftest).
 
@@ -83,7 +84,15 @@ struct Settings {
     float leaveM = 400.0f;    // Jin this far from a place being cleared: it goes back to occupied
     float campM = 80.0f;      // Mongols this near a place stand in it
     float regionM = 1500.0f;  // a camp belongs to the nearest village this near
-    float townM = 250.0f;     // Jin this near a freed village: its people come back
+    float townM = 250.0f;     // the ground of a freed place: people of no known place may stand there
+    // LiberationPeople.h: how many of a freed place's own people come back, by its phase (a village
+    // that is Thriving, and a camp that is Restored, have them all), and the friendly travellers on
+    // the roads round it: within `roads` m of it, at most `road_groups` groups for each of the
+    // game's friendly pools (never more than the game's own count).
+    int peopleFreed = 50;
+    int peopleRestored = 75;
+    float roadsM = 400.0f;
+    int roadGroups = 1;
     // docs/MACRO-LOOP.md 2.2: a place's garrison counted by its mission (the rosters whose task
     // word +0xD8 resolves to the place's liberation mission: CAMPS-AND-FORTRESSES.md "minimal
     // change" 1), not by every Mongol within reach. `by_distance` puts the old count back.
@@ -100,8 +109,9 @@ inline std::string Lower(std::string s) {
 }
 
 // Words, any order (# starts a comment), case-blind: off, no_repopulate, villagers,
-// clear <m>, leave <m>, camp <m>, region <m>, town <m>, by_distance, no_rewards, swift <s>. An
-// empty file is on with the defaults.
+// clear <m>, leave <m>, camp <m>, region <m>, town <m>, by_distance, no_rewards, swift <s>,
+// people_freed <%>, people_restored <%>, roads <m>, road_groups <n>, no_roads. An empty file is on
+// with the defaults.
 inline Settings Parse(const std::string& text, bool present, int* bad = nullptr) {
     Settings s;
     s.on = present;
@@ -110,6 +120,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
     std::string line;
     float* want = nullptr;
     float lo = 0, hi = 0;
+    float freed = static_cast<float>(s.peopleFreed), restored = static_cast<float>(s.peopleRestored);
+    float groups = static_cast<float>(s.roadGroups);
     while (std::getline(lines, line)) {
         const size_t hash = line.find('#');
         if (hash != std::string::npos) line.resize(hash);
@@ -152,6 +164,16 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 s.rewards = false;
             } else if (w == "swift") {
                 want = &s.swiftS, lo = 20, hi = 600;
+            } else if (w == "people_freed") {
+                want = &freed, lo = 0, hi = 100;
+            } else if (w == "people_restored") {
+                want = &restored, lo = 0, hi = 100;
+            } else if (w == "roads") {
+                want = &s.roadsM, lo = 0, hi = 3000;
+            } else if (w == "road_groups") {
+                want = &groups, lo = 0, hi = 4;
+            } else if (w == "no_roads") {
+                s.roadsM = 0.0f;
             } else {
                 ++unknown;
             }
@@ -159,20 +181,33 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
     }
     if (want) ++unknown;
     if (s.leaveM < s.clearM) s.leaveM = s.clearM;
+    s.peopleFreed = static_cast<int>(freed + 0.5f);
+    s.peopleRestored = std::max(s.peopleFreed, static_cast<int>(restored + 0.5f));  // never fewer than before
+    s.roadGroups = static_cast<int>(groups + 0.5f);
     if (bad) *bad = unknown;
     return s;
 }
 
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off";
-    char b[400];
+    char b[640];
+    char people[200] = "stay empty (no_repopulate)";
+    if (s.repopulate) {
+        const int n = std::snprintf(people, sizeof(people), "get their own people back (%d%% when Freed, %d%% when "
+                                    "Restored, then all)", s.peopleFreed, s.peopleRestored);
+        if (s.roadsM > 0.0f && s.roadGroups > 0) {
+            std::snprintf(people + n, sizeof(people) - static_cast<size_t>(n),
+                          " and friendly travellers within %.0f m (%d group(s) a pool)", s.roadsM, s.roadGroups);
+        } else {
+            std::snprintf(people + n, sizeof(people) - static_cast<size_t>(n), ", no friendly travellers");
+        }
+    }
     char rewards[96] = "no play-style verdicts (no_rewards)";
     if (s.rewards) std::snprintf(rewards, sizeof(rewards), "play-style verdicts on a fall (Swift within %.0f s)", s.swiftS);
     std::snprintf(b, sizeof(b),
-                  "on: clear %.0f m, leave %.0f m, camp %.0f m, region %.0f m; freed villages %s within "
-                  "%.0f m%s; the garrison counted %s; %s",
-                  s.clearM, s.leaveM, s.campM, s.regionM,
-                  s.repopulate ? "get their villagers back" : "stay empty (no_repopulate)", s.townM,
+                  "on: clear %.0f m, leave %.0f m, camp %.0f m, region %.0f m; freed places %s, their "
+                  "ground %.0f m%s; the garrison counted %s; %s",
+                  s.clearM, s.leaveM, s.campM, s.regionM, people, s.townM,
                   s.villagers ? "; villagers: our own spawn logged only" : "",
                   s.byDistance ? "by distance (by_distance)" : "by mission (by distance where none is seen)", rewards);
     return b;
@@ -495,8 +530,13 @@ inline const char* SourceText(Source s) {
     return "?";
 }
 
-inline Source ChooseSource(bool feedHooked, bool slotReadSinceLastLoad, bool firstLoad) {
+// `titleBefore`: the load before this one was the title world. The title reads the last save's slot
+// for itself, and "Continue" reads one again, but a new game reads none (bout 254: one read, for the
+// title, then the new game): its book is a fresh one, not the last save's. Without this a new game
+// kept the places the last save had freed.
+inline Source ChooseSource(bool feedHooked, bool slotReadSinceLastLoad, bool firstLoad, bool titleBefore = false) {
     if (feedHooked && slotReadSinceLastLoad) return Source::SlotFile;
+    if (feedHooked && titleBefore) return Source::Fresh;
     if (!feedHooked) return firstLoad ? Source::Current : Source::Keep;
     return firstLoad ? Source::Fresh : Source::Keep;
 }
