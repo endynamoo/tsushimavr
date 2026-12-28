@@ -921,7 +921,7 @@ const std::vector<std::string> kStartBefore = {
     "migrate::Apply(dir, date, jutsu::SignLineFits)",  // switch files brought up to today's defaults (SwitchMigrate.h, 2026-12-15)
     "migrate::LogLine(r)",
     "spawnzones::Install(base, dir)",  // zones.txt (SpawnZonesGame.cpp, 2026-12-14): its state-6 hooks
-    "craftbank::Install(base)", "followerprobe::Install(base)",  // the macro loop's two probes (docs/MACRO-PROBES.md)
+    "craftbank::Install(base)", "gear::SetForgeBank(bank)" /* 2026-12-28: the craft bank is proven */, "followerprobe::Install(base)",  // the macro loop's two probes (docs/MACRO-PROBES.md)
     "corpseprobe::Install(base)",  // corpse_probe.txt (docs/CORPSE-LIFETIME.md): checks the game's bytes, hooks nothing
     "safetyhook::create_mid(base + kSetPose, &OnSetPose)",
     "safetyhook::create_mid(base + kSetFov, &OnSetFov)",
@@ -1325,7 +1325,7 @@ const std::vector<std::string> kControlBefore = {
     "no_touch_haptics.txt", "haptics.txt", "physical_blocks.txt",
     // physical_blocks.txt's words (2026-12-11, game/ParriesOnly.h): the same file, read for its text too.
     "blockhit::SetOn(blocksOn)", "blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText))", "blockhit::SetMagnet(magblock::Parse(blocksText))", "enemy_guards.txt", "realhit::SetGuards(guardsOn, guardsText)",
-    "finishers.txt", "realhit::SetFinishers(finishersOn)", "realhit::SetTwoHand(katanafinish::Parse(finishersText))",
+    "finishers.txt", "realhit::SetFinishers(finishersOn)", "realhit::SetTwoHand(katanafinish::Parse(finishersText))", "realhit::SetFinisherShare(finishershare::ParseShare(finishersText))" /* 2026-12-28: finishers.txt share */,
     "realhit::SetMoveFeel(!switches::SwitchOn(dir, L\"finisher_old_feel.txt\"))", "finisher_old_feel.txt",
     "realhit::SetGuardBreak(switches::SwitchOn(dir, L\"guard_break.txt\"))", "guard_break.txt",
     "guard_stagger.txt", "realhit::SetGuardStagger(staggerOn, staggerText)",

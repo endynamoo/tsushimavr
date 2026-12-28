@@ -311,6 +311,7 @@ void TestRun() {
 
 // A trade of several kinds: all of it, or nothing moved (CraftBank.h Trade).
 void TestTrade() {
+    using namespace tsv::craftbank;
     int have[kKinds] = {};
     int refuse = -1, partial = -1, calls = 0;
     const auto read = [&](int kind, Reading* r) { *r = {have[kind], 500, 0}; };
