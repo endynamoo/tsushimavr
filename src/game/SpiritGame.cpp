@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -177,6 +178,7 @@ constexpr uintptr_t kSubmit = 0x85AA40;        // the hits' submit (BlockHit.cpp
 safetyhook::InlineHook g_downEndHook;
 std::atomic<uintptr_t> g_downKillReturn{0};  // +0xB8685B once its call is checked, else 0
 std::atomic<float> g_downBlow{1.5f};         // spirit.txt `down_blow`
+std::atomic<float> g_downLength{0.0f};       // spirit.txt `down`: the down's length at most, s
 std::atomic<int32_t> g_downStart{0};         // the down the cut is for (his +0x3E00)
 std::atomic<int32_t> g_downCut{0};           // its cut, in the game's ticks
 std::atomic<int32_t> g_downCutSaid{0};
@@ -194,14 +196,23 @@ int32_t* OnDownEnd(uintptr_t hero, int32_t* out) {
     if (!end || !g_final.load(std::memory_order_relaxed) || hero != g_jin.load(std::memory_order_relaxed)) {
         return end;
     }
-    const int32_t cut = g_downCut.load(std::memory_order_relaxed);
+    int32_t cut = g_downCut.load(std::memory_order_relaxed);
     int32_t start = 0;
-    if (cut <= 0 || !Read(hero + kDownTime, &start, sizeof(start)) ||
-        start != g_downStart.load(std::memory_order_relaxed)) {
-        return end;
-    }
+    if (*end == jindown::kNever || !Read(hero + kDownTime, &start, sizeof(start))) return end;
     const int32_t was = *end;
-    *end = jindown::EndAfterCut(was, cut);
+    const float length = g_downLength.load(std::memory_order_relaxed);
+    *end = jindown::EndByLength(was, start, length);
+    if (*end != was) {
+        static std::atomic<int32_t> said{0};
+        if (said.exchange(start, std::memory_order_relaxed) != start) {
+            Log("%s: death is final, so no lying downed: the down ends %.2f s after it began, not %.2f (spirit.txt "
+                "`down %.1f`); the game moves the samurai on to death itself",
+                kName, static_cast<double>(*end - start) / jindown::kTicksPerSecond,
+                static_cast<double>(was - start) / jindown::kTicksPerSecond, length);
+        }
+    }
+    if (cut <= 0 || start != g_downStart.load(std::memory_order_relaxed)) return end;
+    *end = std::min(*end, jindown::EndAfterCut(was, cut));
     if (was != jindown::kNever && g_downCutSaid.exchange(cut, std::memory_order_relaxed) != cut) {
         Log("%s: the down's end asked: %.2f s after the down, not %.2f (cut %.2f s): %.2f s left by the game's "
             "clock; past it the game moves the samurai on to death itself",
@@ -430,6 +441,7 @@ void ReadSwitch(const std::wstring& dir) {
     g_on.store(s.on, std::memory_order_relaxed);
     g_soundWay.store(static_cast<int>(s.sound), std::memory_order_relaxed);
     g_downBlow.store(s.downBlow, std::memory_order_relaxed);
+    g_downLength.store(s.down, std::memory_order_relaxed);
     if (!s.on) {
         g_final.store(false, std::memory_order_relaxed);
         g_keep.store(false, std::memory_order_relaxed);

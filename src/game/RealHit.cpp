@@ -60,6 +60,7 @@
 #include "game/EliteBoss.h"
 #include "game/TantoImpale.h"
 #include "game/FakeAttack.h"
+#include "game/FinisherShare.h"
 #include "game/GashGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
@@ -2159,6 +2160,9 @@ uint32_t g_swingNumber = 0;
 uint32_t g_attackId = 0;
 bool g_twoHands = false;
 std::atomic<bool> g_finishers{false};
+// finishers.txt `share` (FinisherShare.h): about one enemy in three gets an ordinary finisher.
+std::atomic<float> g_finisherShare{finishershare::kShareDefault};
+finishershare::Turns g_finisherTurns;  // the hits' thread
 std::atomic<bool> g_movesFree{true};  // finisher_old_feel.txt turns it off
 // How fast each point of the blade goes through the world, with Jin's own run (cm/s): a
 // cut while sprinting meets the enemy that much harder, but the swing alone measures it
@@ -4315,6 +4319,8 @@ const katanafinish::Kill* PlayKill(const char* who, uintptr_t jin, uintptr_t tar
         g_killRun.at = now;
         g_killRun.full = full;
         if (k->head) WatchFear(jin, target, now);
+        // Asked for on purpose (two hands, a counter, the air dash): the ordinary ones make room for it.
+        if (std::strcmp(who, "finisher") != 0) g_finisherTurns.Asked(g_finisherShare.load(std::memory_order_relaxed));
         return k;
     }
     return nullptr;
@@ -5621,8 +5627,25 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
                                  why, sizeof(why));
         Log("finisher: swing %u would kill %llX: %s: %s", g_swingNumber,
             static_cast<unsigned long long>(target), why,
-            cutOff ? "the player's own killing cut, NO finisher" : "X for the game's finisher");
+            cutOff ? "the player's own killing cut, NO finisher" : "could be the game's finisher");
+        // The owner, 2026-12-28: slicing is the usual death, a finisher about one enemy in three
+        // (FinisherShare.h). Not his turn: the player's own killing cut, as for a part cut off.
+        const float share = g_finisherShare.load(std::memory_order_relaxed);
+        bool ownCut = cutOff;
         if (cutOff) {
+            g_finisherTurns.Own(share);
+        } else {
+            static bool seeded = false;
+            if (!seeded) {
+                seeded = true;
+                g_finisherTurns.Seed(GetTickCount64() * 0x9E3779B97F4A7C15ull);
+            }
+            ownCut = !g_finisherTurns.Ordinary(target, GetTickCount64(), share);
+            Log("finisher: share: %llX gets %s (share %.2f, %.2f of the next one's turn)",
+                static_cast<unsigned long long>(target),
+                ownCut ? "the player's own killing cut, to be sliced" : "a FINISHER", share, g_finisherTurns.credit());
+        }
+        if (ownCut) {
             chosen = false;
             if (cut.amount > hit.amount) {
                 Log("damage: swing %u's cut kills by itself: %.1f raised to %.1f (%.2f health)",
@@ -9396,6 +9419,13 @@ void SetDodgeCounter(const dodgecounter::Config& c) {
 void SetFinishers(bool on) {
     if (g_finishers.exchange(on) != on) {
         Log("finisher: killing swings are the game's attack: %s", on ? "ON" : "off");
+    }
+}
+
+void SetFinisherShare(float share) {
+    if (g_finisherShare.exchange(share) != share) {
+        Log("finisher: share: %.2f of the killing swings are finishers, the others the player's own cut (finishers.txt "
+            "`share <0..1>`)", share);
     }
 }
 
@@ -13801,6 +13831,7 @@ public:
                 const std::string finishersText = switches::SwitchText(v.Dir(), L"finishers.txt", &finishersOn);
                 realhit::SetFinishers(finishersOn);
                 realhit::SetTwoHand(katanafinish::Parse(finishersText));
+                realhit::SetFinisherShare(finishershare::ParseShare(finishersText));
                 // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
                 // moves, with the old blend and timing (RealHit.h SetMoveFeel).
                 realhit::SetMoveFeel(!switches::SwitchOn(v.Dir(), L"finisher_old_feel.txt"));

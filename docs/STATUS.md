@@ -293,7 +293,7 @@ second, with no restart. Delete a file to return to the default.
 | `real_hits.txt` | Real swings of the katana hit enemies |
 | `game_parry.txt` | The blade makes the game's own blocks and parries |
 | `damage_by_hit.txt` | Damage by how hard and where a swing hits |
-| `finishers.txt` | Killing swings become the game's finishers and executions |
+| `finishers.txt` | About one enemy in three gets one of the game's finishers (`share`), the others the player's own cut |
 | `combat_pace.txt` | Jin keeps his own pace in a fight |
 | `recoil.txt` | Blocks push the blade and hand back |
 | `sparks.txt` | Sparks where the blade meets the world |

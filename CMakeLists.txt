@@ -1429,6 +1429,17 @@ set_target_properties(stab_anim_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for how many enemies get a finisher (FinisherShare.h, header only). Run:
+#   build/bin/finisher_share_selftest.exe
+add_executable(finisher_share_selftest tests/finisher_share_selftest.cpp)
+target_include_directories(finisher_share_selftest PRIVATE src)
+target_compile_options(finisher_share_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(finisher_share_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the two-hand finishers and the catalogue of the game's paired kills
 # (KatanaFinish.h, header only). Run:
 #   build/bin/katana_finish_selftest.exe

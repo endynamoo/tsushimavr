@@ -121,6 +121,9 @@ struct Settings {
     // the down cuts this many seconds off the down's end (the game's 3.5 s); `end`: the first one
     // ends it. 0: the blows are still dropped (no reaction) but leave the down's length alone.
     float downBlow = 1.5f;
+    // `down <s>` (2026-12-28, JinDown.h EndByLength): with final death the down lasts this long at most. 0: dead
+    // at once, no lying "downed" with no revive to come. 10: the game's own length (3.5 s).
+    float down = 0.0f;
     bool wake = true;        // the spirit start's wake on the shore is a spawn
     int delayMs = 600;       // the smoke this long after play settles
     bool anytime = false;    // no gate (tests)
@@ -242,6 +245,15 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
             s.finalDeath = false;
         } else if (w == "hard") {
             flag(&s.hard);
+        } else if (w == "down") {
+            std::string v;
+            char* end = nullptr;
+            const float sec = next(&v) ? std::strtof(v.c_str(), &end) : -1.0f;
+            if (end && end != v.c_str() && *end == '\0' && sec >= 0.0f && sec <= kMostDownBlow) {
+                s.down = sec;
+            } else if (bad) {
+                ++*bad;
+            }
         } else if (w == "down_blow") {
             std::string v;
             if (next(&v)) {

@@ -517,6 +517,12 @@ void TestDownBlow() {
     int bad = -1;
     Settings s = Parse(true, "", &bad);
     Check("down_blow: 1.5 s by default", s.downBlow == 1.5f && bad == 0);
+    Check("down: none by default (death is final, so no lying downed)", s.down == 0.0f && s.finalDeath);
+    s = Parse(true, "down 1.5\ndown_blow end", &bad);
+    Check("down: seconds, beside down_blow", s.down == 1.5f && s.downBlow == kMostDownBlow && bad == 0);
+    s = Parse(true, "down soon", &bad);
+    Check("down: not a number is told and changes nothing", s.down == 0.0f && bad == 1);
+    bad = 0;
     s = Parse(true, "down_blow 2.5", &bad);
     Check("down_blow: a number", s.downBlow == 2.5f && bad == 0);
     s = Parse(true, "down_blow 0", &bad);

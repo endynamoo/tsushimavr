@@ -185,6 +185,13 @@ void TestCut() {
     Check("end: two blows of 1.5 s leave 0.5 s", jd::EndAfterCut(end, jd::CutTicks(2, 1.5f)) == 1000 + 720);
     Check("end: down_blow end: past at once", jd::EndAfterCut(end, jd::CutTicks(1, 10.0f)) < 1000);
     Check("end: no wrap below the clock's least", jd::EndAfterCut(INT32_MIN + 5, 100) == INT32_MIN);
+    // `down <s>`: the down's length at most.
+    Check("length: 0 ends it as it begins", jd::EndByLength(end, 1000, 0.0f) == 1000);
+    Check("length: half a second", jd::EndByLength(end, 1000, 0.5f) == 1720);
+    Check("length: longer than the game's leaves the game's", jd::EndByLength(end, 1000, 10.0f) == end);
+    Check("length: never stays never", jd::EndByLength(jd::kNever, 1000, 0.0f) == jd::kNever);
+    Check("length: not a number leaves the game's", jd::EndByLength(end, 1000, NAN) == end && jd::EndByLength(end, 1000, -1.0f) == end);
+    Check("length: a clock near its end does not wrap", jd::EndByLength(INT32_MAX - 10, INT32_MAX - 5000, 10.0f) == INT32_MAX - 10);
 }
 
 void TestDownHit() {

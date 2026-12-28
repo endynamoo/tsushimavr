@@ -294,7 +294,7 @@ The rows of the Sword, Combat, Hands and Movement pages that the tables above do
 | A big, hard swing is Jin's heavy attack (Y) | `no_heavy_swing.txt` turns it off | on |
 | The blade makes the game's own blocks and parries (it presses LB) | `game_parry.txt` | shipped |
 | Damage by how hard and where a swing hits | `damage_by_hit.txt` | shipped |
-| Killing swings become the game's finishers and executions | `finishers.txt` | shipped |
+| About one enemy in three gets a finisher, the others your own cut | `finishers.txt` | shipped |
 | Keep Jin's own pace in a fight | `combat_pace.txt` | shipped |
 | Real cuts and stabs hit animals | `animal_hits.txt` | shipped |
 | Real cuts break crates, pots and lanterns | `prop_hits.txt` | shipped |

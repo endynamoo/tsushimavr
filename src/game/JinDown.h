@@ -222,6 +222,16 @@ inline int32_t EndAfterCut(int32_t end, int32_t cut) {
     return e < INT32_MIN ? INT32_MIN : static_cast<int32_t>(e);
 }
 
+// `down <s>` (spirit.txt): with final death the down lasts this long at most, blows or none. The owner,
+// 2026-12-28 (bout 411): "Can you hotfix that fake death that happened". The health was gone, the sword flew out of
+// the hand, and the samurai lay "downed" for the game's 3.5 s with no revive to wait for (22.6 s with a menu in
+// between), and only then died. 0: on to the death at once.
+inline int32_t EndByLength(int32_t end, int32_t start, float seconds) {
+    if (end == kNever || !(seconds >= 0.0f)) return end;
+    const int64_t e = static_cast<int64_t>(start) + static_cast<int64_t>(static_cast<double>(seconds) * kTicksPerSecond + 0.5);
+    return e < end ? static_cast<int32_t>(e) : end;
+}
+
 // What the hits' submit does with a hit on him (BlockHit.cpp OnSubmit, with final death).
 enum class DownHit {
     Pass,    // not downed, death not final, not an attack's blow (a fall, fire): as before

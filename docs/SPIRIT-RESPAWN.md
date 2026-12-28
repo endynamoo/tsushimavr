@@ -117,6 +117,13 @@ The mod's own "back up": CameraProbe's `drop: Jin is alive again ... the sword i
 the respawn (and hard mode decides about the give-back, below). A get-up from downed with final
 death on is logged loudly (`spirit: death is final, yet Jin GOT UP`).
 
+**No lying downed (2026-12-28, `JinDown.h EndByLength`, `down <s>`, default 0).** The owner, bout 411: "Can you
+hotfix that fake death that happened". The log: 09:59:40.276 health 0, life state 2 (downed), the katana flung from the
+hand; the real death (life state 3) only at 10:00:04.541, 24 s later, 18.7 s of it in a menu. With final death there
+is no revive to wait for, so the game's down now ends as it begins and the game itself moves the samurai on to the
+death. Log: `death is final, so no lying downed: the down ends 0.00 s after it began, not 3.50`. `down 10` gives the
+game's own length back; `down_blow` matters only with a `down` above 0. **Untested in the headset.**
+
 **The down is the dying (2026-12-18, `JinDown.h`, `down_blow`).** The owner: "When down/dying
 state kicks in it can be double triggered while being hit in progress, it should accelerate you
 down not retry the down state. The held weapons needs to fly out too to reflect the death."

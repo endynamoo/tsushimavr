@@ -52,6 +52,8 @@ void SetGuardStagger(bool exists, const std::string& text);
 void SetFinishers(bool on);
 // Its words: the two-hand finishers (KatanaFinish.h), read live. Logs a change.
 void SetTwoHand(const katanafinish::Settings& s);
+// finishers.txt `share`: how many of the killing swings are finishers, 0 to 1 (FinisherShare.h).
+void SetFinisherShare(float share);
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
 // asks the dash strike. Logs a change.
 void SetDodgeCounter(const dodgecounter::Config& config);
