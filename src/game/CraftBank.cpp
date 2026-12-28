@@ -15,6 +15,7 @@
 #include "feature/Feature.h"
 #include "game/AnimalKind.h"
 #include "game/EquipmentGame.h"
+#include "game/GearGame.h"
 #include "game/GadgetCounts.h"
 #include "game/ModSaveGame.h"
 #include "game/OccupationGame.h"
@@ -565,11 +566,61 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+// --- The forge's bank (GearGame.h ForgeBank): the smith and the villages pay with the game's own items -----------
+
+bool BankRead(forge::Purse* out) {
+    const uintptr_t hero = Hero();
+    if (!hero || !g_ready.load(std::memory_order_acquire)) return false;
+    for (int m = 0; m < gear::kMaterials; ++m) {
+        Reading r;
+        ReadFor(hero, gear::CraftKindOf(static_cast<gear::Material>(m)), &r);
+        if (r.count < 0) return false;
+        out->have[m] = r.count;
+    }
+    return true;
+}
+
+bool BankTrade(const forge::Cost& cost, int sign) {
+    static_assert(gear::kMaterials <= kMostTrade);
+    TradeItem items[gear::kMaterials];
+    int n = 0;
+    for (int m = 0; m < gear::kMaterials; ++m) {
+        if (cost.n[m] > 0) items[n++] = {gear::CraftKindOf(static_cast<gear::Material>(m)), sign * cost.n[m]};
+    }
+    if (n == 0) return true;
+    const uintptr_t hero = Hero();
+    const TradeResult r = Trade(
+        items, n, [&](int kind, Reading* out) { ReadFor(hero, kind, out); },
+        [&](int kind, int delta, int* part, const char** why) {
+            const Result moved = Move(hero, kind, delta, true);
+            *part = moved.ok ? 0 : moved.moved;
+            *why = moved.why;
+            Log("craft bank: %s %+d: %d -> %d, %s", gameinv::CraftName(kind), delta, moved.before, moved.after, moved.why);
+            return moved.ok;
+        });
+    if (!r.ok) {
+        Log("craft bank: a %s of %d kind(s) did NOT happen: %s: %s; %d put back, %d could not be", sign > 0 ? "gift" : "payment",
+            n, r.kind >= 0 ? gameinv::CraftName(r.kind) : "?", r.why, r.moved, r.stuck);
+    }
+    return r.ok;
+}
+bool BankPay(const forge::Cost& cost) { return BankTrade(cost, -1); }
+bool BankGive(const forge::Cost& cost) { return BankTrade(cost, +1); }
+
 class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "craftbank"; }
     bool Install(const feature::InstallCtx& c) override {
         craftbank::Install(c.base);
+        if (kProven && g_ready.load(std::memory_order_acquire)) {
+            gear::ForgeBank bank;
+            bank.name = "the game's own materials";
+            bank.read = &BankRead;
+            bank.pay = &BankPay;
+            bank.give = &BankGive;
+            bank.inGameSave = true;
+            gear::SetForgeBank(bank);
+        }
         return true;
     }
     void ReadSwitch(const feature::SwitchView& v) override {

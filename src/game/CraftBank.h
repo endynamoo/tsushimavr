@@ -111,6 +111,72 @@ inline Outcome Verify(int before, int delta, int after) {
     return sameWay && less ? Outcome::Partial : Outcome::Wrong;
 }
 
+// --- A trade of several kinds at once: all of it or none -----------------------------------------
+
+inline constexpr int kMostTrade = 16;
+
+struct TradeItem {
+    int kind = -1;
+    int delta = 0;
+};
+
+struct TradeResult {
+    bool ok = false;
+    int moved = 0;          // items moved (and, when not ok, put back)
+    int stuck = 0;          // items that could not be put back: the player keeps the difference
+    int kind = -1;          // the kind it failed on
+    const char* why = "";
+};
+
+// `read(kind, &Reading)` and `move(kind, delta) -> Result` as the game side's. Everything is planned before
+// anything moves; a move that still fails puts the earlier ones back, the newest first. What is taken goes
+// first, so a trade never gives what it was not paid for.
+template <class ReadFn, class MoveFn>
+TradeResult Trade(const TradeItem* items, int count, ReadFn&& read, MoveFn&& move) {
+    TradeResult out;
+    if (count < 0 || count > kMostTrade) {
+        out.why = "too many kinds";
+        return out;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (items[i].delta == 0) continue;
+        Reading r;
+        read(items[i].kind, &r);
+        const Why w = Plan(items[i].kind, items[i].delta, r, true);
+        if (w != Why::Ok) {
+            out.kind = items[i].kind;
+            out.why = WhyText(w);
+            return out;
+        }
+    }
+    int done[kMostTrade] = {}, n = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < count; ++i) {
+            const int d = items[i].delta;
+            if (d == 0 || (d < 0) != (pass == 0)) continue;
+            const char* why = "";
+            int part = 0;
+            if (move(items[i].kind, d, &part, &why)) {
+                done[n++] = i;
+                ++out.moved;
+                continue;
+            }
+            out.kind = items[i].kind;
+            out.why = why;
+            const char* ignored = "";
+            int rest = 0;
+            if (part != 0 && !move(items[i].kind, -part, &rest, &ignored)) ++out.stuck;
+            while (n > 0) {
+                const TradeItem& back = items[done[--n]];
+                if (!move(back.kind, -back.delta, &rest, &ignored)) ++out.stuck;
+            }
+            return out;
+        }
+    }
+    out.ok = true;
+    return out;
+}
+
 // --- The probe: what it adds, and what it owes back --------------------------------------------
 
 inline constexpr int kProbeAdd = 10;
@@ -251,9 +317,10 @@ class Feature;
 
 namespace tsv::craftbank {
 
-// False until the headset session of docs/MACRO-PROBES.md has passed: Adjust refuses, and the
-// economy keeps to its Ledger. The probe itself does not go through it.
-inline constexpr bool kProven = false;
+// The headset session of docs/MACRO-PROBES.md passed on 2026-12-28 (bout 411, 09:45:55 to 09:46:23): Supplies
+// 93 -> 103 and Ore 8 -> 18 by the game's adjust, both kept by a save and a load, both taken back exactly, and the
+// owner saw the game's own counter follow. So the smith and the villages use the game's own items.
+inline constexpr bool kProven = true;
 
 // The game's code was found (the adjust, and the counts' own path). `why` when not. Any thread.
 bool Ready(const char** why = nullptr);

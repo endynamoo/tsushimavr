@@ -309,8 +309,52 @@ void TestRun() {
 
 }  // namespace
 
+// A trade of several kinds: all of it, or nothing moved (CraftBank.h Trade).
+void TestTrade() {
+    int have[kKinds] = {};
+    int refuse = -1, partial = -1, calls = 0;
+    const auto read = [&](int kind, Reading* r) { *r = {have[kind], 500, 0}; };
+    const auto move = [&](int kind, int delta, int* part, const char** why) {
+        ++calls;
+        *part = 0;
+        if (kind == refuse) { *why = "refused"; return false; }
+        if (kind == partial && delta > 0) { *part = delta / 2; have[kind] += *part; *why = "a part"; return false; }
+        have[kind] += delta;
+        return true;
+    };
+    const auto start = [&] { for (int& h : have) h = 0; have[42] = 50; have[22] = 10; refuse = partial = -1; calls = 0; };
+    const TradeItem swap[] = {{31, +2}, {42, -20}, {22, -5}};
+    start();
+    TradeResult r = Trade(swap, 3, read, move);
+    Check("trade: all of it", r.ok && r.moved == 3 && have[42] == 30 && have[22] == 5 && have[31] == 2);
+    start();
+    have[22] = 4;
+    r = Trade(swap, 3, read, move);
+    Check("trade: one kind short: nothing is even asked", !r.ok && calls == 0 && r.kind == 22 && have[42] == 50 && have[31] == 0);
+    start();
+    have[31] = 499;
+    r = Trade(swap, 3, read, move);
+    Check("trade: no room for what is bought: nothing is taken", !r.ok && calls == 0 && have[42] == 50 && have[31] == 499);
+    start();
+    refuse = 31;
+    r = Trade(swap, 3, read, move);
+    Check("trade: the gift refused: the payment comes back", !r.ok && r.stuck == 0 && have[42] == 50 && have[22] == 10 && have[31] == 0);
+    start();
+    partial = 31;
+    r = Trade(swap, 3, read, move);
+    Check("trade: only a part came: all of it goes back", !r.ok && r.stuck == 0 && have[42] == 50 && have[22] == 10 && have[31] == 0);
+    start();
+    Check("trade: nothing asked is a trade done", Trade(swap, 0, read, move).ok && calls == 0);
+    const TradeItem none[] = {{42, 0}, {22, -1}};
+    Check("trade: a kind with nothing is passed by", Trade(none, 2, read, move).ok && calls == 1 && have[22] == 9);
+    Check("trade: too many kinds", !Trade(swap, kMostTrade + 1, read, move).ok);
+    const TradeItem wrong[] = {{5, -1}};
+    Check("trade: not a craft item (kunai)", !Trade(wrong, 1, read, move).ok);
+}
+
 int main() {
     TestAsk();
+    TestTrade();
     TestCraft();
     TestDonors();
     TestFile();

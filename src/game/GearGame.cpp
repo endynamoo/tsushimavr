@@ -1271,22 +1271,39 @@ void PouchOff(const Item& item, std::vector<CountSet>* sets) {
 // --- Equipment v2: the smith's work (GearForge.h), on the game's thread (g_mutex held) ----------
 
 // The forge's purse now (the bank's, else the ledger's stock).
+// What the ledger still holds from before the bank (salvage, villages) counts too, and moves over with the next trade.
 forge::Purse PurseNow() {
     forge::Purse p;
     if (g_bank.read) {
-        if (!g_bank.read(&p)) p = forge::Purse{};
+        if (!g_bank.read(&p)) return forge::Purse{};
+        for (int m = 0; m < kMaterials; ++m) p.have[m] += g_inv.stock[m];
         return p;
     }
     for (int m = 0; m < kMaterials; ++m) p.have[m] = g_inv.stock[m];
     return p;
 }
 const char* BankName() { return g_bank.read && g_bank.name ? g_bank.name : "the ledger"; }
+// The ledger's stock into the bank, once: all of it, or it stays where it is and is asked again at the next trade.
+void SettleLedger() {
+    forge::Cost all;
+    for (int m = 0; m < kMaterials; ++m) all.n[m] = g_inv.stock[m];
+    if (!g_bank.give || all.Empty() || !g_bank.give(all)) return;
+    for (int m = 0; m < kMaterials; ++m) g_inv.stock[m] = 0;
+    g_dirty = true;
+    Log("forge: the ledger's %s moved into %s", forge::CostText(all).c_str(), BankName());
+}
 bool Pay(const forge::Cost& c) {
-    if (g_bank.read) return g_bank.pay && g_bank.pay(c);
+    if (g_bank.read) {
+        SettleLedger();
+        return g_bank.pay && g_bank.pay(c);
+    }
     return forge::PayFrom(g_inv.stock, c);
 }
 bool Give(const forge::Cost& c) {
-    if (g_bank.read) return g_bank.give && g_bank.give(c);
+    if (g_bank.read) {
+        SettleLedger();
+        return g_bank.give && g_bank.give(c);
+    }
     forge::GiveTo(g_inv.stock, c);
     return true;
 }
@@ -2119,7 +2136,10 @@ bool MenuPurse(forge::Purse* out, std::string* bank) {
     std::lock_guard lock(g_mutex);
     if (!g_loaded) return false;
     if (bank) *bank = g_bank.read && g_bank.name ? g_bank.name : "the ledger";
-    if (g_bank.read) return g_bank.read(out);
+    if (g_bank.read) {
+        *out = PurseNow();
+        return true;
+    }
     for (int m = 0; m < kMaterials; ++m) out->have[m] = g_inv.stock[m];
     return true;
 }
