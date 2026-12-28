@@ -11,7 +11,8 @@
 //                 everything else that is true has been said as recently. Saved per slot as text
 //
 // The words are in DialogueLines.h; the trader's prices and the recruiter's in Prices and kGoods
-// below. The page is InGameMenuTalk.h.
+// below. The page is InGameMenuTalk.h. How the running game uses all this is DialoguePlay.h (pure too)
+// and DialogueGame.cpp.
 //
 // Pure: no game memory, no Windows, no I/O, no clock of its own. Tested by tests/dialogue_selftest.cpp.
 #pragma once
@@ -110,6 +111,7 @@ inline const char* AskName(Ask a) {
 struct Request {
     Ask ask = Ask::None;
     uint32_t seq = 0;       // Resolve answers this number
+    uint32_t talk = 0;      // which talk it is of (DialoguePlay.h Session; every talk's numbers begin at 1)
     uint64_t village = 0;
     Role role = Role::Headman;
     std::string tag;        // which vendor of the role (villages.txt tag=), "" the only one
@@ -175,6 +177,7 @@ struct Facts {
     int nearM = -1;
     int nearFort = 0;
     bool nearMarked = false;
+    bool nearMarkable = true;  // this build can mark it now (false: the News has no Mark)
 
     // The followers.
     int party = -1;
@@ -185,6 +188,7 @@ struct Facts {
     uint64_t trialId = 0;
     std::string trial;
     bool trialMarked = false;
+    bool trialMarkable = true;
 
     int night = -1;           // 1 night, 0 day
 };
@@ -195,7 +199,8 @@ inline void FillEconomy(Facts* f, uint64_t stockMs, const economy::VillagePlan& 
                         const economy::Tuning& t = economy::Tuning{}) {
     f->plan = plan;
     f->waiting = plan.on ? economy::Waiting(stockMs, plan, plunder, t) : Cost{};
-    const uint64_t rate = plan.on ? economy::RatePermille(f->phase, fortressesFreed, t) : 0;
+    // (With the plan's own cap and how its people work, as the stock really grows: Economy.h Accrue.)
+    const uint64_t rate = plan.on ? economy::RatePermille(f->phase, fortressesFreed, economy::TuningFor(plan, t)) : 0;
     f->perHour = economy::ItemsOf(economy::kHourMs * rate / 1000ull, plan.trade, 1000);
     f->waitingFood = plan.on ? economy::WaitingFood(stockMs, plan.trade, plunder, t) : 0;
     f->foodPerHour = economy::FoodOf(economy::kHourMs * rate / 1000ull, plan.trade, 1000);
@@ -262,10 +267,11 @@ inline uint64_t HashText(const std::string& s) {
 }
 
 // Who this is, across saves and sessions: the village, the role, and which vendor of it.
-inline uint64_t SpeakerKey(const Facts& f) {
-    return economy::Mix(f.village ^ (static_cast<uint64_t>(f.role) + 1ull) * 0x9E3779B97F4A7C15ull ^
-                        (f.tag.empty() ? 0ull : HashText(f.tag)));
+inline uint64_t SpeakerKey(uint64_t village, Role role, const std::string& tag) {
+    return economy::Mix(village ^ (static_cast<uint64_t>(role) + 1ull) * 0x9E3779B97F4A7C15ull ^
+                        (tag.empty() ? 0ull : HashText(tag)));
 }
+inline uint64_t SpeakerKey(const Facts& f) { return SpeakerKey(f.village, f.role, f.tag); }
 
 // The goods on the trader's shelf now: what this chapter sells and the village does not make itself,
 // `shelfGoods` of them, picked by who the trader is and by the turn of the shelf. Steel is always one
@@ -372,6 +378,10 @@ struct Said {
 struct Memory {
     int talks = 0;
     int spoken = 0;
+    // The play time this memory has seen (ms; Facts::nowMs is it): the clock "you were gone long" and the
+    // trader's shelf run on. Kept here and not taken from the PC's, so it goes on where the save stopped,
+    // over a restart and over a load of an older save.
+    uint64_t clockMs = 0;
     std::vector<Person> people;
     std::vector<Said> said;
 
@@ -410,6 +420,7 @@ struct Memory {
     std::string Save() const {
         std::ostringstream o;
         o << "talk 1 " << talks << ' ' << spoken << '\n';
+        o << "clock " << clockMs << '\n';
         for (const Person& p : people) {
             o << "who " << p.key << ' ' << p.visits << ' ' << p.raids << ' ' << p.fallen << ' ' << p.lastMs << '\n';
         }
@@ -439,6 +450,9 @@ struct Memory {
                 if ((r >> p.key >> p.visits >> p.raids >> p.fallen >> p.lastMs) && out->people.size() < kMostPeople) {
                     out->people.push_back(p);
                 }
+            } else if (word == "clock") {
+                uint64_t ms = 0;
+                if (r >> ms) out->clockMs = ms;
             } else if (word == "said") {
                 Said s;
                 if ((r >> s.line >> s.key >> s.visit >> s.talk >> s.order) && out->said.size() < kMostSaid) out->said.push_back(s);
@@ -946,9 +960,9 @@ private:
         }
         if (r.ask == Ask::MarkCamp && r.from == Node::News) {
             return facts_.heldNear > 0 && facts_.nearId && !facts_.nearName.empty() && !facts_.nearDir.empty() && facts_.nearM >= 0 &&
-                   !facts_.nearMarked;
+                   !facts_.nearMarked && facts_.nearMarkable;
         }
-        if (r.ask == Ask::MarkCamp) return facts_.trialId && !facts_.trialMarked;
+        if (r.ask == Ask::MarkCamp) return facts_.trialId && !facts_.trialMarked && facts_.trialMarkable;
         if (r.next == Node::Trial) return facts_.trialOpen && facts_.trialId && !facts_.trial.empty();
         if (r.next == Node::Buy || r.next == Node::Swap) return (facts_.can & AskBit(Ask::Trade)) != 0;
         return true;
@@ -1054,13 +1068,15 @@ inline std::string AskLine(const Facts& f, const std::string& label, const Reque
     if (r.place) s += ": place " + villages::IdText(r.place);
     return s;
 }
-// dialogue: headman of Azamo: #1 Collect -> 34 Supplies
-inline std::string ResultLine(const Facts& f, const Request& r, const Result& res) {
-    std::string s = "dialogue: " + Who(f) + ": #" + std::to_string(r.seq) + " " + AskName(r.ask) + " -> ";
-    if (!res.ok) return s + "REFUSED: " + (res.why.empty() ? "no reason given" : res.why);
-    if (r.ask == Ask::Feed) return s + std::to_string(res.food) + " Food given";
+// dialogue: headman of Azamo: "Collect" -> 34 Supplies (#1)
+inline std::string ResultLine(const Facts& f, const std::string& label, const Request& r, const Result& res) {
+    std::string s = "dialogue: " + Who(f) + ": \"" + label + "\" -> ";
+    const std::string end = " (#" + std::to_string(r.seq) + ")";
+    if (!res.ok) return s + "REFUSED: " + (res.why.empty() ? "no reason given" : res.why) + end;
+    if (r.ask == Ask::Feed) return s + std::to_string(res.food) + " Food given" + end;
+    if (r.ask == Ask::Hire) return s + "one hired for " + std::to_string(r.food) + " Food" + end;
     const Cost& got = r.ask == Ask::Collect ? res.got : r.get;
-    return s + (got.Empty() ? std::string("done") : economy::GoodsText(got, r.ask == Ask::Collect ? res.food : 0));
+    return s + (got.Empty() ? std::string("done") : economy::GoodsText(got, r.ask == Ask::Collect ? res.food : 0)) + end;
 }
 
 }  // namespace tsv::dialogue

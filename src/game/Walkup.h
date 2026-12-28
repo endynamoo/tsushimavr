@@ -49,6 +49,8 @@
 //    backup of the save folder. The reward (Resolve: the hero's stat 167, Jin +0x4644) is held
 //    at what it was before the repeat until the stand reads Complete again and 10 s pass, so
 //    no repeat ever adds Resolve.
+// 5. Someone to talk to (dialogue.txt, DialogueGame.cpp): the hand's side of our own prompt at the people
+//    of a freed village (TalkGate).
 //
 // walkup.txt (any order, case does not matter; with no file: the defaults below):
 //   off                 nothing of this file runs
@@ -1135,6 +1137,68 @@ inline void Describe(const Config& c, char* out, size_t size) {
                   c.activities ? "yes" : "no (`noactivities`)",
                   c.collect ? "yes" : "no (`nocollect`)", c.probe ? "yes" : "no");
 }
+
+// --- Someone to talk to (docs/DIALOGUE.md; docs/WALKUP-INTERACTIONS.md section 14) -----------------
+//
+// The people of a freed village (dialogue.txt, DialogueGame.cpp) have no prompt of the game's: who can be
+// spoken to comes from their place, the player's and where the player looks (DialoguePlay.h). This is the
+// hand's side of it, each frame: the prompt shown, and the right trigger, which starts the talk as it does
+// every other prompt here. The game's own talk and vendor prompts (the rows above, ids not known yet) are
+// still the game's: `theirs`, when their trigger is not ours to take.
+
+// The trigger is ours from the least squeeze (the game reads an analogue trigger, and its own `Use` is on
+// it) until it is let go, also when the talk or the prompt is gone meanwhile; past kTalkPress it asks.
+inline constexpr float kTalkRest = 0.1f;
+inline constexpr float kTalkPress = 0.6f;
+
+struct TalkIn {
+    uint64_t who = 0;      // who can be spoken to from here (any number of theirs), 0 nobody
+    bool blocked = false;  // a menu, no play
+    bool theirs = false;   // the trigger has something nearer to do: loot, a door, the horse
+    bool blade = false;    // a blade in the hand: it is put away first
+    bool busy = false;     // the bow, a gadget, a fist, riding
+    bool fight = false;
+    float trigger = 0.0f;  // the player's own right trigger
+};
+struct TalkOut {
+    bool show = false;     // the prompt
+    bool sheathe = false;  // ... which says to put the blade away
+    bool came = false;     // someone new is in reach
+    bool take = false;     // the trigger is kept from the game and from the other interactions
+    bool begin = false;    // the talk is asked for, now
+};
+class TalkGate {
+public:
+    TalkOut Update(const TalkIn& in) {
+        TalkOut out;
+        const bool here = in.who != 0 && !in.blocked && !in.theirs && !in.busy && !in.fight;
+        out.show = here;
+        out.sheathe = here && in.blade;
+        out.came = here && in.who != who_;
+        who_ = here ? in.who : 0;
+        if (!(in.trigger > kTalkRest)) {
+            armed_ = true;
+            keep_ = asked_ = false;
+        } else {
+            // Squeezed from rest, with someone here: ours. A trigger that came here held is not.
+            if (armed_ && here && !in.blade) keep_ = true;
+            armed_ = false;
+        }
+        if (keep_ && here && !in.blade && !asked_ && in.trigger >= kTalkPress) {
+            asked_ = true;
+            out.begin = true;
+        }
+        out.take = keep_;
+        return out;
+    }
+    bool keeping() const { return keep_; }
+
+private:
+    uint64_t who_ = 0;
+    bool armed_ = false;  // at rest since the last squeeze
+    bool keep_ = false;
+    bool asked_ = false;  // once a squeeze
+};
 
 // --- bamboo repeat (dev) ----------------------------------------------------------------------------
 

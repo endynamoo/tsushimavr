@@ -189,19 +189,22 @@ void PayRaids(uint64_t now) {
     }
 }
 
-// The War page's Collect: everything looked at again, for the menu's answer was from the last step.
-void RunCollect() {
-    uint64_t id = 0;
-    {
-        std::lock_guard lock(g_mutex);
-        std::swap(id, g_collect);
-    }
-    if (!id) return;
-    tt::Place p;
-    if (!tt::Global().Get(id, &p)) return;
+// How far the onryō is from a village's middle now.
+float MetersTo(const tt::Place& p) {
     float at[3] = {};
-    float distM = std::numeric_limits<float>::infinity();
-    if (tt::JinPlace(at)) distM = liberation::FlatMeters(at[0], at[1], p.x, p.y);
+    return tt::JinPlace(at) ? liberation::FlatMeters(at[0], at[1], p.x, p.y) : std::numeric_limits<float>::infinity();
+}
+
+// A village's stock collected from `distM` away: everything looked at again here, for whoever asked (the
+// War page, the headman) answered from an earlier moment. The phase and the stock are read and the stock
+// taken in one step of the book, so it is paid once however often it is asked for.
+Collected CollectNow(uint64_t id, float distM) {
+    Collected done;
+    tt::Place p;
+    if (!tt::Global().Get(id, &p) || !Produces(p.kind)) {
+        done.why = "no village";
+        return done;
+    }
     const VillagePlan plan = PlanFor(p);
     const float plunder = gear::WornPlunder();
     Payout out;
@@ -214,16 +217,33 @@ void RunCollect() {
     const std::string what = "collect at " + name + " (" + TradeName(plan.trade) + ", " + tt::PhaseName(phase) + ")";
     if (out.refused) {
         SayRefused(id, what, out.refused);
-        return;
+        done.why = out.refused;
+        return done;
     }
     if (PayStock(p, out, what)) {
-        {
-            std::lock_guard lock(g_mutex);
-            g_refused.erase(id);
-        }
-        itembanner::Show(GoodsText(out.items, out.food), "Collected: ");
+        std::lock_guard lock(g_mutex);
+        g_refused.erase(id);
+        done.ok = true;
+        done.items = out.items;
+        done.food = out.food;
+    } else {
+        done.why = "your gear could not take it";
     }
-    Step(0);  // the War page shows it empty at once
+    Step(0);  // the pages show it empty at once
+    return done;
+}
+
+// The War page's Collect, as its menu closes.
+void RunCollect() {
+    uint64_t id = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        std::swap(id, g_collect);
+    }
+    tt::Place p;
+    if (!id || !tt::Global().Get(id, &p)) return;
+    const Collected done = CollectNow(id, MetersTo(p));
+    if (done.ok) itembanner::Show(GoodsText(done.items, done.food), "Collected: ");
 }
 
 // The village `id` as it is now, for its people.
@@ -236,13 +256,13 @@ morale::Sight SightOf(const tt::Place& p) {
     return l.Seen();
 }
 
-// Food given to a village, the onryō there. "" when it was; else why not.
-std::string FeedNow(uint64_t id, int* given) {
+// Food given to a village, the onryō there (`there`: before its headman, wherever that is). "" when it was;
+// else why not.
+std::string FeedNow(uint64_t id, int* given, bool there) {
     tt::Place p;
     if (!tt::Global().Get(id, &p) || !Produces(p.kind)) return "no village";
     if (!g_moraleOn.load(std::memory_order_relaxed)) return "not now";
-    float at[3] = {};
-    if (!tt::JinPlace(at) || !(liberation::FlatMeters(at[0], at[1], p.x, p.y) <= Tuning{}.collectM)) return "ride to the village";
+    if (!there && !(MetersTo(p) <= Tuning{}.collectM)) return "ride to the village";
     const morale::Sight sight = SightOf(p);
     const std::string name = VillageName(p, *villages::Current());
     std::string line, why;
@@ -272,7 +292,7 @@ void RunFeed() {
     }
     if (!id) return;
     int n = 0;
-    const std::string why = FeedNow(id, &n);
+    const std::string why = FeedNow(id, &n, false);
     if (!why.empty()) {
         SayRefused(id, "morale: feed village " + villages::IdText(id), why.c_str());
         return;
@@ -588,10 +608,20 @@ int FoodCarried() {
     return g_folk.food;
 }
 
-std::string FeedVillage(uint64_t id, int* given) {
+Collected CollectFrom(uint64_t id, bool there) {
+    Collected done;
+    tt::Place p;
+    if (!g_on.load(std::memory_order_relaxed) || !tt::BookReady() || !tt::Global().Get(id, &p)) {
+        done.why = "not now";
+        return done;
+    }
+    return CollectNow(id, there ? 0.0f : MetersTo(p));
+}
+
+std::string FeedVillage(uint64_t id, int* given, bool there) {
     if (given) *given = 0;
     if (!g_on.load(std::memory_order_relaxed) || !tt::BookReady()) return "not now";
-    const std::string why = FeedNow(id, given);
+    const std::string why = FeedNow(id, given, there);
     if (why.empty()) Step(0);
     return why;
 }

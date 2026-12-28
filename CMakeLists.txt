@@ -80,6 +80,7 @@ add_library(tsushimavr SHARED
     src/game/CraftBank.cpp
     src/game/FollowerProbe.cpp
     src/game/CampaignGame.cpp
+    src/game/DialogueGame.cpp
     src/game/EconomyGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
@@ -4361,6 +4362,8 @@ target_compile_definitions(craft_bank_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The people of a freed village (src/game/Dialogue.h, DialogueLines.h, InGameMenuTalk.h, docs/DIALOGUE.md):
 # every node and every line reached, no dead ends, one-word answers, nothing offered that cannot be paid,
 # a raid or a loss in the middle, the words' limits, no repeats while another line is true, the Talk page.
+# And in play (DialoguePlay.h): dialogue.txt, who stands where and is looked at, the facts from the book,
+# each request handed over once, a load, a raid or a loss in the middle, the memory over loads both ways.
 # `--talk [n]` prints conversations to read.
 #   build\bin\dialogue_selftest.exe
 tsv_selftest(dialogue_selftest)

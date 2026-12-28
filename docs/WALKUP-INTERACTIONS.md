@@ -559,3 +559,12 @@ prototype based off of our dismemberment feature to achieve the same effect."
 "0 stalk(s) counted" in bout 370: `CountStalks` gave its rays `ignore` 0, and `groundray::CastAt` refuses a ray that leaves
 nobody out (the samurai). So no ray was ever cast. Now `FindStalks` casts for breakables only (`CastProp`), with the samurai
 left out, goes on behind each one met, and counts the stalks themselves, each once.
+
+## 14. Someone to talk to (2026-12-28, `feat/talk-live`; untested in the headset)
+
+The people of a freed village have no prompt of the game's, and the text ids of the game's own talk and vendor prompts are
+still unknown, so the prompt is ours: from their spot's distance and the view
+(`DialoguePlay.h PickStand`). `Walkup.h TalkGate` is the hand's side: the right trigger is ours from the least squeeze until
+it is let go, never one that came there held; loot, a door, a way through, an activity and the horse go first. While our
+prompt is up the log names the text id of a game prompt beside it, which may be the talk or vendor row's. The rest:
+[DIALOGUE.md](DIALOGUE.md).

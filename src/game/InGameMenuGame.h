@@ -53,6 +53,10 @@ Ask CurrentAsk();
 // light second tick in the hand that clicked, just after the click's. Ignored elsewhere.
 void Confirm(const std::string& text);
 
+// Page `name`'s content changed: asked again at the panel's next frame while it is the page shown
+// (Ask::Refresh), not only when its refresh comes round (the Talk page: a payment made). Any thread.
+void PageChanged(const std::string& name);
+
 // Closes the panel (a row's handler that leads elsewhere: the controls guide). Any thread but
 // inside XrUpdate's lock (the row handlers are called outside it).
 void Close(const char* why);

@@ -72,6 +72,7 @@ std::atomic<bool> g_menuScreen{false};
 std::atomic<uint64_t> g_shownPage{0};  // NameKey of the added page shown, 0 none (PageShown)
 std::atomic<uint64_t> g_shownPageTick{0};  // when the XR thread last said it (a stale one is none)
 constexpr uint64_t kShownPageFreshMs = 250;
+std::atomic<uint64_t> g_changedPage{0};  // PageChanged: NameKey of the page whose content is to be asked again
 // KeepPlayView's pages (g_mutex): name and the near stop asked while it is shown.
 struct Keep {
     std::string name;
@@ -198,11 +199,13 @@ void SetPause(bool on) {
 
 // Under g_mutex.
 void OpenLocked(const XrIn& in, const char* by = "the menu button") {
-    g_openPages = g_pages;
-    if (g_openPages.size() > static_cast<size_t>(kMaxPages)) g_openPages.resize(kMaxPages);
+    // The same pages, in the same places, as the machine keeps (InGameMenu.h OpenedPages).
     std::vector<std::string> names;
-    for (const Added& a : g_openPages) names.push_back(a.name);
+    for (const Added& a : g_pages) names.push_back(a.name);
+    g_openPages.clear();
+    for (const size_t i : OpenedPages(names)) g_openPages.push_back(g_pages[i]);
     g_machine.Open(names);
+    g_changedPage.store(0, std::memory_order_relaxed);
     g_open = true;
     g_placed = false;
     g_keepThisOpening = 0.0f;
@@ -282,6 +285,11 @@ void AddPage(const std::string& asked, PageFn content, RowFn row, uint64_t refre
     const std::string name = PageNameNow(asked);  // an old name (before the one-word rule): the new
     std::lock_guard lock(g_mutex);
     AddLocked(name, content, row, refreshMs, at);
+    if (HiddenPage(name)) {
+        Log("vr menu (in game): page \"%s\" added%s, with no button on the first page: it is opened by its part", name.c_str(),
+            refreshMs ? " (its numbers asked again while shown)" : "");
+        return;
+    }
     int place = 0;
     for (size_t i = 0; i < g_pages.size(); ++i) {
         if (g_pages[i].name == name) place = static_cast<int>(i);
@@ -314,6 +322,10 @@ Ask CurrentAsk() { return t_ask; }
 
 void Confirm(const std::string& text) {
     if (t_inRow) t_confirm = text;
+}
+
+void PageChanged(const std::string& name) {
+    g_changedPage.store(NameKey(PageNameNow(name)), std::memory_order_relaxed);
 }
 
 void Close(const char* why) {
@@ -536,11 +548,17 @@ XrOut XrUpdate(const XrIn& in) {
         if (g_open && action == Action::None && g_machine.page() == Page::Added) {
             // A page with live numbers: asked again while it is shown.
             const int shown = g_machine.added();
-            if (shown >= 0 && shown < static_cast<int>(g_openPages.size()) &&
-                g_openPages[static_cast<size_t>(shown)].refreshMs && now - g_contentAt >= g_openPages[static_cast<size_t>(shown)].refreshMs) {
-                action = Action::OpenPage;
-                page = shown;
-                ask = Ask::Refresh;
+            if (shown >= 0 && shown < static_cast<int>(g_openPages.size())) {
+                const Added& a = g_openPages[static_cast<size_t>(shown)];
+                // Its part says it changed (PageChanged): at once, not at the next round.
+                uint64_t changed = g_changedPage.load(std::memory_order_relaxed);
+                const bool asked = changed && changed == NameKey(a.name) &&
+                                   g_changedPage.compare_exchange_strong(changed, 0, std::memory_order_relaxed);
+                if (asked || (a.refreshMs && now - g_contentAt >= a.refreshMs)) {
+                    action = Action::OpenPage;
+                    page = shown;
+                    ask = Ask::Refresh;
+                }
             }
         }
         if (action == Action::Row) ask = Ask::Row;

@@ -472,6 +472,14 @@ inline const std::vector<Default>& All() {
         // craft items): freed villages produce while you play, Collect on the War page, a raid held and a
         // camp's fall pay at once, all into the smith's purse. It writes nothing to the game's save.
         {L"economy.txt", "on\n"},
+        // Talking to the people of a freed village (DialogueGame.h, docs/DIALOGUE.md; the owner, 2026-12-18:
+        // "dialogue systems (traders, smiths, recruiters) to spend resources"): the headman takes and gives
+        // stock and Food, the trader trades, the smith opens the gear. It writes nothing to the game's save.
+        {L"dialogue.txt",
+         "on\n"
+         "# The headman, recruiter, smith and trader of a freed village: walk up, look at them, right trigger\n"
+         "# (docs/DIALOGUE.md). Words: off; no_news (no banner for the headman); reach 3 (m); centre 8 (m, at the\n"
+         "# village's centre); facing 40 (degrees); stop 0.01 (the game's time while you talk)\n"},
         // The village table (Villages.h, docs/VILLAGES.md; the owner, 2026-12-21: a player setting, hand-picked
         // trades shipped). Only the format for now: the owner picks each village's trade, roles and vendor
         // spots in the editor later, and until then every village keeps the built-in defaults.

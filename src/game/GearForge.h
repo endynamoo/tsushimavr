@@ -92,6 +92,20 @@ inline void GiveTo(int stock[kMaterials], const Cost& c) {
     }
 }
 
+// A trade in one step (the trader's shelf and swaps, Dialogue.h): `pay` out and `get` in, both or neither.
+// nullptr: done. Else why not, and nothing moved: too little to pay with, or no room for what comes (the
+// count would be cut at kMostStock, and that part paid for nothing).
+inline const char* Exchange(int stock[kMaterials], const Cost& pay, const Cost& get) {
+    for (int m = 0; m < kMaterials; ++m) {
+        const int out = pay.n[m] > 0 ? pay.n[m] : 0, in = get.n[m] > 0 ? get.n[m] : 0;
+        if (stock[m] < out) return "you have too little to pay with";
+        if (static_cast<long long>(stock[m]) - out + in > gear::kMostStock) return "you can carry no more of it";
+    }
+    PayFrom(stock, pay);
+    GiveTo(stock, get);
+    return nullptr;
+}
+
 // The material an item's work takes (docs/MACRO-LOOP.md 4.6): a katana Steel; armour Leather
 // (Common to Rare) or Silk (Epic and Legendary); a charm Silver (Gold at Legendary); a pouch Cloth;
 // a kept enemy weapon Ore.

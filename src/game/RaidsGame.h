@@ -20,6 +20,10 @@ void ReadSwitch(const std::wstring& dir);
 // Every image of the main view: the director runs here, on the game's thread, after fortress.
 void NoteImage(bool gameplay, bool menu);
 
+// How near a Mongol-held place feeds raids on a freed one (raids.txt `threat`, m); -1 with raids.txt off:
+// nobody is raided then. The village's people speak of it (DialogueGame.cpp). Any thread.
+float ThreatM();
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md).
 feature::Feature& TableRow();
 

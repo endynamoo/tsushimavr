@@ -2138,6 +2138,35 @@ Given GiveMaterials(const forge::Cost& items) {
     return out;
 }
 
+Given TradeMaterials(const forge::Cost& pay, const forge::Cost& get, std::string* why) {
+    Given out;
+    const auto refuse = [&](const char* text) {
+        if (why) *why = text;
+        return out;
+    };
+    if (!g_on.load(std::memory_order_relaxed)) return refuse("the mod's gear is off");
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded) return refuse("your gear is not read yet");
+    out.bank = BankName();
+    out.inGameSave = g_bank.read && g_bank.inGameSave;
+    out.before = out.after = PurseNow();
+    // Tried on a copy first, so whichever bank pays, it is asked only for what it has and can hold.
+    forge::Purse tried = out.before;
+    if (const char* no = forge::Exchange(tried.have, pay, get)) return refuse(no);
+    if (!Pay(pay)) return refuse("the purse refused the payment");
+    if (!Give(get)) {
+        const bool back = Give(pay);
+        out.after = PurseNow();
+        Log("gear: a trade: %s taken, %s NOT given (%s refused): the payment %s", forge::CostText(pay).c_str(),
+            forge::CostText(get).c_str(), BankName(), back ? "is back" : "could NOT be put back");
+        return refuse(back ? "the purse refused it" : "the purse failed: check what you carry");
+    }
+    out.after = PurseNow();
+    out.ok = true;
+    g_dirty = true;
+    return out;
+}
+
 float WornPlunder() {
     if (!g_on.load(std::memory_order_relaxed)) return 0.0f;
     std::lock_guard lock(g_mutex);

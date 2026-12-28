@@ -2,14 +2,18 @@
 // InGameMenuTalk.h; docs/DIALOGUE.md): the words' limits and tone, the graph walked at random until
 // every node and every line has been met, no dead end, nothing offered that cannot be paid for, a raid
 // or a loss in the middle of a talk (with a payment out or not), the prices, the memory, the page.
+// And in play (DialoguePlay.h), with a small game of its own: dialogue.txt, who stands where and is looked
+// at, the facts from the book, a request handed over and paid once, a load, a raid or a loss in the middle.
 //
 //   build\bin\dialogue_selftest.exe
 //   build\bin\dialogue_selftest.exe --talk [n]    prints n made-up talks, to read the words
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <iterator>
 #include <map>
 #include <set>
@@ -17,11 +21,14 @@
 #include <utility>
 #include <vector>
 
+#include "core/ShippedDefaults.h"
 #include "game/Dialogue.h"
+#include "game/DialoguePlay.h"
 #include "game/InGameMenuPanel.h"
 #include "game/InGameMenuTalk.h"
 #include "game/MenuArt.h"
 #include "game/Morale.h"
+#include "game/Mushin.h"
 
 using namespace tsv::dialogue;
 namespace ec = tsv::economy;
@@ -953,8 +960,8 @@ void Numbers() {
     r.seq = 1;
     r.get[Material::Supplies] = 34;
     Check("log: a request", AskLine(h, "Collect", r) == "dialogue: headman of Azamo: \"Collect\" asked (#1 Collect): gives 34 Supplies");
-    Check("log: its result", ResultLine(h, r, Ok(r.get)) == "dialogue: headman of Azamo: #1 Collect -> 34 Supplies");
-    Check("log: refused", ResultLine(h, r, No("defend it first")) == "dialogue: headman of Azamo: #1 Collect -> REFUSED: defend it first");
+    Check("log: its result", ResultLine(h, "Collect", r, Ok(r.get)) == "dialogue: headman of Azamo: \"Collect\" -> 34 Supplies (#1)");
+    Check("log: refused", ResultLine(h, "Collect", r, No("defend it first")) == "dialogue: headman of Azamo: \"Collect\" -> REFUSED: defend it first (#1)");
 }
 
 void Menu() {
@@ -999,6 +1006,505 @@ void Menu() {
     m.Update(in);
     in.b = true;
     Check("menu: other pages as before", m.Update(in).action == ig::Action::None && m.page() == ig::Page::Main);
+}
+
+// --- In play (DialoguePlay.h) ----------------------------------------------------------------------------------------------
+
+namespace tt = tsv::territory;
+namespace vl = tsv::villages;
+
+constexpr uint64_t kAzamo = 0xA1, kCamp = 0xC1, kFar = 0xC2, kKomatsu = 0xA2;
+
+tt::Place PlaceAt(uint64_t id, const char* name, tt::Kind kind, float x, float y, tt::State state) {
+    tt::Place p;
+    p.id = id;
+    p.name = name;
+    p.kind = kind;
+    p.x = x;
+    p.y = y;
+    p.z = 100.0f;
+    p.state = state;
+    p.placed = true;
+    return p;
+}
+
+// A game small enough to run here: the book, a purse, the Food and the people, and the game's thread's half of a
+// request (DialogueGame.cpp CarryOut), by the same rules and in the same order.
+struct SmallGame {
+    tt::Book book;
+    World w;
+    vl::Table table;
+    tsv::morale::Ledger folk;
+    Session session;
+    Stand stand;
+    uint32_t load = 1;
+    uint64_t tick = 100000;
+    bool page = true;
+    int paid = 0;  // payments made
+
+    explicit SmallGame(Role role = Role::Headman, int restore = 0, uint64_t stockMs = ec::kHourMs) {
+        tt::Place p = PlaceAt(kAzamo, "village Azamo 0x00000000000000A1", tt::Kind::Village, 1000.0f, 2000.0f, tt::State::Freed);
+        p.restore = restore;
+        p.stockMs = stockMs;
+        book.Know(p);
+        book.Know(PlaceAt(kCamp, "camp Farmstead 0x00000000000000C1", tt::Kind::Camp, 1000.0f, 92600.0f, tt::State::Occupied));
+        book.Know(PlaceAt(kFar, "camp Roadblock 0x00000000000000C2", tt::Kind::Camp, 1000.0f, 902600.0f, tt::State::Occupied));
+        w.table = &table;
+        w.economyOn = w.purseKnown = w.folkKnown = w.smith = w.marksKnown = true;
+        w.threatM = 1500.0f;
+        folk.food = 25;
+        folk.Of(kAzamo).larderMs = 0;
+        stand = DefaultStand(Azamo(), role, {});
+    }
+    tt::Place Azamo() const {
+        tt::Place p;
+        book.Get(kAzamo, &p);
+        return p;
+    }
+    Facts Now() {
+        w.places = book.Snapshot();
+        w.folk = folk.Of(kAzamo);
+        w.food = folk.food;
+        w.clockMs = session.clockMs();
+        return FactsOf(stand, w);
+    }
+    bool Begin() { return session.Begin(Now(), stand, load, tick); }
+    // One image of the game's thread. The request it carried out, if any, is in `*did`.
+    End Image(float distM = 2.0f, bool fight = false, bool play = true, Result* did = nullptr) {
+        tick += 25;
+        session.Clock(tick, play);
+        Request r;
+        if (play && session.Take(load, &r)) {
+            const Result res = CarryOut(r, distM);
+            if (did) *did = res;
+            session.Update(Now(), tick);
+            session.Settle(r, res);
+        } else {
+            session.Update(Now(), tick);
+        }
+        Session::Now n;
+        n.tick = tick;
+        n.page = page;
+        n.load = load;
+        n.play = play;
+        n.fight = fight;
+        n.distM = distM;
+        n.leaveM = LeaveM(stand, Switch{});
+        return session.Watch(n);
+    }
+    Result CarryOut(const Request& r, float distM) {
+        Result res;
+        res.why = RefusedNow(r, Now(), distM, LeaveM(stand, Switch{}));
+        if (!res.why.empty()) return res;
+        if (r.ask == Ask::Collect) {
+            const ec::VillagePlan plan = Now().plan;
+            ec::Payout out;
+            book.TakeStock(r.village, [&](const tt::Place& p, uint64_t* stock) { out = ec::Collect(stock, tt::PhaseOf(p), plan, 0.0f, 0.0f); });
+            res.ok = out.Paid();
+            if (out.refused) res.why = out.refused;
+            tsv::forge::GiveTo(w.purse.have, out.items);
+            folk.Give(out.food);
+            res.got = out.items;
+            res.food = out.food;
+        } else if (r.ask == Ask::Trade) {
+            const char* no = tsv::forge::Exchange(w.purse.have, r.pay, r.get);
+            res.ok = no == nullptr;
+            if (no) res.why = no;
+        } else if (r.ask == Ask::Feed) {
+            ec::Lot lot;
+            lot.phase = tt::PhaseOf(Azamo());
+            lot.plan = Now().plan;
+            res.food = tsv::morale::Feed(&folk, r.village, lot.Seen());
+            res.ok = res.food > 0;
+        } else {
+            res.ok = true;
+        }
+        if (res.ok) ++paid;
+        return res;
+    }
+    int Supplies() const { return w.purse.have[static_cast<int>(Material::Supplies)]; }
+};
+
+void PlaySwitch() {
+    const Switch none = ParseSwitch("", false), empty = ParseSwitch("", true);
+    Check("switch: nothing without the file", !none.on);
+    Check("switch: on with it", empty.on && empty.news && empty.bad == 0 && empty.stop > 0.0f);
+    const Switch s = ParseSwitch("# off\non reach 2.5 centre 12\nFACING 60 no_news # off\nstop 0.02\n", true);
+    Check("switch: its words", s.on && s.reachM == 2.5f && s.centreM == 12.0f && s.facingDeg == 60.0f && !s.news && s.stop == 0.02f && s.bad == 0);
+    Check("switch: held to their range", ParseSwitch("reach 900 stop 0", true).reachM == 10.0f && ParseSwitch("stop 0", true).stop == 0.001f);
+    const Switch bad = ParseSwitch("reach off\nstop", true);
+    Check("switch: a number missing: the default, and the word after it still counts", bad.reachM == 3.0f && !bad.on && bad.bad == 2);
+    Check("switch: unknown words are counted", ParseSwitch("tea on", true).bad == 1);
+    Check("switch: the near stop is one the pause keeps", tsv::mushin::MenuPauseScale(empty.stop) == empty.stop);
+    const char* shipped = nullptr;
+    for (const auto& d : tsv::shipped::All()) {
+        if (std::wcscmp(d.file, L"dialogue.txt") == 0) shipped = d.text;
+    }
+    Check("switch: shipped on", shipped && ParseSwitch(shipped, true).on && ParseSwitch(shipped, true).bad == 0);
+}
+
+void Stands() {
+    SmallGame g;
+    const tt::Place v = g.Azamo();
+    const std::vector<Stand> plain = StandsOf(v, g.table, {});
+    Check("stands: everyone has a place with nothing in villages.txt", plain.size() == 4 && plain[0].role == Role::Headman &&
+                                                                           plain[0].from == From::Centre && plain[0].at[0] == v.x && plain[0].at[1] == v.y);
+    bool apart = true;
+    for (size_t i = 0; i < plain.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) apart = apart && FlatM(plain[i].at, plain[j].at) >= 5.0f;
+    }
+    Check("stands: a few steps apart, so a look tells them apart", apart);
+    // The game's own smith, tailor and merchant, this village's only.
+    const std::vector<GameVendor> game = {{kTailor, {1500, 2000, 100}}, {kSwordsmith, {4000, 2000, 100}}, {kSwordsmith, {3000, 2000, 100}},
+                                          {kGeneralStore, {1000, 90000, 100}}};
+    const std::vector<Stand> own = StandsOf(v, g.table, game);
+    Check("stands: the smith at the nearest swordsmith", own[2].role == Role::Smith && own[2].from == From::Game && own[2].at[0] == 3000);
+    Check("stands: a merchant 880 m off is another village's", own[3].role == Role::Trader && own[3].from == From::Centre);
+    Check("stands: a tailor will do", StandsOf(v, g.table, {game[0]})[2].at[0] == 1500);
+    // villages.txt first.
+    const std::string id = vl::IdText(kAzamo);
+    vl::Table t = vl::Parse("vendor " + id + " smith x=9 y=8 z=7 on\nvendor " + id + " smith x=19 y=8 z=7\nvendor " + id +
+                            " smith x=29 y=8 z=7 tag=east\nvendor " + id + " trader off\nvendor " + id + " recruiter\nvendor " + id + " recruiter look=b\n");
+    const std::vector<Stand> filed = StandsOf(v, t, game);
+    Check("stands: its lines, each one person", filed.size() == 5 && filed[0].role == Role::Headman && filed[1].role == Role::Recruiter &&
+                                                    filed[1].from == From::Centre && filed[2].from == From::File && filed[2].at[0] == 9 && filed[2].tag.empty() &&
+                                                    filed[3].tag == "2" && filed[4].tag == "east");
+    Check("stands: three smiths are three people", filed[2].Key() != filed[3].Key() && filed[3].Key() != filed[4].Key());
+    t = vl::Parse("vendor " + id + " smith x=9 y=8 z=7 off\nvendor " + id + " smith x=19 y=8 z=7\n");
+    Check("stands: one turned off, the other is who they were", StandsOf(v, t, {})[2].Key() == filed[3].Key());
+    t = vl::Parse(id + " Azamo rice headman,smith on\n");
+    Check("stands: the roles its line names", StandsOf(v, t, {}).size() == 2);
+    t = vl::Parse(id + " Azamo rice none on\n");
+    Check("stands: none", StandsOf(v, t, {}).empty());
+    // Which village it is.
+    std::vector<tt::Place> places = g.book.Snapshot();
+    const float near1[3] = {1000, 20000, 0}, off[3] = {1000, 40000, 0}, spot[3] = {60000, 2000, 0};
+    Check("here: within 250 m", VillageHere(places, g.table, near1) && VillageHere(places, g.table, near1)->id == kAzamo && !VillageHere(places, g.table, off));
+    t = vl::Parse("vendor " + id + " trader x=60000 y=2100 z=0 on\n");
+    Check("here: at a spot set far out", VillageHere(places, t, spot) && !VillageHere(places, g.table, spot));
+}
+
+void Reach() {
+    SmallGame g(Role::Headman, 2);
+    const tt::Place v = g.Azamo();
+    const std::vector<Stand> stands = StandsOf(v, g.table, {});
+    const Switch w;
+    Look l;
+    l.known = true;
+    const auto at = [&](float x, float y, float yawDeg) {
+        l.at[0] = v.x + x * 100.0f;
+        l.at[1] = v.y + y * 100.0f;
+        l.at[2] = v.z;
+        l.yaw = yawDeg / 57.29578f;
+        return PickStand(stands, v, l, w);
+    };
+    Pick p = at(-5, 0, 0);
+    Check("reach: before the headman, looking at them", p.index == 0 && std::fabs(p.m - 5.0f) < 0.01f && p.offDeg < 1.0f);
+    p = at(-5, 0, 180);
+    Check("reach: the back turned: nobody, and the log knows why", p.index < 0 && p.unseen >= 0);
+    Check("reach: too far", at(-9, 0, 0).index < 0 && at(-9, 0, 0).unseen < 0);
+    Check("reach: on the very spot the look says nothing", at(-1, 0, 180).index == 0);
+    p = at(2, 0, 0);
+    Check("reach: the recruiter by looking the other way", p.index >= 0 && stands[static_cast<size_t>(p.index)].role == Role::Recruiter);
+    Check("reach: the smith is not there before the village thrives", at(-9, 0, 0).index < 0);
+    at(-5, 0, 180);
+    l.known = false;
+    Check("reach: no heading read: whoever is in reach", PickStand(stands, v, l, w).index == 0);
+    // At the edge the prompt stays with who had it.
+    l.known = true;
+    at(-8.4f, 0, 0);
+    Check("reach: the edge does not flicker", PickStand(stands, v, l, w).index < 0 && PickStand(stands, v, l, w, stands[0].Key()).index == 0);
+    // A placed spot is an exact one: 3 m, on the same floor.
+    const std::vector<Stand> placed = StandsOf(v, vl::Parse("vendor " + vl::IdText(kAzamo) + " headman x=1000 y=2000 z=100\n"), {});
+    at(-5, 0, 0);
+    Check("reach: a placed spot is spoken to from 3 m", PickStand(placed, v, l, w).index < 0);
+    at(-2.5f, 0, 0);
+    Check("reach: ... and there", PickStand(placed, v, l, w).index == 0);
+    l.at[2] += 400.0f;
+    Check("reach: not from the floor above", PickStand(placed, v, l, w).index < 0);
+    // Who is there goes by the phase, a raid's by the phase behind it.
+    tt::Place r = v;
+    r.state = tt::State::Raided;
+    at(-5, 0, 0);
+    Check("reach: in a raid they still answer", PickStand(stands, r, l, w).index == 0 && There(Role::Recruiter, r) && !There(Role::Smith, r));
+    r.state = tt::State::Lost;
+    Check("reach: nobody in a lost village", PickStand(stands, r, l, w).index < 0);
+    // The banner that says where the headman is.
+    Way way;
+    Check("way: on coming near, once", way.Due(1, 60, 8, 0) && !way.Due(1, 50, 8, 1000) && way.Due(2, 60, 8, 1000));
+    Check("way: not from far, not when already there", !way.Due(3, 200, 8, 0) && !way.Due(4, 5, 8, 0));
+    Check("way: again after a while", !way.Due(1, 60, 8, kWayAgainMs - 1) && way.Due(1, 60, 8, kWayAgainMs));
+    Check("way: its words", WayText("Azamo", 41.0f, "north") == "Azamo: the headman is 40 m north. Walk up to talk");
+    Check("prompt: its words", PromptText(Role::Headman, false) == "Headman: right trigger to talk" &&
+                                   PromptText(Role::Trader, true) == "Trader: put your blade away to talk");
+}
+
+void PlayFacts() {
+    SmallGame g(Role::Headman, 2);
+    Facts f = g.Now();
+    Check("facts: the village", f.name == "Azamo" && f.phase == Phase::Restored && f.village == kAzamo && f.role == Role::Headman);
+    Check("facts: its stock is what Collect would pay", f.waiting[Material::Supplies] == 36 || f.waiting[Material::Supplies] == 30);
+    Check("facts: the one held place that raids from here", f.heldNear == 1 && f.nearId == kCamp && f.nearName == "Farmstead" && f.nearDir == "north" &&
+                                                                f.nearM == 906);
+    Check("facts: nobody guesses", f.raids == -1 && f.daysFree == -1 && f.night == -1 && !f.trialOpen);
+    Check("facts: no Mark for a place on no tale", !f.nearMarkable);
+    g.w.marks = {{kCamp, 77, false}};
+    Check("facts: Mark once there is one", g.Now().nearMarkable && !g.Now().nearMarked);
+    g.w.marks[0].picked = true;
+    Check("facts: marked already", g.Now().nearMarked);
+    g.w.threatM = -1.0f;
+    Check("facts: raids off: no news of them", g.Now().heldNear == -1);
+    g.w.threatM = 1500.0f;
+    Check("facts: hiring waits for the followers", g.Now().party == -1);
+    g.w.gameName = "Azamo Bay";
+    Check("facts: the game's own name", g.Now().name == "Azamo Bay");
+    g.table = vl::Parse(vl::IdText(kAzamo) + " Fishers kamiagata silk off\n");
+    f = g.Now();
+    Check("facts: villages.txt's word on it", f.name == "Fishers" && f.region == Region::Kamiagata && !f.plan.on && f.waiting.Empty());
+    g.table = vl::Table{};
+    // What a build or a setting cannot do is not offered.
+    g.w.purseKnown = false;
+    f = g.Now();
+    Check("facts: no gear, nothing to pay from", !(f.can & AskBit(Ask::Collect)) && !(f.can & AskBit(Ask::Trade)) && (f.can & AskBit(Ask::Hire)));
+    g.w.purseKnown = true;
+    g.w.economyOn = false;
+    f = g.Now();
+    Check("facts: no economy, no stock", !(f.can & AskBit(Ask::Collect)) && !(f.can & AskBit(Ask::Feed)) && !f.plan.on);
+    g.w.economyOn = true;
+    g.stand.village = 0x99;
+    Check("facts: a village the book does not have", GateOf(g.Now()) == Gate::Lost && !g.Begin());
+    // How they work shows in the numbers, as in the stock itself.
+    SmallGame glad(Role::Headman, 2);
+    const int usual = glad.Now().perHour[Material::Supplies];
+    glad.folk.Of(kAzamo).moraleMs = 90ll * static_cast<int64_t>(ec::kHourMs);
+    Check("facts: glad people make more, and the page says so", glad.Now().perHour[Material::Supplies] > usual);
+}
+
+void Desk() {
+    // The whole of it: walk up, collect, and the next thing is bought with it.
+    SmallGame g(Role::Headman, 2);
+    Check("desk: begins", g.Begin() && g.session.on() && !g.Begin());
+    const int had = g.Supplies(), waiting = g.Now().waiting[Material::Supplies];
+    std::string said;
+    Check("desk: collect pressed", g.session.Press("collect", g.tick, &said) && said.find("dialogue: headman of Azamo: \"Collect\" asked (#1 Collect): gives ") == 0);
+    // Two presses in one frame, the same answer or another: one request.
+    Check("desk: a second press in the same frame does nothing", !g.session.Press("collect", g.tick) && !g.session.Press("news", g.tick) && !g.session.Press("feed", g.tick));
+    Result did;
+    Check("desk: the next image pays", g.Image(2.0f, false, true, &did) == End::None && did.ok && g.paid == 1 && g.Supplies() == had + waiting);
+    Check("desk: and says so on the page", g.session.view().node == Node::Paid && g.session.view().got[Material::Supplies] == waiting);
+    for (int i = 0; i < 5; ++i) g.Image();
+    Request r;
+    Check("desk: once, however many images follow", g.paid == 1 && g.Azamo().stockMs == 0 && !g.session.Take(g.load, &r));
+    Check("desk: nothing is waiting now", g.session.Press("back", g.tick) && Find(g.session.view(), "collect") && !Find(g.session.view(), "collect")->enabled &&
+                                              !g.session.Press("collect", g.tick));
+    Check("desk: Food given", g.session.Press("feed", g.tick) && g.Image(2.0f, false, true, &did) == End::None && did.ok && did.food == 10 &&
+                                  g.session.view().node == Node::Fed && g.session.facts().food == g.folk.food);
+    // The page goes: a moment's grace, then it is over, with a farewell.
+    g.page = false;
+    Check("desk: a slow frame does not end it", g.Image() == End::None);
+    End e = End::None;
+    for (int i = 0; i < 60 && e == End::None; ++i) e = g.Image();
+    Check("desk: left", e == End::Left && !g.session.Stop(e).empty() && !g.session.on());
+    Check("desk: nothing is pressed after it", !g.session.Press("news", g.tick) && g.Image() == End::None);
+    // Pressed, and the page closed at once: it was asked for, so it is paid (the game side tells it by a banner).
+    SmallGame quick(Role::Headman, 2);
+    quick.Begin();
+    quick.Image();
+    quick.session.Press("collect", quick.tick);
+    quick.page = false;
+    quick.Image();
+    Check("desk: a press just before leaving is carried out", quick.paid == 1);
+    // The page never came up.
+    SmallGame shut;
+    shut.page = false;
+    shut.Begin();
+    e = End::None;
+    for (int i = 0; i < 400 && e == End::None; ++i) e = shut.Image();
+    Check("desk: a page that never opens", e == End::NeverShown && shut.session.Stop(e).empty());
+}
+
+void Shortage() {
+    // Not enough of a good: greyed; and when it went between the press and the payment, nothing changes hands.
+    SmallGame g(Role::Trader, 3);
+    g.table = vl::Parse(vl::IdText(kAzamo) + " Azamo rice\n");  // (a forge village would not sell its own Steel)
+    g.w.purse.have[static_cast<int>(Material::Supplies)] = 20;
+    g.Begin();
+    g.Image();
+    g.session.Press("buy", g.tick);
+    const Answer* steel = Find(g.session.view(), "buy:Steel");
+    Check("short: Steel for 20 can be had with 20", steel && steel->enabled);
+    Check("short: pressed", g.session.Press("buy:Steel", g.tick));
+    g.w.purse.have[static_cast<int>(Material::Supplies)] = 19;  // spent elsewhere meanwhile
+    Result did;
+    g.Image(2.0f, false, true, &did);
+    Check("short: refused at the payment", !did.ok && did.why == "1 Supplies short" && g.paid == 0 && g.Supplies() == 19 &&
+                                               g.w.purse.have[static_cast<int>(Material::Steel)] == 0);
+    Check("short: and the page says so", g.session.view().node == Node::Failed && g.session.view().note == "1 Supplies short");
+    g.session.Press("back", g.tick);
+    g.session.Press("buy", g.tick);
+    steel = Find(g.session.view(), "buy:Steel");
+    Check("short: greyed now", steel && !steel->enabled && !g.session.Press("buy:Steel", g.tick));
+    // The exchange itself, both or neither.
+    int stock[tsv::gear::kMaterials] = {};
+    Cost pay, get;
+    pay[Material::Supplies] = 20;
+    pay[Material::Bamboo] = 1;
+    get[Material::Steel] = 2;
+    stock[static_cast<int>(Material::Supplies)] = 50;
+    Check("exchange: one of two missing: neither taken", tsv::forge::Exchange(stock, pay, get) && stock[static_cast<int>(Material::Supplies)] == 50 &&
+                                                             stock[static_cast<int>(Material::Steel)] == 0);
+    stock[static_cast<int>(Material::Bamboo)] = 1;
+    stock[static_cast<int>(Material::Steel)] = tsv::gear::kMostStock - 1;
+    Check("exchange: no room: nothing is paid for goods that would be lost", tsv::forge::Exchange(stock, pay, get) && stock[static_cast<int>(Material::Bamboo)] == 1);
+    stock[static_cast<int>(Material::Steel)] = 0;
+    Check("exchange: done", !tsv::forge::Exchange(stock, pay, get) && stock[static_cast<int>(Material::Supplies)] == 30 &&
+                                stock[static_cast<int>(Material::Bamboo)] == 0 && stock[static_cast<int>(Material::Steel)] == 2);
+}
+
+void WarInPlay() {
+    // A raid between the press and the payment.
+    SmallGame g(Role::Headman, 2);
+    g.Begin();
+    g.Image();
+    g.session.Press("collect", g.tick);
+    g.book.Move(kAzamo, tt::State::Raided, "raid warned", 0);
+    Result did;
+    End e = g.Image(2.0f, false, true, &did);
+    Check("raid in mid-talk: nothing is paid", !did.ok && did.why == "defend the village first" && g.paid == 0 && g.Azamo().stockMs == ec::kHourMs);
+    Check("raid in mid-talk: it has the page", e == End::None && g.session.view().node == Node::Raid && !g.session.Press("back", g.tick));
+    for (int i = 0; i < 1000 && e == End::None; ++i) e = g.Image();
+    Check("raid in mid-talk: the page goes by itself, the raid does not wait", e == End::War && g.session.Stop(e).empty());
+    Check("raid: walked up to in the middle of one", g.Begin() && g.session.view().node == Node::Raid);
+    g.session.Stop(End::Left);
+    // Beaten off while they talk: the talk goes on.
+    SmallGame b(Role::Headman, 2);
+    b.Begin();
+    b.book.Move(kAzamo, tt::State::Raided, "raid warned", 0);
+    b.Image();
+    b.book.Move(kAzamo, tt::State::Freed, "raid beaten", 0);
+    e = End::None;
+    for (int i = 0; i < 1000 && e == End::None; ++i) e = b.Image();
+    Check("raid beaten: the talk goes on", e == End::None && b.session.view().node == Node::Root);
+    // The village lost with the page open and a payment out.
+    b.session.Press("collect", b.tick);
+    b.book.Move(kAzamo, tt::State::Raided, "raid warned", 0);
+    b.book.Move(kAzamo, tt::State::Lost, "raid lost", 0);
+    e = b.Image(2.0f, false, true, &did);
+    Check("lost under the page: nothing is paid", !did.ok && did.why == "the Mongols hold it" && b.paid == 0 && b.session.view().node == Node::Lost);
+    for (int i = 0; i < 1000 && e == End::None; ++i) e = b.Image();
+    Check("lost under the page: over", e == End::War);
+    b.session.Stop(e);
+    Check("lost: nobody to talk to", !b.Begin());
+    // A fight, a walk away, a cutscene.
+    SmallGame f(Role::Headman, 2);
+    f.Begin();
+    f.Image();
+    Check("ends: a fight", f.Image(2.0f, true) == End::Fight);
+    Check("ends: away from them", f.Image(30.0f) == End::Walked && f.Image(11.0f) == End::None);
+    Check("ends: a cutscene", f.Image(2.0f, false, false) == End::Cutscene);
+    f.session.Press("collect", f.tick);
+    f.Image(30.0f, false, true, &did);
+    Check("ends: nothing is paid from afar", !did.ok && f.paid == 0);
+}
+
+void LoadInMidTalk() {
+    SmallGame g(Role::Headman, 2);
+    g.Begin();
+    g.Image();
+    const std::string saved = g.session.Save();  // the game writes the slot in mid-talk
+    g.session.Press("collect", g.tick);
+    // The game is loaded before the next image: its book, and no memory beside it.
+    Check("load: a memory of its own", g.session.Load(nullptr) && !g.session.on());
+    const std::string clean = g.session.Save();
+    g.load = 2;
+    Request r;
+    Check("load: what was asked is not paid in the other game", !g.session.Take(2, &r) && !g.session.Take(1, &r) && g.Image() == End::None && g.paid == 0);
+    g.session.Update(g.Now(), g.tick);
+    g.session.Settle(r, Ok());
+    Check("load: nothing of the old talk gets into the new memory", g.session.memory().people.empty() && g.session.memory().talks == 0);
+    // (The image above ran the clock: that is this game's own time.)
+    Check("load: a new memory is an empty one", clean.find("talk 1 0 0\n") == 0);
+    // The book not ready yet, or another load's, with the talk still up: over, and the request stays unpaid.
+    SmallGame h(Role::Headman, 2);
+    h.Begin();
+    h.session.Press("collect", h.tick);
+    h.load = 0;
+    Check("load: the book is not in", h.Image() == End::Load && h.paid == 0 && h.session.Stop(End::Load).empty());
+    h.load = 1;
+    h.Begin();
+    h.session.Press("collect", h.tick);
+    h.load = 2;
+    Check("load: another load's book", h.Image() == End::Load && h.paid == 0);
+    // Both ways: back to the save made in mid-talk, on to a newer one, and back again.
+    Session s;
+    Check("load: read back", s.Load(&saved) && s.Save() == saved && s.memory().talks == 1);
+    SmallGame n(Role::Headman, 2);
+    for (int i = 0; i < 3; ++i) {
+        n.Begin();
+        n.Image();
+        n.session.Stop(End::Left);
+    }
+    const std::string newer = n.session.Save();
+    Check("load: the newer save", s.Load(&newer) && s.memory().talks == 3 && s.clockMs() == n.session.clockMs());
+    Check("load: and the older one again", s.Load(&saved) && s.memory().talks == 1 && s.memory().people[0].visits == 1);
+    const std::string junk = "territory 3\n";
+    Check("load: a file that is none", !s.Load(&junk) && s.memory().talks == 0);
+    // The clock is play time only, and goes on from the save.
+    Session c;
+    c.Clock(1000, true);
+    c.Clock(1100, true);
+    c.Clock(1200, false);
+    c.Clock(90000, true);
+    c.Clock(90100, true);
+    Check("clock: play only", c.clockMs() == 200);
+    const std::string at = c.Save();
+    Session d;
+    d.Load(&at);
+    d.Clock(5, true);
+    d.Clock(55, true);
+    Check("clock: goes on from the save", d.clockMs() == 250);
+}
+
+void Silence() {
+    // The game's thread stands still: the request is taken back by the page, and cannot be paid afterwards.
+    SmallGame g(Role::Headman, 2);
+    g.Begin();
+    g.Image();
+    g.session.Press("collect", g.tick);
+    Check("silence: not yet", !g.session.GiveUp(g.tick + kAnswerMs - 1));
+    Check("silence: taken back", g.session.GiveUp(g.tick + kAnswerMs) && g.session.view().node == Node::Failed && !g.session.view().note.empty());
+    Request r;
+    Check("silence: and not paid when the game wakes", !g.session.Take(g.load, &r) && g.Image() == End::None && g.paid == 0 && g.Azamo().stockMs == ec::kHourMs);
+    // An answer that comes back when its talk is over and the next one has asked its own first thing.
+    SmallGame h(Role::Headman, 2);
+    h.w.marks = {{kCamp, 77, false}};
+    h.Begin();
+    h.Image();
+    h.session.Press("collect", h.tick);
+    Request late;
+    Check("late: taken", h.session.Take(h.load, &late) && late.seq == 1);
+    h.session.Stop(End::Left);
+    h.Begin();
+    h.session.Press("collect", h.tick);
+    Check("late: another talk's answer is not this one's", !h.session.Settle(late, Ok()) && h.session.view().waiting);
+    Result did;
+    h.Image(2.0f, false, true, &did);
+    Check("late: which gets its own", did.ok && h.paid == 1 && h.session.view().node == Node::Paid);
+    // The smith: the talk ends as the gear's page opens.
+    SmallGame s(Role::Smith, 3);
+    s.Begin();
+    s.Image();
+    s.session.Press("forge", s.tick);
+    Check("smith: over once the forge is open", s.Image() == End::HandedOver);
+    // The recruiter: greyed, and it says why.
+    SmallGame w(Role::Recruiter, 2);
+    w.Begin();
+    const Answer* hire = Find(w.session.view(), "hire");
+    Check("recruiter: Hire waits for the followers", hire && !hire->enabled && hire->why == "nobody to send yet");
+    w.w.party = 0;
+    w.Image();
+    hire = Find(w.session.view(), "hire");
+    Check("recruiter: and is lit once they are there", hire && hire->enabled && hire->request.food > 0);
 }
 
 // --- Something to read ---------------------------------------------------------------------------------------------------------------
@@ -1055,6 +1561,15 @@ int main(int argc, char** argv) {
     MemoryFile();
     Numbers();
     Menu();
+    PlaySwitch();
+    Stands();
+    Reach();
+    PlayFacts();
+    Desk();
+    Shortage();
+    WarInPlay();
+    LoadInMidTalk();
+    Silence();
     std::printf("dialogue_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

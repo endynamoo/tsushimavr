@@ -804,8 +804,77 @@ void TestFall() {
     Check("fall: described whole", std::strstr(text, "(bamboo_gone)") != nullptr);
 }
 
+// Someone to talk to: the prompt, and whose the right trigger is.
+void TestTalkGate() {
+    using namespace tsv::walkup;
+    TalkGate g;
+    TalkIn in;
+    TalkOut o = g.Update(in);
+    Check("talk: nobody there", !o.show && !o.take && !o.begin && !o.came);
+    in.trigger = 1.0f;
+    Check("talk: the trigger is the game's then", !g.Update(in).take);
+    in.who = 7;
+    o = g.Update(in);
+    Check("talk: a trigger held on the way there is not ours", o.show && o.came && !o.take && !o.begin);
+    in.trigger = 0.0f;
+    o = g.Update(in);
+    Check("talk: let go: only the prompt", o.show && !o.came && !o.take);
+    in.trigger = 0.2f;
+    o = g.Update(in);
+    Check("talk: a light squeeze is ours already, and asks nothing", o.take && !o.begin);
+    in.trigger = 0.7f;
+    Check("talk: squeezed: asked", g.Update(in).begin);
+    in.trigger = 0.9f;
+    Check("talk: once a squeeze", !g.Update(in).begin && g.keeping());
+    in.blocked = true;  // the page opened
+    o = g.Update(in);
+    Check("talk: kept from the game until it is let go", o.take && !o.show && !o.begin);
+    in.blocked = false;
+    in.who = 0;
+    Check("talk: also with nobody there any more", g.Update(in).take);
+    in.trigger = 0.05f;
+    Check("talk: let go", !g.Update(in).take && !g.keeping());
+    // What goes before a talk.
+    const auto begins = [&](TalkIn t) {
+        TalkGate x;
+        t.who = 7;
+        t.trigger = 0.0f;
+        x.Update(t);
+        t.trigger = 1.0f;
+        const TalkOut r = x.Update(t);
+        return r.begin || r.take;
+    };
+    TalkIn t;
+    Check("talk: from rest in one frame", begins(t));
+    t.theirs = true;
+    Check("talk: loot, a door or the horse first", !begins(t));
+    t = TalkIn{};
+    t.busy = true;
+    Check("talk: not with the bow or in the saddle", !begins(t));
+    t = TalkIn{};
+    t.fight = true;
+    Check("talk: not in a fight", !begins(t));
+    t = TalkIn{};
+    t.blocked = true;
+    Check("talk: not in a menu", !begins(t));
+    t = TalkIn{};
+    t.blade = true;
+    TalkGate b;
+    TalkIn blade = t;
+    blade.who = 7;
+    Check("talk: with a blade out the prompt says so, the trigger stays the game's", !begins(t) && b.Update(blade).sheathe);
+    // Two people side by side.
+    TalkGate two;
+    TalkIn a;
+    a.who = 1;
+    two.Update(a);
+    a.who = 2;
+    Check("talk: someone else: a new tick", two.Update(a).came && !two.Update(a).came);
+}
+
 int main() {
     TestFall();
+    TestTalkGate();
     TestOneCut();
     TestBtnks();
     TestNatives();
