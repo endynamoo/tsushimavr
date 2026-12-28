@@ -10959,7 +10959,16 @@ bool CreateSwapchain() {
     const bool fourBytes = g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
                            g_swapchainFormat == DXGI_FORMAT_R8G8B8A8_UNORM ||
                            g_swapchainFormat == DXGI_FORMAT_B8G8R8A8_UNORM;
-    for (int eye = 0; eye < 2 && fourBytes; ++eye) {
+    // The browser preview (docs/XR-PIPELINE.md) is a developer's tool: both whole eye images copied
+    // to the CPU every 45 headset frames, 62 MB at 2688 x 2880, on the queue the headset draws on.
+    // Every player paid for it until 2026-12-28; now only with xr_preview.txt (read here). The
+    // letterbox test on the same copy has never been true (WritePreviewBmp: at most a quarter of a
+    // row's pixels are counted and three quarters asked for; no log has its line), so nothing in
+    // play is lost with it.
+    const bool preview = fourBytes && switches::SwitchOn(g_exeDir, L"xr_preview.txt");
+    Log("xr: the browser preview: %s", preview ? "ON (xr_preview.txt): both eyes read back every 45 drawn frames"
+                                               : "off (no xr_preview.txt): nothing of the eyes is read back");
+    for (int eye = 0; eye < 2 && preview; ++eye) {
         if (FAILED(g_device->CreateCommittedResource(
                 &readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_readback[eye])))) {

@@ -106,7 +106,7 @@ $names = @(
     # the process ends at ExitProcess (platform/ExitGuard.h)
     'no_fast_exit.txt',
     # the headset on the game's queue, not its own (xr/HeadTracking.cpp HeadsetQueue)
-    'xr_game_queue.txt', 'eye_redraw.txt',
+    'xr_game_queue.txt', 'eye_redraw.txt', 'xr_preview.txt',
     # settings (docs/LAUNCHER-SETTINGS.md), and the launcher's own
     'flat_mode.txt', 'xr_runtime.txt',
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',

@@ -80,7 +80,8 @@ sample that same slice. This removes left/right temporal mismatch entirely.
 - `xr: swapchain 2688x2880 format=29 images=3`
 - `xr: app frame avg=13.89 ms (72.0 fps)`
 - Browser monitor is the **right eye** and refreshes from
-  `%TEMP%\tsushimavr\xr_preview.bmp` every 45 XR frames.
+  `%TEMP%\tsushimavr\xr_preview.bmp` every 45 XR frames (since 2026-12-28 only with `xr_preview.txt`:
+  [FRAME-TIME.md](FRAME-TIME.md)).
 
 The AER toe-in path is kept behind `g_stereo` (currently false) until the
 left-eye stale-frame issue is resolved. The world-space menu panel code is
