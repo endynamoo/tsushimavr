@@ -44,6 +44,9 @@ struct Slot {
     // render/HudSplit.h: the UI target before and after the UI pass, made when first needed
     ComPtr<ID3D12Resource> beforeUi;
     ComPtr<ID3D12Resource> afterUi;
+    // The clean world: `texture` is the image from before the UI pass itself, so beforeUi is not
+    // written (nor made) and the HUD reads `texture` in its place. Set with the image.
+    bool beforeIsImage = false;
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     uint64_t fenceValue = 0;  // 0 = holds no image
@@ -310,13 +313,15 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     return barrier;
 }
 
-// The hit tint guard (render/HudTint.h): hudtint::kRows rows of the slot's copies from before and
-// after the UI pass (both in COMMON, left there) into the slot's readback buffer, read a few images
-// later by ReadTints. False when they cannot be read (another format, sizes that differ).
-bool RecordTintRows(Slot& slot, ID3D12Device* device, ID3D12GraphicsCommandList* list) {
-    if (!slot.beforeUi || !slot.afterUi) return false;
+// The hit tint guard (render/HudTint.h): hudtint::kRows rows of the image from before the UI pass
+// (`beforeUi`) and of the slot's copy from after it (both in COMMON, left there) into the slot's
+// readback buffer, read a few images later by ReadTints. False when they cannot be read (another
+// format, sizes that differ).
+bool RecordTintRows(Slot& slot, ID3D12Device* device, ID3D12GraphicsCommandList* list,
+                    ID3D12Resource* beforeUi) {
+    if (!beforeUi || !slot.afterUi) return false;
     const D3D12_RESOURCE_DESC after = slot.afterUi->GetDesc();
-    const D3D12_RESOURCE_DESC before = slot.beforeUi->GetDesc();
+    const D3D12_RESOURCE_DESC before = beforeUi->GetDesc();
     bool bgra = false;
     if (!hudtint::Readable(static_cast<uint32_t>(after.Format), &bgra) || after.Width < 256 ||
         after.Height < 64 || after.Width > 16384 || before.Width != after.Width ||
@@ -348,7 +353,7 @@ bool RecordTintRows(Slot& slot, ID3D12Device* device, ID3D12GraphicsCommandList*
             return LogOnce(&logged, "the hit tint guard's readback failed", E_FAIL);
         }
     }
-    ID3D12Resource* const images[2] = {slot.beforeUi.Get(), slot.afterUi.Get()};
+    ID3D12Resource* const images[2] = {beforeUi, slot.afterUi.Get()};
     const D3D12_RESOURCE_BARRIER in[2] = {
         Transition(images[0], D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
         Transition(images[1], D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE)};
@@ -902,6 +907,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         return;
     }
 
+
     // The slot texture rests in COMMON: the XR thread's shader read promotes it
     // implicitly and it decays back once that submission completes.
     D3D12_RESOURCE_BARRIER begin[2] = {
@@ -949,14 +955,21 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         const D3D12_RESOURCE_DESC d = image->GetDesc();
         return d.Width == source.Width && d.Height == source.Height ? part : nullptr;
     };
+    // With the clean world the slot's own image IS the one from before the UI pass (copied whole
+    // above, the same size and format): the HUD reads it there, and the second copy of the same 31 MB
+    // (at 2688 x 2880) is not made for every image (2026-12-28; nor its texture in each slot).
+    const bool beforeIsImage = cleanWorld && !part;
     const bool haveBeforeUi =
         split &&
-        CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before, asidePart(split.before)) &&
+        (beforeIsImage ||
+         CopyAside(device.Get(), slot.list.Get(), slot.beforeUi, split.before, asidePart(split.before))) &&
         CopyAside(device.Get(), slot.list.Get(), slot.afterUi, split.after, asidePart(split.after));
+    slot.beforeIsImage = haveBeforeUi && beforeIsImage;
     // The hit tint guard (render/HudTint.h): rows of this pair for a later reading, and what the
     // readings so far hold, for this image's HUD.
     const bool tintGuard = hudsplit::TintGuard() && haveBeforeUi;
-    const bool tintRows = tintGuard && RecordTintRows(slot, device.Get(), slot.list.Get());
+    const bool tintRows = tintGuard && RecordTintRows(slot, device.Get(), slot.list.Get(),
+                                                      slot.beforeIsImage ? split.before : slot.beforeUi.Get());
     const bool tintKept = tintGuard && s.tint.on();
     hudsplit::NoteTint(tintKept);
     hudsplit::LogSecond(haveBeforeUi ? split : hudsplit::Pair{}, presentFrame);
@@ -1329,8 +1342,9 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
             // The UI target from before the UI pass kSlots further on, and from after it
             // 2 * kSlots further on (render/HudSplit.h), each in its own format.
             const Slot& slot = s.slots[best[eye]];
-            if (slot.frame.beforeUi && slot.beforeUi && slot.afterUi) {
-                ID3D12Resource* const split[2] = {slot.beforeUi.Get(), slot.afterUi.Get()};
+            ID3D12Resource* const beforeUi = slot.beforeIsImage ? slot.texture.Get() : slot.beforeUi.Get();
+            if (slot.frame.beforeUi && beforeUi && slot.afterUi) {
+                ID3D12Resource* const split[2] = {beforeUi, slot.afterUi.Get()};
                 for (int k = 0; k < 2; ++k) {
                     D3D12_SHADER_RESOURCE_VIEW_DESC view = srv;
                     view.Format = split[k]->GetDesc().Format;
@@ -1369,7 +1383,8 @@ ID3D12Resource* SlotUiAfter(int slot) {
     State& s = GetState();
     std::lock_guard lock(s.mutex);
     const Slot& held = s.slots[slot];
-    return held.frame.beforeUi && held.beforeUi && held.afterUi ? held.afterUi.Get() : nullptr;
+    return held.frame.beforeUi && (held.beforeIsImage || held.beforeUi) && held.afterUi ? held.afterUi.Get()
+                                                                                        : nullptr;
 }
 
 ID3D12Resource* SlotDepth(int slot) {
