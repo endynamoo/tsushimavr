@@ -1361,6 +1361,94 @@ void Shortage() {
                                 stock[static_cast<int>(Material::Bamboo)] == 0 && stock[static_cast<int>(Material::Steel)] == 2);
 }
 
+// A purse like the game's own counts: it can be full, it may not know a kind, and it may move a part of what
+// is asked before it says no.
+struct Bank {
+    tsv::forge::Purse has;
+    int most = 999;
+    int never = -1;        // a material it refuses
+    bool refusePay = false;
+    bool stuck = false;    // nothing can be taken out again
+    int gifts = 0, takes = 0;
+    bool Read(tsv::forge::Purse* out) const {
+        *out = has;
+        return true;
+    }
+    bool Give(const Cost& c) {
+        ++gifts;
+        bool all = true;
+        for (int m = 0; m < tsv::gear::kMaterials; ++m) {
+            if (c.n[m] <= 0) continue;
+            if (m == never) {
+                all = false;
+                continue;
+            }
+            const int to = has.have[m] + c.n[m];
+            all = all && to <= most;
+            has.have[m] = to < most ? to : most;
+        }
+        return all;
+    }
+    bool Take(const Cost& c) {
+        ++takes;
+        if (stuck || (refusePay && takes == 1)) return false;
+        return tsv::forge::PayFrom(has.have, c);
+    }
+};
+
+void Refusals() {
+    namespace fg = tsv::forge;
+    constexpr int kSup = static_cast<int>(Material::Supplies), kSteel = static_cast<int>(Material::Steel), kOre = static_cast<int>(Material::Ore);
+    Cost pay, get;
+    pay[Material::Supplies] = 20;
+    get[Material::Steel] = 2;
+    const auto trade = [&](Bank* b) {
+        return fg::TradeThrough(pay, get, [&](fg::Purse* p) { return b->Read(p); }, [&](const Cost& c) { return b->Give(c); },
+                                [&](const Cost& c) { return b->Take(c); });
+    };
+    const auto gift = [&](Bank* b, const Cost& c) {
+        return fg::GiveThrough(c, [&](fg::Purse* p) { return b->Read(p); }, [&](const Cost& x) { return b->Give(x); },
+                               [&](const Cost& x) { return b->Take(x); });
+    };
+    Bank b;
+    b.has.have[kSup] = 50;
+    Check("bank: a trade", !trade(&b).why && b.has.have[kSup] == 30 && b.has.have[kSteel] == 2);
+    Check("bank: too little: it is not even asked", trade(&(b = Bank{})).why && b.gifts == 0 && b.takes == 0);
+    // A kind the player never had: nothing is taken for it.
+    b = Bank{};
+    b.has.have[kSup] = 50;
+    b.never = kSteel;
+    fg::Moved m = trade(&b);
+    Check("bank: a kind never had: refused, and nothing was ever taken", m.why && m.back && b.takes == 0 && b.has.have[kSup] == 50 && b.has.have[kSteel] == 0);
+    // Full but for one: the one that went in comes out again.
+    b = Bank{};
+    b.has.have[kSup] = 50;
+    b.has.have[kSteel] = 998;
+    m = trade(&b);
+    Check("bank: half a gift is taken back, the payment never made", m.why && m.back && b.has.have[kSup] == 50 && b.has.have[kSteel] == 998);
+    // The payment refused after the goods came.
+    b = Bank{};
+    b.has.have[kSup] = 50;
+    b.refusePay = true;
+    m = trade(&b);
+    Check("bank: no payment, no goods", m.why && m.back && b.has.have[kSup] == 50 && b.has.have[kSteel] == 0);
+    b = Bank{};
+    b.has.have[kSup] = 50;
+    b.stuck = true;
+    m = trade(&b);
+    Check("bank: what cannot be put back is said", m.why && !m.back);
+    // A village's stock of two kinds, one refused: none of it stays, so the stock it goes back to is not paid twice.
+    Cost stock;
+    stock[Material::Supplies] = 30;
+    stock[Material::Ore] = 3;
+    b = Bank{};
+    b.never = kOre;
+    m = gift(&b, stock);
+    Check("bank: a stock is paid whole or not at all", m.why && m.back && b.has.have[kSup] == 0 && b.has.have[kOre] == 0);
+    b.never = -1;
+    Check("bank: and whole the next time", !gift(&b, stock).why && b.has.have[kSup] == 30 && b.has.have[kOre] == 3);
+}
+
 void WarInPlay() {
     // A raid between the press and the payment.
     SmallGame g(Role::Headman, 2);
@@ -1567,6 +1655,7 @@ int main(int argc, char** argv) {
     PlayFacts();
     Desk();
     Shortage();
+    Refusals();
     WarInPlay();
     LoadInMidTalk();
     Silence();

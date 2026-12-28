@@ -125,6 +125,8 @@ std::vector<Stand> g_stands;  // who stands where in it
 Stand g_offered;              // the one offered (the key is g_offer's)
 uint64_t g_lookNext = 0, g_villageNext = 0, g_factsNext = 0;
 uint64_t g_unseenSaid = 0;
+uint64_t g_offeredSaid = 0;   // when the log last said who was in reach (g_offeredWho)
+uint64_t g_offeredWho = 0;
 uint64_t g_handedAt = 0;      // another page took the panel over: ours is not closed after it
 uint64_t g_quietUntil = 0;    // the farewell is being read
 Way g_way;
@@ -473,7 +475,10 @@ void LookAround(uint32_t load, uint64_t now) {
         }
     } else {
         g_offered = g_stands[static_cast<size_t>(pick.index)];
-        if (g_offered.Key() != held) {
+        const uint64_t who = g_offered.Key();
+        if (who != held && (who != g_offeredWho || now - g_offeredSaid >= 5000)) {
+            g_offeredWho = who;
+            g_offeredSaid = now;
             char b[120];
             std::snprintf(b, sizeof(b), " in reach: %.1f m from %s, %.0f deg off: the prompt", pick.m, FromText(g_offered.from), pick.offDeg);
             Tell("the " + std::string(villages::RoleWord(g_offered.role)) + b);

@@ -1270,14 +1270,15 @@ void PouchOff(const Item& item, std::vector<CountSet>* sets) {
 
 // --- Equipment v2: the smith's work (GearForge.h), on the game's thread (g_mutex held) ----------
 
-// The forge's purse now (the bank's, else the ledger's stock).
+// The forge's purse now (the bank's, else the ledger's stock). False: the bank could not be read.
+bool ReadPurse(forge::Purse* p) {
+    if (g_bank.read) return g_bank.read(p);
+    for (int m = 0; m < kMaterials; ++m) p->have[m] = g_inv.stock[m];
+    return true;
+}
 forge::Purse PurseNow() {
     forge::Purse p;
-    if (g_bank.read) {
-        if (!g_bank.read(&p)) p = forge::Purse{};
-        return p;
-    }
-    for (int m = 0; m < kMaterials; ++m) p.have[m] = g_inv.stock[m];
+    if (!ReadPurse(&p)) p = forge::Purse{};
     return p;
 }
 const char* BankName() { return g_bank.read && g_bank.name ? g_bank.name : "the ledger"; }
@@ -2132,8 +2133,14 @@ Given GiveMaterials(const forge::Cost& items) {
     out.bank = BankName();
     out.inGameSave = g_bank.read && g_bank.inGameSave;
     out.before = PurseNow();
-    out.ok = Give(items);
+    // All of it or nothing: a village whose payment failed keeps its stock, so a part of it left in the
+    // purse would be had again at every try.
+    const forge::Moved moved = forge::GiveThrough(items, ReadPurse, Give, Pay);
+    out.ok = moved.why == nullptr;
     out.after = PurseNow();
+    if (!moved.back) {
+        Log("gear: %s could not be given (%s), and what had moved could NOT be put back", forge::CostText(items).c_str(), BankName());
+    }
     if (out.ok) g_dirty = true;
     return out;
 }
@@ -2149,19 +2156,14 @@ Given TradeMaterials(const forge::Cost& pay, const forge::Cost& get, std::string
     if (!g_loaded) return refuse("your gear is not read yet");
     out.bank = BankName();
     out.inGameSave = g_bank.read && g_bank.inGameSave;
-    out.before = out.after = PurseNow();
-    // Tried on a copy first, so whichever bank pays, it is asked only for what it has and can hold.
-    forge::Purse tried = out.before;
-    if (const char* no = forge::Exchange(tried.have, pay, get)) return refuse(no);
-    if (!Pay(pay)) return refuse("the purse refused the payment");
-    if (!Give(get)) {
-        const bool back = Give(pay);
-        out.after = PurseNow();
-        Log("gear: a trade: %s taken, %s NOT given (%s refused): the payment %s", forge::CostText(pay).c_str(),
-            forge::CostText(get).c_str(), BankName(), back ? "is back" : "could NOT be put back");
-        return refuse(back ? "the purse refused it" : "the purse failed: check what you carry");
-    }
+    out.before = PurseNow();
+    const forge::Moved moved = forge::TradeThrough(pay, get, ReadPurse, Give, Pay);
     out.after = PurseNow();
+    if (moved.why) {
+        Log("gear: a trade of %s for %s refused by %s: %s; %s", forge::CostText(pay).c_str(), forge::CostText(get).c_str(),
+            BankName(), moved.why, moved.back ? "nothing changed hands" : "what had moved could NOT be put back");
+        return refuse(moved.back ? moved.why : "it went wrong: check what you carry");
+    }
     out.ok = true;
     g_dirty = true;
     return out;

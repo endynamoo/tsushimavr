@@ -149,11 +149,14 @@ So a press is carried out at the game's next image, **once**:
 1. The menu's thread puts the request in a queue of one; until it is answered no other can be asked (`Session::Press`).
 2. The game's thread takes it out (`Take`), reads every fact again and asks `Refusal` again.
 3. The payment looks a last time in the one step that makes it: the book's own lock for the stock (`Book::TakeStock`), the
-   purse's for a trade (both sides or neither, `GearGame.h TradeMaterials`), the larder's for Food.
+   purse's for a trade (`GearGame.h TradeMaterials`), the larder's for Food. The bank may say no (the game's own counts
+   refuse a full count or a kind never had): the goods come first, so nothing was taken for them, and a part that had
+   moved is put back (`GearForge.h TradeThrough`, `GiveThrough`). A village not paid in full keeps its stock.
 4. A load in between drops it unpaid. A game that stands still for 5 s has it taken back out of the queue: "the game does
    not answer: nothing was paid". When the page is gone by the time it is paid, a banner says what came of it.
 
-Everything goes through the mod's own ledger (or the bank set with `SetForgeBank`). The game's save is never written.
+Goods go through `gear::GiveMaterials` and the forge's purse: the mod's ledger, or the bank set with `SetForgeBank`. Food is
+always the mod's own. Nothing here writes the game's memory or its save itself.
 There is no page without a headset ("Play flat"): the menu is the headset's.
 
 ### What each request does
@@ -161,7 +164,7 @@ There is no page without a headset ("Play flat"): the menu is the headset's.
 | Request | Does | Refused when |
 |---|---|---|
 | Collect | `economy::CollectFrom`: the stock out of the book, into the purse, remembered over a reload as the War page's | raid, lost, nothing waiting, gear off |
-| Trade | `gear::TradeMaterials` | too little to pay with, no room for it |
+| Trade | `gear::TradeMaterials` | too little to pay with, no room for it, the bank refuses the kind |
 | Feed | `economy::FeedVillage` | no Food, larder full |
 | News | the held places near, read again | |
 | MarkCamp | picks the place's tale, as the War page does (guiding wind and all) | offered only for a place on an open tale (dug in, `quests.txt` on) |

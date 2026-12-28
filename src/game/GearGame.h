@@ -201,9 +201,10 @@ struct Given {
     bool inGameSave = false;  // ForgeBank::inGameSave
 };
 Given GiveMaterials(const forge::Cost& items);
-// A trade (the trader's shelf and swaps, DialogueGame.cpp): `pay` out of the same purse and `get` into it, in
-// one step, both or neither. The same thread and locks as GiveMaterials. `ok` false: nothing changed hands,
-// and `why` says it in a few plain words.
+// A trade (the trader's shelf and swaps, DialogueGame.cpp): `get` into the same purse and `pay` out of it, both
+// or neither: the goods first, so a bank that cannot take them has taken nothing (GearForge.h TradeThrough).
+// The same thread and locks as GiveMaterials. `ok` false: nothing changed hands, and `why` says it in a few
+// plain words.
 Given TradeMaterials(const forge::Cost& pay, const forge::Cost& get, std::string* why);
 // The worn gear's Plunder (Gear.h Totals::plunder: 0.25 for +25%); 0 with the gear off. Any thread.
 float WornPlunder();
