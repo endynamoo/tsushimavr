@@ -106,6 +106,19 @@ int HeadOf(uintptr_t person);
 // (KillShape.h) asks as it takes him, just after this feature's Step. The camera update only.
 bool PartOff(uintptr_t person, Part part);
 
+// The flesh of slicing's cut faces (SliceKillGame.h): the gore cap of one of his arms (NeckCaps.h), as a group of his
+// own that is still hidden, and its parts [from, to). GoreOf only reads; an arm that is off, or whose cap closes the
+// flying head's neck, is not taken. ShowGore: with the game's own group worker, and only with its Blood option on.
+// Both on the camera update, while he is there. False with why.
+struct Gore {
+    int group = -1;
+    uint16_t part[2] = {};
+    bool right = false;
+};
+bool GoreOf(uintptr_t person, Gore* out, const char** why);
+bool ShowGore(uintptr_t person, const Gore& gore, const char** why);
+bool BloodOn();  // the option, read now
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

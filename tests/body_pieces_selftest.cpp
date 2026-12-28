@@ -99,6 +99,12 @@ std::unique_ptr<Sliced> Take(const Ragdoll& r, const Ground& g = Ground{}, const
     s->SetGround(g);
     return s;
 }
+// Without the swing's throw: what is left is the blade's push and pairs that cancel, which can be counted.
+Tuning Calm() {
+    Tuning t;
+    t.swing = t.lift = 0.0f;
+    return t;
+}
 uint32_t First(const Sliced& s) {
     for (int i = 0; i < kMostPieces; ++i) {
         if (s.at(i).used) return s.at(i).id;
@@ -286,7 +292,7 @@ void Cuts() {
     };
     for (const Case& c : cases) {
         const auto r = Corpse(false, 0.05f, V3(0.5f, 0.2f, 0));
-        auto s = Take(*r);
+        auto s = Take(*r, Ground{}, Calm());
         Pose ragPose, before;
         r->GetPose(&ragPose);
         s->GetPose(First(*s), &before);
@@ -399,7 +405,7 @@ void Free() {
     int cuts = 0;
     for (int i = 0; i < 40; ++i) {
         const auto r = Corpse(i % 2 == 0, 0.0f, V3(rnd(-2, 2), rnd(-2, 2), 1));
-        auto s = Take(*r, Ground::Flat(-5.0f));
+        auto s = Take(*r, Ground::Flat(-5.0f), Calm());
         const Vec3 n = Unit(V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)));
         const Vec3 way = Unit(Flatten(V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)), n));
         const float speed = rnd(3, 15);
@@ -426,6 +432,91 @@ void Free() {
 // --- 4. Bamboo --------------------------------------------------------------------------------------------------
 
 // The middle, the lowest and the highest of all of him.
+// What is cut off goes the swing's way, with its force: from the left, the right, below and above, slow and fast.
+void Thrown() {
+    const auto r = Corpse(false, 0.0f, Vec3{});
+    // The piece's speed right after a cut, and how far it is when it lies.
+    struct Out {
+        Vec3 v;
+        float far_ = 0.0f, spin = 0.0f, mass = 0.0f, low = 1e9f;
+    };
+    const auto hit = [&](Vec3 at, Vec3 n, Vec3 way, float speed, bool heavy, Vec3 eye, uint64_t only, float mostFar) {
+        Tuning t;
+        t.swingFar = mostFar;
+        auto s = Take(*r, Ground{}, t);
+        s->SetEye(eye);
+        CutOrder o = Plane(First(*s), at, n, way, speed);
+        if (only) o.cells[0] = only, o.cells[1] = 0;
+        const CutResult c = s->Cut(o);
+        Out out;
+        if (!Check("swing: it cuts", c.why == Why::Cut && c.count >= 2)) return out;
+        const int slot = s->SlotOf(c.piece[heavy ? 0 : c.count - 1]);
+        const Vec3 from = s->at(slot).centre;
+        float mass = 0.0f;
+        for (int k = 0; k < kMostCells; ++k) {
+            const auto& g = s->rigid(k);
+            if (!g.used || g.piece != slot) continue;
+            out.v += g.v * g.mass;
+            out.spin = std::fmax(out.spin, Length(g.w));
+            mass += g.mass;
+        }
+        out.v = out.v * (1.0f / mass);
+        out.mass = mass;
+        for (int i = 0; i < 270; ++i) {
+            s->Step(1.0f / 90.0f);
+            out.low = std::fmin(out.low, s->at(slot).centre.z);
+        }
+        out.far_ = std::hypot(s->at(slot).centre.x - from.x, s->at(slot).centre.y - from.y);
+        return out;
+    };
+    const Vec3 none = V3(NAN, NAN, NAN), neck = V3(0, 0, 1.55f), up = V3(0, 0, 1);
+    const Vec3 ways[] = {V3(0, 1, 0), V3(0, -1, 0), V3(1, 0, 0), V3(-1, 0, 0), Unit(V3(0.5f, 0.5f, 0))};
+    for (const Vec3& way : ways) {
+        const Out o = hit(neck, up, way, 18.0f, false, none, 0, 3.5f);
+        const Vec3 flat = V3(o.v.x, o.v.y, 0);
+        Check("swing: a head goes the blade's way", Dot(Unit(flat), way) > 0.97f && Length(flat) > 2.0f);
+        Check("swing: and up", o.v.z > 1.0f);
+        Check("swing: it lands within reach", o.far_ > 1.0f && o.far_ < 5.0f);
+        Check("swing: not into the ground", o.low > 0.0f);
+    }
+    // From below and from above, through an upper arm's outside.
+    const uint64_t arm = 1ull << kBUpperArmL;
+    const Vec3 shoulder = V3(0, 0.21f, 1.3f);
+    const Vec3 n = Unit(V3(0, 1, 0.2f));
+    const Vec3 rise = Unit(Flatten(V3(0, 0, 1), n));
+    const Out from = hit(shoulder, n, rise, 18.0f, false, none, arm, 3.5f), above = hit(shoulder, n, rise * -1.0f, 18.0f, false, none, arm, 3.5f);
+    Check("swing: from below it goes up", from.v.z > 2.5f);
+    Check("swing: from above it goes down, and out from him", above.v.z < -0.5f && above.v.y > 0.8f && from.v.z > above.v.z + 3.0f);
+    // The swing's force.
+    float last = 0.0f;
+    for (const float speed : {3.0f, 8.0f, 14.0f, 22.0f}) {
+        const Out o = hit(neck, up, V3(0, 1, 0), speed, false, none, 0, 10.0f);
+        Check("swing: a faster one throws it faster", Length(o.v) > last + 0.3f);
+        if (speed < 4.0f) Check("swing: a weak cut stays weak", Length(o.v) < 2.2f);
+        last = Length(o.v);
+    }
+    // Light and heavy: a hand, a head, the upper half.
+    const Pose p = [&] {
+        Pose q;
+        r->GetPose(&q);
+        return q;
+    }();
+    const Vec3 wrist = p.bone[kForearmL].p + (p.bone[kHandL].p - p.bone[kForearmL].p) * 0.8f, along = Unit(p.bone[kHandL].p - p.bone[kForearmL].p);
+    const Out hand = hit(wrist, along, Unit(Flatten(V3(1, 0, 0), along)), 18.0f, false, none, 1ull << kBForearmL, 10.0f);
+    const Out head = hit(neck, up, V3(1, 0, 0), 18.0f, false, none, 0, 10.0f), half = hit(V3(0, 0, 1.18f), up, V3(1, 0, 0), 18.0f, false, none, 0, 10.0f);
+    Check("swing: a hand flies farther than a head, a head than half a man", hand.mass < head.mass && head.mass < half.mass && Length(hand.v) > Length(head.v) &&
+                                                                                 Length(head.v) > Length(half.v) + 0.5f && hand.far_ > half.far_ && head.far_ > half.far_);
+    Check("swing: half a man goes over with force", half.v.x > 1.2f);
+    CheckLess("swing: no spin past its bound (rad/s)", std::fmax(std::fmax(hand.spin, head.spin), half.spin), Tuning{}.spinMost + 0.01f);
+    Check("swing: it spins", head.spin > 1.0f);
+    // The player stands where it would go.
+    const Out face = hit(neck, up, V3(1, 0, 0), 18.0f, false, V3(1.2f, 0.05f, 1.6f), 0, 3.5f), beside = hit(neck, up, V3(0, 1, 0), 18.0f, false, V3(1.2f, 0.05f, 1.6f), 0, 3.5f);
+    Check("swing: never into the player's face", face.v.x < 0.05f && face.v.z > 0.5f);
+    Check("swing: past him it may", beside.v.y > 2.0f);
+    std::printf("swing at 18 m/s: a hand of %.1f kg %.1f m/s and %.1f m, a head of %.1f kg %.1f m/s and %.1f m, the upper half of %.1f kg %.1f m/s and %.1f m\n", hand.mass,
+                Length(hand.v), hand.far_, head.mass, Length(head.v), head.far_, half.mass, Length(half.v), half.far_);
+}
+
 void Extent(const Sliced& s, Vec3 way, float* lo, float* hi) {
     *lo = 1e9f;
     *hi = -1e9f;
@@ -1349,6 +1440,7 @@ int main(int argc, char** argv) {
     Solids();
     Cuts();
     Free();
+    Thrown();
     Bamboo();
     RandomStrokes();
     Rest();

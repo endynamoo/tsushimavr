@@ -16,6 +16,7 @@ enemy models). Stage R2, the whole thing joined and shipped ON as `slice.txt kil
 From its log [live]: 6 bodies opened, 3 of them cut, 8 cuts, the most 5 in one man (8 pieces in the physics, 7 drawn); the first cut on the screen 194 to 273 ms
 after the stroke; 20 to 34 MB of CPU memory a man, 145 MB for four with the worker's own; 1 to 16 lines left open a cut.
 Not tried yet: a camp of ten, the bodies left alone for minutes, more than four men at once.
+**2026-12-28, WIP, never run in the game:** closed cuts, flesh, the killing stroke through him by default, pieces thrown by the swing: "The next step" below.
 
 Tags: **[static]** read in the exe (v1053.9.1110.1020), the game's shaders or the player's packages; **[trace]**
 `draw_trace_4.log` (2026-12-16); **[live]** seen in the headset or a bout's log; **[guess]** not checked.
@@ -219,7 +220,7 @@ The samurai's own meshes (`mesh_cut_selftest --install`, one class, up to 25,000
 **Who owns what:** the head or the arm the killing blow took is the flying piece's (`PartTaken`), and stays. Once he is opened, a blade in his neck or arm is a stroke like any other; the dismemberment is not asked again. The shaped deaths (KillShape.h) play until the cut is on.
 A dismemberment that left his joints with no shape makes the opening refuse (`a role's matrix is not a pose`).
 
-**Not done:** the cut faces have the skin's own colour, not flesh (R3). A small loose piece is cut by a blade but not kicked (only each limb's heaviest solid is). A detail class loaded later is drawn whole beside the pieces (R5). There is no sound of its own at a cut (corpse_hits.txt's plays).
+**Not done:** a detail class loaded later is drawn whole beside the pieces (R5). There is no sound of its own at a cut (corpse_hits.txt's plays).
 
 **Words** after `kill`: `off`, `bodies <1-4>` (how many take cuts at once), `thrown <0-1>`, `blood on|off`, and BodyPieces.h's tuning (`speed`, `cover`, `apart`, `slip`, `stand`, `hold`, ...). Read live, except that `kill` must be there at the start.
 
@@ -246,6 +247,105 @@ A dismemberment that left his joints with no shape makes the opening refuse (`a 
 | `slice kill: X killed by the player's blade: NOT opened yet, he waits up to 10 s ...`, then `X waited 2.1 s for a place: his body is opened for cuts now` | four are open and all still move |
 | `slice kill: X is LET GO, he is drawn whole again: ... N cm from the camera, behind the player` | the ninth body; you should not see it |
 | `slice draw: X no longer cut: the game took him out of the world (its own notice)` | the ordinary end |
+
+## The next step (2026-12-28): closed cuts, the killing stroke, flesh, and pieces that fly
+
+**State: WIP, stopped on 2026-12-28.** The headers compile in the self-tests; **the DLL was never compiled with it**, and nothing of it was seen in the headset. `mesh_cut_selftest` and
+`slice_pieces_selftest` pass; `slice_kill_selftest` fails 12 of 314 checks (nine are the holes under "Left open") and `body_pieces_selftest` 8 of 629 (the throw).
+
+### What the open lines were
+
+Bout 410's log names its victims' models by their part counts (672 and 786 parts, 653 and 656 joints), so the same men could be put
+together offline from the player's install and cut there, with a ragdoll's poses. Over 59 random strokes the same man left 15.5 lines open a cut there, as in the headset (15 in the log's first cut), and 12.6% of the pixels of a cut face, seen from in front and
+from the sides, looked into him.
+
+| Kind of line | Share | What is done now |
+|---|---|---|
+| Sheets of cloth one inside the other round the trunk (coat, belt, shirt, trousers, skirt), each open somewhere: a front, a hem, a border | most | **one face over the whole body**, out to the outermost of them |
+| Borders between his parts (a sleeve in a glove, trousers in a boot, two halves that share no edge) | some | the same face; an opening up to 5 cm is closed over, 10 cm where nothing else would close |
+| **The skin of the head and neck: not cut at all.** Its mesh has more streams than the others (a face's shapes), and was left out for it; it hung whole beside the pieces | 1 part a man, 6 classes | its joints and weights are found like the others', the rest is not needed by a draw |
+| Loose cards: hair, beards, brows, tassels | many short lines | nothing: they are open by nature. The game's demon masks have hair of loose cards: 56 to 86 short lines a plane, which is the likely cause of the 317 open lines of bout 411 (09:56:52) |
+| A loose sheet that stands clear of him (a skirt's tail) | few | nothing |
+| **No line at all: a piece torn out by its joints**, because the cutter had put two limbs' skin in one part | 1 cut in 6 | each connected part of the skin goes to its own limb |
+
+**The hidden body under the clothes was looked at and not used:** every model has a whole skin (torso, legs, upper arms) as hidden groups, but whether
+the game keeps those in memory is not known, and once the cut face reaches the cloth nothing behind it can be seen.
+**Also rejected:** closing line by line with wider gaps (it joins the wrong ends), and a star-shaped core (`Options::core` until now: a ring of 1 to 5 cm
+round it stayed open, the largest part of what one could look into).
+
+**How it is found** (MeshCut.h `Bodies`): on a grid of 6 mm in the plane, whatever a ball of 2.5 cm cannot reach from outside the lines is the body. Its
+border is put back on the outermost line's own vertices, so nothing shows beside it. Each limb has a face of its own (two thighs in one skirt), and the space
+between a skirt and a leg is not flesh. A limb that is one closed line keeps its exact, watertight face.
+
+| Same man, same 59 strokes | v0.4.1 | Now |
+|---|---|---|
+| Lines left open a cut | 15.5 | 0.4 |
+| Pieces torn out by their joints (all six classes) | 63 | 0 |
+| Pixels that look into him | 12.6% | 7.6% |
+
+**Left open, known causes (none of them built):**
+
+1. **A face given to a piece that is not there.** `Flesh` (SliceKill.h) takes every role whose two sides differ, also roles the cut piece has no flesh of, so part of a second cut's face goes to another
+   piece and a triangle stays open. Wanted: `CutRecord::cutRoles` copied into `Order`, and only those roles.
+2. **A limb that comes off at a joint no plane went through** (a slanted cut through chest and shoulder: the arm's slab parts from the trunk at the shoulder). Its sleeve ends there in an open tube. Wanted: such
+   an order made into two, the second with a plane across the limb at that joint, only that role divided.
+3. Skirt tails seen from inside: open by nature; whether the game draws their backs is not known.
+
+### The killing stroke goes through him
+
+The owner: "make slicing the default so when enemies die they get sliced". In bout 411 the stroke that killed did not cut the body in 13 of 25 kills: the blade in the hand is
+often short of the far side (9%, 51% "through him") or past him before his ragdoll begins.
+
+- **A firm killing stroke is carried through** (`CarryThrough`, SliceKill.h): the plane of the blade and its motion, where it met him, through the limb or the trunk it met.
+  If only a shaving would come off there, a little nearer the middle. Not again where his own stroke has cut.
+- **Not firm, and not sliced by it:** a thrust, under 6 m/s (`firm`), a blade drawn along itself, a boss or a duelist, a blow that took his head or a limb, and any death that is not the
+  player's own blade (an arrow, a fire, a fall, a finisher). Such a body is open for later strokes as before.
+- **Sooner on the screen.** Bout 411, 09:56:24, the stroke to the screen, 1151 ms: his ragdoll began and the stroke was read 78, his meshes copied 28, **prepared 695**, cut 79, packed 21, **133 meshes made a slice a frame 324**.
+  (The rest is waiting between them.) The new times are not measured: the machine was busy with a VR game when it ran.
+
+| What | Why it is quicker |
+|---|---|
+| His meshes are copied and prepared **while he lives** (`slicedraw::Ready`): when the blade comes at him, or a hit has not killed him | nothing of that is left to do at his death. Two men at most, 20 s; only the worker has them, no hook knows him, and nothing of ours reads him later. At his death it is taken only if he still shows the same meshes |
+| The cutter no longer weighs his loose shells or finds what rests on what | the physics has both |
+| The first cut is made in the same job as the opening | one or two frames less |
+| The meshes of the detail class he is drawn in are made first, and the cut is on then; the others follow | 133 to 214 meshes at 0.35 ms a frame took 6 to 9 frames |
+| One who still moves but was not cut for 2 s makes room for a new kill | a fifth kill in a fight was not sliced |
+
+### Flesh (R3)
+
+- The faces are drawn with **his own gore**: the cap the game shows on an arm that was cut off (NeckCaps.h has it for 33 groups; the right arm's, as a flying head takes the left). It is
+  copied with him although it is hidden; at his first cut the game's own group worker shows it, and from then on that part is drawn as our faces only.
+- A limb's face is the whole disc, bones and all, stretched to its outline. The trunk's is the plain meat between the bones and the rim, at its own size, mirrored from cell to cell (SliceGore.h).
+- **Only what is flesh:** a pad, a brim or a boot's rim beside a limb keeps its own look.
+- **The game's Blood option off:** no gore is shown; the faces look like the skin and the cloth beside them, as in v0.4.1. So for a man with no measured cap. `flesh off` does the same.
+
+### Thrown by the swing
+
+The owner: "limbs and cut parts should fly with directions and force of swing". A piece gets a share of the blade's speed along its way (`swing` 0.3, at most `swing_most` 7 m/s) and a `lift` (2.5 m/s at
+15 m/s of the blade; twice that from below, none straight down), both by how light it is: a hand all of it, half a man a quarter. Struck down, half of it goes out from under the blade. It
+turns as the blade met it (`spin_most`). It never flies at the player's face, and never farther than `swing_far` (3.5 m) before it lands.
+**How far is safe:** the flying head's 3.5 m and ragdolls 4 m from where the game has the body were seen drawn; farther is not known (R6). `swing_far` goes up to 10 to try it.
+
+### Pieces underfoot
+
+Feet, hands and blades now meet every solid of a body in pieces, not only each limb's heaviest (`Nudge`).
+
+### The headset test (5 steps)
+
+1. The game's Blood option on, daylight, `slice.txt` as shipped. The log's start must say `its faces flesh` and `a firm killing stroke (from 6.0 m/s) goes all the way through him`.
+2. Kill three or four men with hard strokes: level, from the shoulder down, from below. **Each must come apart with the blow**, and the upper part go the blade's way. Then one with a thrust: he stays whole.
+3. Look into the cut faces from the front and from the side, both halves: flesh to the edge of the clothes, no sky, no dark ring, the same in both eyes. Cut a neck and a shin: bones in the shin's face.
+4. Cut hands and forearms off one who lies, then kick them; cut a piece again across its first face.
+5. Turn the Blood option off, kill and cut one: no gore, the cuts still closed. Then a camp of five or more in a row, walk 100 m off and load a save: nothing hangs in the air.
+
+| Line | Means |
+|---|---|
+| `slice draw: X is made READY for a cut while he lives: ...` | the swing found him; at his death `X was made ready 0.6 s ago: 168 parts as they were ...` |
+| `slice kill: X the killing stroke is CARRIED THROUGH him, 80 ms after his death` | or `cut him by itself`, or `does not go through him: a thrust` |
+| `slice kill: X his cut faces show HIS OWN GORE: an arm's cap, shown by the game's group worker (group #7, parts 12 to 17)` | the flesh |
+| `slice kill: X mesh cut 1: 24 lines closed (22 of them under 1 face(s) over all of him), 2 LEFT OPEN (9 cm: loose cloth, hair) ...` | **the cm are what counts**: hair gives many short lines |
+| `slice kill: X his first cut is ON THE SCREEN 120 ms after it was made, 190 ms after his death` | **bring back** |
+| `slice kill: X a small piece of his is PUSHED by the player's foot, hand or blade` | the kick |
 
 ## The live proof: `slice.txt` with `halves`
 
@@ -275,8 +375,8 @@ Every piece follows his own body, lifted by 30 cm times its number.
 |---|---|---|
 | R1 | The split draw, the palette of pieces, the proof | built, offline proven |
 | R2 | MeshCut.h as the `CutFn`, BodyPieces.h as the `PoseFn`, the stroke as the plane; again on a piece | built, offline proven, shipped on; **the headset next** |
-| R3 | The gore on the cut faces: all caps of a body in one mesh, drawn by his own arm's hidden gore group (NeckCaps.h, shown as the flying head's cap is), its UVs from that cap | not built |
-| R4 | The first cut sooner: his meshes are copied and prepared at his death since R2; when he is first hit would be sooner still; the class he is drawn in made first; a part all in the first piece keeps the game's own mesh | not built |
+| R3 | The gore on the cut faces: all caps of a body in one mesh, drawn by his own arm's hidden gore group (NeckCaps.h, shown as the flying head's cap is), its UVs from that cap | written 2026-12-28, WIP: the DLL not compiled |
+| R4 | The first cut sooner: made ready before he dies, the class he is drawn in made first | written 2026-12-28, WIP: the DLL not compiled; left: a part all in the first piece keeps the game's own mesh |
 | R5 | A class loaded later cut the same way (the strokes replayed on it) | not built; the log says if it is needed |
 | R6 | Pieces far from his body are culled with his box [guess: as the flying head]; keep them near or grow the box | open |
 

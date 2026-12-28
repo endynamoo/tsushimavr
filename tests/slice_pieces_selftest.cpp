@@ -358,8 +358,8 @@ void TestRules(const char* exe) {
     g.indexData = 0;
     Check("facts: no indices in memory", WhyNot(g) != nullptr);
     Packed p;
-    p.streams = {{kPos16, 0, 0}};
-    p.blocks = {{8, 0, std::vector<uint8_t>(24)}};
+    p.streams = {{kPos16, 0, 0}, {kJoints16, 1, 0}, {kBytes4, 2, 0}};
+    p.blocks = {{8, 0, std::vector<uint8_t>(24)}, {8, 0, std::vector<uint8_t>(24)}, {4, 0, std::vector<uint8_t>(12)}};
     p.vertices = 3;
     p.index = {0, 1, 2};
     StreamEntry table[kMostStreams];
@@ -374,6 +374,32 @@ void TestRules(const char* exe) {
     std::memcpy(&at, mesh + kMeshHolders, 8);
     Check("ours: our streams, holders and counts", o.table == reinterpret_cast<uint64_t>(table) && at == reinterpret_cast<uint64_t>(holders) &&
                                                        o.indices == 3 && o.triangles == 1 && o.indexData == reinterpret_cast<uint64_t>(p.index.data()));
+    Check("ours: its three streams, the joints after the one input", o.streams == 3 && o.inputs == 1 && o.skinFirst == 1 && o.skinEnd == 3 && mesh[0x9D] == 1 &&
+                                                                         mesh[kMeshLastEnd] == 3);
+    WholeBox(mesh);
+    float box[6];
+    std::memcpy(box, mesh + kMeshBox, sizeof(box));
+    Check("ours: the gore's box is all of it", box[0] == -1.0f && box[5] == 1.0f && ReadFacts(mesh).scale == 110.0f);
+    // A face's skin: two streams between the inputs and the joints, four after the weights, of other lengths.
+    StreamEntry face[kMostStreams];
+    std::memcpy(face, body[0].table, 7 * sizeof(StreamEntry));
+    face[7] = face[5];
+    face[8] = face[6];
+    face[5] = {face[5].data, 107531, 8, body[0].count, 0};
+    face[6] = {face[6].data, 9220, 4, body[0].count * 4 + 7, 0};
+    for (int k = 9; k < 13; ++k) face[k] = {face[0].data, 107525, 4, 55, 0};
+    MeshFacts skin = f;
+    skin.streams = 13;
+    skin.skinFirst = 7;
+    skin.skinEnd = 9;
+    Check("facts: a face's skin can be cut", WhyNot(skin) == nullptr);
+    const int count = OurStreams(face, skin);
+    RawMesh raw;
+    const char* why = "";
+    Check("facts: of it the inputs, the joints and the weights are taken", count == 7 && std::memcmp(face, body[0].table, 7 * sizeof(StreamEntry)) == 0 &&
+                                                                              PlanStreams(face, count, count - 2, count, &raw, &why) && raw.vertices == body[0].count);
+    skin.skinEnd = 8;
+    Check("facts: joints with no weights are refused", WhyNot(skin) != nullptr);
     uint32_t flags = 0;
     std::memcpy(&flags, mesh + kMeshFlags, 4);
     Check("ours: marked as streamed in", flags == 1u && mesh[kMeshTriangles + 3] == 0xAB);

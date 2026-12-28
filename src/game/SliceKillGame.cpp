@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "common/Log.h"
+#include "game/DismemberGame.h"  // his gore
 #include "game/GroundRay.h"
 #include "game/RagdollDrive.h"  // ShiftGround
 #include "game/RealHit.h"       // HeldBladeEnds
@@ -29,7 +30,7 @@ Words g_words;       // g_wordsLock
 std::string g_text;  // g_wordsLock
 bool g_saidLate = false;
 Images g_images;                         // the camera's
-pieces::BladeImage g_now[pieces::kBlades];  // the camera's
+pieces::BladeImage g_now[pieces::kBlades], g_was[pieces::kBlades];  // the camera's: this image's and the last's
 
 bool Read(uintptr_t at, void* out, size_t size) {
     if (at < 0x10000) return false;
@@ -86,17 +87,39 @@ bool Prepare(void* context, slicedraw::Body& body, const float* rows, char* why,
         return false;
     }
     m.posing.rig = m.rig;
+    const bool ready = body.made != nullptr;
+    if (ready) {
+        m.cutter = std::move(*static_cast<Cutter*>(body.made.get()));
+        body.made.reset();
+    }
     m.cutter.cancelled = Cancelled;
     m.cutter.cancelledArg = &m;
     m.cutter.scratch = &g_scratch;
-    if (!m.cutter.Build(&body, body.joints, m.first, &no)) {
+    if (ready) {
+        m.cutter.Adopt(body, m.first);
+    } else if (!m.cutter.Build(&body, body.joints, m.first, &no)) {
         std::snprintf(why, size, "%s", no);
         return false;
     }
     Weigh(m);
-    std::snprintf(why, size, "%d detail classes, %d joints (%d of them given to the nearest limb)", m.cutter.classes(), m.rig.joints,
-                  m.rig.adopted);
+    std::snprintf(why, size, "%s%d detail classes, %d joints (%d of them given to the nearest limb)", ready ? "made ready before he died: " : "",
+                  m.cutter.classes(), m.rig.joints, m.rig.adopted);
     return true;
+}
+// Our worker, for one who still lives.
+std::shared_ptr<void> MakeReady(slicedraw::Body& body) {
+    auto cutter = std::make_shared<Cutter>();
+    cutter->scratch = &g_scratch;
+    const char* why = "";
+    if (!cutter->Build(&body, body.joints, 0, &why)) return nullptr;
+    return cutter;
+}
+// Our worker, when he is prepared: the stroke that killed him has cut him already.
+bool Waits(void* context) {
+    Man& m = *static_cast<Man*>(context);
+    if (!m.bled.load(std::memory_order_acquire)) return false;
+    std::lock_guard guard(m.orderLock);
+    return m.done < m.orders.size();
 }
 
 // Our worker: every order that is not done yet, each in the pose it was cut in.
@@ -131,6 +154,7 @@ bool CutBody(void* context, slicedraw::Body& body, uint32_t, const float*, char*
         std::snprintf(why, size, "no cut waits");
         return false;
     }
+    m.cutter.gore = m.bloody.load(std::memory_order_acquire);
     m.cutter.Emit(&body);
     Weigh(m);
     if (m.cutter.full()) m.full.store(true, std::memory_order_release);
@@ -152,15 +176,37 @@ slicedraw::Use UseOf(Man& m) {
     u.cut = CutBody;
     u.pose = PoseOf;
     u.parent = ParentOf;
+    u.waits = Waits;
     u.context = &m;
+    u.gore[0] = m.gorePart[0];
+    u.gore[1] = m.gorePart[1];
     u.hold = slicedraw::Hold(&m.place.holds);
     return u;
 }
 
+// His own gore for the faces, shown at his first cut; from then on it is drawn only as our faces.
+void Bleed(Man& m, bool wanted) {
+    const char* why = "";
+    if (!m.goreAsked && wanted && m.goreGroup >= 0) {
+        m.goreAsked = true;
+        dismember::Gore gore;
+        gore.group = m.goreGroup;
+        gore.part[0] = static_cast<uint16_t>(m.gorePart[0]);
+        gore.part[1] = static_cast<uint16_t>(m.gorePart[1]);
+        m.goreShown = dismember::ShowGore(m.person, gore, &why);
+        Log("%s: %llX his cut faces %s (group #%d, parts %d to %d)%s%s", kName, static_cast<unsigned long long>(m.person),
+            m.goreShown ? "show HIS OWN GORE: an arm's cap, shown by the game's group worker" : "have the look of the skin and the cloth beside them",
+            m.goreGroup, m.gorePart[0], m.gorePart[1] - 1, m.goreShown ? "" : ": ", why);
+    }
+    m.bloody.store(m.goreShown && wanted && dismember::BloodOn(), std::memory_order_release);
+    m.bled.store(true, std::memory_order_release);
+}
+
 void SayWords(const Words& w) {
     Log("%s: slice.txt `kill` %s: at most %d men take cuts at once, %d lie in pieces; the death's throw x%.2f when the killing stroke cuts; a stroke "
-        "cuts from %.1f m/s, through %.0f%% of what it crosses; blood %s%s%s",
+        "cuts from %.1f m/s, through %.0f%% of what it crosses; blood %s; its faces %s; a firm killing stroke (from %.1f m/s) %s%s%s",
         kName, w.on ? "ON" : "off", w.bodies, kMostInPieces, w.thrown, w.tuning.speed, w.tuning.cover * 100.0f, w.blood ? "on" : "off",
+        w.flesh ? "flesh (with the game's Blood option on)" : "as the skin beside them", w.firm, w.through ? "goes all the way through him" : "cuts as far as it went",
         w.unknown[0] ? "; NOT understood: " : "", w.unknown);
 }
 
@@ -209,6 +255,7 @@ void NoteBlades(double now) {
     if (!On()) return;
     for (int b = 0; b < pieces::kBlades; ++b) {
         pieces::BladeImage& i = g_now[b];
+        g_was[b] = i;
         i = pieces::BladeImage{};
         i.t = now;
         float first[3], last[3];
@@ -219,6 +266,26 @@ void NoteBlades(double now) {
         }
         g_images.Add(b, i);
     }
+}
+bool Swinging() {
+    if (!On()) return false;
+    for (int b = 0; b < pieces::kBlades; ++b) {
+        const float dt = static_cast<float>(g_now[b].t - g_was[b].t);
+        if (g_now[b].ok && g_was[b].ok && dt > 1.0e-4f && ragdoll::Length(g_now[b].tip - g_was[b].tip) >= 3.0f * dt) return true;
+    }
+    return false;
+}
+void Threaten(uintptr_t person, const float feet[3]) {
+    if (!On() || !slicedraw::MayReady(person)) return;
+    if (feet) {
+        const Vec3 at = ragdoll::V3(feet[0], feet[1], feet[2]) * 0.01f;
+        if (!ComesAt(g_was[0], g_now[0], at) && !ComesAt(g_was[1], g_now[1], at)) return;
+    }
+    dismember::Gore gore;
+    const char* none = "";
+    int parts[2] = {0, 0};
+    if (dismember::GoreOf(person, &gore, &none)) parts[0] = gore.part[0], parts[1] = gore.part[1];
+    slicedraw::Ready(person, parts, MakeReady);
 }
 bool Blade(int blade, Vec3* hilt, Vec3* tip) {
     if (blade < 0 || blade >= pieces::kBlades || !g_now[blade].ok) return false;
@@ -238,6 +305,7 @@ void SeatOf(Man& m, Seat* s) {
     s->used = m.place.In();
     s->settled = m.settled.load(std::memory_order_relaxed);
     s->lastCut = m.lastCut;
+    s->quiet = Seconds() - m.lastCut;
     size_t waiting = 0;
     {
         std::lock_guard guard(m.orderLock);
@@ -266,7 +334,7 @@ bool Settle(Man& m, const char* why) {
     return true;
 }
 
-Man* Claim(uintptr_t person, bool late, char* why, size_t size) {
+Man* Claim(uintptr_t person, bool late, const KillBlow& kill, char* why, size_t size) {
     for (Man& m : g_men) {
         if (!m.place.Free()) continue;
         m.place.Take();
@@ -278,7 +346,19 @@ Man* Claim(uintptr_t person, bool late, char* why, size_t size) {
         m.reader = pieces::StrokeReader{};
         m.first = 0;
         m.records = m.refusals = 0;
-        m.beganAt = m.lastNo = -1e9;
+        m.goreGroup = -1;
+        m.gorePart[0] = m.gorePart[1] = 0;
+        m.goreShown = m.goreAsked = false;
+        m.kill = late ? KillBlow{} : kill;
+        m.firm = Firm::Unknown;
+        m.carried = false;
+        m.saidKill = late;
+        m.killedAt = Seconds();
+        m.bled.store(false, std::memory_order_relaxed);
+        m.bloody.store(false, std::memory_order_relaxed);
+        m.beganAt = m.lastNo = m.lastNudge = -1e9;
+        m.again = 0;
+        m.againAt = 0.0;
         m.cutAt = m.lastCut = 0.0;
         for (int& h : m.heavy) h = -1;
         m.grid = Man::Grid{};
@@ -328,6 +408,13 @@ int Strokes(Man& m, double now, pieces::Verdict* out, int most) {
         if (room <= 0) break;
         n += kill ? m.reader.ReadKill(b, &m.body, out + n, room) : m.reader.Read(b, &m.body, out + n, room);
     }
+    if (kill) {
+        Vec3 normal;
+        m.firm = IsFirm(m.kill, w.through, w.firm, &normal);
+        m.carried = m.firm == Firm::Yes && n < most && m.body.Records() < pieces::kMostCuts &&
+                    CarryThrough(&m.body, m.kill, normal, m.anchor, m.reader.Stroke(m.kill.blade), now, out + n);
+        n += m.carried ? 1 : 0;
+    }
     for (int i = 0; i < n; ++i) {
         if (out[i].why != pieces::Why::Cut) continue;
         const pieces::CutResult& r = out[i].result;
@@ -346,6 +433,20 @@ int Strokes(Man& m, double now, pieces::Verdict* out, int most) {
 const char* Follow(Man& m) {
     static char why[160];  // the camera's
     why[0] = '\0';
+    if (m.readKill && !m.saidKill) {
+        m.saidKill = true;
+        Log("%s: %llX the killing stroke %s, %.0f ms after his death%s%s", kName, static_cast<unsigned long long>(m.person),
+            m.carried                ? "is CARRIED THROUGH him"
+            : m.body.Records() > 0   ? "cut him by itself"
+            : m.firm == Firm::Yes    ? "cuts NOTHING (it met no part of him that would come off)"
+                                     : "does not go through him",
+            (Seconds() - m.killedAt) * 1000.0, m.firm == Firm::Yes ? "" : ": ", m.firm == Firm::Yes ? "" : FirmName(m.firm));
+    }
+    size_t orders = 0;
+    {
+        std::lock_guard guard(m.orderLock);
+        orders = m.orders.size() - m.done;
+    }
     if (!m.opened) {
         if (m.owner.empty()) return nullptr;  // his first jobs have not run
         uintptr_t def = 0, skin = 0, binds = 0;
@@ -354,6 +455,16 @@ const char* Follow(Man& m) {
             !Read(binds, m.binds.data(), m.binds.size() * sizeof(float))) {
             return "his bind pose could not be read";
         }
+        dismember::Gore gore;
+        const char* none = "";
+        if (dismember::GoreOf(m.person, &gore, &none)) {
+            m.goreGroup = gore.group;
+            m.gorePart[0] = gore.part[0];
+            m.gorePart[1] = gore.part[1];
+        } else {
+            Log("%s: %llX his cut faces will look like the skin and the cloth beside them: %s", kName, static_cast<unsigned long long>(m.person), none);
+        }
+        if (orders) Bleed(m, Now().flesh);  // the cut is made in the same job
         if (!slicedraw::Open(m.person, UseOf(m), why, sizeof(why))) return why;
         m.opened = true;
         return nullptr;
@@ -381,19 +492,27 @@ const char* Follow(Man& m) {
         m.saidShown = true;
         char holds[320];
         Holds(m, st, holds, sizeof(holds));
-        Log("%s: %llX his first cut is ON THE SCREEN %.0f ms after it was made; %s", kName, static_cast<unsigned long long>(m.person),
-            (Seconds() - m.cutAt) * 1000.0, holds);
+        const double now = Seconds();
+        Log("%s: %llX his first cut is ON THE SCREEN %.0f ms after it was made, %.0f ms after his death; %s", kName,
+            static_cast<unsigned long long>(m.person), (now - m.cutAt) * 1000.0, (now - m.killedAt) * 1000.0, holds);
     }
     if (m.full.load(std::memory_order_acquire) && !m.saidFull) {
         m.saidFull = true;
         Log("%s: %llX is cut as far as the game's meshes allow: no more cuts", kName, static_cast<unsigned long long>(m.person));
     }
     if (!st.ready || m.closed.load(std::memory_order_relaxed)) return nullptr;
-    size_t waiting = 0;
-    {
-        std::lock_guard guard(m.orderLock);
-        waiting = m.orders.size() - m.done;
+    const size_t waiting = orders;
+    if (!waiting && !st.on && st.missing > 0 && m.again < 3 && Seconds() >= m.againAt) {
+        // Not cut yet, and some of what he shows was not there to copy: a little later it is.
+        const double wait[] = {0.4, 1.0, 3.0};
+        m.againAt = Seconds() + wait[m.again];
+        if (m.again++ && slicedraw::Open(m.person, UseOf(m), why, sizeof(why))) {
+            Log("%s: %llX is opened again: %d part(s) he shows were not streamed in", kName, static_cast<unsigned long long>(m.person), st.missing);
+            m.saidOpen = false;
+        }
+        return nullptr;
     }
+    if (waiting) Bleed(m, Now().flesh);
     if (waiting && !slicedraw::Cut(m.person, slicedraw::kAnyPiece, UseOf(m), why, sizeof(why))) {
         Log("%s: %llX %zu cut(s) NOT drawn: %s", kName, static_cast<unsigned long long>(m.person), waiting, why);
         m.closed.store(true, std::memory_order_release);
@@ -523,6 +642,17 @@ bool Push(Man& m, int b, Vec3 at, Vec3 impulse) {
     const int c = m.heavy[b];
     if (c < 0 || !m.body.cell(c).used || m.body.cell(c).piece < 0) return false;
     return m.body.Push(m.body.at(m.body.cell(c).piece).id, at, impulse);
+}
+int Nudge(Man& m, const Toucher* by, int n, float push) {
+    if (!m.apart) return 0;
+    const int pushed = slicekill::Nudge(&m.body, m.heavy, by, n, m.anchor, push);
+    if (!pushed) return 0;
+    const double now = Seconds();
+    if (now - m.lastNudge >= 1.0) {
+        m.lastNudge = now;
+        Log("%s: %llX a small piece of his is PUSHED by the player's foot, hand or blade", kName, static_cast<unsigned long long>(m.person));
+    }
+    return pushed;
 }
 
 }  // namespace tsv::slicekill

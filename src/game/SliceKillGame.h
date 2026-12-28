@@ -50,7 +50,16 @@ struct Man {
     uintptr_t person = 0;
     bool opened = false, saidOpen = false, saidShown = false, saidFull = false;
     int refusals = 0;
+    int goreGroup = -1, gorePart[2] = {};  // his own gore for the faces (DismemberGame.h Gore); -1: none
+    bool goreShown = false, goreAsked = false;
+    KillBlow kill;           // the stroke that killed him
+    Firm firm = Firm::Unknown;
+    bool carried = false, saidKill = false;  // it was carried through him; its line is written
+    double killedAt = 0.0;   // real s
     double lastNo = 0.0;  // when a stroke that did not cut was last said
+    double lastNudge = 0.0;  // and a push of a small piece
+    int again = 0;           // times he was opened again (slicedraw::State::missing)
+    double againAt = 0.0;
     struct Grid {
         bool on = false, had = false;
         int ray = 0;
@@ -73,6 +82,8 @@ struct Man {
     std::atomic<bool> full{false};    // the palette or a mesh has no room for more
     std::atomic<bool> settled{false};
     std::atomic<bool> cancel{false};
+    std::atomic<bool> bloody{false};  // the faces of the cuts asked now are his gore's
+    std::atomic<bool> bled{false};    // `bloody` is settled for the cuts that wait
     std::atomic<int> pieces{0}, awake{0};
     std::atomic<size_t> cutterBytes{0};  // the cutter's memory (our worker says it)
     Place place;
@@ -89,7 +100,10 @@ Words Now();
 void NoteBlades(double now);  // each image, before everything else here
 // A new Man for a corpse, or null with why (SliceKill.h MakeRoom first). `late`: he waited for his place, so the stroke
 // that killed him is over and is not read.
-Man* Claim(uintptr_t person, bool late, char* why, size_t size);
+Man* Claim(uintptr_t person, bool late, const KillBlow& kill, char* why, size_t size);
+// He lives, and the blade comes at him (`feet`: world cm) or has hurt him (null): made ready for a cut, on our worker.
+void Threaten(uintptr_t person, const float feet[3]);
+bool Swinging();  // the blades move fast enough for Threaten to look at anybody
 int Open();  // men who take cuts
 int MostOpen();
 // What MakeRoom needs of him that is not the ragdoll's to say.
@@ -120,5 +134,7 @@ void ShowTogether(Man& m, const Pose& drawn);  // while the ragdoll still has hi
 // Body b's heaviest solid as a capsule about the anchor; false: none.
 bool Shape(Man& m, int b, Vec3* a, Vec3* z, float* radius, Vec3* va, Vec3* vz, float* mass);
 bool Push(Man& m, int b, Vec3 at, Vec3 impulse);  // about the anchor, N s
+// (slot, the camera update) The player's feet, hands and blades against the pieces Shape does not tell of.
+int Nudge(Man& m, const Toucher* by, int n, float push);
 
 }  // namespace tsv::slicekill

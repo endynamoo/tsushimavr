@@ -105,11 +105,14 @@ struct GameMesh {
     StreamEntry table[kMostStreams];
     Packed packed;  // its memory is given back once the maker has copied it
     size_t bytes = 0;  // of its streams and indices
-    bool made = false;
+    std::atomic<bool> made{false};  // by the game's maker, whose copies are done in that frame:
+    std::atomic<uint32_t> madeFrame{0};  // a draw may take it from the next one on
 };
 
 struct Layout {
     std::vector<std::shared_ptr<GameMesh>> meshes;
+    std::vector<int> order;  // which is made after which: those of the parts he is drawn with now first ...
+    size_t first = 0;        // ... this many, and the cut is on; the other detail classes follow in the next frames
     std::vector<int> of;  // by the game's part: an index in `meshes`, kNotCut or kEmpty
     RowTable rows{kMostRows};
     int pieces = 0;
@@ -130,6 +133,7 @@ struct Slot {
 
     std::atomic<uint32_t> sized{0}, fills{0}, drawn{0}, empty{0}, whole{0}, main{0}, shadow{0}, other{0}, keptRows{0};
     std::atomic<uint32_t> wholeParts[8] = {};  // the first parts drawn uncut beside the pieces (index + 1)
+    std::atomic<uint64_t> seen[(decap::kMostParts + 63) / 64] = {};  // the parts drawn since his last cut was asked
 
     std::mutex lock;  // all below
     std::shared_ptr<Layout> liveOwned, pending;
@@ -153,6 +157,7 @@ struct Slot {
     bool settled = false;  // Settle: no more cuts
     size_t cpu = 0;        // bytes of `body`, also while the worker has it
     int refusals = 0;
+    int missing = 0;       // State::missing
     uint32_t turn = 0;  // this man's, of the slot's
     uint32_t piece = 0;
     uint64_t asked = 0, turnedOn = 0, taken = 0;
@@ -184,11 +189,15 @@ void Retire(Slot& s, std::shared_ptr<Layout> layout) {
 // --- The worker ----------------------------------------------------------------------------------------
 
 struct Job {
-    int slot = -1;  // -1: only to free `trash`
+    int slot = -1;  // -1: only to free `trash`, or `ready`
     uintptr_t binding = 0;
     uint32_t turn = 0;
     Hold hold;      // the man of the Use, from here until the job has run or was thrown away
     std::shared_ptr<void> trash;
+    ReadyFn ready = nullptr;  // one who lives: `person`, `binding`
+    uintptr_t person = 0;
+    int joints = 0, gore[2] = {0, 0};
+    bool tidy = false;        // throw away who was ready too long
 };
 std::mutex g_jobLock;
 std::condition_variable g_jobWake;
@@ -226,7 +235,7 @@ struct Tally {
 
 // His parts, copied from the game's memory: every one that is shown and streamed in, each detail class. The mesh is
 // read again after its data: one that changed meanwhile (streamed out) is left out.
-bool Snapshot(uintptr_t binding, int joints, Body* b, std::vector<std::vector<uint8_t>>* heads, char* text, size_t size) {
+bool Snapshot(uintptr_t binding, int joints, const int gore[2], Body* b, std::vector<std::vector<uint8_t>>* heads, int* missing, char* text, size_t size) {
     uintptr_t parts = 0, resource = 0;
     int32_t count = 0;
     if (!ReadValue(binding + kParts, &parts) || !ReadValue(binding + kResource, &resource) ||
@@ -235,7 +244,7 @@ bool Snapshot(uintptr_t binding, int joints, Body* b, std::vector<std::vector<ui
         return false;
     }
     Tally no;
-    int hidden = 0, none = 0, classes[4] = {}, taken = 0;
+    int hidden = 0, none = 0, classes[4] = {}, taken = 0, gores = 0;
     uint64_t vertices = 0, bytes = 0;
     for (int p = 0; p < count; ++p) {
         uint8_t part[kPartSize];
@@ -246,7 +255,8 @@ bool Snapshot(uintptr_t binding, int joints, Body* b, std::vector<std::vector<ui
             ++none;
             continue;
         }
-        if (part[kPartFlags] & 1) {
+        const bool isGore = p >= gore[0] && p < gore[1];
+        if ((part[kPartFlags] & 1) && !isGore) {
             ++hidden;
             continue;
         }
@@ -261,10 +271,14 @@ bool Snapshot(uintptr_t binding, int joints, Body* b, std::vector<std::vector<ui
         }
         const MeshFacts f = ReadFacts(head.data());
         const char* why = WhyNot(f);
+        *missing += f.triangles == 0 && !isGore ? 1 : 0;
         RawMesh raw;
         StreamEntry table[kMostStreams];
         if (!why && !Read(f.table, table, f.streams * sizeof(StreamEntry))) why = "its stream table is not read";
-        if (!why) PlanStreams(table, static_cast<int>(f.streams), f.skinFirst, f.skinEnd, &raw, &why);
+        if (!why) {
+            const int ours = OurStreams(table, f);
+            PlanStreams(table, ours, ours - 2, ours, &raw, &why);
+        }
         if (!why && vertices + raw.vertices > kMostBodyVertices) why = "his meshes are too many";
         for (Block& k : raw.blocks) {
             if (why) break;
@@ -298,7 +312,9 @@ bool Snapshot(uintptr_t binding, int joints, Body* b, std::vector<std::vector<ui
         ++classes[f.cls < 3 ? f.cls : 3];
         b->part.push_back(p);
         b->cls.push_back(f.cls);
-        b->cuts.push_back(Whole(raw, 0));
+        b->cuts.push_back(isGore ? CutMesh{} : Whole(raw, 0));
+        b->gore.push_back(isGore ? 1 : 0);
+        gores += isGore ? 1 : 0;
         b->raw.push_back(std::move(raw));
         b->parts.push_back(std::move(d));
         heads->push_back(std::move(head));
@@ -314,11 +330,11 @@ bool Snapshot(uintptr_t binding, int joints, Body* b, std::vector<std::vector<ui
     std::snprintf(text, size,
                   "%d of his %d parts copied from CPU memory (classes 0/1/2/more: %d/%d/%d/%d), %llu vertices, %.1f MB; "
                   "%d simulated vertices (%d particles bound to the skeleton, %d to nothing); left out: %d hidden, %d with "
-                  "no mesh, %d the flying head's%s%s",
+                  "no mesh, %d the flying head's%s%s; %d part(s) of his own gore for the faces",
                   static_cast<int>(b->parts.size()), count, classes[0], classes[1], classes[2], classes[3],
                   static_cast<unsigned long long>(vertices), static_cast<double>(bytes) / 1048576.0, simulated, bound, lost,
-                  hidden, none, taken, refused[0] ? ", " : "", refused);
-    return !b->parts.empty();
+                  hidden, none, taken, refused[0] ? ", " : "", refused, gores);
+    return static_cast<int>(b->parts.size()) > gores;
 }
 
 bool SameCut(const CutMesh& a, const CutMesh& b) {
@@ -331,6 +347,123 @@ bool SameCut(const CutMesh& a, const CutMesh& b) {
 
 // The heads (the game's 0xB0 bytes) of each body's parts, by slot: the worker's.
 std::vector<std::vector<uint8_t>> g_heads[kSlots];
+
+// Those made ready while they live (Ready): the worker's own, whatever becomes of them.
+struct Kept {
+    uintptr_t person = 0, binding = 0;
+    int joints = 0;
+    uint64_t since = 0;
+    std::unique_ptr<Body> body;
+    std::vector<std::vector<uint8_t>> heads;
+};
+constexpr uint64_t kReadyMs = 20000;
+Kept g_kept[2];
+std::atomic<int> g_keptCount{0};
+std::atomic<bool> g_readying{false};  // a job of theirs waits or runs
+void CountKept() {
+    int n = 0;
+    for (const Kept& k : g_kept) n += k.body ? 1 : 0;
+    g_keptCount.store(n, std::memory_order_relaxed);
+}
+void Tidy() {
+    const uint64_t now = GetTickCount64();
+    for (Kept& k : g_kept) {
+        if (k.body && now - k.since > kReadyMs) k = Kept{};
+    }
+    CountKept();
+}
+void MakeReady(const Job& job) {
+    Tidy();
+    const double t0 = Ms();
+    Kept* to = &g_kept[0];
+    for (Kept& k : g_kept) {
+        if (k.body && k.binding == job.binding) {
+            to = &k;
+            break;
+        }
+        if (!k.body || (to->body && k.since < to->since)) to = &k;
+    }
+    *to = Kept{};
+    auto body = std::make_unique<Body>();
+    std::vector<std::vector<uint8_t>> heads;
+    char text[900] = "";
+    int missing = 0;
+    if (Snapshot(job.binding, job.joints, job.gore, body.get(), &heads, &missing, text, sizeof(text))) {
+        const double t1 = Ms();
+        body->made = job.ready(*body);
+        if (body->made) {
+            Log("%s: %llX is made READY for a cut while he lives: %d parts, %.1f MB of his meshes (copied in %.1f ms, prepared in %.1f ms on the "
+                "worker)",
+                kName, static_cast<unsigned long long>(job.person), static_cast<int>(body->parts.size()), static_cast<double>(Held(*body)) / 1048576.0,
+                t1 - t0, Ms() - t1);
+            to->person = job.person;
+            to->binding = job.binding;
+            to->joints = job.joints;
+            to->since = GetTickCount64();
+            to->body = std::move(body);
+            to->heads = std::move(heads);
+        }
+    }
+    CountKept();
+}
+// What was made ready of him, when he still shows it: the same meshes at the same places. Null: he is copied now.
+std::unique_ptr<Body> TakeReady(uintptr_t person, uintptr_t binding, int joints, const int gore[2], std::vector<std::vector<uint8_t>>* heads, int* missing,
+                                char* text, size_t size) {
+    Tidy();
+    for (Kept& k : g_kept) {
+        if (!k.body || k.binding != binding || k.person != person || k.joints != joints) continue;
+        Kept kept = std::move(k);
+        k = Kept{};
+        CountKept();
+        uintptr_t parts = 0, resource = 0;
+        int32_t count = 0;
+        if (!ReadValue(binding + kParts, &parts) || !ReadValue(binding + kResource, &resource) || !ReadValue(resource + 8, &count) || count <= 0 ||
+            count > decap::kMostParts) {
+            return nullptr;
+        }
+        std::vector<int> of(static_cast<size_t>(count), -1);
+        std::vector<uint8_t> still(kept.body->part.size(), 0);
+        for (size_t i = 0; i < kept.body->part.size(); ++i) {
+            if (kept.body->part[i] < count) of[static_cast<size_t>(kept.body->part[i])] = static_cast<int>(i);
+        }
+        int same = 0, fresh = 0, gone = 0;
+        for (int p = 0; p < count; ++p) {
+            uint8_t part[kPartSize], head[kMeshSize];
+            uintptr_t mesh = 0;
+            if (!Read(parts + static_cast<uintptr_t>(p) * kPartSize, part, sizeof(part))) return nullptr;
+            std::memcpy(&mesh, part, 8);
+            const bool isGore = p >= gore[0] && p < gore[1];
+            if (mesh < 0x10000 || ((part[kPartFlags] & 1) && !isGore) || decap::fragment::PartTaken(binding, p) || !Read(mesh, head, kMeshSize)) continue;
+            const MeshFacts now = ReadFacts(head);
+            const int i = of[static_cast<size_t>(p)];
+            if (i >= 0) {
+                const MeshFacts was = ReadFacts(kept.heads[static_cast<size_t>(i)].data());
+                if (now.key == was.key && now.table == was.table && now.indexData == was.indexData && now.indices == was.indices &&
+                    now.triangles == was.triangles && now.streams == was.streams && (kept.body->gore[static_cast<size_t>(i)] != 0) == isGore) {
+                    std::memcpy(kept.heads[static_cast<size_t>(i)].data(), head, kMeshSize);
+                    still[static_cast<size_t>(i)] = 1;
+                    ++same;
+                    continue;
+                }
+            }
+            if (isGore) return nullptr;  // his faces want it
+            if (now.triangles == 0 || !WhyNot(now)) ++fresh;
+        }
+        if (same == 0 || fresh * 4 > same) return nullptr;
+        for (size_t i = 0; i < still.size(); ++i) {
+            if (still[i]) continue;
+            kept.body->part[i] = -1;
+            kept.body->cuts[i] = CutMesh{};
+            ++gone;
+        }
+        *heads = std::move(kept.heads);
+        *missing = fresh;
+        std::snprintf(text, size, "was made ready %.1f s ago: %d parts as they were, %d he shows no more, %d new", static_cast<double>(GetTickCount64() - kept.since) / 1000.0,
+                      same, gone, fresh);
+        return std::move(kept.body);
+    }
+    return nullptr;
+}
 
 void Run(const Job& job) {
     Slot& s = g_slots[job.slot];
@@ -371,15 +504,22 @@ void Run(const Job& job) {
     const double t0 = Ms();
     char text[900] = "";
     if (!body) {
-        body = std::make_unique<Body>();
         g_heads[job.slot].clear();
-        const bool ok = Snapshot(job.binding, joints, body.get(), &g_heads[job.slot], text, sizeof(text));
+        int missing = 0;
+        body = TakeReady(static_cast<uintptr_t>(person), job.binding, joints, use.gore, &g_heads[job.slot], &missing, text, sizeof(text));
+        bool ok = body != nullptr;
+        if (!body) {
+            body = std::make_unique<Body>();
+            ok = Snapshot(job.binding, joints, use.gore, body.get(), &g_heads[job.slot], &missing, text, sizeof(text));
+        }
         Log("%s: %llX %s%s (%.1f ms on the worker)", kName, person,
             ok ? "" : "NOT cut: ", text, Ms() - t0);
         if (!ok) {
             body.reset();
             return refuse("none of his parts could be copied");
         }
+        std::lock_guard guard(s.lock);
+        if (still()) s.missing = missing;
     }
     // The copy may take long (460 ms once): he may have left meanwhile. His Man is there all the same (`use.hold`).
     if (!stillNow()) return;
@@ -391,13 +531,18 @@ void Run(const Job& job) {
         }
         const size_t cpu = Held(*body);
         Log("%s: %llX is OPEN for a cut: %s (%.1f ms on the worker)", kName, person, why, Ms() - t);
+        const bool waits = use.waits && use.waits(use.context);
         std::lock_guard guard(s.lock);
         if (!still()) return;
         s.cpu = cpu;
-        s.body = std::move(body);
-        s.opening = s.busy = false;
+        s.opening = false;
         s.prepared = true;
-        return;
+        if (!waits) {
+            s.body = std::move(body);
+            s.busy = false;
+            return;
+        }
+        // The stroke that killed him waits already: on with it.
     }
     const double t1 = Ms();
     const std::vector<CutMesh> was = body->cuts;
@@ -427,6 +572,7 @@ void Run(const Job& job) {
     int clamped = 0;
     for (size_t i = 0; i < body->parts.size() && !no; ++i) {
         const int part = body->part[i];
+        if (part < 0) continue;  // he shows it no more (TakeReady)
         const int had = before && part < static_cast<int>(before->of.size()) ? before->of[static_cast<size_t>(part)] : kNotCut;
         if (had >= 0 && SameCut(was[i], body->cuts[i])) {
             next->of[static_cast<size_t>(part)] = static_cast<int>(next->meshes.size());
@@ -445,6 +591,7 @@ void Run(const Job& job) {
         std::memcpy(emptyHolder, &none, sizeof(emptyHolder));
         FillTable(m->packed, m->table);
         MakeOurs(m->mesh, m->packed, m->table, m->holders, emptyHolder);
+        if (body->gore[i]) WholeBox(m->mesh);
         m->bytes = m->packed.Bytes();
         bytes += m->bytes;
         vertices += m->packed.vertices;
@@ -459,11 +606,30 @@ void Run(const Job& job) {
         body->living = wasLiving;
         return refuse(no);
     }
+    // A man is drawn in one detail class, two with his shadow: theirs are made first, and he is in pieces some frames
+    // sooner. His gore was hidden until now, so its parts go with the class he is seen in.
+    std::vector<uint8_t> now(next->meshes.size(), 0);
+    std::vector<int> seenClass;
+    const auto seen = [&](int part) { return part >= 0 && (s.seen[part >> 6].load(std::memory_order_relaxed) >> (part & 63)) & 1; };
+    for (size_t i = 0; i < body->parts.size(); ++i) {
+        if (seen(body->part[i]) && std::find(seenClass.begin(), seenClass.end(), body->cls[i]) == seenClass.end()) seenClass.push_back(body->cls[i]);
+    }
+    for (size_t i = 0; i < body->parts.size(); ++i) {
+        const int at = body->part[i] >= 0 ? next->of[static_cast<size_t>(body->part[i])] : kNotCut;
+        if (at < 0) continue;
+        now[static_cast<size_t>(at)] = seenClass.empty() || std::find(seenClass.begin(), seenClass.end(), body->cls[i]) != seenClass.end();
+    }
+    for (const int turn : {1, 0}) {
+        for (size_t i = 0; i < now.size(); ++i) {
+            if (now[i] == turn) next->order.push_back(static_cast<int>(i));
+        }
+        if (turn == 1) next->first = next->order.size();
+    }
     Log("%s: %llX cut into %d pieces: %s; cut %.1f ms, packed %.1f ms (the worker's): %d parts to make (%.1f MB, %u vertices, %u "
-        "more than his own, %d put back in their box), %d kept, %d rows of the palette",
+        "more than his own, %d put back in their box), %d kept, %d rows of the palette; the %d he is drawn with first",
         kName, person, next->pieces, why, t2 - t1, Ms() - t2, static_cast<int>(made),
         static_cast<double>(bytes) / 1048576.0, vertices, added, clamped, static_cast<int>(next->meshes.size() - made),
-        next->rows.end());
+        next->rows.end(), static_cast<int>(next->first));
     const size_t cpu = Held(*body);
     std::lock_guard guard(s.lock);
     if (!still()) return;
@@ -482,11 +648,19 @@ void Worker() {
             std::unique_lock lock(g_jobLock);
             g_jobWake.wait(lock, [] { return g_stop || !g_jobs.empty(); });
             if (g_stop) return;
-            job = std::move(g_jobs.front());
-            g_jobs.erase(g_jobs.begin());
+            // The dead first: one who still lives can wait.
+            auto next = std::find_if(g_jobs.begin(), g_jobs.end(), [](const Job& j) { return !j.ready; });
+            if (next == g_jobs.end()) next = g_jobs.begin();
+            job = std::move(*next);
+            g_jobs.erase(next);
         }
-        if (job.slot < 0) continue;  // its trash goes with it
         try {
+            if (job.ready) {
+                MakeReady(job);
+                g_readying.store(false, std::memory_order_release);
+            }
+            if (job.tidy) Tidy();
+            if (job.slot < 0) continue;  // its trash goes with it
             Run(job);
         } catch (...) {  // no memory
             g_faulted.store(true, std::memory_order_relaxed);
@@ -632,6 +806,8 @@ void Remove() {
         std::lock_guard guard(g_jobLock);
         left.swap(g_jobs);
     }
+    for (Kept& k : g_kept) k = Kept{};
+    CountKept();
 }
 
 void Discard(std::shared_ptr<void> what) {
@@ -655,7 +831,7 @@ bool Start(uintptr_t person, uint32_t piece, const Use& use, bool opening, char*
     if (i >= 0) {  // again
         Slot& s = g_slots[i];
         std::lock_guard guard(s.lock);
-        if (opening) return refuse("he is open already");
+        if (opening && (s.liveOwned || !s.prepared || s.missing == 0)) return refuse("he is open already");
         if (s.settled) return refuse("he has settled: no more cuts");
         if (s.busy || s.pending || s.fresh || (!s.liveOwned && !s.prepared)) return refuse("his last cut is not on yet");
         if (piece == kAnyPiece) {
@@ -673,10 +849,17 @@ bool Start(uintptr_t person, uint32_t piece, const Use& use, bool opening, char*
                             &s.rows[(static_cast<size_t>(b->base) + k) * kRowFloats], kRowBytes);
             }
         }
+        if (opening) {  // all of it anew; the old copy is freed on the worker
+            Discard(std::shared_ptr<Body>(std::move(s.body)));
+            s.opening = true;
+            s.prepared = false;
+            s.cpu = 0;
+        }
         s.use = use;
         s.piece = piece;
         s.busy = true;
         s.asked = GetTickCount64();
+        for (auto& w : s.seen) w.store(0, std::memory_order_relaxed);
         Post({i, s.binding.load(std::memory_order_relaxed), s.turn, s.use.hold, nullptr});
         return true;
     }
@@ -716,7 +899,7 @@ bool Start(uintptr_t person, uint32_t piece, const Use& use, bool opening, char*
         s.prepared = s.settled = false;
         s.held = true;
         s.cpu = 0;
-        s.refusals = 0;
+        s.refusals = s.missing = 0;
         ++s.turn;
         s.asked = s.taken = GetTickCount64();
         s.turnedOn = 0;
@@ -725,6 +908,7 @@ bool Start(uintptr_t person, uint32_t piece, const Use& use, bool opening, char*
             c->store(0, std::memory_order_relaxed);
         }
         for (auto& c : s.wholeParts) c.store(0, std::memory_order_relaxed);
+        for (auto& w : s.seen) w.store(0, std::memory_order_relaxed);
         for (auto& f : s.filled) f.store(false, std::memory_order_relaxed);
         s.sizedFrame.store(0xFFFFFFFFu, std::memory_order_relaxed);
     }
@@ -733,6 +917,46 @@ bool Start(uintptr_t person, uint32_t piece, const Use& use, bool opening, char*
     return true;
 }
 }  // namespace
+
+namespace {
+struct Asked {
+    uintptr_t person = 0;
+    uint64_t at = 0;
+};
+Asked g_asked[8];  // the camera's
+int g_askedNext = 0;
+uint64_t g_readyAt = 0;
+}  // namespace
+bool MayReady(uintptr_t person) {
+    if (!g_ready.load(std::memory_order_acquire) || g_faulted.load(std::memory_order_relaxed) || g_readying.load(std::memory_order_acquire)) return false;
+    const uint64_t now = GetTickCount64();
+    if (now - g_readyAt < 250 || SlotOfPerson(person) >= 0) return false;
+    for (const Asked& a : g_asked) {
+        if (a.person == person && now - a.at < kReadyMs / 2) return false;
+    }
+    return true;
+}
+bool Ready(uintptr_t person, const int gore[2], ReadyFn make) {
+    if (!MayReady(person)) return false;
+    Job job;
+    uintptr_t owner = 0;
+    int32_t withRoot = 0;
+    if (!ReadValue(person + kModel, &job.binding) || job.binding < 0x10000 || !ReadValue(job.binding + kOwner, &owner) || owner != person ||
+        !ReadValue(person + kJointCount, &withRoot) || withRoot < 2 || withRoot - 1 > kMostJoints) {
+        return false;
+    }
+    g_readyAt = GetTickCount64();
+    g_asked[g_askedNext] = {person, g_readyAt};
+    g_askedNext = (g_askedNext + 1) % 8;
+    job.ready = make;
+    job.person = person;
+    job.joints = withRoot - 1;
+    job.gore[0] = gore[0];
+    job.gore[1] = gore[1];
+    g_readying.store(true, std::memory_order_release);
+    Post(std::move(job));
+    return true;
+}
 
 bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t size) {
     return Start(person, piece, use, false, why, size);
@@ -749,6 +973,7 @@ State Look(uintptr_t person) {
     st.ready = !s.settled && !s.busy && !s.pending && !s.fresh && (s.liveOwned || s.prepared);
     st.refusals = s.refusals;
     st.settled = s.settled;
+    st.missing = s.missing;
     const auto of = [](const std::vector<float>& v) { return v.capacity() * sizeof(float); };
     st.cpu = s.cpu + of(s.his) + of(s.hisLast) + of(s.rows) + of(s.rowsNext) + of(s.upload) + of(s.cutRows);
     if (s.liveOwned) {
@@ -832,6 +1057,13 @@ void NoteKill(uintptr_t person, const char* archetype) {
 
 void Step(uint64_t now) {
     if (!Wanted()) return;
+    static uint64_t tidied = 0;
+    if (g_keptCount.load(std::memory_order_relaxed) > 0 && now - tidied > 5000) {
+        tidied = now;
+        Job job;
+        job.tidy = true;
+        Post(std::move(job));
+    }
     for (int i = 0; i < kSlots; ++i) {
         Slot& s = g_slots[i];
         // What nothing draws any more is let go: the holders one by one, with the game's own call.
@@ -850,11 +1082,11 @@ void Step(uint64_t now) {
         for (auto& layout : done) {
             for (auto& m : layout->meshes) {
                 // Another layout draws it too (or our worker has that one still): the last of them lets it go.
-                if (m.use_count() > 1 || !m->made) continue;
+                if (m.use_count() > 1 || !m->made.load(std::memory_order_acquire)) continue;
                 bool ok = true;
                 for (size_t h = 0; h < m->packed.streams.size() && ok; ++h) ok = CallLetGo(&m->holders[h]);
                 ok = ok && CallLetGo(reinterpret_cast<Holder*>(m->mesh + kMeshIndexHolder));
-                m->made = false;
+                m->made.store(false, std::memory_order_release);
                 if (!ok) g_faulted.store(true, std::memory_order_relaxed);
             }
             layout.reset();
@@ -938,22 +1170,29 @@ Swap OnSite(uintptr_t record, Swapped* out) {
     const int i = SlotOf(binding);
     if (i < 0) return Swap::None;
     Slot& s = g_slots[i];
-    const Layout* layout = s.live.load(std::memory_order_acquire);
-    if (!layout || !ReadValue(binding + kFrame, &frame) ||
-        !decap::DrawTakesOwn(frame, s.sizedFrame.load(std::memory_order_acquire))) {
-        return Swap::None;
-    }
     if (!ReadValue(binding + kParts, &parts) || !ReadValue(record + kRecordPart, &part) || part < parts ||
         (part - parts) % kPartSize != 0) {
         return Swap::None;
     }
     const uintptr_t index = (part - parts) / kPartSize;
+    if (index < static_cast<uintptr_t>(decap::kMostParts)) {
+        auto& word = s.seen[index >> 6];
+        const uint64_t bit = uint64_t{1} << (index & 63);
+        if (!(word.load(std::memory_order_relaxed) & bit)) word.fetch_or(bit, std::memory_order_relaxed);
+    }
+    const Layout* layout = s.live.load(std::memory_order_acquire);
+    if (!layout || !ReadValue(binding + kFrame, &frame) ||
+        !decap::DrawTakesOwn(frame, s.sizedFrame.load(std::memory_order_acquire))) {
+        return Swap::None;
+    }
     const int to = index < layout->of.size() ? layout->of[index] : kNotCut;
     if (to == kEmpty) {
         s.empty.fetch_add(1, std::memory_order_relaxed);
         return Swap::Empty;
     }
-    if (to < 0) {
+    const GameMesh* own = to >= 0 ? layout->meshes[static_cast<size_t>(to)].get() : nullptr;
+    // (Not made yet: a detail class he was not drawn in when he was cut. Whole for a frame or two.)
+    if (!own || !own->made.load(std::memory_order_acquire) || own->madeFrame.load(std::memory_order_relaxed) == frame) {
         s.whole.fetch_add(1, std::memory_order_relaxed);
         const uint32_t id = static_cast<uint32_t>(index) + 1;
         for (auto& w : s.wholeParts) {
@@ -964,7 +1203,7 @@ Swap OnSite(uintptr_t record, Swapped* out) {
     }
     Drawing& d = t_drawing;
     if (!Read(record, d.record, kRecordSize) || !Read(part, d.part, kPartSize)) return Swap::None;
-    const uintptr_t mesh = reinterpret_cast<uintptr_t>(layout->meshes[static_cast<size_t>(to)]->mesh);
+    const uintptr_t mesh = reinterpret_cast<uintptr_t>(own->mesh);
     const uintptr_t ours = reinterpret_cast<uintptr_t>(d.part), none = 0;
     std::memcpy(d.part, &mesh, 8);
     std::memcpy(d.record + kRecordPart, &ours, 8);
@@ -1026,12 +1265,12 @@ void OnSize(uintptr_t binding, uintptr_t person) {
         }
         s.made = true;
     }
-    // Our meshes, made by the game's maker, a slice of the frame at a time.
-    if (s.pending && s.making < s.pending->meshes.size()) {
+    // Our meshes, made by the game's maker, a slice of the frame at a time: those the cut waits for, then the others.
+    const auto make = [&](Layout& l, size_t until) {
         const double start = Ms();
-        while (s.making < s.pending->meshes.size() && Ms() - start < kMakeMs) {
-            GameMesh& m = *s.pending->meshes[s.making++];
-            if (m.made) continue;
+        while (s.making < until && Ms() - start < kMakeMs) {
+            GameMesh& m = *l.meshes[static_cast<size_t>(l.order[s.making++])];
+            if (m.made.load(std::memory_order_relaxed)) continue;
             bool ok = CallMaker(m.mesh);
             const auto* index = reinterpret_cast<const Holder*>(m.mesh + kMeshIndexHolder);
             ok = ok && index->buffer >= 0x10000;
@@ -1042,9 +1281,10 @@ void OnSize(uintptr_t binding, uintptr_t person) {
             }
             if (!ok) {
                 g_faulted.store(true, std::memory_order_relaxed);
-                return;
+                return false;
             }
-            m.made = true;
+            m.madeFrame.store(frame, std::memory_order_relaxed);
+            m.made.store(true, std::memory_order_release);
             for (Block& b : m.packed.blocks) std::vector<uint8_t>().swap(b.bytes);
             std::vector<uint16_t>().swap(m.packed.index);
         }
@@ -1052,8 +1292,12 @@ void OnSize(uintptr_t binding, uintptr_t person) {
         s.makeMs += ms;
         s.makeMost = std::fmax(s.makeMost, ms);
         s.madeFrame = frame;
+        return true;
+    };
+    if (s.pending && s.making < s.pending->first) {
+        if (!make(*s.pending, s.pending->first)) return;
     } else if (s.pending && frame != s.madeFrame) {
-        // All made in an earlier frame: the cut is on from here.
+        // All it waits for made in an earlier frame: the cut is on from here.
         Retire(s, std::move(s.fresh));
         s.fresh = std::move(s.liveOwned);
         s.liveOwned = std::move(s.pending);
@@ -1062,6 +1306,8 @@ void OnSize(uintptr_t binding, uintptr_t person) {
         s.busy = false;
         s.turnedOn = GetTickCount64();
         s.said = false;
+    } else if (!s.pending && s.liveOwned && s.making < s.liveOwned->order.size()) {
+        if (!make(*s.liveOwned, s.liveOwned->order.size())) return;
     }
     if (!s.liveOwned) return;
     const int next = 1 - s.now.load(std::memory_order_relaxed);

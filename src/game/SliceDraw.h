@@ -42,10 +42,12 @@ namespace tsv::slicedraw {
 inline constexpr uintptr_t kMeshSize = 0xB0;
 inline constexpr uintptr_t kMeshTriangles = 0x18;  // the low 24 bits
 inline constexpr uintptr_t kMeshFlags = 0x1C;      // 0x8000: not streamed in
-inline constexpr uintptr_t kMeshOffset = 0x38, kMeshScale = 0x44, kMeshClass = 0x4D, kMeshKeyAt = 0x50;
+inline constexpr uintptr_t kMeshBox = 0x20, kMeshOffset = 0x38, kMeshScale = 0x44, kMeshClass = 0x4D, kMeshKeyAt = 0x50;
 inline constexpr uintptr_t kMeshIndices = 0x58, kMeshTable = 0x60, kMeshHolders = 0x68, kMeshStreams = 0x70;
 inline constexpr uintptr_t kMeshIndexHolder = 0x78, kMeshIndexCount = 0x98;
-inline constexpr uintptr_t kMeshInputs = 0x9C, kMeshSkinFirst = 0x9E, kMeshSkinEnd = 0x9F;
+// Where its streams' kinds end: +0x9C the vertex buffers, +0x9E (up to there: what a compute job makes the normals of a
+// wounded or a talking face from), +0x9F the joints and weights, +0xA0 the face's shapes. Most have the first and third only.
+inline constexpr uintptr_t kMeshInputs = 0x9C, kMeshSkinFirst = 0x9E, kMeshSkinEnd = 0x9F, kMeshLastEnd = 0xA0;
 inline constexpr uintptr_t kRecordSize = 0x80, kRecordPart = 0x18, kRecordOverride = 0x20;
 inline constexpr uintptr_t kPartSize = 0x20, kPartFlags = 0x10;  // bit 0: hidden
 
@@ -90,9 +92,19 @@ inline const char* WhyNot(const MeshFacts& f) {
     if (f.indexData < 0x10000 || f.table < 0x10000) return "no data in CPU memory";
     if (f.indices < 3 || f.indices % 3 || f.indices > 3000000 || f.triangles != f.indices / 3) return "its index count";
     if (f.streams < 3 || f.streams > static_cast<uint32_t>(kMostStreams)) return "its stream count";
-    if (f.inputs != f.skinFirst || f.skinEnd != static_cast<int>(f.streams)) return "its streams' order";
+    if (f.inputs < 1 || f.inputs > f.skinFirst || f.skinEnd != f.skinFirst + 2 || f.skinEnd > static_cast<int>(f.streams)) return "its streams' order";
     if (!std::isfinite(f.offset[0] + f.offset[1] + f.offset[2] + f.scale) || f.scale <= 0.0f) return "its scale";
     return nullptr;
+}
+
+// The streams a draw reads, moved together: the vertex buffers, then the joints and weights. The binder (+0xAAD940) takes
+// nothing else of the mesh; the others are a face's (its lips' shapes, its normals made anew), and the skin of every
+// Mongol's head and neck has them: until 2026-12-28 it was left out for that and hung whole beside the pieces. Returns how
+// many there are; the joints are at that less two.
+inline int OurStreams(StreamEntry* table, const MeshFacts& f) {
+    table[f.inputs] = table[f.skinFirst];
+    table[f.inputs + 1] = table[f.skinFirst + 1];
+    return f.inputs + 2;
 }
 
 // The game's mesh bytes made ours: our stream table, holders and counts, and an EMPTY index holder (the copy still
@@ -110,6 +122,16 @@ inline void MakeOurs(uint8_t mesh[kMeshSize], const Packed& p, const void* table
     put(kMeshHolders, reinterpret_cast<uint64_t>(holders));
     std::memcpy(mesh + kMeshIndexHolder, emptyHolder, 0x20);
     put(kMeshIndexCount, indices);
+    const uint8_t streams = static_cast<uint8_t>(p.streams.size()), inputs = static_cast<uint8_t>(streams - 2);
+    put(kMeshStreams, static_cast<uint32_t>(streams));
+    for (uintptr_t at = kMeshInputs; at < kMeshSkinEnd; ++at) put(at, inputs);
+    put(kMeshSkinEnd, streams);
+    put(kMeshLastEnd, streams);
+}
+// The mesh's box, in shares of its scale about its offset: all a place in it can be. His gore's own box is an elbow's.
+inline void WholeBox(uint8_t mesh[kMeshSize]) {
+    const float box[6] = {-1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
+    std::memcpy(mesh + kMeshBox, box, sizeof(box));
 }
 inline void FillTable(const Packed& p, StreamEntry* table) {
     for (size_t i = 0; i < p.streams.size(); ++i) {
@@ -130,6 +152,9 @@ struct Body {
     std::vector<Decoded> parts;
     std::vector<CutMesh> cuts;     // as cut so far
     std::vector<uint32_t> living;  // the pieces' ids; at first {0}
+    std::vector<uint8_t> gore;     // by part: his own gore, hidden until his first cut (Use::gore). None of its triangles is
+                                   // drawn: the cutter puts the flesh of the cut faces there
+    std::shared_ptr<void> made;    // what ReadyFn made of it, until PrepareFn takes it
     int joints = 0;
 };
 // The cutter, on the worker thread, never the game's: changes `cuts` and `living`. `rows`: `piece`'s joints as it lies
@@ -138,13 +163,17 @@ using CutFn = bool (*)(void* context, Body& body, uint32_t piece, const float* r
 // The piece a new one was cut from (for the motion vectors of the frame of the cut).
 using ParentFn = uint32_t (*)(void* context, uint32_t piece);
 
+using WaitsFn = bool (*)(void* context);
+// On the worker, for one who still lives (Ready): what PrepareFn will need of his copied meshes alone.
+using ReadyFn = std::shared_ptr<void> (*)(Body& body);
+
 // Open: on the worker, once, when his meshes are copied. False: he is not cut.
 using PrepareFn = bool (*)(void* context, Body& body, const float* rows, char* why, size_t size);
 
 // What the draw keeps of a cut's (the memory its bytes are in).
 inline size_t Held(const Body& b) {
     const auto of = [](const auto& v) { return v.capacity() * sizeof(v[0]); };
-    size_t n = of(b.raw) + of(b.parts) + of(b.cuts) + of(b.part) + of(b.cls) + of(b.living);
+    size_t n = of(b.raw) + of(b.parts) + of(b.cuts) + of(b.part) + of(b.cls) + of(b.living) + of(b.gore);
     for (const RawMesh& r : b.raw) {
         n += of(r.index) + of(r.streams) + of(r.blocks);
         for (const Block& k : r.blocks) n += of(k.bytes);
@@ -186,7 +215,9 @@ struct Use {
     CutFn cut = nullptr;
     PoseFn pose = nullptr;      // SlicePieces.h: every frame, on the game's bone worker
     ParentFn parent = nullptr;
+    WaitsFn waits = nullptr;    // asked on the worker when he is prepared: true, a cut waits, and it is made in the same job
     void* context = nullptr;    // stays good as long as `hold` counts
+    int gore[2] = {0, 0};       // the parts [from, to) of his gore, copied though they are hidden (Body::gore)
     Hold hold;
 };
 
@@ -196,13 +227,22 @@ bool Cut(uintptr_t person, uint32_t piece, const Use& use, char* why, size_t siz
 inline constexpr uint32_t kAnyPiece = ~0u;  // the cutter knows itself which, and how it lies: its `rows` say nothing
 // His meshes are copied and prepared now, for a cut that may come (the game lets go of them as it likes); he is drawn
 // as he is until then. Cut comes after, once Look says `ready`.
+// Again before his first cut, when some of his were not streamed in then (State::missing: the neck stump the game shows in
+// the moment his head comes off): all of it anew, and Cut waits for it as it did for the first.
 bool Open(uintptr_t person, const Use& use, char* why, size_t size);
+// He may die soon (the blade comes at him, or has hurt him): his meshes are copied and made ready now, on the worker, while
+// he lives. Only the worker has them: he is drawn as he is, no hook knows him, and nothing of ours reads him when he is gone.
+// Open takes them when he still shows the same; what he shows no more is left out (Body::part -1), what is new is
+// State::missing. Two men at most, for 20 s. False: he is ready, or was asked for lately, or he cannot be.
+bool Ready(uintptr_t person, const int gore[2], ReadyFn make);
+bool MayReady(uintptr_t person);  // Ready would ask the worker: one look, no lock
 struct State {
     bool there = false;   // he has a place here; gone when he left, or his first cut or the opening was refused
     bool ready = false;   // Cut may be called
     bool on = false;      // his pieces are drawn
     int refusals = 0;     // of later cuts (his pieces stay as they were)
     bool settled = false;
+    int missing = 0;      // shown parts that were not streamed in when he was opened: they hang whole beside his pieces
     size_t cpu = 0, gpu = 0;  // bytes: his meshes and rows with us; the meshes and palettes made for him
 };
 State Look(uintptr_t person);

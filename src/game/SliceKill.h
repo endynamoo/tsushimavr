@@ -25,18 +25,22 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "game/BodyPieces.h"
 #include "game/MeshCut.h"
+#include "game/RagdollAlive.h"
 #include "game/RagdollRig.h"
 #include "game/SliceDraw.h"
+#include "game/SliceGore.h"
 #include "render/SliceCut.h"
 
 namespace tsv::slicekill {
 
+namespace alive = ragdoll::alive;
 using ragdoll::Bone;
 using ragdoll::kRoles;
 using ragdoll::Pose;
@@ -52,7 +56,10 @@ struct Words {
     bool on = false;          // and not `kill off`
     int bodies = kMostBodies; // men who take cuts at once
     float thrown = 0.33f;     // a man the killing stroke cuts keeps this share of the death's throw
+    bool through = true;      // a firm killing stroke goes all the way through him (Through below)
+    float firm = 6.0f;        // m/s: how fast it must be for that
     bool blood = true;        // the game's blood at each cut
+    bool flesh = true;        // the cut faces are his own gore (with the game's Blood option on)
     bool gravitySet = false;  // else ragdoll.txt's
     pieces::Tuning tuning;
     char unknown[48] = "";    // the first word not understood
@@ -76,6 +83,15 @@ inline Words ParseWords(const std::string& text) {
             w.on = word == "on";
         } else if (word == "blood" && (next == "on" || next == "off")) {
             w.blood = next == "on";
+            ++i;
+        } else if (word == "through" && (next == "on" || next == "off")) {
+            w.through = next == "on";
+            ++i;
+        } else if (word == "firm" && number) {
+            w.firm = std::clamp(v, 0.0f, 40.0f);
+            ++i;
+        } else if (word == "flesh" && (next == "on" || next == "off")) {
+            w.flesh = next == "on";
             ++i;
         } else if (word == "bodies" && number) {
             w.bodies = static_cast<int>(std::clamp(v, 1.0f, static_cast<float>(kMostBodies)));
@@ -116,6 +132,7 @@ struct Seat {
     bool behind = false;   // the player looks the other way
     double start = 0.0;    // his death
     double lastCut = 0.0;
+    double quiet = 0.0;    // s since then
     float distance = NAN;  // cm from the camera; NAN: not known, taken as near
 };
 enum class Do : uint8_t { Open, Settle, GiveUp, LetGo, Wait };
@@ -124,6 +141,7 @@ struct Move {
     int who = -1;  // Wait: the one longest without a cut (-1: none is in pieces)
 };
 inline constexpr float kNearCm = 1000.0f;
+inline constexpr double kQuietS = 2.0;  // one still moving, but cut no more for this long, makes room too
 // What makes room for one more man, one thing at a time: ask again after each until Open or Wait.
 inline Move MakeRoom(const Seat* s, int n, int mostOpen, int mostAll) {
     int open = 0, all = 0;
@@ -132,7 +150,7 @@ inline Move MakeRoom(const Seat* s, int n, int mostOpen, int mostAll) {
         open += s[i].used && !s[i].settled ? 1 : 0;
     }
     if (open >= mostOpen) {
-        int still = -1, whole = -1, longest = -1;
+        int still = -1, quiet = -1, whole = -1, longest = -1;
         for (int i = 0; i < n; ++i) {
             if (!s[i].used || s[i].settled) continue;
             if (!s[i].cut) {
@@ -140,9 +158,11 @@ inline Move MakeRoom(const Seat* s, int n, int mostOpen, int mostAll) {
                 continue;
             }
             if (s[i].asleep && s[i].idle && (still < 0 || s[i].start < s[still].start)) still = i;
+            if (s[i].quiet >= kQuietS && s[i].idle && (quiet < 0 || s[i].lastCut < s[quiet].lastCut)) quiet = i;
             if (longest < 0 || s[i].lastCut < s[longest].lastCut) longest = i;
         }
         if (still >= 0) return {Do::Settle, still};
+        if (quiet >= 0) return {Do::Settle, quiet};  // (he moves on: only his meshes and the cutter are given back)
         if (whole >= 0) return {Do::GiveUp, whole};  // nobody has cut him: he is an ordinary corpse again
         return {Do::Wait, longest};
     }
@@ -310,6 +330,96 @@ struct RoleRig {
         }
     }
 };
+
+// --- The stroke that killed him ----------------------------------------------------------------------------
+//
+// It is felt as going through him, and RealHit has it as a cut; but the blade is stopped by nothing, and in the hand it is
+// often short of the far side or already past when his ragdoll begins (bout 410 and 2026-12-28: 4 of 7 killing strokes went
+// 0 to 51% of the way and left him whole). So a firm one is carried through: the plane of the blade and its motion, where
+// it met him, through the part of him it met.
+
+struct KillBlow {
+    bool known = false;   // the player's own blade; else nothing is carried through (an arrow, a fire, a fall, a finisher)
+    bool thrust = false;
+    bool boss = false;    // a duel's end is a scene of the game's
+    bool parted = false;  // it took his head or a limb
+    int blade = 0;        // 1: the tanto
+    Vec3 at, line, move;  // world m: where it met him, hilt to tip, its motion there (m/s)
+};
+enum class Firm : uint8_t { Yes, Off, Unknown, Boss, Parted, Thrust, Slow, Along };
+inline const char* FirmName(Firm f) {
+    static const char* const n[] = {"firm", "`through off`", "no blow of the player's blade is known", "a duelist or a boss", "it took his head or a limb",
+                                    "a thrust", "too slow", "the blade went along itself: a poke or a draw cut"};
+    return n[static_cast<int>(f)];
+}
+// Whether it goes through him, and the plane's normal (1 long).
+inline Firm IsFirm(const KillBlow& b, bool on, float speed, Vec3* normal) {
+    if (!on) return Firm::Off;
+    if (!b.known || !ragdoll::Finite(b.at) || !ragdoll::Finite(b.line) || !ragdoll::Finite(b.move) || !(ragdoll::Length(b.line) > 0.05f)) return Firm::Unknown;
+    if (b.boss) return Firm::Boss;
+    if (b.parted) return Firm::Parted;
+    if (b.thrust) return Firm::Thrust;
+    const Vec3 across = ragdoll::Cross(ragdoll::Unit(b.line, ragdoll::V3(0, 0, 1)), b.move);  // the motion's share across the blade
+    if (!(ragdoll::Length(b.move) >= speed)) return Firm::Slow;
+    if (!(ragdoll::Length(across) >= 0.5f * ragdoll::Length(b.move))) return Firm::Along;
+    *normal = ragdoll::Unit(across, ragdoll::V3(0, 0, 1));
+    return Firm::Yes;
+}
+// `anchor`: world m of the body's own origin. Nothing when his own stroke has cut what it met. True: `out` is the cut.
+inline bool CarryThrough(pieces::Sliced* body, const KillBlow& b, Vec3 normal, Vec3 anchor, uint32_t stroke, double now, pieces::Verdict* out) {
+    const Vec3 at = b.at - anchor;
+    int nearest = -1;
+    float best = 1e30f;
+    for (int i = 0; i < pieces::kMostCells; ++i) {
+        Vec3 a, z, va, vz;
+        float radius = 0.0f, s = 0.0f, t = 0.0f;
+        if (!body->cell(i).used || !body->Capsule(i, &a, &z, &radius, &va, &vz)) continue;
+        ragdoll::ClosestSegments(at, at, a, z, &s, &t);
+        const float d = ragdoll::Length(a + (z - a) * t - at) - radius;
+        if (d < best) best = d, nearest = i;
+    }
+    if (nearest < 0) return false;
+    // His own stroke went through that limb there already.
+    const auto limbOf = [](int role) {
+        return role <= ragdoll::kHead ? 0 : role <= ragdoll::kHandL ? 1 : role <= ragdoll::kHandR ? 2 : role <= ragdoll::kFootL ? 3 : 4;
+    };
+    const int limb = limbOf(ragdoll::kBodyDefs[body->cell(nearest).body].joint);
+    for (int i = 0; i < body->Records(); ++i) {
+        const pieces::CutRecord& r = body->record(i);
+        bool same = false;
+        for (int role = 0; role < kRoles; ++role) same = same || (((r.cutRoles >> role) & 1u) && limbOf(role) == limb);
+        if (same && std::fabs(ragdoll::Dot(at - r.point, r.normal)) < 0.2f) return false;
+    }
+    const int slot = body->cell(nearest).piece;
+    const auto& r = body->rigid(body->cell(nearest).rigid);
+    const float off = ragdoll::Dot(r.x + ragdoll::Rotate(r.q, body->cell(nearest).centre) - at, normal);
+    // Where it met him; or a little nearer the middle of that limb, when only a shaving would come off there.
+    for (const float in : {0.0f, 0.3f, 0.6f, 1.0f}) {
+        pieces::CutOrder o;
+        float area = 0.0f;
+        o.piece = body->at(slot).id;
+        o.point = at + normal * (off * in);
+        o.normal = normal;
+        o.way = ragdoll::Unit(ragdoll::Flatten(b.move, normal), ragdoll::Perpendicular(normal));
+        o.speed = ragdoll::Length(b.move);
+        o.blade = b.blade;
+        o.stroke = stroke;
+        o.now = now;
+        if (!body->Through(slot, o.point, normal, o.cells, &area) || !((o.cells[nearest >> 6] >> (nearest & 63)) & 1u)) continue;
+        const pieces::CutResult cut = body->Cut(o);
+        if (cut.why != pieces::Why::Cut) continue;
+        *out = pieces::Verdict{};
+        out->why = cut.why;
+        out->piece = o.piece;
+        out->cover = 1.0f;
+        out->speed = o.speed;
+        out->at = o.point;
+        out->way = o.way;
+        out->result = cut;
+        return true;
+    }
+    return false;
+}
 
 // --- The pieces' poses, to the bone worker ---------------------------------------------------------------
 
@@ -511,6 +621,60 @@ inline void Publish(const pieces::Sliced& b, Vec3 shift, const Pose& drawn, cons
     }
 }
 
+// --- The small pieces, underfoot ---------------------------------------------------------------------------
+//
+// The ragdoll's touch pass knows each limb's heaviest solid only (12 a body). What was cut off beside those (a hand, half
+// a shin, a slice of the trunk) is met here, by the same rules: a foot or a hand carries it along, a blade drags it.
+
+struct Toucher {  // the player's foot, hand or blade, world m
+    bool ok = false;
+    alive::By kind = alive::By::Foot;
+    alive::Shape shape, back;  // now, and half an image ago (a fast blade)
+};
+// `heavy`: the solids the touch pass has already (-1: none). Returns the pieces pushed.
+inline int Nudge(pieces::Sliced* b, const int heavy[ragdoll::kBodies], const Toucher* by, int n, Vec3 anchor, float push) {
+    if (!b->sliced() || !(push > 0.0f)) return 0;
+    int pushed = 0;
+    for (int i = 0; i < pieces::kMostCells; ++i) {
+        const auto& c = b->cell(i);
+        if (!c.used || c.piece < 0 || std::find(heavy, heavy + ragdoll::kBodies, i) != heavy + ragdoll::kBodies) continue;
+        alive::Shape s;
+        if (!b->Capsule(i, &s.a, &s.b, &s.radius, &s.va, &s.vb)) continue;
+        s.a = s.a + anchor;
+        s.b = s.b + anchor;
+        for (int k = 0; k < n; ++k) {
+            if (!by[k].ok) continue;
+            alive::Contact ct = alive::Meet(by[k].shape, s);
+            if (!ct.met && by[k].kind == alive::By::Blade) ct = alive::Meet(by[k].back, s);
+            if (!ct.met) continue;
+            const Vec3 j = alive::PushOf(by[k].kind, ct, c.mass, push);
+            const auto& p = b->at(c.piece);
+            if (alive::Takes(p.asleep, j, c.mass) && b->Push(p.id, ct.at - anchor, j)) ++pushed;
+        }
+    }
+    return pushed;
+}
+
+// --- Before he dies -----------------------------------------------------------------------------------------
+//
+// Copying and preparing his meshes takes 0.1 to 0.7 s on the worker: too long after a blow that should have gone through
+// him. So one the player's blade comes at, or has hurt, is made ready while he lives (slicedraw::Ready).
+
+// The blade between two images comes at a man who stands at `feet` (world m).
+inline bool ComesAt(const pieces::BladeImage& was, const pieces::BladeImage& now, Vec3 feet) {
+    const float dt = static_cast<float>(now.t - was.t);
+    if (!was.ok || !now.ok || !(dt > 1.0e-4f) || dt > 0.1f || !ragdoll::Finite(feet)) return false;
+    if (!(ragdoll::Length(now.tip - was.tip) >= 3.0f * dt)) return false;  // m/s: a swing, not a guard held up
+    const auto off = [&](const pieces::BladeImage& b) {
+        float s = 0.0f, t = 0.0f;
+        const Vec3 head = feet + ragdoll::V3(0, 0, 1.8f);
+        ragdoll::ClosestSegments(b.hilt, b.tip, feet, head, &s, &t);
+        return ragdoll::Length(b.hilt + (b.tip - b.hilt) * s - feet - (head - feet) * t);
+    };
+    const float d = off(now);
+    return d < 0.6f || (d < 1.4f && d < off(was));
+}
+
 // --- His meshes, cut -------------------------------------------------------------------------------------
 
 struct Order {
@@ -536,10 +700,11 @@ struct Report {
     int byRole = 0;                   // pieces taken out by their roles alone, no clean face
     int capTriangles = 0;
     float capArea = 0.0f;             // m2, the finest class's
+    float open = 0.0f;                // m of its lines that nothing closes
     const char* refused = nullptr;    // why the plane did not divide a class
     int Closed() const {
         using meshcut::Fate;
-        return fates[static_cast<int>(Fate::Capped)] + fates[static_cast<int>(Fate::CappedGap)] + fates[static_cast<int>(Fate::Core)];
+        return fates[static_cast<int>(Fate::Capped)] + fates[static_cast<int>(Fate::CappedGap)] + fates[static_cast<int>(Fate::Covered)];
     }
     int Open() const {
         using meshcut::Fate;
@@ -548,9 +713,9 @@ struct Report {
     void Print(uint32_t cut, char* out, size_t size) const {
         using meshcut::Fate;
         std::snprintf(out, size,
-                      "cut %u: %d lines capped (%d across a gap, %d filled inside open ones), %d LEFT OPEN, %d round a sleeve, "
-                      "%d too small; %.0f cm2 of face; %d of %d detail classes divided%s%s%s",
-                      cut, Closed(), fates[static_cast<int>(Fate::CappedGap)], fates[static_cast<int>(Fate::Core)], Open(),
+                      "cut %u: %d lines closed (%d of them under %d face(s) over all of him), %d LEFT OPEN (%.0f cm: loose cloth, hair), "
+                      "%d round a sleeve, %d too small; %.0f cm2 of face; %d of %d detail classes divided%s%s%s",
+                      cut, Closed(), fates[static_cast<int>(Fate::Covered)], fates[static_cast<int>(Fate::Core)], Open(), open * 100.0f,
                       fates[static_cast<int>(Fate::Wrapper)], fates[static_cast<int>(Fate::TooSmall)], capArea * 1.0e4f, divided,
                       classes, byRole ? ", a piece torn out by its joints" : "", refused ? ": " : "", refused ? refused : "");
     }
@@ -564,10 +729,21 @@ public:
     bool (*cancelled)(void*) = nullptr;
     void* cancelledArg = nullptr;
     meshcut::Scratch* scratch = nullptr;  // the worker's one for all men, set before Build; null: its own
+    bool gore = false;  // his gore part is shown (slicedraw::Body::gore): Emit draws the flesh of his faces with it
 
     bool built() const { return !classes_.empty(); }
     bool full() const { return full_; }
     int classes() const { return static_cast<int>(classes_.size()); }
+    // `added`: a vertex of that part's CutMesh; one of a cut face, not of his skin (the tests).
+    bool IsFace(int part, uint32_t added) const {
+        for (const Class& c : classes_) {
+            if (c.gorePart == part) return true;
+            for (size_t i = 0; i < c.part.size(); ++i) {
+                if (c.part[i] == part) return added >= c.body.meshes[i].Vertices() - c.body.meshes[i].sourceVertices;
+            }
+        }
+        return false;
+    }
     // The memory it has taken, without a shared scratch's.
     size_t Bytes() const {
         size_t n = meshcut::Held(classes_) + own_.Bytes();
@@ -575,6 +751,32 @@ public:
         return n;
     }
 
+    // One made before he died (slicedraw::Ready), now his: his whole body is `whole`, and what he no longer shows
+    // (body.part under 0) is taken out of it.
+    void Adopt(const slicedraw::Body& b, uint32_t whole) {
+        options_.cancelled = cancelled;
+        options_.cancelledArg = cancelledArg;
+        for (Class& c : classes_) {
+            c.pid.clear();
+            for (meshcut::Piece& p : c.body.pieces) {
+                c.pid[p.id] = whole;
+                std::vector<uint32_t> index;
+                std::vector<meshcut::Range> ranges;
+                bool gone = false;
+                for (const meshcut::Range& r : p.ranges) gone = gone || b.part[static_cast<size_t>(c.part[r.mesh])] < 0;
+                if (!gone) continue;
+                for (meshcut::Range r : p.ranges) {
+                    if (b.part[static_cast<size_t>(c.part[r.mesh])] < 0) continue;
+                    const auto from = p.index.begin() + r.firstIndex;
+                    r.firstIndex = static_cast<uint32_t>(index.size());
+                    index.insert(index.end(), from, from + r.indexCount);
+                    ranges.push_back(r);
+                }
+                p.index = std::move(index);
+                p.ranges = std::move(ranges);
+            }
+        }
+    }
     // Every class's body, whole, its only piece `whole`.
     bool Build(slicedraw::Body* b, int joints, uint32_t whole, const char** why) {
         classes_.clear();
@@ -582,7 +784,8 @@ public:
         full_ = false;
         options_ = meshcut::Options{};
         options_.core = true;
-        options_.maxPieces = 400;      // loose shells of a cut before they are put together here
+        options_.sides = true;         // the pieces are the physics': what is on each side is given out here
+        options_.lattice = kGoreCell;
         options_.maxTriangles = 2000000;
         options_.cancelled = cancelled;
         options_.cancelledArg = cancelledArg;
@@ -605,6 +808,13 @@ public:
                 if (b->cls[i] != cls) continue;
                 slicedraw::Decoded& d = b->parts[i];
                 for (float& v : d.lane) v = std::isfinite(v) ? v : 0.0f;
+                if (i < b->gore.size() && b->gore[i]) {  // no skin of his: what his faces look like
+                    if (c.gorePart < 0 && c.look.Make(d, b->raw[i].index)) {
+                        c.gorePart = static_cast<int>(i);
+                        c.goreClockwise = Clockwise(d, b->raw[i].index);
+                    }
+                    continue;
+                }
                 meshcut::MeshView v;
                 v.positions = d.position.data();
                 v.vertexCount = d.Vertices();
@@ -619,6 +829,10 @@ public:
                 v.clockwise = Clockwise(d, b->raw[i].index);
                 views.push_back(v);
                 c.part.push_back(static_cast<int>(i));
+            }
+            if (views.empty()) {
+                classes_.pop_back();
+                continue;
             }
             if (!meshcut::BuildBody(views.data(), static_cast<int>(views.size()), static_cast<uint32_t>(joints), options_,
                                     &Scratch(), &c.body, why)) {
@@ -652,6 +866,23 @@ public:
         for (Class& c : classes_) {
             const meshcut::Mesh& cap = c.body.meshes[c.body.capMesh];
             std::vector<uint32_t> capAt(c.capPart.size(), 0);
+            const bool flesh = gore && c.gorePart >= 0;
+            if (c.gorePart >= 0) {
+                slicedraw::CutMesh& out = b->cuts[static_cast<size_t>(c.gorePart)];
+                const slicedraw::Decoded& d = b->parts[static_cast<size_t>(c.gorePart)];
+                out.added.clear();
+                out.pieces.clear();
+                for (uint32_t v = 0; flesh && v < c.capPart.size(); ++v) {
+                    if (!c.capFlesh[v]) continue;
+                    capAt[v] = d.Vertices() + static_cast<uint32_t>(out.added.size());
+                    slicedraw::NewVertex q = FaceVertex(cap, v, d, c.look.At(0.0f, 0.0f).from);
+                    const float* own = &cap.attribute[static_cast<size_t>(meshcut::kCapLanes) * v + meshcut::kCapOwn];
+                    std::memcpy(&q.lane[slicedraw::kLaneUv], own, 2 * sizeof(float));
+                    std::memcpy(&q.lane[slicedraw::kLaneColour], own + 2, 4 * sizeof(float));
+                    out.added.push_back(q);
+                }
+                full_ = full_ || d.Vertices() + out.added.size() > kVerticesSafe;
+            }
             for (size_t i = 0; i < c.part.size(); ++i) {
                 const slicedraw::Decoded& d = b->parts[static_cast<size_t>(c.part[i])];
                 const meshcut::Mesh& m = c.body.meshes[i];
@@ -667,24 +898,9 @@ public:
                     out.added.push_back(q);
                 }
                 for (uint32_t v = 0; v < c.capPart.size(); ++v) {
-                    if (c.capPart[v] != static_cast<int>(i)) continue;
+                    if (c.capPart[v] != static_cast<int>(i) || (flesh && c.capFlesh[v])) continue;
                     capAt[v] = d.Vertices() + static_cast<uint32_t>(out.added.size());
-                    slicedraw::NewVertex q;
-                    std::memcpy(q.position, &cap.position[size_t{3} * v], sizeof(q.position));
-                    std::memcpy(q.joint, &cap.joint[size_t{4} * v], sizeof(q.joint));
-                    std::memcpy(q.weight, &cap.weight[size_t{4} * v], sizeof(q.weight));
-                    // The look of the skin beside it, all of one colour (the gore's own material is stage R3).
-                    std::memcpy(q.lane, &d.lane[static_cast<size_t>(slicedraw::kLaneFloats) * c.capFrom[v]], sizeof(q.lane));
-                    const float* a = &cap.attribute[static_cast<size_t>(meshcut::kCapLanes) * v + meshcut::kCapNormal];
-                    const Vec3 normal = ragdoll::Unit(ragdoll::V3(a[0], a[1], a[2]), ragdoll::V3(0, 0, 1));
-                    const Vec3 t = ragdoll::Perpendicular(normal), s = ragdoll::Cross(normal, t);
-                    const Vec3 unit[3] = {normal, t, s};
-                    for (int u = 0; u < 3 && u < d.units; ++u) {
-                        q.lane[slicedraw::kLaneUnit + 3 * u] = unit[u].x;
-                        q.lane[slicedraw::kLaneUnit + 3 * u + 1] = unit[u].y;
-                        q.lane[slicedraw::kLaneUnit + 3 * u + 2] = unit[u].z;
-                    }
-                    out.added.push_back(q);
+                    out.added.push_back(FaceVertex(cap, v, d, c.capFrom[v]));  // the look of the skin or the cloth beside it
                 }
                 full_ = full_ || d.Vertices() + out.added.size() > kVerticesSafe;
             }
@@ -695,13 +911,14 @@ public:
                     for (uint32_t t = 0; t + 2 < r.indexCount; t += 3) {
                         const uint32_t* v = &p.index[r.firstIndex + t];
                         const bool isCap = r.mesh == c.body.capMesh;
+                        const bool isFlesh = isCap && flesh && c.capFlesh[v[0]];
                         const size_t part = isCap ? static_cast<size_t>(c.capPart[v[0]]) : r.mesh;
-                        std::vector<uint32_t>& to = IndexOf(&b->cuts[static_cast<size_t>(c.part[part])], id);
+                        std::vector<uint32_t>& to = IndexOf(&b->cuts[static_cast<size_t>(isFlesh ? c.gorePart : c.part[part])], id);
                         uint32_t q[3] = {v[0], v[1], v[2]};
                         if (isCap) {
                             for (uint32_t& x : q) x = capAt[x];
                         }
-                        if (c.body.meshes[part].clockwise) std::swap(q[1], q[2]);
+                        if (isFlesh ? c.goreClockwise : c.body.meshes[part].clockwise) std::swap(q[1], q[2]);
                         to.insert(to.end(), q, q + 3);
                     }
                 }
@@ -742,6 +959,95 @@ private:
         std::map<uint32_t, uint32_t> pid;  // by its piece's id: the physics' id
         std::vector<int> capPart;          // by vertex of the cut faces: which part draws it
         std::vector<uint32_t> capFrom;     // and the vertex of that part it looks like
+        std::vector<uint8_t> capFlesh;     // it is in a limb or the trunk, not in a pad or a brim beside them
+        int gorePart = -1;                 // slicedraw::Body's number of his gore in this class
+        bool goreClockwise = false;
+        Gore look;
+    };
+    static slicedraw::NewVertex FaceVertex(const meshcut::Mesh& cap, uint32_t v, const slicedraw::Decoded& d, uint32_t from) {
+        slicedraw::NewVertex q;
+        std::memcpy(q.position, &cap.position[size_t{3} * v], sizeof(q.position));
+        std::memcpy(q.joint, &cap.joint[size_t{4} * v], sizeof(q.joint));
+        std::memcpy(q.weight, &cap.weight[size_t{4} * v], sizeof(q.weight));
+        std::memcpy(q.lane, &d.lane[static_cast<size_t>(slicedraw::kLaneFloats) * from], sizeof(q.lane));
+        const float* a = &cap.attribute[static_cast<size_t>(meshcut::kCapLanes) * v + meshcut::kCapNormal];
+        const Vec3 normal = ragdoll::Unit(ragdoll::V3(a[0], a[1], a[2]), ragdoll::V3(0, 0, 1));
+        const Vec3 t = ragdoll::Perpendicular(normal), s = ragdoll::Cross(normal, t);
+        const Vec3 unit[3] = {normal, t, s};
+        for (int u = 0; u < 3 && u < d.units; ++u) {
+            q.lane[slicedraw::kLaneUnit + 3 * u] = unit[u].x;
+            q.lane[slicedraw::kLaneUnit + 3 * u + 1] = unit[u].y;
+            q.lane[slicedraw::kLaneUnit + 3 * u + 2] = unit[u].z;
+        }
+        return q;
+    }
+    // Where the plane is in his body: the limb nearest a place, of those the blade divided. Two limbs whose pieces are
+    // the same on both sides are one.
+    struct Flesh {
+        struct Limb {
+            Vec3 a, b;
+            float radius;  // m
+            uint32_t pair;
+        };
+        struct Pair {
+            uint32_t side[2];
+        };
+        std::vector<Limb> limb;  // of those the blade divided
+        std::vector<Limb> all;
+        std::vector<Pair> pair;
+        explicit Flesh(const Order& o) {
+            using namespace ragdoll;
+            static constexpr struct {
+                int role, to;
+                float radius;
+            } kLimbs[] = {{kPelvis, kAbdomen, 0.15f},  {kAbdomen, kChest, 0.14f},   {kChest, kNeck, 0.15f},     {kNeck, kHead, 0.06f},
+                          {kHead, kHead, 0.11f},       {kUpperArmL, kForearmL, 0.06f}, {kForearmL, kHandL, 0.05f}, {kHandL, kHandL, 0.06f},
+                          {kUpperArmR, kForearmR, 0.06f}, {kForearmR, kHandR, 0.05f}, {kHandR, kHandR, 0.06f},   {kThighL, kShinL, 0.09f},
+                          {kShinL, kFootL, 0.06f},     {kFootL, kFootL, 0.07f},     {kThighR, kShinR, 0.09f},   {kShinR, kFootR, 0.06f},
+                          {kFootR, kFootR, 0.07f}};
+            for (const auto& l : kLimbs) {
+                const uint32_t down = o.pieceOf[0][l.role], up = o.pieceOf[1][l.role];
+                all.push_back({o.pose.bone[l.role].p, o.pose.bone[l.to].p, l.radius + (l.role <= kChest ? 0.06f : 0.03f), 0});
+                if (down == up) continue;
+                uint32_t p = 0;
+                while (p < pair.size() && (pair[p].side[0] != down || pair[p].side[1] != up)) ++p;
+                if (p == pair.size()) pair.push_back({{down, up}});
+                limb.push_back({o.pose.bone[l.role].p, o.pose.bone[l.to].p, l.radius, p});
+            }
+            if (pair.empty()) pair.push_back({{o.pieceOf[0][kPelvis], o.pieceOf[1][kPelvis]}});
+        }
+        // `p` is in one of them, `share` of the way out from its middle at most.
+        static bool Within(const std::vector<Limb>& limb, Vec3 p, float share) {
+            for (const Limb& l : limb) {
+                const Vec3 d = l.b - l.a;
+                const float n = ragdoll::Dot(d, d), t = n > 0.0f ? std::clamp(ragdoll::Dot(p - l.a, d) / n, 0.0f, 1.0f) : 0.0f;
+                if (ragdoll::Length(p - l.a - d * t) < share * l.radius) return true;
+            }
+            return false;
+        }
+        static float Outside(void* self, meshcut::V3 at) {
+            float least = 1e30f;
+            for (const Limb& l : static_cast<const Flesh*>(self)->limb) {
+                const Vec3 d = l.b - l.a, p = ragdoll::V3(at.x, at.y, at.z) - l.a;
+                const float n = ragdoll::Dot(d, d), t = n > 0.0f ? std::clamp(ragdoll::Dot(p, d) / n, 0.0f, 1.0f) : 0.0f;
+                least = std::fmin(least, ragdoll::Length(p - d * t) - 0.65f * l.radius);
+            }
+            return least;
+        }
+        static bool In(void* self, meshcut::V3 at) { return Within(static_cast<const Flesh*>(self)->all, ragdoll::V3(at.x, at.y, at.z), 1.0f); }
+        static uint32_t Ask(void* self, meshcut::V3 at) {
+            const Flesh& f = *static_cast<const Flesh*>(self);
+            uint32_t best = 0;
+            float least = 1e30f;
+            if (f.pair.size() == 1) return 0;
+            for (const Limb& l : f.limb) {
+                const Vec3 d = l.b - l.a, p = ragdoll::V3(at.x, at.y, at.z) - l.a;
+                const float n = ragdoll::Dot(d, d), t = n > 0.0f ? std::clamp(ragdoll::Dot(p, d) / n, 0.0f, 1.0f) : 0.0f;
+                const float far_ = ragdoll::Length(p - d * t) - l.radius;
+                if (far_ < least) least = far_, best = l.pair;
+            }
+            return best;
+        }
     };
     using Key = std::pair<uint32_t, uint32_t>;  // mesh, submesh
     using Soup = std::map<Key, std::vector<uint32_t>>;
@@ -792,6 +1098,7 @@ private:
 
         // 1. What the plane meets but the blade did not divide (the arm beside the cut waist) stays whole.
         std::map<uint32_t, Soup> made;
+        std::set<uint32_t> skin;  // those of the physics' pieces that have some
         {
             meshcut::Piece& p = body.pieces[at];
             std::vector<uint32_t> index;
@@ -810,8 +1117,10 @@ private:
                         hi = std::fmax(hi, away(m.weld[v[k]]));
                     }
                     if (whole && lo < options_.snap && hi > -options_.snap) {
-                        std::vector<uint32_t>& to = made[pieceFor(m, v, -1)][{r.mesh, r.submesh}];
+                        const uint32_t id = pieceFor(m, v, -1);
+                        std::vector<uint32_t>& to = made[id][{r.mesh, r.submesh}];
                         to.insert(to.end(), v, v + 3);
+                        skin.insert(id);
                     } else {
                         index.insert(index.end(), v, v + 3);
                     }
@@ -823,53 +1132,112 @@ private:
             p.ranges = std::move(ranges);
         }
 
-        // 2. The plane.
+        // 2. The plane. A face goes with the limb it is in, not with the cloth round it.
         const uint32_t mine = body.pieces[at].id;
+        const Flesh flesh(o);
+        meshcut::Options options = options_;
+        options.partAt = Flesh::Ask;
+        options.inBody = Flesh::In;
+        options.fleshAt = Flesh::Outside;
+        options.partArg = const_cast<Flesh*>(&flesh);
         meshcut::CutReport cut;
         std::vector<uint32_t> before;
         for (const meshcut::Mesh& m : body.meshes) before.push_back(m.Vertices());
         const meshcut::Status st = body.pieces[at].index.empty()
                                        ? meshcut::Status::Missed
                                        : meshcut::Cut(&body, mine, meshcut::Plane{point, n}, palette.data(), static_cast<uint32_t>(rig.joints),
-                                                      options_, &Scratch(), &cut);
+                                                      options, &Scratch(), &cut);
         if (st == meshcut::Status::Cancelled) return false;
         std::vector<std::pair<uint32_t, int>> parts;  // its pieces now, each with its side (-1: both)
         if (st == meshcut::Status::Cut) {
             ++rep->divided;
             for (const uint32_t id : cut.above) parts.push_back({id, 1});
             for (const uint32_t id : cut.below) parts.push_back({id, 0});
-            DressCaps(b, c, before, parts);
+            DressCaps(b, c, before, parts, flesh, palette);
             rep->capTriangles += static_cast<int>(cut.capTriangles);
             if (finest) {
                 rep->capArea = cut.capArea;
-                for (const meshcut::LoopReport& l : cut.loops) ++rep->fates[static_cast<int>(l.fate)];
+                for (const meshcut::LoopReport& l : cut.loops) {
+                    ++rep->fates[static_cast<int>(l.fate)];
+                    rep->open += l.fate == meshcut::Fate::LeftOpen ? l.length : 0.0f;
+                }
             }
         } else {
             parts.push_back({mine, -1});
             rep->refused = cut.why && cut.why[0] ? cut.why : meshcut::StatusName(st);
         }
 
-        // 3. Each part to the piece most of its skin belongs to; then one piece of skin for each of the physics'.
+        // 3. Each connected part of his skin to the piece most of it belongs to; a face to its limb's.
+        std::vector<uint32_t> ids;  // the physics' pieces on a side
+        std::vector<float> votes;
         for (const auto& part : parts) {
             const meshcut::Piece* p = body.Find(part.first);
             if (!p) continue;
-            std::map<uint32_t, float> votes;
+            up_.resize(body.welds.size());
+            for (uint32_t i = 0; i < up_.size(); ++i) up_[i] = i;
+            const auto root = [&](uint32_t i) {
+                while (up_[i] != i) i = up_[i] = up_[up_[i]];
+                return i;
+            };
+            const auto faceOf = [&](const meshcut::Range& r, uint32_t v) {  // kNone: it goes with the skin it closes
+                const uint32_t had = before[body.capMesh];
+                return r.mesh == body.capMesh && v >= had && v - had < cut.capPart.size() ? cut.capPart[v - had] : meshcut::kNone;
+            };
             for (const meshcut::Range& r : p->ranges) {
+                const meshcut::Mesh& m = body.meshes[r.mesh];
                 for (uint32_t t = 0; t < r.indexCount; t += 3) {
                     const uint32_t* v = &p->index[r.firstIndex + t];
-                    votes[pieceFor(body.meshes[r.mesh], v, part.second)] += areaOf(body.meshes[r.mesh], v);
+                    if (faceOf(r, v[0]) != meshcut::kNone) continue;
+                    const uint32_t a = root(m.weld[v[0]]);
+                    up_[root(m.weld[v[1]])] = a;
+                    up_[root(m.weld[v[2]])] = a;
                 }
             }
-            uint32_t to = 0;
-            float most = -1.0f;
-            for (const auto& v : votes) {
-                if (v.second > most) most = v.second, to = v.first;
+            ids.clear();
+            for (int side = 0; side < 2; ++side) {
+                for (int k = 0; k < kRoles; ++k) {
+                    const uint32_t id = o.pieceOf[side][k];
+                    if ((part.second < 0 || part.second == side) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+                }
             }
-            if (most < 0.0f) continue;
-            Soup& soup = made[to];
+            shell_.assign(body.welds.size(), meshcut::kNone);
+            votes.clear();
+            const auto shellOf = [&](uint32_t weld) {
+                uint32_t& s = shell_[root(weld)];
+                if (s == meshcut::kNone) {
+                    s = static_cast<uint32_t>(votes.size() / ids.size());
+                    votes.resize(votes.size() + ids.size(), 0.0f);
+                }
+                return s;
+            };
             for (const meshcut::Range& r : p->ranges) {
-                std::vector<uint32_t>& s = soup[{r.mesh, r.submesh}];
-                s.insert(s.end(), p->index.begin() + r.firstIndex, p->index.begin() + r.firstIndex + r.indexCount);
+                const meshcut::Mesh& m = body.meshes[r.mesh];
+                for (uint32_t t = 0; t < r.indexCount; t += 3) {
+                    const uint32_t* v = &p->index[r.firstIndex + t];
+                    if (faceOf(r, v[0]) != meshcut::kNone) continue;
+                    const size_t id = static_cast<size_t>(std::find(ids.begin(), ids.end(), pieceFor(m, v, part.second)) - ids.begin());
+                    const uint32_t s = shellOf(m.weld[v[0]]);
+                    if (id < ids.size()) votes[s * ids.size() + id] += areaOf(m, v);
+                }
+            }
+            for (const meshcut::Range& r : p->ranges) {
+                const meshcut::Mesh& m = body.meshes[r.mesh];
+                uint32_t last = meshcut::kNone;
+                std::vector<uint32_t>* to = nullptr;
+                for (uint32_t t = 0; t < r.indexCount; t += 3) {
+                    const uint32_t* v = &p->index[r.firstIndex + t];
+                    const uint32_t face = faceOf(r, v[0]);
+                    uint32_t id = 0;
+                    if (face != meshcut::kNone) {
+                        id = flesh.pair[face].side[part.second];
+                    } else {
+                        const float* w = &votes[shellOf(m.weld[v[0]]) * ids.size()];
+                        id = ids[static_cast<size_t>(std::max_element(w, w + ids.size()) - w)];
+                        skin.insert(id);
+                    }
+                    if (!to || id != last) to = &made[last = id][{r.mesh, r.submesh}];
+                    to->insert(to->end(), v, v + 3);
+                }
             }
         }
         // 4. A piece of the physics' with no skin (one robe round both legs; a plane the mesh refused): its joints' own
@@ -881,7 +1249,7 @@ private:
             }
         }
         for (const uint32_t id : wanted) {
-            if (made.count(id)) continue;
+            if (skin.count(id)) continue;
             Soup out;
             float area = 0.0f;
             const auto scan = [&](bool take) {
@@ -907,7 +1275,10 @@ private:
             if (!(area > 0.002f)) continue;  // m2: nothing worth a piece
             scan(true);
             ++rep->byRole;
-            made[id] = std::move(out);
+            for (auto& s : out) {
+                std::vector<uint32_t>& to = made[id][s.first];
+                to.insert(to.end(), s.second.begin(), s.second.end());
+            }
         }
 
         // 5. In their place.
@@ -934,13 +1305,15 @@ private:
 
     // The new cut faces' vertices: which part's mesh and material they are drawn with. One the plane made in an old
     // face goes with that; a new face with the part most of its edge is of, whose box (16-bit places) holds it.
-    void DressCaps(const slicedraw::Body& b, Class* c, const std::vector<uint32_t>& before, const std::vector<std::pair<uint32_t, int>>& parts) {
+    void DressCaps(const slicedraw::Body& b, Class* c, const std::vector<uint32_t>& before, const std::vector<std::pair<uint32_t, int>>& parts,
+                   const Flesh& flesh, const std::vector<meshcut::M34>& palette) {
         meshcut::Body& body = c->body;
-        const meshcut::Mesh& cap = body.meshes[body.capMesh];
+        meshcut::Mesh& cap = body.meshes[body.capMesh];
         const uint32_t had = static_cast<uint32_t>(c->capPart.size()), all = cap.Vertices();
         if (all == had) return;
         c->capPart.resize(all, -1);
         c->capFrom.resize(all, 0);
+        c->capFlesh.resize(all, 0);
         std::vector<uint32_t> up(all - had);
         for (uint32_t i = 0; i < up.size(); ++i) up[i] = i;
         const auto find = [&](uint32_t i) {
@@ -959,6 +1332,7 @@ private:
                         if (old < had) {
                             c->capPart[v[k]] = c->capPart[old];
                             c->capFrom[v[k]] = c->capFrom[old];
+                            c->capFlesh[v[k]] = c->capFlesh[old];
                         } else {
                             up[find(v[k] - had)] = find(old - had);
                         }
@@ -970,11 +1344,18 @@ private:
             float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
             int part = 0;
             uint32_t from = 0;
+            std::vector<uint32_t> vertex;
+            bool flesh = false;
         };
         std::map<uint32_t, Face> faces;
         for (uint32_t v = had; v < all; ++v) {
             if (c->capPart[v] >= 0) continue;
             Face& f = faces[find(v - had)];
+            f.vertex.push_back(v);
+            if (!f.flesh) {
+                const meshcut::V3 p = meshcut::Pose(cap, v, palette.data());
+                f.flesh = Flesh::Within(flesh.limb, ragdoll::V3(p.x, p.y, p.z), 0.75f);
+            }
             for (int k = 0; k < 3; ++k) {
                 f.lo[k] = std::fmin(f.lo[k], cap.position[size_t{3} * v + k]);
                 f.hi[k] = std::fmax(f.hi[k], cap.position[size_t{3} * v + k]);
@@ -982,8 +1363,10 @@ private:
         }
         for (auto& it : faces) {
             Face& f = it.second;
+            if (f.flesh && c->gorePart >= 0) Paint(c->look, f.vertex, &cap);
             long long best = -1;
             for (size_t i = 0; i < c->part.size(); ++i) {
+                if (static_cast<size_t>(c->part[i]) < b.part.size() && b.part[static_cast<size_t>(c->part[i])] < 0) continue;  // drawn no more
                 const slicedraw::RawMesh& raw = b.raw[static_cast<size_t>(c->part[i])];
                 const meshcut::Mesh& m = body.meshes[i];
                 bool holds = true;
@@ -1017,10 +1400,59 @@ private:
             const Face& f = faces[find(v - had)];
             c->capPart[v] = f.part;
             c->capFrom[v] = f.from;
+            c->capFlesh[v] = f.flesh ? 1 : 0;
+        }
+    }
+
+    // A new face's own lanes: where each of its vertices is on his gore's texture (SliceGore.h).
+    static void Paint(const Gore& look, const std::vector<uint32_t>& vertex, meshcut::Mesh* cap) {
+        constexpr int kWays = 48;
+        const auto lane = [&](uint32_t v) { return &cap->attribute[static_cast<size_t>(meshcut::kCapLanes) * v]; };
+        float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f}, rim[kWays] = {};
+        for (const uint32_t v : vertex) {
+            for (int k = 0; k < 2; ++k) {
+                lo[k] = std::fmin(lo[k], lane(v)[meshcut::kCapU + k]);
+                hi[k] = std::fmax(hi[k], lane(v)[meshcut::kCapU + k]);
+            }
+        }
+        const float mx = 0.5f * (lo[0] + hi[0]), my = 0.5f * (lo[1] + hi[1]);
+        const auto way = [&](float x, float y) { return std::atan2(y, x) / 6.2831853f * kWays; };
+        for (const uint32_t v : vertex) {
+            const float* a = lane(v);
+            if (a[meshcut::kCapEdge] > 1.0e-4f) continue;
+            const float x = a[meshcut::kCapU] - mx, y = a[meshcut::kCapV] - my;
+            float& r = rim[(static_cast<int>(std::lround(way(x, y))) + kWays) % kWays];
+            r = std::fmax(r, std::hypot(x, y));
+        }
+        float area = 0.0f, least = 1e30f, most = 0.0f;
+        for (int k = 0; k < kWays; ++k) {  // a way no corner of the outline lies in: between its neighbours
+            if (rim[k] > 0.0f) continue;
+            int a = 1, z = 1;
+            while (a < kWays && !(rim[(k + kWays - a) % kWays] > 0.0f)) ++a;
+            while (z < kWays && !(rim[(k + z) % kWays] > 0.0f)) ++z;
+            if (a == kWays) break;
+            rim[k] = -(rim[(k + kWays - a) % kWays] * static_cast<float>(z) + rim[(k + z) % kWays] * static_cast<float>(a)) / static_cast<float>(a + z);
+        }
+        for (float& r : rim) {
+            r = std::fabs(r);
+            area += 0.5f * r * r * 6.2831853f / kWays;
+            least = std::fmin(least, r);
+            most = std::fmax(most, r);
+        }
+        const bool limb = area < 0.018f && least > 0.35f * most;
+        for (const uint32_t v : vertex) {
+            float* a = lane(v);
+            const float x = a[meshcut::kCapU] - mx, y = a[meshcut::kCapV] - my, at = way(x, y) + kWays, i = std::floor(at);
+            const int k = static_cast<int>(i) % kWays;
+            const float r = rim[k] + (rim[(k + 1) % kWays] - rim[k]) * (at - i);
+            const Gore::Look l = limb ? look.Disc(std::atan2(y, x), std::hypot(x, y) / std::fmax(r, 1.0e-4f)) : look.Meat(a[meshcut::kCapU], a[meshcut::kCapV]);
+            std::memcpy(a + meshcut::kCapOwn, l.uv, sizeof(l.uv));
+            std::memcpy(a + meshcut::kCapOwn + 2, l.colour, sizeof(l.colour));
         }
     }
 
     std::vector<Class> classes_;
+    std::vector<uint32_t> up_, shell_;  // ApplyClass's, by weld
     std::map<uint32_t, size_t> rows_;  // by piece: the joints it uses
     meshcut::Scratch own_;
     meshcut::Options options_;

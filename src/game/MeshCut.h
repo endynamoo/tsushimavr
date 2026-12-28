@@ -104,11 +104,29 @@ struct Options {
     float closeGap = 0.15f;      // the widest gap an almost closed line is closed across (a robe's front) ...
     float closeShare = 0.15f;    // ... and no more than this share of its length; a wide one only when the line is
                                  // a body's round outline and the way across meets none of it
-    bool core = false;           // where the lines round a body do not close (front plate, back plate), fill the
-                                 // space inside them: see MakeCores. Off: such a cut is left open.
+    bool core = false;           // one face for a whole body, out to its outermost lines, whether each of them closes
+                                 // or not (coat, shirt and trousers one inside the other): see Bodies. Off: only
+                                 // what closes by itself is filled.
+    float bridge = 0.025f;       // with `core`: an opening up to twice this wide is closed over (a coat's front); up to
+                                 // four times, where the lines would else close nothing (a front and a back plate)
+    float cell = 0.006f;         // and the spacing its outline is looked for with (it then runs along the lines)
+    // With `core`: which part of the body a place in the plane (posed) is of. A face does not reach from one into
+    // another (two thighs in one skirt: a face for each leg). Null: all one. See CutReport::capPart.
+    uint32_t (*partAt)(void*, V3) = nullptr;
+    // And whether it is in the body at all. The space between a skirt and the leg in it is not: where no line is within
+    // `bridge` of it, the face ends at the leg. Null: whatever the lines go round is the body.
+    bool (*inBody)(void*, V3) = nullptr;
+    // How far it is outside what is flesh for certain (m; under 0: in it). There is a face there whatever the lines leave
+    // open: a coat cut lengthwise has no shoulders to close it over. Null: nothing is certain.
+    float (*fleshAt)(void*, V3) = nullptr;
+    void* partArg = nullptr;     // for all three
+    bool sides = false;          // the caller finds the pieces: one child above, one below, nothing put together,
+                                 // dropped or measured
     float reach = 0.20f;         // a part no blade parted from the piece, too loose to touch it, still belongs to it
                                  // within this when they follow a joint in common
     float capSpacing = 0.03f;    // the widest spacing of the points inside a cap
+    float lattice = 0.0f;        // over 0: those points lie on a square lattice of this (of its half or its quarter
+                                 // in a small cap) in the plane's own metres (kCapU, kCapV)
     float crumbSize = 0.025f;    // a part whose longest side is under this is a crumb
     float crumbArea = 6.0e-4f;   // or whose surface is under this (m2)
     float litterArea = 0.015f;   // a loose sheet (no volume) under this that rests on nothing is dropped
@@ -158,12 +176,13 @@ enum class Fate : uint8_t {
     InsideOut,    // closed, but faces inwards with nothing around it (a lining alone); left open
     TooSmall,     // closed, under 0.1 cm2
     Failed,       // the triangulation gave up; left open
-    Core,         // no line of the mesh: the flesh put inside open ones (Options::core)
+    Core,         // no line of the mesh: a body's face, out to its outermost lines (Options::core)
+    Covered,      // a line, open or not, that such a face reaches: nothing to see beside it
 };
-inline constexpr int kFates = 9;
+inline constexpr int kFates = 10;
 inline const char* FateName(Fate f) {
     static const char* const n[] = {"capped", "capped over a gap", "hole", "wrapper", "left open",
-                                    "inside out", "too small", "failed", "core"};
+                                    "inside out", "too small", "failed", "body", "under a body's face"};
     return n[static_cast<int>(f)];
 }
 
@@ -217,13 +236,18 @@ struct CutReport {
     float droppedVolume = 0.0f, droppedArea = 0.0f;
     uint32_t newVertices = 0, newWelds = 0;
     int solved = 0, rigid = 0;  // new places solved through the blended matrix, or its strongest joint's alone
+    // Of each vertex this cut added to body.capMesh: Options::partAt's part of the body's face it is in, kNone for
+    // any other.
+    std::vector<uint32_t> capPart;
 };
 
 // The lanes of the cut faces' own vertices (body.capMesh). Its submesh 0: flesh; 1: the edge of a thin shell (cloth
 // or plate with a lining).
-enum CapLane { kCapNormal = 0, kCapU = 3, kCapV = 4, kCapEdge = 5, kCapDepth = 6, kCapLanes = 7 };
+enum CapLane { kCapNormal = 0, kCapU = 3, kCapV = 4, kCapEdge = 5, kCapDepth = 6, kCapOwn = 7, kCapLanes = 13 };
 //   normal: bind space, as every normal; U V: metres in the plane, one frame for the whole cut;
-//   edge: metres from the cut's outline (0 on it); depth: edge over the deepest point's (0..1).
+//   edge: metres from the cut's outline (0 on it); depth: edge over the deepest point's (0..1);
+//   own: six for the caller to fill after the cut (kCapUnset in a new face): a later cut through the face lerps them.
+inline constexpr float kCapUnset = -1.0e6f;
 inline constexpr uint32_t kCapFlesh = 0, kCapShell = 1;
 
 struct Mesh {
@@ -991,6 +1015,10 @@ struct Scratch {
     std::vector<uint32_t> mark, subMesh, sumOf;
     std::vector<float> share;
     std::vector<uint64_t> touched;
+    // Bodies': by cell of the plane.
+    std::vector<float> wall, inside, field;
+    std::vector<uint32_t> wallEdge, partOf;
+    std::vector<uint8_t> state;
 
     // All of it but `cdt`'s, which is a cap's (a few KB).
     size_t Bytes() const {
@@ -998,7 +1026,8 @@ struct Scratch {
                    Held(before.up) + Held(onPlane) + Held(contour) + Held(loopEdge) + Held(outFirst) + Held(outEdge) + Held(degree) +
                    Held(used) + Held(uv) + Held(loops) + Held(order) + Held(cdtPlace) + Held(capEdge) + Held(jointAcc) + Held(jointHit) +
                    Held(contacts) + Held(acc) + Held(count) + Held(next) + Held(flag) + Held(sums) + Held(mark) + Held(subMesh) +
-                   Held(sumOf) + Held(share) + Held(touched);
+                   Held(sumOf) + Held(share) + Held(touched) + Held(wall) + Held(inside) + Held(field) + Held(wallEdge) + Held(partOf) +
+                   Held(state);
         for (int k = 0; k < 2; ++k) {
             n += Held(side[k].up) + Held(tri[k]) + Held(triSub[k]) + Held(capVertex[k]) + Held(shellOf[k]) + Held(shells[k]);
         }
@@ -1298,7 +1327,7 @@ inline bool BuildBody(const MeshView* views, int count, uint32_t joints, const O
     Mesh cap;
     cap.influences = o.influences > 0 ? std::min(o.influences, kMaxInfluences) : 4;
     cap.laneFloats = kCapLanes;
-    cap.lanes = {{3, Rule::Direction}, {2, Rule::Lerp}, {2, Rule::Lerp}};
+    cap.lanes = {{3, Rule::Direction}, {2, Rule::Lerp}, {2, Rule::Lerp}, {6, Rule::Lerp}};
     cap.material = {kCapFlesh, kCapShell};
     cap.firstSub = b.subs;
     b.capMesh = static_cast<uint32_t>(b.meshes.size());
@@ -1324,6 +1353,8 @@ inline bool BuildBody(const MeshView* views, int count, uint32_t joints, const O
         shellArea[shell[w]] += b.welds[w].area;
         b.shells += shell[w] == w && b.welds[w].area > 0.0f;
     }
+    *why = "";
+    if (o.sides) return true;  // which shell rests on which, and what the whole weighs, is not asked then
     detail::Touches(&b, shell, shellArea, o.touch, s);
     // Its numbers, in the bind pose.
     s->posed.resize(b.welds.size());
@@ -1573,10 +1604,11 @@ public:
         std::vector<uint32_t>& had = s_.mark;
         had.clear();
         for (const Mesh& m : b_.meshes) had.push_back(m.Vertices());
+        firstCap_ = had[b_.capMesh];
         Status st = Split(piece);
         if (st == Status::Cut) st = Contour();
         if (st == Status::Cut) st = Caps();
-        if (st == Status::Cut) st = Parts(at);
+        if (st == Status::Cut) st = o_.sides ? Sides(at) : Parts(at);
         if (st != Status::Cut) {
             b_.welds.resize(welds);
             for (size_t i = 0; i < b_.meshes.size(); ++i) {
@@ -1602,6 +1634,7 @@ private:
     CutReport& r_;
     V3 n_, at_, u_, v_;
     uint32_t firstNew_ = 0;       // the first weld this cut made: those before it are not touched (a refusal)
+    uint32_t firstCap_ = 0;       // and the first vertex of the cut faces' mesh
     float touchLength_ = 0.005f;  // a new place's share of the surface: this much of its cut line's width
 
     Status Say(Status st, const char* why) {
@@ -1977,7 +2010,7 @@ private:
             if (!s_.used[e]) walk(e, false);
         }
         JoinOpen();
-        NewPlaces();
+        if (!o_.sides) NewPlaces();
         if (Stop()) return Say(Status::Cancelled, "");
         return Status::Cut;
     }
@@ -2224,6 +2257,10 @@ private:
                 q.fate = Fate::Hole;
             }
         }
+        if (o_.core) {
+            Bodies(&outer);
+            if (Stop()) return Say(Status::Cancelled, "");
+        }
         std::sort(outer.begin(), outer.end(), [&](uint32_t a, uint32_t b) {
             return loops[a].area != loops[b].area ? loops[a].area < loops[b].area : a < b;
         });
@@ -2285,7 +2322,7 @@ private:
             }
             if (Stop()) return Say(Status::Cancelled, "");
         }
-        if (o_.core) MakeCores();
+        r_.capPart.resize(b_.meshes[b_.capMesh].Vertices() - firstCap_, kNone);
         for (const auto& q : loops) {
             LoopReport l;
             l.fate = q.fate;
@@ -2307,172 +2344,404 @@ private:
         return Status::Cut;
     }
 
-    // The body under open clothes (Options::core). A game's armoured man has no skin where it cannot be seen, and
-    // his plates and robes are open sheets: a cut leaves lines all round him that do not close. Where such lines
-    // stand round a middle, with no capped flesh there already, on at least 60% of the directions from it, the
-    // space inside the NEAREST of them is filled, 4 mm clear of them: a core that never reaches past his clothes.
-    // Lines a finger apart are asked together first; then those that stand round nothing by themselves, up to a
-    // hand's width apart (a front plate and a back plate).
-    void MakeCores() {
-        const uint32_t count = static_cast<uint32_t>(s_.loops.size());
-        std::vector<uint8_t> settled(count, 0);
-        std::vector<uint32_t> lines;
-        for (float beside : {0.015f, 0.12f}) CoresWithin(beside, count, settled, &lines);
-    }
-    void CoresWithin(float beside, uint32_t count, std::vector<uint8_t>& settled, std::vector<uint32_t>* open) {
-        constexpr int kRays = 64;
+    // One face for a whole body (Options::core). A dressed man of a game has no skin where it cannot be seen, and what
+    // covers him is open sheets one inside the other: coat, belt, shirt, trousers. A plane through him draws a dozen
+    // lines and few of them close. What a player sees as a hole is the space BETWEEN them, so the face is not looked for
+    // line by line: it is everything a ball of Options::bridge cannot reach from outside the lines, on a grid.
+    //   1. each cell's distance to the lines, and the nearest edge;
+    //   2. the outside, flooded from the rim through cells farther than the ball's radius from every line;
+    //   3. the body: what is farther than that radius from the outside. Its border runs along the outermost lines, and
+    //      over an opening as the ball would lie in it. A lone sheet comes out with no thickness and is dropped;
+    //   4. the border (marching squares) is put back on the lines themselves, vertex by vertex: no gap beside it.
+    // An outline that is one closed line of the mesh is that line, filled as it is: watertight by the book.
+    struct GridPoint {
+        float x = 0.0f, y = 0.0f;
+        uint32_t edge = kNone;  // of loopEdge: it lies on that (kNone: in an opening, or between two parts)
+        float t = 0.0f;
+    };
+    void Bodies(std::vector<uint32_t>* outer) {
         auto& loops = s_.loops;
-        std::vector<uint32_t>& lines = *open;
-        lines.clear();
+        const uint32_t count = static_cast<uint32_t>(loops.size());
+        std::vector<uint8_t> asIs(count, 0), covered(count, 0);
+        std::vector<uint32_t> use;
+        for (uint32_t i = 0; i < count; ++i) {
+            // A solid of its own beside him (a shoulder's pad, a scabbard) is no outline of his: it is filled by itself.
+            const auto& q = loops[i];
+            uint32_t in = 0, all = 0;
+            for (uint32_t k = 0; o_.inBody && q.closed && q.area > 0.0 && k < q.count; k += q.count / 24 + 1, ++all) {
+                in += o_.inBody(o_.partArg, s_.posed[s_.loopEdge[q.first + k].a] + at_) ? 1 : 0;
+            }
+            if (in * 4 >= all) use.push_back(i);
+        }
+        BodiesOf(use, o_.bridge, count, &asIs, &covered);
+        use.clear();
         for (uint32_t i = 0; i < count; ++i) {
             const Fate f = loops[i].fate;
-            if (!settled[i] && (f == Fate::LeftOpen || f == Fate::InsideOut || f == Fate::Failed) && loops[i].length > 0.05) lines.push_back(i);
+            if (!asIs[i] && !covered[i] && loops[i].length > 0.05 && (f == Fate::LeftOpen || f == Fate::InsideOut || (f == Fate::Hole && loops[i].parent < 0))) use.push_back(i);
         }
-        if (lines.empty() || lines.size() > 400) return;
-        Sets sets;
-        sets.Reset(lines.size());
-        for (uint32_t i = 0; i < lines.size(); ++i) {
-            for (uint32_t k = 0; k < i; ++k) {
-                const auto &a = loops[lines[i]], &b = loops[lines[k]];
-                if (a.lo[0] < b.hi[0] + beside && b.lo[0] < a.hi[0] + beside && a.lo[1] < b.hi[1] + beside && b.lo[1] < a.hi[1] + beside) sets.Join(i, k);
+        BodiesOf(use, 2.0f * o_.bridge, count, &asIs, &covered);
+        outer->erase(std::remove_if(outer->begin(), outer->end(), [&](uint32_t i) { return asIs[i] || covered[i]; }), outer->end());
+    }
+    void BodiesOf(const std::vector<uint32_t>& use, float bridge, uint32_t count, std::vector<uint8_t>* asIs, std::vector<uint8_t>* under) {
+        auto& loops = s_.loops;
+        if (use.empty()) return;
+        std::vector<uint8_t>& covered = *under;
+        const size_t had = bodies_.size();
+        float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f};
+        for (const uint32_t i : use) {
+            const auto& q = loops[i];
+            for (int k = 0; k < 2; ++k) {
+                lo[k] = std::min(lo[k], q.lo[k]);
+                hi[k] = std::max(hi[k], q.hi[k]);
             }
         }
-        const auto settle = [&](uint32_t g) {
-            for (uint32_t i = 0; i < lines.size(); ++i) settled[lines[i]] = settled[lines[i]] || sets.Find(i) == g;
+        if (!(hi[0] - lo[0] < 20.0f) || !(hi[1] - lo[1] < 20.0f)) return;
+        float h = o_.cell;
+        const auto cellsAt = [&](float c) { return static_cast<double>((hi[0] - lo[0] + 2.0f * bridge) / c + 8.0f) * ((hi[1] - lo[1] + 2.0f * bridge) / c + 8.0f); };
+        while (cellsAt(h) > 120000.0) h *= 1.2f;
+        const float ball = std::max(bridge, 1.6f * h), pad = ball + 3.0f * h;
+        const float ox = lo[0] - pad, oy = lo[1] - pad;
+        const int nx = static_cast<int>((hi[0] - lo[0] + 2.0f * pad) / h) + 2, ny = static_cast<int>((hi[1] - lo[1] + 2.0f * pad) / h) + 2;
+        const size_t n = static_cast<size_t>(nx) * ny;
+        const auto X = [&](size_t c) { return ox + static_cast<float>(c % nx) * h; };
+        const auto Y = [&](size_t c) { return oy + static_cast<float>(c / nx) * h; };
+        const auto around = [&](float x0, float y0, float x1, float y1, float reach, auto&& f) {
+            const int ax = std::max(0, static_cast<int>(std::ceil((std::min(x0, x1) - reach - ox) / h))), bx = std::min(nx - 1, static_cast<int>((std::max(x0, x1) + reach - ox) / h));
+            const int ay = std::max(0, static_cast<int>(std::ceil((std::min(y0, y1) - reach - oy) / h))), by = std::min(ny - 1, static_cast<int>((std::max(y0, y1) + reach - oy) / h));
+            for (int y = ay; y <= by; ++y) {
+                for (int x = ax; x <= bx; ++x) f(static_cast<size_t>(y) * nx + x);
+            }
         };
-        struct P {
-            double x, y;
-        };
-        const auto turn = [](const P& a, const P& b, const P& c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); };
-        std::vector<P> all, hull;
-        std::vector<uint32_t> rim;
-        for (uint32_t g = 0; g < lines.size(); ++g) {
-            if (sets.Find(g) != g) continue;
-            all.clear();
-            rim.clear();
-            for (uint32_t i = 0; i < lines.size(); ++i) {
-                if (sets.Find(i) != g) continue;
-                const auto& q = loops[lines[i]];
-                for (uint32_t k = 0; k < q.count; ++k) {
-                    const auto& e = s_.loopEdge[q.first + k];
-                    all.push_back({U(e.a), V(e.a)});
-                    all.push_back({U(e.b), V(e.b)});
-                    rim.push_back(e.a);
+        // 1.
+        constexpr float kFar = 1e30f;
+        s_.wall.assign(n, kFar);
+        s_.wallEdge.assign(n, kNone);
+        for (const uint32_t i : use) {
+            const auto& q = loops[i];
+            for (uint32_t k = 0; k < q.count; ++k) {
+                const auto& e = s_.loopEdge[q.first + k];
+                const float ax = U(e.a), ay = V(e.a), bx = U(e.b), by = V(e.b), dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+                around(ax, ay, bx, by, ball + 1.5f * h, [&](size_t c) {
+                    const float px = X(c) - ax, py = Y(c) - ay, t = l > 0.0f ? std::clamp((px * dx + py * dy) / l, 0.0f, 1.0f) : 0.0f;
+                    const float ex = px - dx * t, ey = py - dy * t, d = ex * ex + ey * ey;
+                    if (d < s_.wall[c]) {
+                        s_.wall[c] = d;
+                        s_.wallEdge[c] = q.first + k;
+                    }
+                });
+            }
+        }
+        for (float& d : s_.wall) d = d < kFar ? std::sqrt(d) : ball + 1.5f * h;
+        for (size_t c = 0; o_.fleshAt && c < n; ++c) {
+            if (s_.wall[c] > 0.0f) s_.wall[c] = std::min(s_.wall[c], std::max(0.0f, o_.fleshAt(o_.partArg, u_ * X(c) + v_ * Y(c) + at_)));
+        }
+        // 2.
+        std::vector<uint8_t>& out = s_.state;
+        out.assign(n, 0);
+        std::vector<uint32_t>& stack = s_.next;  // (nobody's between Contour and Fill)
+        const int step[4] = {1, -1, nx, -nx};
+        const auto flood = [&](uint32_t from) {
+            if (out[from] || s_.wall[from] <= ball) return;
+            stack.assign(1, from);
+            out[from] = 1;
+            while (!stack.empty()) {
+                const uint32_t c = stack.back();
+                stack.pop_back();
+                const int x = static_cast<int>(c % nx), y = static_cast<int>(c / nx);
+                const bool can[4] = {x + 1 < nx, x > 0, y + 1 < ny, y > 0};
+                for (int k = 0; k < 4; ++k) {
+                    const uint32_t o = c + step[k];
+                    if (!can[k] || out[o] || s_.wall[o] <= ball) continue;
+                    out[o] = 1;
+                    stack.push_back(o);
                 }
             }
-            // Their hull, and its middle.
-            std::sort(all.begin(), all.end(), [](const P& a, const P& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
-            hull.clear();
-            for (int pass = 0; pass < 2; ++pass) {
-                const size_t base = hull.size();
-                for (size_t i = 0; i < all.size(); ++i) {
-                    const P& p = pass ? all[all.size() - 1 - i] : all[i];
-                    while (hull.size() >= base + 2 && turn(hull[hull.size() - 2], hull.back(), p) <= 0.0) hull.pop_back();
-                    hull.push_back(p);
-                }
-                hull.pop_back();
-            }
-            double area = 0.0, cx = 0.0, cy = 0.0;
-            for (size_t i = 1; i + 1 < hull.size(); ++i) {
-                const double t = 0.5 * turn(hull[0], hull[i], hull[i + 1]);
-                area += t;
-                cx += t * (hull[0].x + hull[i].x + hull[i + 1].x) / 3.0;
-                cy += t * (hull[0].y + hull[i].y + hull[i + 1].y) / 3.0;
-            }
-            if (!(area > 2.0e-3)) continue;
-            cx /= area;
-            cy /= area;
-            double flesh = 0.0;
-            for (const auto& q : loops) {
-                if ((q.fate != Fate::Capped && q.fate != Fate::CappedGap) || 2.0 * q.area < 0.008 * q.length) continue;
-                const P m{0.5 * (q.lo[0] + q.hi[0]), 0.5 * (q.lo[1] + q.hi[1])};
-                bool in = true;
-                for (size_t i = 0; i < hull.size() && in; ++i) in = turn(hull[i], hull[(i + 1) % hull.size()], m) >= 0.0;
-                if (in) flesh += q.area;
-            }
-            if (flesh > 0.2 * area) {
-                settle(g);
-                continue;
-            }
-            // The nearest line each way.
-            double ray[kRays];
-            for (double& d : ray) d = -1.0;
-            for (uint32_t i = 0; i < lines.size(); ++i) {
-                if (sets.Find(i) != g) continue;
-                const auto& q = loops[lines[i]];
-                for (uint32_t k = 0; k < q.count; ++k) {
-                    const auto& e = s_.loopEdge[q.first + k];
-                    const double ax = U(e.a) - cx, ay = V(e.a) - cy, bx = U(e.b) - cx, by = V(e.b) - cy;
-                    for (int a = 0; a < kRays; ++a) {
-                        const double c = std::cos(a * 6.283185307 / kRays), d = std::sin(a * 6.283185307 / kRays);
-                        const double sa = c * ay - d * ax, sb = c * by - d * bx;
-                        if ((sa > 0.0) == (sb > 0.0)) continue;
-                        const double t = sa / (sa - sb), r = c * (ax + t * (bx - ax)) + d * (ay + t * (by - ay));
-                        if (r > 0.0 && (ray[a] < 0.0 || r < ray[a])) ray[a] = r;
+        };
+        flood(0);
+        for (uint32_t c = 0; o_.inBody && c < n; ++c) {
+            if (!out[c] && s_.wall[c] > ball && !o_.inBody(o_.partArg, u_ * X(c) + v_ * Y(c) + at_)) flood(c);
+        }
+        const auto rimOf = [&](size_t c, auto&& in) {  // a cell of a set with a neighbour that is not
+            const int x = static_cast<int>(c % nx), y = static_cast<int>(c / nx);
+            return (x + 1 < nx && !in(c + 1)) || (x > 0 && !in(c - 1)) || (y + 1 < ny && !in(c + nx)) || (y > 0 && !in(c - nx));
+        };
+        // 3. `inside`: how deep in the body a cell is, m; under 0 outside.
+        std::vector<float>& in = s_.inside;
+        in.assign(n, kFar);
+        for (size_t c = 0; c < n; ++c) {
+            if (!out[c] || !rimOf(c, [&](size_t o) { return out[o] != 0; })) continue;
+            const float past = s_.wall[c] - ball, x = X(c), y = Y(c);
+            around(x, y, x, y, ball + 2.5f * h, [&](size_t o) {
+                const float dx = X(o) - x, dy = Y(o) - y;
+                in[o] = std::min(in[o], std::sqrt(dx * dx + dy * dy) - past);
+            });
+        }
+        for (size_t c = 0; c < n; ++c) in[c] = out[c] ? -h : in[c] >= kFar ? ball : std::clamp(in[c] - ball, -h, ball);
+        // Nothing thinner than twice this is a body; what was a body before that keeps its edges.
+        constexpr float kHalf = 0.004f;
+        std::vector<float>& f = s_.field;
+        f.assign(n, kFar);
+        for (size_t c = 0; c < n; ++c) {
+            if (in[c] <= kHalf || !rimOf(c, [&](size_t o) { return in[o] > kHalf; })) continue;
+            const float past = in[c] - kHalf, x = X(c), y = Y(c);
+            around(x, y, x, y, 2.0f * kHalf + 1.5f * h, [&](size_t o) {
+                const float dx = X(o) - x, dy = Y(o) - y;
+                f[o] = std::min(f[o], std::sqrt(dx * dx + dy * dy) - past);
+            });
+        }
+        bool any = false;
+        for (size_t c = 0; c < n; ++c) {
+            f[c] = in[c] > kHalf ? in[c] : f[c] >= kFar ? -h : std::max(-h, std::min(in[c], 2.0f * kHalf - f[c]));
+            any = any || f[c] > 0.0f;
+        }
+        if (!any) return;
+        // Which part of him each cell is of.
+        std::vector<uint32_t>& part = s_.partOf;
+        part.assign(o_.partAt ? n : 0, kNone);
+        std::vector<uint32_t> kinds;
+        for (size_t c = 0; c < part.size(); ++c) {
+            if (!(f[c] > 0.0f)) continue;
+            part[c] = o_.partAt(o_.partArg, u_ * X(c) + v_ * Y(c) + at_);
+            if (std::find(kinds.begin(), kinds.end(), part[c]) == kinds.end()) kinds.push_back(part[c]);
+        }
+        if (kinds.empty()) kinds.push_back(kNone);
+        std::sort(kinds.begin(), kinds.end());
+        // 4.
+        std::vector<uint64_t> starts;
+        std::vector<GridPoint> line;
+        bool filled = false;
+        for (const uint32_t kind : kinds) {
+            const auto of = [&](size_t c) { return f[c] > 0.0f && (part.empty() || part[c] == kind); };
+            starts.clear();
+            s_.edgeVertex.Begin(1024);  // a crossing (its cell and direction) to the next one
+            for (int y = 0; y + 1 < ny; ++y) {
+                for (int x = 0; x + 1 < nx; ++x) {
+                    const size_t c = static_cast<size_t>(y) * nx + x, at[4] = {c, c + 1, c + nx + 1, c + nx};
+                    const int code = (of(at[0]) ? 1 : 0) | (of(at[1]) ? 2 : 0) | (of(at[2]) ? 4 : 0) | (of(at[3]) ? 8 : 0);
+                    if (code == 0 || code == 15) continue;
+                    // The square's sides: below, right, above, left. The body stays on the left of each step.
+                    const uint64_t side[4] = {c * 2, (c + 1) * 2 + 1, (c + nx) * 2, c * 2 + 1};
+                    const auto go = [&](int a, int b) {
+                        *s_.edgeVertex.At(side[a] + 1) = static_cast<uint32_t>(side[b]);
+                        starts.push_back(side[a]);
+                    };
+                    switch (code) {
+                        case 1: go(0, 3); break;
+                        case 2: go(1, 0); break;
+                        case 3: go(1, 3); break;
+                        case 4: go(2, 1); break;
+                        case 6: go(2, 0); break;
+                        case 7: go(2, 3); break;
+                        case 8: go(3, 2); break;
+                        case 9: go(0, 2); break;
+                        case 11: go(1, 2); break;
+                        case 12: go(3, 1); break;
+                        case 13: go(0, 1); break;
+                        case 14: go(3, 0); break;
+                        case 5: go(0, 3), go(2, 1); break;   // (two corners across: apart)
+                        case 10: go(1, 0), go(3, 2); break;
                     }
                 }
             }
-            int hit = 0, run = 0, longest = 0;
-            for (int a = 0; a < 2 * kRays; ++a) {
-                run = ray[a % kRays] < 0.0 ? run + 1 : 0;
-                longest = std::max(longest, run);
-                hit += a < kRays && ray[a] >= 0.0;
-            }
-            if (hit * 10 < kRays * 6 || longest * 10 > kRays * 3) continue;
-            double r[kRays];
-            for (int a = 0; a < kRays; ++a) {
-                r[a] = ray[a];
-                if (ray[a] >= 0.0) continue;
-                int b = 1, c = 1;
-                while (ray[(a + kRays - b) % kRays] < 0.0) ++b;
-                while (ray[(a + c) % kRays] < 0.0) ++c;
-                r[a] = (ray[(a + kRays - b) % kRays] * c + ray[(a + c) % kRays] * b) / (b + c);
-            }
-            settle(g);
-            Scratch::Loop q;
-            q.first = static_cast<uint32_t>(s_.loopEdge.size());
-            q.closed = true;
-            const size_t step = rim.size() / 40 + 1;
-            std::vector<uint32_t> few;
-            for (size_t i = 0; i < rim.size(); i += step) few.push_back(rim[i]);
-            uint32_t place[kRays];
-            for (int a = 0; a < kRays; ++a) {
-                const double least = std::min({r[(a + kRays - 1) % kRays], r[a], r[(a + 1) % kRays]});
-                const double d = std::max(0.002, least - 0.004);
-                const float x = static_cast<float>(cx + d * std::cos(a * 6.283185307 / kRays)), y = static_cast<float>(cy + d * std::sin(a * 6.283185307 / kRays));
-                place[a] = InnerPlace(few, x, y, kNone);
-                // It rests on the line nearest it: that is whose flesh it is.
-                float best = 1e30f;
-                uint32_t on = few[0];
-                for (uint32_t p : rim) {
-                    const float dx = U(p) - x, dy = V(p) - y;
-                    if (dx * dx + dy * dy < best) {
-                        best = dx * dx + dy * dy;
-                        on = p;
-                    }
+            for (const uint64_t start : starts) {
+                line.clear();
+                uint64_t at = start;
+                for (size_t guard = 0; guard <= starts.size(); ++guard) {
+                    uint32_t* to = s_.edgeVertex.At(at + 1);
+                    if (*to == kNone) break;
+                    const size_t a = static_cast<size_t>(at / 2), b = a + (at & 1 ? static_cast<size_t>(nx) : 1u);
+                    const bool seam = f[a] > 0.0f && f[b] > 0.0f;
+                    const float t = seam ? 0.5f : std::clamp(f[a] / (f[a] - f[b]), 0.0f, 1.0f);
+                    GridPoint p;
+                    p.x = X(a) + (X(b) - X(a)) * t;
+                    p.y = Y(a) + (Y(b) - Y(a)) * t;
+                    if (!seam) OnLine(&p, s_.wallEdge[a], s_.wallEdge[b], 1.4f * h);
+                    line.push_back(p);
+                    const uint64_t next = *to;
+                    *to = kNone;
+                    at = next;
                 }
-                Weld& W = b_.welds[s_.global[place[a]]];
-                W.near_[0] = s_.global[on];
-                W.kin[0] = 1;
-                W.area = static_cast<float>(d * 6.283185307 / kRays) * touchLength_;
+                if (line.size() < 4) continue;
+                double area = 0.0;
+                for (size_t i = 0; i < line.size(); ++i) {
+                    const GridPoint &a = line[i], &b = line[(i + 1) % line.size()];
+                    area += 0.5 * ((static_cast<double>(a.x) - line[0].x) * (static_cast<double>(b.y) - line[0].y) -
+                                   (static_cast<double>(a.y) - line[0].y) * (static_cast<double>(b.x) - line[0].x));
+                }
+                if (area < 1.5e-4) continue;  // (one the other way round is a hole in it: filled)
+                bool holds = false;           // one that is filled already
+                for (size_t i = 0; i < had && !holds; ++i) {
+                    const auto& q = loops[bodies_[i].first];
+                    holds = Around(line, U(q.start), V(q.start)) || Around(line, 0.5f * (q.lo[0] + q.hi[0]), 0.5f * (q.lo[1] + q.hi[1]));
+                }
+                if (!holds) filled = Body(line, area, count, kind, h, asIs) || filled;
             }
-            for (int a = 0; a < kRays; ++a) {
-                s_.loopEdge.push_back({place[a], place[(a + 1) % kRays], kNone});
-                if (a) s_.before.Join(place[a], place[0]);
+        }
+        if (!filled) return;
+        // The lines it reaches: nothing of them is open to see.
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& q = loops[i];
+            double all = 0.0, reached = 0.0;
+            for (uint32_t k = 0; k < q.count; ++k) {
+                const auto& e = s_.loopEdge[q.first + k];
+                const float mx = 0.5f * (U(e.a) + U(e.b)), my = 0.5f * (V(e.a) + V(e.b));
+                const int gx = static_cast<int>(std::floor((mx - ox) / h + 0.5f)), gy = static_cast<int>(std::floor((my - oy) / h + 0.5f));
+                const bool on = gx >= 0 && gx < nx && gy >= 0 && gy < ny;
+                const size_t c = on ? static_cast<size_t>(gy) * nx + static_cast<size_t>(gx) : 0;
+                const double l = std::hypot(static_cast<double>(U(e.b)) - U(e.a), static_cast<double>(V(e.b)) - V(e.a));
+                all += l;
+                reached += on && f[c] > -0.8f * h ? l : 0.0;
             }
-            q.count = kRays;
-            q.start = q.end = place[0];
-            q.origin = s_.before.Find(place[0]);
-            Close(&q);
-            if (q.area < 8.0e-4) {
-                s_.loopEdge.resize(q.first);
-                continue;
+            if ((*asIs)[i] || covered[i] || !(reached > 0.6 * all)) continue;
+            covered[i] = 1;
+            loops[i].fate = Fate::Covered;
+            if (o_.sides) continue;
+            // What a body's face holds stays together.
+            const auto& e = s_.loopEdge[q.first + q.count / 2];
+            for (const auto& b : bodies_) {
+                if (bodies_.size() > 1 && &b != &bodies_.back() && !Inside(loops[b.first], 0.5f * (U(e.a) + U(e.b)), 0.5f * (V(e.a) + V(e.b)))) continue;
+                for (int k = 0; k < 2; ++k) s_.side[k].Join(q.start, b.second);
+                break;
             }
-            q.fate = Fate::Core;
-            loops.push_back(q);
-            if (!Fill(static_cast<uint32_t>(loops.size() - 1))) loops.back().fate = Fate::Failed;
         }
     }
+    // The place is inside a border found on the grid.
+    static bool Around(const std::vector<GridPoint>& line, float x, float y) {
+        bool in = false;
+        for (size_t i = 0, k = line.size() - 1; i < line.size(); k = i++) {
+            const GridPoint &a = line[i], &b = line[k];
+            if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) in = !in;
+        }
+        return in;
+    }
+    // The nearest place on one of two edges, when it is within `most`.
+    void OnLine(GridPoint* p, uint32_t e0, uint32_t e1, float most) const {
+        float best = most * most;
+        const float x = p->x, y = p->y;
+        for (const uint32_t e : {e0, e1}) {
+            if (e == kNone) continue;
+            const auto& q = s_.loopEdge[e];
+            const float ax = U(q.a), ay = V(q.a), dx = U(q.b) - ax, dy = V(q.b) - ay, l = dx * dx + dy * dy;
+            const float t = l > 0.0f ? std::clamp(((x - ax) * dx + (y - ay) * dy) / l, 0.0f, 1.0f) : 0.0f;
+            const float qx = ax + dx * t, qy = ay + dy * t, d = (qx - x) * (qx - x) + (qy - y) * (qy - y);
+            if (d >= best) continue;
+            best = d;
+            p->x = qx;
+            p->y = qy;
+            p->edge = e;
+            p->t = t;
+        }
+    }
+    // One border found on the grid, made an outline of the mesh's own places where it runs along a line, and filled.
+    bool Body(const std::vector<GridPoint>& line, double area, uint32_t count, uint32_t kind, float h, std::vector<uint8_t>* asIs) {
+        auto& loops = s_.loops;
+        const auto loopOf = [&](uint32_t e) {
+            for (uint32_t i = 0; i < count; ++i) {
+                if (e >= loops[i].first && e < loops[i].first + loops[i].count) return i;
+            }
+            return kNone;
+        };
+        const size_t n = line.size();
+        std::vector<uint32_t> on(n, kNone);
+        for (size_t i = 0; i < n; ++i) {
+            if (line[i].edge != kNone) on[i] = i && line[i].edge == line[i - 1].edge ? on[i - 1] : loopOf(line[i].edge);
+        }
+        const uint32_t firstVertex = b_.meshes[b_.capMesh].Vertices();
+        const auto done = [&](uint32_t loop, uint32_t start) {
+            r_.capPart.resize(b_.meshes[b_.capMesh].Vertices() - firstCap_, kNone);
+            for (size_t v = firstVertex - firstCap_; v < r_.capPart.size(); ++v) r_.capPart[v] = kind;
+            bodies_.push_back({loop, start});
+        };
+        // One closed line all the way round.
+        const uint32_t one = on[0];
+        if (one != kNone && loops[one].closed && loops[one].area > 0.0 && std::fabs(loops[one].area - area) < 0.06 * area + 1.0e-4 && !(*asIs)[one] &&
+            std::all_of(on.begin(), on.end(), [&](uint32_t i) { return i == one; })) {
+            if (Fill(one)) {
+                (*asIs)[one] = 1;
+                done(one, loops[one].start);
+                return true;
+            }
+        }
+        // Else stretch by stretch: along a line its own places; elsewhere places of our own.
+        std::vector<uint32_t> places, few;
+        for (size_t i = 0; i < n; i += n / 40 + 1) {
+            if (line[i].edge != kNone) few.push_back(s_.loopEdge[line[i].edge].a);
+        }
+        if (few.empty()) return false;
+        const auto put = [&](uint32_t p) {
+            if (places.empty() || (places.back() != p && places.front() != p)) places.push_back(p);
+        };
+        const auto own = [&](const GridPoint& p) {
+            if (p.edge == kNone) return put(InnerPlace(few, p.x, p.y, kNone));
+            const auto& e = s_.loopEdge[p.edge];
+            const float l = std::hypot(U(e.b) - U(e.a), V(e.b) - V(e.a));
+            if (p.t * l < 0.0015f) return put(e.a);
+            if ((1.0f - p.t) * l < 0.0015f) return put(e.b);
+            put(InnerPlace({e.a, e.b}, p.x, p.y, kNone));
+        };
+        const auto along = [&](size_t i, size_t k) {  // how far it is along the line from one point to the next, in edges
+            const auto& q = loops[on[i]];
+            int d = static_cast<int>(line[k].edge) - static_cast<int>(line[i].edge);
+            if (q.closed && std::abs(d) * 2 > static_cast<int>(q.count)) d += d > 0 ? -static_cast<int>(q.count) : static_cast<int>(q.count);
+            return d;
+        };
+        float since = 1e9f;  // from the last place of our own in an opening
+        for (size_t i = 0; i < n; ++i) {
+            const size_t k = (i + 1) % n, was = (i + n - 1) % n;
+            const float next = std::hypot(line[k].x - line[i].x, line[k].y - line[i].y);
+            if (line[i].edge == kNone) {
+                const bool end = line[k].edge != kNone || line[was].edge != kNone;
+                if (end || since > 1.4f * h) own(line[i]), since = 0.0f;
+                since += next;
+                continue;
+            }
+            since = 1e9f;
+            const bool same = on[i] == on[k] && line[k].edge != kNone;
+            const int d = same ? along(i, k) : 0;
+            if (!same || on[was] != on[i] || line[was].edge == kNone) own(line[i]);  // the stretch's end
+            if (!same || d == 0) continue;
+            const auto& q = loops[on[i]];
+            // The line's own corners between the two: not when it goes a long way round (a fold the ball passes by).
+            float way = 0.0f;
+            const auto corner = [&](int j) {  // the j-th place passed
+                const int e = static_cast<int>(line[i].edge - q.first) + (d > 0 ? j : -j), m = static_cast<int>(q.count);
+                const auto& edge = s_.loopEdge[q.first + static_cast<uint32_t>(((e % m) + m) % m)];
+                return d > 0 ? edge.b : edge.a;
+            };
+            float px = line[i].x, py = line[i].y;
+            for (int j = 0; j < std::abs(d); ++j) {
+                const uint32_t p = corner(j);
+                way += std::hypot(U(p) - px, V(p) - py);
+                px = U(p);
+                py = V(p);
+            }
+            way += std::hypot(line[k].x - px, line[k].y - py);
+            if (way > 2.5f * next + 0.012f) {
+                own(line[i]);
+                own(line[k]);
+                continue;
+            }
+            for (int j = 0; j < std::abs(d); ++j) put(corner(j));
+        }
+        if (places.size() < 3) return false;
+        Scratch::Loop q;
+        q.first = static_cast<uint32_t>(s_.loopEdge.size());
+        q.count = static_cast<uint32_t>(places.size());
+        q.closed = true;
+        q.start = q.end = places[0];
+        q.origin = s_.before.Find(places[0]);
+        for (size_t i = 0; i < places.size(); ++i) s_.loopEdge.push_back({places[i], places[(i + 1) % places.size()], kNone});
+        Close(&q);
+        q.fate = Fate::Core;
+        loops.push_back(q);
+        if (!(q.area > 0.0) || !Fill(static_cast<uint32_t>(loops.size() - 1))) {
+            loops.back().fate = Fate::Failed;
+            return false;
+        }
+        done(static_cast<uint32_t>(loops.size() - 1), places[0]);
+        return true;
+    }
+    std::vector<std::pair<uint32_t, uint32_t>> bodies_;  // each body's face: its outline, and a place of it
 
     // One outline and its holes, filled on both sides.
     bool Fill(uint32_t outline) {
@@ -2527,16 +2796,20 @@ private:
         h = std::clamp(h, 0.003f, std::max(0.003f, o_.capSpacing));
         const float w = L.hi[0] - L.lo[0], t = L.hi[1] - L.lo[1];
         while (w * t / (h * h * 0.866f) > 4000.0f) h *= 1.3f;
-        const int rows = static_cast<int>(t / (h * 0.866f)) + 1, cols = static_cast<int>(w / h) + 2;
+        const bool square = o_.lattice > 0.0f;
+        if (square) h = o_.lattice * (area > 0.04 ? 1.0f : area > 0.008 ? 0.5f : 0.25f);
+        while (square && w * t / (h * h) > 4000.0f) h *= 2.0f;
+        const int rows = static_cast<int>(t / (h * (square ? 1.0f : 0.866f))) + 2, cols = static_cast<int>(w / h) + 2;
         for (int y = 0; y <= rows; ++y) {
             for (int x = 0; x <= cols; ++x) {
-                const float px = L.lo[0] + (static_cast<float>(x) - (y & 1 ? 0.25f : 0.75f)) * h, py = L.lo[1] + (y + 0.31f) * h * 0.866f;
+                const float px = square ? (std::ceil(L.lo[0] / h) + static_cast<float>(x)) * h : L.lo[0] + (static_cast<float>(x) - (y & 1 ? 0.25f : 0.75f)) * h;
+                const float py = square ? (std::ceil(L.lo[1] / h) + static_cast<float>(y)) * h : L.lo[1] + (y + 0.31f) * h * 0.866f;
                 if (px >= L.hi[0] || py >= L.hi[1]) continue;
                 bool in = Inside(L, px, py);
                 for (size_t k = 1; k < own.size() && in; ++k) in = !Inside(loops[own[k]], px, py);
                 if (!in) continue;
                 const float d = EdgeDistance(own, own, px, py);
-                if (d < 0.4f * h) continue;
+                if (d < (square ? 0.2f : 0.4f) * h) continue;
                 const int id = c.Point(pt(px, py));
                 if (id < 3) return false;
                 if (static_cast<size_t>(id) >= s_.cdtPlace.size()) {
@@ -2591,7 +2864,8 @@ private:
             const float len = Len(bn);
             bn = len > 1.0e-6f ? bn * (1.0f / len) : n;
             const float e = s_.capEdge[i];
-            cap.attribute.insert(cap.attribute.end(), {bn.x, bn.y, bn.z, Dot(s_.posed[l], u_), Dot(s_.posed[l], v_), e, e / deepest});
+            cap.attribute.insert(cap.attribute.end(), {bn.x, bn.y, bn.z, Dot(s_.posed[l], u_), Dot(s_.posed[l], v_), e, e / deepest, kCapUnset, kCapUnset,
+                                                       kCapUnset, kCapUnset, kCapUnset, kCapUnset});
             return v;
         };
         double filled = 0.0;
@@ -2670,6 +2944,40 @@ private:
     }
 
     // --- The parts -------------------------------------------------------------------------------------------
+
+    // Options::sides: what is above and what is below, one child each.
+    Status Sides(size_t pieceAt) {
+        if (s_.triSub[0].empty() || s_.triSub[1].empty()) return Say(Status::Grazed, "all of it is on one side");
+        const size_t whole = b_.Triangles() - b_.pieces[pieceAt].index.size() / 3 + s_.triSub[0].size() + s_.triSub[1].size();
+        if (whole > o_.maxTriangles) return Say(Status::TooManyTriangles, "the body's triangles are at their limit");
+        const uint32_t parent = b_.pieces[pieceAt].id;
+        const int generation = b_.pieces[pieceAt].generation + 1;
+        b_.pieces.erase(b_.pieces.begin() + static_cast<std::ptrdiff_t>(pieceAt));
+        for (int side = 1; side >= 0; --side) {
+            Piece p;
+            p.parent = parent;
+            p.generation = generation;
+            s_.count.assign(b_.subs, 0);
+            for (const uint32_t sub : s_.triSub[side]) s_.count[sub] += 3;
+            uint32_t n = 0;
+            for (uint32_t q = 0; q < b_.subs; ++q) {
+                const uint32_t c = s_.count[q];
+                if (c) p.ranges.push_back({s_.subMesh[q], q - b_.meshes[s_.subMesh[q]].firstSub, n, c});
+                s_.count[q] = n;
+                n += c;
+            }
+            p.index.resize(n);
+            for (size_t i = 0; i < s_.triSub[side].size(); ++i) {
+                uint32_t& at = s_.count[s_.triSub[side][i]];
+                std::memcpy(&p.index[at], &s_.tri[side][3 * i], 12);
+                at += 3;
+            }
+            p.id = b_.nextId++;
+            (side ? r_.above : r_.below).push_back(p.id);
+            b_.pieces.push_back(std::move(p));
+        }
+        return Status::Cut;
+    }
 
     Status Parts(size_t pieceAt) {
         struct Kept {

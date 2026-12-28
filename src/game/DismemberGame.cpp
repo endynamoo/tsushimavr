@@ -2491,4 +2491,46 @@ TableRowFeature g_tableRow;
 
 feature::Feature& TableRow() { return g_tableRow; }
 
+bool BloodOn() { return BloodOption() == 1; }
+bool GoreOf(uintptr_t person, Gore* out, const char** why) {
+    *out = Gore{};
+    if (g_faulted || !g_found.ownHead()) return (*why = "the game's group workers cannot be used", false);
+    Rows rows;
+    std::vector<uint64_t> hashes;
+    if (!ReadRows(person, &rows) || !rows.groups || !GroupHashes(rows, &hashes)) return (*why = "his groups are not read", false);
+    NeckCaps keep;
+    decap::fragment::CapGroup caps[2];
+    FindCaps(person, rows, hashes, caps, &keep);
+    const NeckCaps* neck = NeckCapsOf(person);
+    *why = "no arm's gore cap was measured in his model";
+    for (const int arm : {1, 0}) {  // the flying head takes the left one first
+        const decap::fragment::CapGroup& cap = caps[arm];
+        if (!cap.cap) continue;
+        bool known = false;
+        *why = "his arms' gore caps are in use";
+        if (!cap.usable || (neck && neck->shown[arm]) || !Removed(person, cap.group, &known) || !known) continue;
+        out->group = cap.group;
+        out->part[0] = cap.mesh[0];
+        out->part[1] = cap.mesh[1];
+        out->right = arm == 1;
+        *why = "";
+        return true;
+    }
+    return false;
+}
+bool ShowGore(uintptr_t person, const Gore& gore, const char** why) {
+    if (BloodOption() != 1) return (*why = "the game's Blood option is off", false);
+    if (g_faulted || !g_found.ownHead()) return (*why = "the game's group workers cannot be used", false);
+    Rows rows;
+    bool known = false;
+    if (gore.group < 0 || !ReadRows(person, &rows) || !rows.groups || gore.group >= rows.groupCount) return (*why = "his groups are not read", false);
+    if (!Removed(person, gore.group, &known) || !known) return (*why = "his arm's gore cap is in use", false);
+    if (!CallGroupWorker(g_found.addGroup, person, rows.records + static_cast<uintptr_t>(gore.group) * kGroupSize)) {
+        g_faulted = true;
+        return (*why = "the game's group worker FAULTED: no more dismemberment until the game restarts", false);
+    }
+    *why = "";
+    return true;
+}
+
 }  // namespace tsv::dismember

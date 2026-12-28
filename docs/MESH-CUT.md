@@ -1,6 +1,6 @@
 # Whole-body slicing: the geometry (`src/game/MeshCut.h`)
 
-> **Status (2026-12-22):** 🧪 built and tested offline, **not wired into the game** and never seen in the headset.
+> **Status (2026-12-28):** 🧪 in the game since v0.4.1 ([MESH-SLICING.md](MESH-SLICING.md) "R2"), seen in the headset; the whole-body face of 2026-12-28 is not yet.
 > The offline test is `mesh_cut_selftest` (made-up meshes; `--install` reads the player's own samurai, read only).
 
 The owner: "It's time to start working complete mesh slicing ... allowing to bambo slice enemies into other
@@ -77,14 +77,15 @@ Drop(&body, pieceId);
 | wrapper | an open sleeve, collar or skirt around a capped part: only the part inside is filled |
 | left open | a plate, a cloth, a hair card |
 | inside out | a lining alone |
-| core | see below |
+| body | see below |
+| under a body's face | a line, open or not, that such a face reaches: nothing to see beside it |
 
-**`Options::core`** (off by default). An armoured game body often has no skin where it cannot be seen: a cut through the
-chest then meets a front plate, a back plate and two shirt panels, none of which closes, and the trunk is hollow.
-With `core` on, lines that stand round a middle on at least 60% of the directions, with no capped flesh there, get
-the space inside the **nearest** of them filled, 4 mm clear. The face is made up, but it never reaches past the
-clothes. On the samurai's own outfits 19 of 50 strokes needed it. Recommended on in the game, with the coordinator's and
-the headset's say.
+**`Options::core`** (off by default; on in the game). An armoured game body often has no skin where it cannot be seen: a cut through the
+chest then meets a coat, a belt, a shirt and trousers, each an open sheet, and the trunk is hollow. With `core` on there is **one face for the whole body**, out to its outermost lines,
+whether they close or not: on a grid of 6 mm (`cell`) in the plane, whatever a ball of 2.5 cm (`bridge`) cannot reach from outside the lines. An
+opening up to twice the ball is closed over; twice that where the lines would else close nothing (a front and a back plate). The border runs on the outermost line's own
+vertices. `partAt` splits the face where two parts of the body meet, `inBody` keeps it out of the space between a skirt and a leg. Until 2026-12-28 it was
+a star-shaped core 4 mm clear of the nearest line; the ring round it stayed open.
 
 **What stays together.** Triangles that share welds; what a cap joins; then loose shells by touch, measured in the
 **bind** pose (arms out, so a hand resting on a hip is not part of it): 10% of a shell's surface, or 10 cm2, within

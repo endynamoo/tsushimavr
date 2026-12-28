@@ -81,6 +81,10 @@ struct Tuning {
     // The motion at the cut.
     float push = 1.2f;        // kg: the blade's weight behind the push along its way
     float pushMost = 2.2f;    // m/s: the most that gives a piece
+    float swing = 0.3f;       // of the blade's own speed, to a piece that comes away: a hand all of it, half a man a quarter
+    float swingMost = 7.0f;   // m/s
+    float lift = 2.5f;        // m/s up, at 15 m/s of the blade; a rising stroke up to twice that, one straight down none
+    float swingFar = 3.5f;    // m: how far that may carry it before it lands (what is far from his body may not be drawn)
     float apart = 0.35f;      // m/s: the two sides part along the plane's normal
     float slip = 0.9f;        // m/s: they slide past each other along the blade's way
     float spinMost = 6.0f;    // rad/s
@@ -122,6 +126,8 @@ inline constexpr TuningRow kTuningRows[] = {
     {"lock", &Tuning::lock, 0.05f, 1.0f},          {"least_part", &Tuning::leastPart, 0.02f, 0.4f},
     {"least_piece", &Tuning::leastPiece, 0.05f, 5.0f}, {"lump", &Tuning::lump, 0.0f, 20.0f},
     {"push", &Tuning::push, 0.0f, 10.0f},          {"push_most", &Tuning::pushMost, 0.0f, 6.0f},
+    {"swing", &Tuning::swing, 0.0f, 1.0f},         {"swing_most", &Tuning::swingMost, 0.0f, 12.0f},
+    {"lift", &Tuning::lift, 0.0f, 6.0f},           {"swing_far", &Tuning::swingFar, 0.5f, 10.0f},
     {"apart", &Tuning::apart, 0.0f, 3.0f},         {"slip", &Tuning::slip, 0.0f, 3.0f},
     {"spin_most", &Tuning::spinMost, 0.0f, 20.0f}, {"lying", &Tuning::lying, 0.0f, 1.0f},
     {"part", &Tuning::part, 0.0f, 3.0f},           {"topple", &Tuning::topple, 0.0f, 3.0f},       {"stand", &Tuning::stand, 0.0f, 3.0f},
@@ -805,6 +811,8 @@ public:
     // --- The world ---
 
     // The ground under him. Unlike the ragdoll's, a new grid that is the old one does not wake him.
+    // The player's eye, about his origin: nothing cut off flies into it. Not finite: not known.
+    void SetEye(Vec3 eye) { eye_ = eye; }
     void SetGround(const Ground& g) {
         const Ground old = ground_;
         ground_ = g;
@@ -884,6 +892,57 @@ public:
     }
 
     // --- The cut ---
+
+    // A plane through piece `slot`: the solids it meets, of those whose sections touch at a joint the group nearest `at`
+    // (as a stroke's reader groups them). `area`: theirs, m2. False: it meets nothing of that piece.
+    bool Through(int slot, Vec3 at, Vec3 n, uint64_t cells[2], float* area) const {
+        struct Sec {
+            int cell, group;
+            float area, off;
+        } sec[kMostCells];
+        int secs = 0;
+        Hull scratch;
+        Section section;
+        for (int i = 0; i < kMostCells; ++i) {
+            const Cell& c = cell_[i];
+            if (!c.used || c.piece != slot) continue;
+            Vec3 ln;
+            float ld, lo = 1e9f, hi = -1e9f;
+            LocalPlane(c, at, n, &ln, &ld);
+            for (int k = 0; k < c.hull.verts; ++k) {
+                const float e = Dot(ln, c.hull.v[k]) - ld;
+                lo = std::fmin(lo, e);
+                hi = std::fmax(hi, e);
+            }
+            if (lo > -0.002f || hi < 0.002f || !ClipHull(c.hull, ln, ld, 1.0f, &scratch, &section)) continue;
+            const Rigid& r = rigid_[c.rigid];
+            sec[secs] = {i, secs, section.area, Length(r.x + Rotate(r.q, section.centre) - at) - std::sqrt(section.area / 3.14159f)};
+            ++secs;
+        }
+        for (const Link& l : link_) {
+            if (!l.used || cell_[l.child].piece != slot || std::fabs(Dot(n, AnchorNow(l) - at)) > l.radius) continue;
+            int a = -1, z = -1;
+            for (int k = 0; k < secs; ++k) {
+                if (sec[k].cell == l.parent) a = sec[k].group;
+                if (sec[k].cell == l.child) z = sec[k].group;
+            }
+            for (int k = 0; k < secs && a >= 0 && z >= 0 && a != z; ++k) {
+                if (sec[k].group == z) sec[k].group = a;
+            }
+        }
+        int best = -1;
+        for (int k = 0; k < secs; ++k) {
+            if (best < 0 || sec[k].off < sec[best].off) best = k;
+        }
+        cells[0] = cells[1] = 0;
+        *area = 0.0f;
+        for (int k = 0; k < secs; ++k) {
+            if (sec[k].group != sec[best].group) continue;
+            cells[sec[k].cell >> 6] |= 1ull << (sec[k].cell & 63);
+            *area += sec[k].area;
+        }
+        return secs > 0;
+    }
 
     CutResult Cut(const CutOrder& o) {
         CutResult out;
@@ -1259,7 +1318,7 @@ public:
                 face += node[k].face * node[k].area;
             }
             face = area > 0.0f ? face * (1.0f / area) : o.point;
-            Start(slot, SideOf(slot, o.point, n), sideMass, stance[i], feet[i], n, along, face, speed);
+            Start(slot, SideOf(slot, o.point, n), sideMass, stance[i], feet[i], n, along, face, speed, was.mass);
             for (int b = 0; b < kBlades; ++b) {
                 if (b == o.blade) continue;
                 p.pass[b] = was.pass[b];
@@ -1639,9 +1698,44 @@ private:
         const float l = Length(w);
         return l > most ? w * (most / l) : w;
     }
-    // A new piece's first motion: what it had, the blade's push, and the parting.
+    // The swing's own part of it, as a head that comes off gets it (Decap.h `head_push`, `head_lift`): the blade's way with a
+    // share of its speed, and up. The lighter the piece is beside what it was cut from, or by itself, the more of it: a hand
+    // flies, half a man goes over with it, what the rest is hardly moves. `out`: away from the other side.
+    Vec3 Thrown(int slot, float whole, Vec3 out, Vec3 along, float speed) const {
+        const Piece& p = piece_[slot];
+        const float beside = Clamp(1.0f - p.mass / std::fmax(whole, 1e-3f), 0.0f, 1.0f), alone = Clamp(1.0f - p.mass / 10.0f, 0.0f, 1.0f);
+        const float light = std::fmax(beside * beside, alone * alone);
+        Vec3 v = along * (std::fmin(tune_.swing * speed, tune_.swingMost) * light);
+        if (v.z < 0.0f) {
+            // Struck down: half of that goes out from under the blade, along the ground.
+            const Vec3 flat = V3(out.x, out.y, 0.0f);
+            if (Length(flat) > 0.2f) v += Unit(flat) * (-0.5f * v.z);
+            v.z *= 0.5f;
+        }
+        v.z += tune_.lift * Clamp(speed / 15.0f, 0.0f, 1.3f) * light * Clamp(1.0f + along.z, 0.0f, 2.0f);
+        return v;
+    }
+    // Never farther than `swingFar` before it is down, and never at the player's face.
+    Vec3 Kept(int slot, Vec3 v) const {
+        const Vec3 c = piece_[slot].centre;
+        float ground = 0.0f;
+        Vec3 up;
+        const float high = ground_.At(c.x, c.y, &ground, &up) ? std::fmax(c.z - ground, 0.0f) : 1.0f;
+        const float t = (v.z + std::sqrt(v.z * v.z + 2.0f * tune_.gravity * high)) / std::fmax(tune_.gravity, 1.0f);
+        const float far_ = std::hypot(v.x, v.y) * std::fmax(t, 0.0f);
+        if (far_ > tune_.swingFar) v.x *= tune_.swingFar / far_, v.y *= tune_.swingFar / far_;
+        const Vec3 to = V3(eye_.x - c.x, eye_.y - c.y, 0.0f);
+        const float off = Length(to);
+        if (Finite(eye_) && off > 1e-3f && off < 3.0f) {
+            const Vec3 at = to * (1.0f / off);
+            const float toward = Dot(v, at), beside = Length(Flatten(V3(v.x, v.y, 0.0f), at));
+            if (toward > 0.0f && beside * off < 0.6f * toward) v -= at * toward;  // it would pass within 60 cm of him
+        }
+        return v;
+    }
+    // A new piece's first motion: what it had, the blade's push, the swing, and the parting. `whole`: kg of what it was cut from.
     void Start(int slot, int side, const float sideMass[2], int stance, Vec3 foot, Vec3 n, Vec3 along, Vec3 face,
-               float speed) {
+               float speed, float whole) {
         Piece& p = piece_[slot];
         const float both = sideMass[0] + sideMass[1], other = sideMass[1 - side];
         const float sign = side ? 1.0f : -1.0f, share = both > 0.0f ? other / both : 0.5f;
@@ -1667,10 +1761,14 @@ private:
         const bool leads = side ? sideMass[1] <= sideMass[0] : sideMass[0] < sideMass[1];
         v += along * ((leads ? 1.0f : -1.0f) * tune_.slip * share * k);
         v += n * (sign * tune_.apart * share * k);
+        const Vec3 thrown = Thrown(slot, whole, n * sign, along, speed) * k;
+        v += thrown;
+        j += thrown * p.mass;  // and it turns as the blade met it, off its middle
         if (stance == 2) {
             v += V3(n.x, n.y, 0.0f) * (sign * tune_.part * share);
             if (v.z < 0.0f) v.z = 0.0f;  // nothing is pushed into the ground it lies on
         }
+        if (Length(thrown) > 0.0f) v = Kept(slot, v);
         GiveRigid(slot, v, TurnFrom(slot, face, j, tune_.spinMost) * k, p.centre);
     }
 
@@ -2349,6 +2447,7 @@ private:
     Vec3 markX_[kMostCells];
     Quat markQ_[kMostCells];
     Ground ground_;
+    Vec3 eye_ = V3(NAN, NAN, NAN);
     Hull scratch_;
     Rigid old_[kMostCells];                    // Cut's own: too much for a game thread's stack
     uint8_t steps_[kMostCells][kMostCells] = {};

@@ -4,6 +4,7 @@
 // 12 joints, a coat over the torso with simulated particles (joints under -1), and a loose plate. Nothing of it is
 // the game's; the layout (streams, formats, interleaving) is the one 8,230 of its 12,251 skinned meshes have.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -128,6 +129,157 @@ inline std::vector<Source> Make() {
         std::memcpy(j, &body[2].joints[size_t{8} * v], 8);
         j[0] = static_cast<int16_t>(-2 - static_cast<int>(v % 40));
         std::memcpy(&body[2].joints[size_t{8} * v], j, 8);
+    }
+    for (Source& s : body) s.Table();
+    return body;
+}
+
+// A sheet of cloth: nu x nv cells over place(u, v) (cm), seen from outside only. `joint(u, v)` gives two joints and how
+// much of the second. Its first and last column are not one: where they meet they share their places alone, as the game's do.
+struct Hang {
+    int a = 0, b = 0;
+    float share = 0.0f;
+};
+template <typename PlaceFn, typename JointFn>
+void Sheet(Source* s, int nu, int nv, PlaceFn&& place, JointFn&& joint) {
+    const uint32_t first = s->count;
+    for (int v = 0; v <= nv; ++v) {
+        for (int u = 0; u <= nu; ++u) {
+            const float fu = static_cast<float>(u) / static_cast<float>(nu), fv = static_cast<float>(v) / static_cast<float>(nv);
+            float p[3], du[3], dv[3], x[3], y[3];
+            place(fu, fv, p);
+            place(fu + 0.002f, fv, x), place(fu - 0.002f, fv, y);
+            for (int k = 0; k < 3; ++k) du[k] = x[k] - y[k];
+            place(fu, fv + 0.002f, x), place(fu, fv - 0.002f, y);
+            for (int k = 0; k < 3; ++k) dv[k] = x[k] - y[k];
+            float n[3] = {du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]};
+            const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), m = std::sqrt(du[0] * du[0] + du[1] * du[1] + du[2] * du[2]);
+            for (int k = 0; k < 3; ++k) n[k] = l > 0.0f ? n[k] / l : 0.0f, du[k] = m > 0.0f ? du[k] / m : 0.0f;
+            const Hang h = joint(p);
+            const bool two = h.share > 0.0f;
+            const int16_t j[4] = {static_cast<int16_t>(h.a), static_cast<int16_t>(two ? h.b : -1), -1, -1};
+            const uint8_t w[3] = {static_cast<uint8_t>(two ? std::lround(h.share * 255.0f) : 0), 0, 0};
+            s->Add(p, n, du, fu, fv, j, w);
+        }
+    }
+    for (int v = 0; v < nv; ++v) {
+        for (int u = 0; u < nu; ++u) {
+            const uint16_t a = static_cast<uint16_t>(first + static_cast<uint32_t>(v * (nu + 1) + u)), b = static_cast<uint16_t>(a + 1),
+                           c = static_cast<uint16_t>(a + nu + 1), d = static_cast<uint16_t>(c + 1);
+            s->index.insert(s->index.end(), {a, b, d, a, d, c});
+        }
+    }
+}
+
+// What an arm that was cut off shows, at his right elbow: a disc of 5 cm, two bones standing 1.5 cm out of it. Its texture's
+// places say where on it one is: u = 0.5 + x / 12, v = 0.5 + z / 12 (cm).
+inline constexpr float kGoreBone[2][2] = {{-2.0f, 0.5f}, {1.8f, 0.8f}};
+inline Source MakeGore() {
+    Source s;
+    constexpr int kAround = 24, kRings = 10;
+    const auto vertex = [&](float x, float z) {
+        float out = 0.0f;
+        for (const auto& b : kGoreBone) out = std::hypot(x - b[0], z - b[1]) < 0.8f ? 1.5f : out;
+        const float p[3] = {x, -50.0f - out, 140.0f + z}, n[3] = {0, -1, 0}, t[3] = {1, 0, 0};
+        const int16_t j[4] = {8, -1, -1, -1};
+        const uint8_t w[3] = {};
+        return s.Add(p, n, t, 0.5f + x / 12.0f, 0.5f + z / 12.0f, j, w);
+    };
+    vertex(0, 0);
+    for (int r = 1; r <= kRings; ++r) {
+        for (int k = 0; k < kAround; ++k) {
+            const float a = 6.2831853f * static_cast<float>(k) / kAround, d = 5.0f * static_cast<float>(r) / kRings;
+            vertex(std::cos(a) * d, std::sin(a) * d);
+        }
+    }
+    const auto id = [](int r, int k) { return static_cast<uint16_t>(r ? 1 + (r - 1) * kAround + k % kAround : 0); };
+    for (int r = 0; r < kRings; ++r) {
+        for (int k = 0; k < kAround; ++k) {
+            if (r) s.index.insert(s.index.end(), {id(r, k), id(r + 1, k), id(r + 1, k + 1)});
+            s.index.insert(s.index.end(), {id(r, k), id(r + 1, k + 1), id(r, k + 1)});
+        }
+    }
+    for (size_t t = 0; t < s.index.size();) {  // the middle's second corner is its first
+        if (s.index[t] == s.index[t + 2]) s.index.erase(s.index.begin() + static_cast<std::ptrdiff_t>(t), s.index.begin() + static_cast<std::ptrdiff_t>(t) + 3);
+        else t += 3;
+    }
+    for (int k = 0; k < kAround; ++k) s.index.insert(s.index.end(), {id(0, 0), id(1, k), id(1, k + 1)});
+    s.Table();
+    return s;
+}
+
+// A dressed man as the game's enemies are (what the cut lines of its own models taught, 2026-12-28; every number here is
+// made up): no skin where it cannot be seen, and open sheets one inside the other. Each kind of line that a plane leaves
+// open there is in it:
+//   shirt     round, open at the neck and the hem: closes where the plane is level, not where it is steep
+//   trousers  a seat open at both ends, and two legs that only stand in it: a body in parts, no edge shared
+//   coat      two mirrored halves, 2 mm apart at the back, 4 cm open in front
+//   belt      over the coat, its hems turned in: a line with two hooks
+//   skirt     round both thighs, clear of them: one sheet, two limbs
+//   sleeves   open at both ends, a glove in each, a thick shell of its own
+//   head      a skin of its own, and a beard of loose cards
+// `parts`: 0 the shirt and what is on the trunk, 1 the legs' clothes, 2 the arms', 3 the head and the cards.
+inline std::vector<Source> MakeDressed() {
+    std::vector<Source> body(4);
+    constexpr float kTurn = 6.2831853f;
+    const auto trunk = [](const float p[3]) {  // hips 0, chest 1, neck 2
+        const float t = std::clamp((p[2] - 90.0f) / 25.0f, 0.0f, 2.0f);
+        return t < 1.0f ? Hang{0, 1, t} : Hang{1, 2, t - 1.0f};
+    };
+    const auto round = [](float rx, float ry, float z0, float z1, float from, float to) {
+        return [=](float u, float v, float p[3]) {
+            const float a = kTurn * (from + (to - from) * u);
+            p[0] = std::cos(a) * rx, p[1] = std::sin(a) * ry, p[2] = z0 + (z1 - z0) * v;
+        };
+    };
+    Sheet(&body[0], 40, 16, round(12.0f, 17.0f, 98.0f, 149.0f, 0.0f, 1.0f), trunk);
+    for (int half = 0; half < 2; ++half) {
+        // The front is x > 0: an opening of 4 cm there, of 2 mm behind.
+        const float front = 2.0f / (kTurn * 18.5f), back = 0.1f / (kTurn * 18.5f);
+        Sheet(&body[0], 24, 14, half ? round(14.0f, 18.5f, 84.0f, 146.0f, 0.5f + back, 1.0f - front) : round(14.0f, 18.5f, 84.0f, 146.0f, front, 0.5f - back), trunk);
+    }
+    Sheet(&body[0], 36, 4, [](float u, float v, float p[3]) {
+        const float a = kTurn * u, in = v < 0.25f ? 1.6f * (1.0f - 4.0f * v) : v > 0.75f ? 1.6f * (4.0f * v - 3.0f) : 0.0f;
+        p[0] = std::cos(a) * (15.5f - in), p[1] = std::sin(a) * (20.0f - in), p[2] = 98.0f + 9.0f * v;
+    }, trunk);
+    Sheet(&body[1], 36, 6, round(13.0f, 17.5f, 78.0f, 108.0f, 0.0f, 1.0f), trunk);
+    for (int side = 0; side < 2; ++side) {
+        const float y = side ? -9.0f : 9.0f;
+        const int leg = side ? 11 : 10;
+        Sheet(&body[1], 24, 16, [=](float u, float v, float p[3]) {
+            const float a = kTurn * u, r = 5.0f + 3.4f * v;
+            p[0] = std::cos(a) * r, p[1] = y + std::sin(a) * r, p[2] = 6.0f + 78.0f * v;
+        }, [=](const float*) { return Hang{leg, 0, 0.0f}; });
+    }
+    Sheet(&body[1], 44, 8, [](float u, float v, float p[3]) {
+        const float a = kTurn * u, r = 1.0f - 0.25f * v;
+        p[0] = std::cos(a) * 19.0f * r, p[1] = std::sin(a) * 26.0f * r, p[2] = 50.0f + 50.0f * v;
+    }, [](const float p[3]) {
+        const float down = std::clamp((95.0f - p[2]) / 40.0f, 0.0f, 0.8f);
+        return Hang{0, p[1] > 0.0f ? 10 : 11, down};
+    });
+    for (int side = 0; side < 2; ++side) {
+        const float y = side ? -1.0f : 1.0f;
+        const int upper = side ? 7 : 4;
+        Sheet(&body[2], 20, 14, [=](float u, float v, float p[3]) {
+            const float a = kTurn * u * y;
+            p[0] = std::cos(a) * 6.0f, p[1] = y * (14.0f + 50.0f * v), p[2] = 141.0f + std::sin(-a) * 6.0f;
+        }, [=](const float p[3]) {
+            const float t = std::clamp((std::fabs(p[1]) - 22.0f) / 26.0f, 0.0f, 1.0f);
+            return std::fabs(p[1]) < 17.0f ? Hang{1, upper, 0.4f} : Hang{upper, upper + 1, t};
+        });
+        const float wrist[3] = {0, y * 60, 140}, tip[3] = {0, y * 80, 138};
+        Tube(&body[2], wrist, tip, 4.5f, side ? std::vector<int>{8, 9} : std::vector<int>{5, 6}, 20, 8);
+    }
+    const float pad0[3] = {0, 24, 152}, pad1[3] = {0, 46, 151};  // on the left shoulder: a solid of its own, and no flesh
+    Tube(&body[2], pad0, pad1, 2.5f, {4, 4}, 16, 6);
+    const float chin[3] = {0, 0, 146}, top[3] = {0, 0, 178};
+    Tube(&body[3], chin, top, 8.5f, {2, 3, 3}, 24, 10);
+    for (int k = 0; k < 12; ++k) {
+        const float y = -4.0f + 0.7f * static_cast<float>(k);
+        Sheet(&body[3], 2, 4, [=](float u, float v, float p[3]) {
+            p[0] = 8.6f + 0.3f * static_cast<float>(k % 3) + 2.0f * v, p[1] = y + 1.2f * u, p[2] = 158.0f - 9.0f * v;
+        }, [](const float*) { return Hang{3, 0, 0.0f}; });
     }
     for (Source& s : body) s.Table();
     return body;

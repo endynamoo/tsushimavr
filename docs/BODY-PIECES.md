@@ -57,6 +57,9 @@ Every joint stays where it is. Then:
 | Word | Default | What |
 |---|---|---|
 | `push`, `push_most` | 1.2 kg, 2.2 m/s | the blade's weight behind each piece, along its way |
+| `swing`, `swing_most` | 0.3, 7 m/s | the blade's way with this share of its speed, by how light the piece is beside what it was cut from (or by itself): a hand all of it, half a man a quarter |
+| `lift` | 2.5 m/s | up, at 15 m/s of the blade; twice that from below, none straight down (half of a downward throw goes out along the ground instead) |
+| `swing_far` | 3.5 m | the farthest that carries a piece before it lands; and never at the player's face (`SetEye`) |
 | `slip` | 0.9 m/s | the two sides slide past each other along the plane; the lighter one goes with the blade |
 | `apart` | 0.35 m/s | along the normal |
 | `spin_most` | 6 rad/s | from the push at the cut face |

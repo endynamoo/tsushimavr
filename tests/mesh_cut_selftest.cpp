@@ -680,14 +680,14 @@ void TestHollow(mc::Scratch* s) {
     mc::Cut(&b, 0, plane, &kStill, 1, o, s, &r);
     int cores = 0;
     for (const auto& l : r.loops) cores += l.fate == mc::Fate::Core;
-    Check("hollow: with Options::core, one core", cores == 1 && r.capArea > 0.6 * kPi * 0.17 * 0.12 && r.capArea < kPi * 0.17 * 0.12);
+    Check("hollow: with Options::core, one face for the body", cores == 1 && r.capArea > 0.6 * kPi * 0.17 * 0.12 && r.capArea < kPi * 0.17 * 0.12);
     bool inside = true;
     const mc::Mesh& c = b.meshes[b.capMesh];
     for (uint32_t v = 0; v < c.Vertices(); ++v) {
         const float x = c.position[3 * v] / 0.17f, y = c.position[3 * v + 1] / 0.12f;
-        inside = inside && x * x + y * y < 1.0f;
+        inside = inside && x * x + y * y < 1.001f;
     }
-    Check("hollow: the core never reaches past the plates", inside && c.Vertices() > 100);
+    Check("hollow: the face goes to the plates and not past them", inside && c.Vertices() > 100);
     Check("hollow: it holds the plates of its side together", r.above.size() == 1 && r.below.size() == 1 && b.pieces[0].volume > 0.002f);
     const mc::Status again = mc::Cut(&b, r.below[0], {{0.01f, 0, 0.15f}, {1, 0.1f, 0.2f}}, &kStill, 1, o, s, &r);
     Check("hollow: a half of it again, lengthwise", again == mc::Status::Cut && r.above.size() == 1 && r.below.size() == 1);

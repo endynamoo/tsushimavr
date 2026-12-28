@@ -2,7 +2,7 @@
 // 2026-12-22): the words, his joints under the 17 roles, the pieces' poses to the bone worker, his meshes cut by the
 // physics' records, the ground's field and the blades' images. A made-up body (slice_test_body.h) in the game's own
 // vertex layout, with a real ragdoll (Ragdoll.h) and real pieces (BodyPieces.h) under it.
-//   build\bin\slice_kill_selftest.exe
+//   build\bin\slice_kill_selftest.exe [--picture <file.ppm>]   (the dressed man's cuts, holes in magenta)
 
 #include <chrono>
 #include <cmath>
@@ -16,6 +16,7 @@
 
 #include "game/SliceKill.h"
 #include "render/SliceHalve.h"
+#include "slice_holes.h"
 #include "slice_test_body.h"
 
 using namespace tsv;
@@ -25,6 +26,7 @@ using ragdoll::V3;
 namespace {
 
 int g_checks = 0, g_failures = 0;
+std::string g_picture;
 bool Check(const char* name, bool ok) {
     ++g_checks;
     if (!ok) {
@@ -131,6 +133,7 @@ void TestWords() {
     Words w = ParseWords("");
     Check("words: an empty file is off", !w.there && !w.on);
     w = ParseWords("kill\n");
+    Check("words: flesh", w.flesh && !ParseWords("kill flesh off").flesh && !ParseWords("kill flesh off").unknown[0]);
     Check("words: kill", w.there && w.on && w.bodies == 4 && w.blood && !w.gravitySet && !w.unknown[0]);
     w = ParseWords("# a note\nkill off");
     Check("words: kill off", w.there && !w.on);
@@ -273,14 +276,24 @@ void TestFrames() {
 
 struct Loaded {
     std::vector<testbody::Source> source;
+    std::vector<testbody::Source> gore;
     slicedraw::Body body;
 };
 // Two detail classes: the same parts again.
 void AddClass(Loaded* l, int c, const std::vector<testbody::Source>& parts);
-std::unique_ptr<Loaded> LoadBody(int classes) {
+std::unique_ptr<Loaded> LoadBody(int classes, bool dressed = false) {
     auto l = std::make_unique<Loaded>();
-    l->source = testbody::Make();
-    for (int c = 0; c < classes; ++c) AddClass(l.get(), c, l->source);
+    l->source = dressed ? testbody::MakeDressed() : testbody::Make();
+    for (int c = 0; c < classes; ++c) {
+        AddClass(l.get(), c, l->source);
+        if (!dressed) continue;
+        l->body.gore.resize(l->body.parts.size(), 0);  // and his own gore, hidden
+        l->gore.push_back(testbody::MakeGore());
+        l->gore.back().Table();
+        AddClass(l.get(), c, {l->gore.back()});
+        l->body.gore.push_back(1);
+        l->body.cuts.back() = slicedraw::CutMesh{};
+    }
     int lost = 0;
     slicedraw::Rebind(&l->body.parts, &lost);
     l->body.living = {0};
@@ -349,8 +362,8 @@ struct Cutting {
     std::unique_ptr<pieces::Sliced> s;
     RoleRig rig;
     Cutter cutter;
-    explicit Cutting(int classes, float seconds = 0.15f) {
-        l = LoadBody(classes);
+    explicit Cutting(int classes, float seconds = 0.15f, bool dressed = false) {
+        l = LoadBody(classes, dressed);
         r = Corpse(seconds, V3(0.5f, 0.2f, 0));
         s = std::make_unique<pieces::Sliced>();
         s->Begin(*r);
@@ -513,6 +526,326 @@ void TestCutter() {
 }
 
 // Strokes that came while a cut was being made: all at once is the same as one by one.
+// The triangles of one piece in the finest class as it lies in `rows`, m; the cut faces red.
+std::vector<holes::Tri> TrisOf(const Cutting& c, uint32_t id, const std::vector<float>& rows) {
+    std::vector<holes::Tri> out;
+    const slicedraw::Body& b = c.l->body;
+    for (size_t i = 0; i < b.parts.size(); ++i) {
+        if (b.cls[i] != 0) continue;
+        const uint32_t own = b.parts[i].Vertices();
+        for (const auto& p : b.cuts[i].pieces) {
+            for (size_t t = 0; p.id == id && t + 2 < p.index.size(); t += 3) {
+                holes::Tri q;
+                bool face = true;
+                for (size_t k = 0; k < 3; ++k) {
+                    float at[3];
+                    Corner(b, i, p.index[t + k], rows.data(), at);
+                    q.p[k] = V3(at[0], at[1], at[2]) * 0.01f;
+                    face = face && p.index[t + k] >= own && c.cutter.IsFace(static_cast<int>(i), p.index[t + k] - own);
+                }
+                static constexpr uint8_t kPart[4][3] = {{120, 140, 175}, {175, 160, 120}, {130, 170, 130}, {200, 170, 150}};
+                for (int k = 0; k < 3; ++k) q.rgb[k] = face ? (k ? 45 : 200) : kPart[i % 4][k];
+                out.push_back(q);
+            }
+        }
+    }
+    return out;
+}
+
+// A dressed man: open sheets one inside the other, and no skin under them (MakeDressed says what each is for). Whatever
+// way he is cut, there is no looking into him. (On one of the player's own enemy models, offline, 12.6% of
+// the pixels looked into him with each line capped by itself. This man was never measured that way.)
+void TestHoles() {
+    const struct {
+        const char* name;
+        Vec3 at, n;
+        float most;  // of the pixels
+    } kCuts[] = {{"level through the waist", V3(0, 0, 1.02f), V3(0.05f, 0.1f, 1), 0.02f},
+                 {"slanted through the chest", V3(0, 0, 1.24f), V3(0.35f, 0.5f, 1), 0.02f},
+                 {"steep, shoulder to hip", V3(0, 0, 1.15f), V3(0.2f, 1, 0.55f), 0.02f},
+                 {"both thighs in the skirt", V3(0, 0, 0.66f), V3(0.1f, 0.05f, 1), 0.05f},
+                 {"through the hips", V3(0, 0, 0.90f), V3(0, 0.2f, 1), 0.03f},
+                 {"an upper arm", V3(0, 0.36f, 1.41f), V3(0.2f, 1, 0.1f), 0.02f},
+                 {"a wrist, sleeve and glove", V3(0, -0.63f, 1.40f), V3(0.1f, 1, 0), 0.02f},
+                 {"the neck", V3(0, 0, 1.475f), V3(0.1f, 0.15f, 1), 0.03f}};
+    std::vector<holes::Picture> pictures;
+    for (const auto& cut : kCuts) {
+        Cutting c(1, 0.0f, true);
+        Pose at;
+        c.r->GetPose(&at);
+        const std::vector<float> rows = TheMan().Rows(at);
+        const Vec3 n = ragdoll::Unit(cut.n, V3(0, 0, 1));
+        // The whole man, then the pieces again: each second stroke goes through a face already made.
+        for (int again = 0; again < 2; ++again) {
+            const Vec3 m = again ? ragdoll::Unit(ragdoll::Perpendicular(n) + n * 0.4f, n) : n;
+            const auto orders = c.Stroke(cut.at + m * (again ? 0.01f : 0.0f), m);
+            char name[120];
+            std::snprintf(name, sizeof(name), "holes: %s%s", cut.name, again ? ", and across that" : "");
+            if (!Check(name, !orders.empty())) continue;
+            holes::Seen all;
+            int torn = 0, open = 0;
+            for (const Order& o : orders) {
+                Report rep;
+                Check("holes: applied", c.cutter.Apply(c.l->body, o, c.rig, &rep));
+                torn += rep.byRole;
+                open += rep.Open();
+            }
+            c.cutter.Emit(&c.l->body);
+            for (const Order& o : orders) {
+                for (int side = 0; side < 2; ++side) {
+                    std::set<uint32_t> ids;
+                    for (int k = 0; k < kRoles; ++k) {
+                        if (o.pieceOf[0][k] != o.pieceOf[1][k]) ids.insert(o.pieceOf[side][k]);
+                    }
+                    for (const uint32_t id : ids) {
+                        std::vector<holes::Picture> seen;
+                        const auto s = holes::LookAtFace(TrisOf(c, id, rows), o.point, o.normal * (side ? -1.0f : 1.0f), g_picture.empty() ? nullptr : &seen);
+                        all.covered += s.covered;
+                        all.into += s.into;
+                        for (size_t k = 0; k < seen.size() && k < 4; ++k) pictures.push_back(std::move(seen[k]));
+                    }
+                }
+            }
+            if (!Check(name, all.covered > 5000 && all.Share() <= cut.most * (again ? 1.5f : 1.0f)) || !g_picture.empty()) {
+                std::printf("  %s: %.1f%% of %d pixels look into him, %d lines open, %d torn\n", name, 100.0f * all.Share(), all.covered, open, torn);
+            }
+            slicedraw::RowTable table;
+            Check("holes: it packs", Packs(c.l->body, &table));
+        }
+    }
+    if (!g_picture.empty()) Check("holes: the picture", holes::Save(g_picture, pictures, 12));
+}
+
+// The flesh of the faces: his own gore, and only on what is flesh.
+void TestGore() {
+    const testbody::Source disc = testbody::MakeGore();
+    slicedraw::RawMesh raw;
+    slicedraw::Decoded d;
+    const char* why = nullptr;
+    testbody::Source table = disc;
+    table.Table();
+    Check("gore: the disc is read", testbody::Load(table, &raw, &why));
+    slicedraw::Decode(raw, kAll, &d);
+    Gore g;
+    Check("gore: a disc", g.Make(d, raw.index) && std::fabs(g.radius() - 0.05f) < 0.003f);
+    // Its places are told by its texture's: u = 0.5 + x / 12 cm.
+    const auto on = [](const Gore::Look& l) { return V3((l.uv[0] - 0.5f) * 12.0f, (l.uv[1] - 0.5f) * 12.0f, 0); };
+    const auto boneNear = [&](Vec3 p) { return std::min(std::hypot(p.x + 2.0f, p.y - 0.5f), std::hypot(p.x - 1.8f, p.y - 0.8f)); };
+    float nearest = 1e9f, farthest = 0.0f, jump = 0.0f, spread = 0.0f;
+    const Vec3 first = on(g.Meat(0, 0));
+    for (int i = -60; i < 60; ++i) {
+        for (int k = -60; k < 60; ++k) {
+            const float u = static_cast<float>(i) * 0.0031f, v = static_cast<float>(k) * 0.0029f;
+            const Vec3 p = on(g.Meat(u, v));
+            nearest = std::fmin(nearest, boneNear(p));
+            farthest = std::fmax(farthest, std::hypot(p.x, p.y));
+            jump = std::fmax(jump, ragdoll::Length(on(g.Meat(u + 0.0005f, v)) - p));
+            spread = std::fmax(spread, ragdoll::Length(p - first));
+        }
+    }
+    if (!Check("gore: the trunk's is plain meat: no bone, nothing past the rim, no seam", nearest > 0.9f && farthest < 4.95f && jump < 0.12f && spread > 1.0f)) {
+        std::printf("  %.2f cm from a bone, %.2f cm out, %.3f cm in half a millimetre, %.2f cm wide\n", nearest, farthest, jump, spread);
+    }
+    const Vec3 rim = on(g.Disc(0.7f, 1.0f)), middle = on(g.Disc(0.7f, 0.0f));
+    Check("gore: a limb's is the whole disc, its rim on the outline", std::hypot(rim.x, rim.y) > 4.6f && std::hypot(middle.x, middle.y) < 0.4f);
+    std::vector<uint16_t> none;
+    Gore no;
+    Check("gore: no triangles is no disc", !no.Make(d, none) && !no.ok());
+
+    // On him: every face of a limb or the trunk, in every class, and none of the pad's on his shoulder.
+    const struct {
+        Vec3 at, n;
+        bool pad;
+    } kCuts[] = {{V3(0, 0, 1.05f), V3(0, 0.1f, 1), false}, {V3(0, 0.36f, 1.41f), V3(0, 1, 0), true}};
+    for (const auto& cut : kCuts) {
+        for (const bool shown : {true, false}) {
+            Cutting c(2, 0.0f, true);
+            c.cutter.gore = shown;
+            Report rep;
+            for (const Order& o : c.Stroke(cut.at, cut.n)) Check("gore: applied", c.cutter.Apply(c.l->body, o, c.rig, &rep));
+            c.cutter.Emit(&c.l->body);
+            for (int cls = 0; cls < 2; ++cls) {
+                size_t flesh = 0, other = 0;
+                bool finite = true, held = true;
+                for (size_t i = 0; i < c.l->body.parts.size(); ++i) {
+                    if (c.l->body.cls[i] != cls) continue;
+                    const slicedraw::CutMesh& m = c.l->body.cuts[i];
+                    const uint32_t own = c.l->body.parts[i].Vertices();
+                    for (const auto& p : m.pieces) {
+                        for (size_t t = 0; t + 2 < p.index.size(); t += 3) {
+                            const bool face = p.index[t] >= own && c.cutter.IsFace(static_cast<int>(i), p.index[t] - own);
+                            (c.l->body.gore[i] ? flesh : other) += face ? 1 : 0;
+                            held = held && (!c.l->body.gore[i] || face);
+                        }
+                    }
+                    for (const auto& v : m.added) {
+                        for (int k = 0; k < 6; ++k) finite = finite && std::fabs(v.lane[slicedraw::kLaneUv + k]) < 10.0f;
+                    }
+                }
+                Check(shown ? "gore: the faces are his gore's" : "gore: with the Blood option off they are not", shown ? flesh > 60 : flesh == 0 && other > 60);
+                Check("gore: nothing of the disc itself is drawn", held);
+                Check("gore: every place on the texture is one", finite);
+                if (shown) Check(cut.pad ? "gore: a pad beside the arm is not flesh" : "gore: all of the trunk's is", cut.pad ? other > 4 : other == 0);
+            }
+            slicedraw::RowTable rows;
+            Check("gore: it packs", Packs(c.l->body, &rows));
+        }
+    }
+}
+
+// The stroke that killed him goes all the way through, when it is one.
+void TestThrough() {
+    KillBlow b;
+    Vec3 n;
+    Check("through: nothing known, nothing cut", IsFirm(b, true, 6.0f, &n) == Firm::Unknown);
+    b.known = true;
+    b.at = V3(100.17f, 50, 1.05f);
+    b.line = V3(-0.8f, 0, 0);
+    b.move = V3(0, 15, 1);
+    Check("through: a level slash is firm, its plane the blade's and its way's", IsFirm(b, true, 6.0f, &n) == Firm::Yes && std::fabs(n.z) > 0.99f);
+    Check("through: `through off`", IsFirm(b, false, 6.0f, &n) == Firm::Off);
+    KillBlow k = b;
+    k.thrust = true;
+    Check("through: a thrust is not", IsFirm(k, true, 6.0f, &n) == Firm::Thrust);
+    k = b;
+    k.move = b.move * 0.3f;
+    Check("through: a weak one is not", IsFirm(k, true, 6.0f, &n) == Firm::Slow);
+    k = b;
+    k.move = V3(-15, 4, 0);
+    Check("through: one along itself is not", IsFirm(k, true, 6.0f, &n) == Firm::Along);
+    k = b;
+    k.boss = true;
+    Check("through: a duelist's end is the game's", IsFirm(k, true, 6.0f, &n) == Firm::Boss);
+    k = b;
+    k.parted = true;
+    Check("through: not one that took his head", IsFirm(k, true, 6.0f, &n) == Firm::Parted);
+    k = b;
+    k.at.x = NAN;
+    Check("through: a place that is none", IsFirm(k, true, 6.0f, &n) == Firm::Unknown);
+
+    const Vec3 anchor = V3(100, 50, 0);
+    const auto cut = [&](const KillBlow& blow, bool ownFirst, pieces::Verdict* v) {
+        auto r = Corpse(0.05f, Vec3{});
+        auto s = std::make_unique<pieces::Sliced>();
+        s->Begin(*r);
+        if (ownFirst) {
+            pieces::CutOrder o;
+            o.piece = s->at(0).id;
+            o.point = blow.at - anchor;
+            o.normal = V3(0, 0.1f, 1);
+            o.way = V3(0, 1, 0);
+            o.speed = 9.0f;
+            s->Cut(o);
+        }
+        Vec3 normal;
+        const int had = s->Records();
+        const bool yes = IsFirm(blow, true, 6.0f, &normal) == Firm::Yes && CarryThrough(s.get(), blow, normal, anchor, 7, 1.0, v);
+        return yes ? s->Records() - had : 0;
+    };
+    pieces::Verdict v;
+    const auto trunk = (1u << ragdoll::kPelvis) | (1u << ragdoll::kAbdomen) | (1u << ragdoll::kChest);
+    Check("through: his belly, though the blade's tip only touched it", cut(b, false, &v) == 1 && v.result.count == 2 && (v.result.cutRoles & trunk) && v.why == pieces::Why::Cut);
+    Check("through: not again where his own stroke has cut", cut(b, true, &v) == 0);
+    k = b;
+    k.at = V3(100.05f, 50.0f, 1.49f);  // over the collar bones: only a shaving would come off there
+    Check("through: a little nearer his middle, where it would only shave him", cut(k, false, &v) == 1 && v.result.count >= 2);
+    k = b;
+    k.at = V3(100, 50.36f, 1.41f);
+    k.line = V3(0, 0, -0.8f);
+    k.move = V3(12, 0, 0);
+    Check("through: an arm it met, the arm", cut(k, false, &v) == 1 && !(v.result.cutRoles & trunk));
+
+    pieces::BladeImage was, now;
+    was.ok = now.ok = true;
+    was.t = 1.0;
+    now.t = 1.02;
+    was.hilt = V3(1.6f, 0, 1.2f), was.tip = V3(1.5f, 0.8f, 1.3f);
+    now.hilt = V3(1.5f, 0, 1.2f), now.tip = V3(1.2f, 0.7f, 1.3f);
+    Check("ready: the blade comes at him", ComesAt(was, now, V3(0, 0, 0)));
+    Check("ready: it comes at nobody there", !ComesAt(was, now, V3(-3, 0, 0)));
+    Check("ready: it leaves him", !ComesAt(now, was, V3(0, 0, 0)) || now.t > was.t);
+    now.tip = was.tip + V3(-0.01f, 0, 0);
+    Check("ready: a guard held up is no swing", !ComesAt(was, now, V3(0, 0, 0)));
+    now.ok = false;
+    Check("ready: no blade", !ComesAt(was, now, V3(0, 0, 0)));
+}
+
+// His meshes made ready while he lived, and some of it gone when he died: as if it had been left out at first.
+void TestReady() {
+    Cutting c(2, 0.0f, true);
+    Cutter ready;
+    const char* why = "";
+    Check("ready: built before he has a body of pieces", ready.Build(&c.l->body, kAll, 0, &why));
+    const uint32_t whole = c.s->at(0).id;
+    const size_t arms = 2;  // his sleeves are off by then
+    for (size_t i = 0; i < c.l->body.parts.size(); ++i) {
+        if (i % 5 == arms) c.l->body.part[i] = -1, c.l->body.cuts[i] = slicedraw::CutMesh{};
+    }
+    Cutter his = std::move(ready);
+    his.Adopt(c.l->body, whole);
+    Report rep;
+    const auto orders = c.Stroke(V3(0, 0, 1.05f), V3(0, 0.1f, 1));
+    Check("ready: the stroke", orders.size() == 1 && orders[0].parent == whole);
+    for (const Order& o : orders) Check("ready: applied", his.Apply(c.l->body, o, c.rig, &rep));
+    his.Emit(&c.l->body);
+    size_t gone = 0, drawn = 0;
+    for (size_t i = 0; i < c.l->body.parts.size(); ++i) {
+        for (const auto& p : c.l->body.cuts[i].pieces) (c.l->body.part[i] < 0 ? gone : drawn) += p.index.size();
+    }
+    Check("ready: both classes cut, nothing of what is gone", rep.classes == 2 && rep.divided == 2 && gone == 0 && drawn > 3000 && c.l->body.living.size() == 2);
+}
+
+// A hand cut off and lying there: a foot carries it along; the limb's heaviest solid is the touch pass's own.
+void TestNudge() {
+    auto r = Corpse(0.05f, Vec3{});
+    auto b = std::make_unique<pieces::Sliced>();
+    Check("nudge: pieces begin", b->Begin(*r));
+    Pose at;
+    r->GetPose(&at);
+    pieces::CutOrder o;
+    o.piece = b->at(0).id;
+    o.point = alive::Lerp(at.bone[ragdoll::kForearmL].p, at.bone[ragdoll::kHandL].p, 0.6f);
+    o.normal = ragdoll::Unit(at.bone[ragdoll::kHandL].p - at.bone[ragdoll::kForearmL].p, V3(0, 1, 0));
+    o.way = ragdoll::Perpendicular(o.normal);
+    o.speed = 8.0f;
+    const pieces::CutResult cut = b->Cut(o);
+    if (!Check("nudge: a hand is off", cut.why == pieces::Why::Cut && cut.count == 2)) return;
+    const auto slotOf = [&](uint32_t id) {
+        for (int i = 0; i < pieces::kMostPieces; ++i) {
+            if (b->at(i).used && b->at(i).id == id) return i;
+        }
+        return -1;
+    };
+    const int hand = slotOf(cut.piece[1]);
+    int heavy[ragdoll::kBodies], small = -1;
+    for (int& h : heavy) h = -1;
+    for (int i = 0; i < pieces::kMostCells; ++i) {
+        const auto& c = b->cell(i);
+        if (!c.used) continue;
+        if (c.piece == hand) small = i;
+        if (c.body >= 0 && c.piece != hand && (heavy[c.body] < 0 || c.mass > b->cell(heavy[c.body]).mass)) heavy[c.body] = i;
+    }
+    Toucher foot[2];
+    const Vec3 anchor = V3(500, -300, 20);
+    float radius = 0.0f;
+    Vec3 a, z, va, vz;
+    if (!Check("nudge: the hand is a solid", small >= 0 && b->Capsule(small, &a, &z, &radius, &va, &vz))) return;
+    foot[1].ok = true;
+    foot[1].shape.a = foot[1].shape.b = (a + z) * 0.5f + anchor + V3(-(radius + 0.05f), 0, 0);
+    foot[1].shape.radius = 0.07f;
+    foot[1].shape.va = foot[1].shape.vb = V3(3, 0, 0);
+    foot[1].back = foot[1].shape;
+    const Vec3 was = b->at(hand).centre;
+    Check("nudge: a foot that is not there pushes nothing", Nudge(b.get(), heavy, foot, 1, anchor, 1.0f) == 0);
+    Check("nudge: push 0 is off", Nudge(b.get(), heavy, foot, 2, anchor, 0.0f) == 0);
+    Check("nudge: the hand is pushed", Nudge(b.get(), heavy, foot, 2, anchor, 1.0f) == 1);
+    for (int i = 0; i < 18; ++i) b->Step(1.0f / 90.0f);
+    if (!Check("nudge: it goes the foot's way", b->at(hand).centre.x - was.x > 0.15f)) std::printf("  %.2f m\n", b->at(hand).centre.x - was.x);
+    heavy[0] = small;
+    foot[1].shape.a = foot[1].shape.b = b->at(hand).centre + anchor;
+    Check("nudge: not twice, when the touch pass has it", Nudge(b.get(), heavy, foot, 2, anchor, 1.0f) == 0);
+}
+
 void TestQueue() {
     Cutting a(1), b(1);
     Pose at;
@@ -617,6 +950,13 @@ void TestRoom() {
     s[1].cut = true;
     m = ask();
     Check("room: all in pieces and moving: it waits for the one longest without a cut", m.what == Do::Wait && m.who == 0);
+    {
+        Seat quiet[8];
+        std::memcpy(static_cast<void*>(quiet), static_cast<const void*>(s), sizeof(quiet));
+        quiet[2].quiet = 3.0, quiet[2].idle = true, quiet[2].cut = true, quiet[2].asleep = false;
+        const Move q = MakeRoom(quiet, 8, 4, 8);
+        Check("room: one still moving but cut no more for a while makes room", q.what == Do::Settle && q.who == 2);
+    }
     s[2].asleep = true;
     Check("room: the first to come to rest ends the wait", ask().what == Do::Settle && ask().who == 2);
     Check("room: fewer places in the file: they settle until it fits", ask(2).what == Do::Settle);
@@ -824,7 +1164,14 @@ void TestMemory() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[1]) == "--picture") g_picture = argv[2];
+    TestHoles();
+    if (!g_picture.empty()) return 0;
+    TestGore();
+    TestNudge();
+    TestThrough();
+    TestReady();
     TestRoom();
     TestPlace();
     TestMemory();
