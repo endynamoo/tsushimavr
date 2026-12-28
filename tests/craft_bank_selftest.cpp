@@ -11,6 +11,7 @@
 
 #include "game/CraftBank.h"
 #include "game/FollowerProbe.h"
+#include "game/GroupWatch.h"
 #include "game/ProbeAsk.h"
 
 namespace {
@@ -202,6 +203,116 @@ void TestVerdicts() {
     Check("fight: on the player", std::strncmp(FightText(f), "NO: they", 8) == 0);
 }
 
+fp::Donor Foe(int32_t archetype, float m) {
+    fp::Donor d = Friend(archetype, m);
+    d.towards = 2;
+    d.enemySide = true;
+    return d;
+}
+
+// An enemy fighter to turn, when nobody friendly comes.
+void TestTurned() {
+    using namespace fp;
+    constexpr int32_t kSkirmisher = 0, kSpearman = 2, kDog = 4, kPed = 14, kWarlord = 33, kRonin = 46, kBandit = 47, kOni = 53;
+    Check("turned: the names", std::strcmp(tsv::animal::Name(kRonin), "Ronin") == 0 && std::strcmp(tsv::animal::Name(kBandit), "BanditSkirmisher") == 0 &&
+                                   std::strcmp(tsv::animal::Name(kWarlord), "WarlordShieldman") == 0 && std::strcmp(tsv::animal::Name(kOni), "Crowmaster") == 0);
+    Check("turned: a bandit or a ronin before a Mongol", TurnRank(Foe(kBandit, 40)) == 0 && TurnRank(Foe(kRonin, 40)) == 0 && TurnRank(Foe(kSkirmisher, 40)) == 1);
+    Check("turned: never a leader, an Oni, an animal, a villager", TurnRank(Foe(kWarlord, 40)) < 0 && TurnRank(Foe(kOni, 40)) < 0 &&
+                                                                       TurnRank(Foe(kDog, 40)) < 0 && TurnRank(Foe(kPed, 40)) < 0);
+    Check("turned: never a friend", TurnRank(Friend(kBandit, 40)) < 0);
+    Check("turned: never from beside the player, nor far off", TurnRank(Foe(kBandit, 14)) < 0 && TurnRank(Foe(kBandit, 151)) < 0);
+    Donor dead = Foe(kBandit, 40), ours = dead, not_now = dead;
+    dead.alive = false;
+    ours.ours = true;
+    not_now.maySpawn = false;
+    Check("turned: alive, not the mod's, spawnable", TurnRank(dead) < 0 && TurnRank(ours) < 0 && TurnRank(not_now) < 0);
+    const Donor list[] = {Foe(kSkirmisher, 20), Foe(kBandit, 90), Foe(kBandit, 60), Foe(kSpearman, 16), Friend(kBandit, 20)};
+    Check("turned: the best kind, then the nearest", PickTurned(list, 5) == 2 && PickTurned(list, 1) == 0 && PickTurned(list, 0) == -1);
+
+    // The word: at once, no group asked for.
+    Check("turned: the word", Parse("probe turned").turned && !Parse("probe").turned);
+    Run r;
+    r.Start(Parse("probe turned"), 10);
+    In in;
+    in.now = 10;
+    Check("turned: nobody near yet", r.Step(in) == Do::None);
+    in.friendNear = true;
+    Check("turned: the word passes a friend over", r.Step(in) == Do::None);
+    in.turnNear = true;
+    Check("turned: a copy", r.Step(in) == Do::Copy && r.turned() && r.phase() == Phase::Waiting);
+    // Without it: only when every friendly group was tried.
+    Run l;
+    l.Start(Parse("probe japanese"), 10);
+    In q;
+    q.now = 10;
+    q.turnNear = true;
+    Check("turned: a friendly group first", l.Step(q) == Do::AskGroup && !l.turned());
+    q.groupStuck = true;
+    q.now = 20;
+    Check("turned: then the last resort", l.Step(q) == Do::Copy && l.turned());
+    l.CopyRefused(q.now);
+    Check("turned: refused: again the same kind", l.Step(q) == Do::Copy && l.turned());
+    Run t;
+    t.Start(Parse("probe turned"), 10);
+    In late;
+    late.now = 10 + kLookMostMs + 1;
+    Check("turned: no enemy near in time", t.Step(late) == Do::Finish);
+}
+
+// What became of a group asked for: every way it can come to nobody has its own words.
+void TestWatch() {
+    using namespace tsv::groupwatch;
+    using Made = Watch::Made;
+    const float at[3] = {1000, 2000, 30}, near_[3] = {1300, 2000, 90}, far_[3] = {9000, 2000, 30};
+    Watch w;
+    Check("watch: nothing watched", !w.On() && !w.Begins(at, 5) && !w.Start(1, 2, 3, true));
+    w.Expect(1, at, 100);
+    Check("watch: waits for the spawn", w.On() && w.made() == Made::Waiting && w.Begins(near_, 200) && !w.Begins(far_, 200) && !w.Begins(at, 100 + Watch::kSpawnMs + 1));
+    Check("watch: why: never spawned", std::strstr(WhyNobody(w.made(), w.Total()), "never spawned"));
+    Check("watch: a roster of another group", !w.Start(7, 70, 3, false));
+    Check("watch: started inside the spawn", w.Start(10, 0, 3, true));
+    w.Over(500, 55);
+    Check("watch: made; later rosters by the instance", w.made() == Made::Yes && w.Start(11, 55, 2, false) && !w.Start(12, 56, 2, false) && !w.Start(13, 0, 2, false));
+    w.Answer(10, 0xAA, Said::Game);
+    w.Answer(10, 0xBB, Said::Game);
+    w.Answer(10, 0xCC, Said::Yes);
+    w.Answer(11, 0xDD, Said::Overrun);
+    w.Answer(99, 0xDD, Said::Yes);
+    Sum s = w.Total();
+    Check("watch: the answers counted", s.rosters == 2 && s.wanted == 5 && s.byGame == 2 && s.yes == 1 && s.byOverrun == 1 && s.notAsked == 1 && w[0].gameNo == 0xAA);
+    Check("watch: why: made, no person", std::strstr(WhyNobody(w.made(), s), "none has a person"));
+    w[0].members = w[0].persons = 1;
+    Check("watch: why: dead", std::strstr(WhyNobody(w.made(), w.Total()), "dead"));
+    w[0].alive = 1;
+    Check("watch: somebody lives", std::strstr(WhyNobody(w.made(), w.Total()), "IS alive"));
+    w[0].alive = 0;
+    w.Ended(10);
+    w.Ended(11);
+    w.Answer(10, 1, Said::Yes);
+    s = w.Total();
+    Check("watch: why: ended", s.ended == 2 && s.yes == 1 && s.persons == 0 && std::strstr(WhyNobody(w.made(), s), "ended"));
+    Check("watch: one line", SumText(w.made(), s).find("2 refused by the game's spawn manager, 1 by overrun") != std::string::npos);
+
+    Sum n;
+    Check("watch: why: no roster, wants nobody", std::strstr(WhyNobody(Made::Yes, n), "no roster") && (n.rosters = 1, std::strstr(WhyNobody(Made::Yes, n), "want nobody")));
+    n.wanted = 3;
+    Check("watch: why: never asked", std::strstr(WhyNobody(Made::Yes, n), "never asked"));
+    n.byGame = 3;
+    Check("watch: why: the game", std::strstr(WhyNobody(Made::Yes, n), "the game's own"));
+    n.byGame = 0, n.byOverrun = 3;
+    Check("watch: why: overrun", std::strstr(WhyNobody(Made::Yes, n), "overrun"));
+    n.byOverrun = 0, n.byOni = 3;
+    Check("watch: why: the Oni rules", std::strstr(WhyNobody(Made::Yes, n), "Oni"));
+    Watch e;
+    e.Expect(0, at, 1);
+    e.Over(0, 0);
+    Check("watch: why: the spawn made nothing", std::strstr(WhyNobody(e.made(), e.Total()), "made nothing"));
+    Watch m;
+    m.Expect(0, at, 1);
+    for (uintptr_t i = 1; i <= Watch::kMost + 3; ++i) m.Start(i, 0, 1, true);
+    Check("watch: more rosters than kept", m.count() == Watch::kMost && m.over() == 3);
+}
+
 void TestRun() {
     using namespace fp;
     // The whole way: a group asked for, met, a copy, the check, the minute, beside, hits both ways.
@@ -317,6 +428,8 @@ int main() {
     TestPlaces();
     TestVerdicts();
     TestRun();
+    TestTurned();
+    TestWatch();
     std::printf("craft_bank_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

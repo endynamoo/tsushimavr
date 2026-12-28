@@ -29,6 +29,10 @@
 // mouth), kAfterMs after; and a horn held to the lips holds off the horse call and the clap and
 // seals while it is held. Whichever began first keeps the hands, as for the others.
 //
+// A hand command to the followers (FollowerCommands.h, 2026-12-28: a free hand's grip out in front, no
+// trigger) is both too: the stances hold it off (kAfterMs after; the whistle and the horn only while they
+// last), and while its hand makes one that hand does nothing else.
+//
 // vr_input.txt `gesture_guard on|off` (on with no file or no word, shipped on): off, nothing is
 // held off (the owners are still noted and logged), for a test.
 //
@@ -40,9 +44,9 @@
 namespace tsv::gestureguard {
 
 // What holds the hands (noted each input frame).
-enum class Owner : uint8_t { Clap, Seal, Fists, Whistle, Blade, Horn, Count };
+enum class Owner : uint8_t { Clap, Seal, Fists, Whistle, Blade, Horn, Command, Count };
 // What asks.
-enum class Gesture : uint8_t { HorseCall, MapScroll, FocusGrip, Gadget, Signs, MushinStance, Horn, Count };
+enum class Gesture : uint8_t { HorseCall, MapScroll, FocusGrip, Gadget, Signs, MushinStance, Horn, Command, Count };
 
 inline constexpr int kOwners = static_cast<int>(Owner::Count);
 inline constexpr int kGestures = static_cast<int>(Gesture::Count);
@@ -64,6 +68,7 @@ inline const char* OwnerName(Owner o) {
         case Owner::Whistle: return "the horse call's whistle";
         case Owner::Blade: return "Mushin's stance (a weapon held, the hands at the ribs)";
         case Owner::Horn: return "the war horn held to the lips";
+        case Owner::Command: return "a hand command to the followers";
         default: return "nothing";
     }
 }
@@ -77,6 +82,7 @@ inline const char* GestureName(Gesture g) {
         case Gesture::Signs: return "the jutsu clap and seals";
         case Gesture::MushinStance: return "Mushin's stance";
         case Gesture::Horn: return "the war horn";
+        case Gesture::Command: return "a hand command to the followers";
         default: return "?";
     }
 }
@@ -93,6 +99,7 @@ inline int64_t Holds(Owner o, Gesture g) {
                 case Gesture::Gadget: return static_cast<int64_t>(kGadgetAfterMs);
                 case Gesture::MushinStance: return static_cast<int64_t>(kAfterMs);
                 case Gesture::Horn: return static_cast<int64_t>(kAfterMs);
+                case Gesture::Command: return static_cast<int64_t>(kAfterMs);
                 default: return -1;
             }
         case Owner::Fists:
@@ -100,19 +107,23 @@ inline int64_t Holds(Owner o, Gesture g) {
                 case Gesture::HorseCall:
                 case Gesture::MapScroll:
                 case Gesture::FocusGrip: return static_cast<int64_t>(kAfterMs);
+                case Gesture::Command: return static_cast<int64_t>(kAfterMs);
                 case Gesture::Gadget: return 0;  // only while both are fists
                 default: return -1;              // the fist seal is made of them
             }
         case Owner::Whistle:
             if (g == Gesture::Horn) return static_cast<int64_t>(kAfterMs);
-            return g == Gesture::Signs || g == Gesture::MushinStance ? 0 : -1;
+            return g == Gesture::Signs || g == Gesture::MushinStance || g == Gesture::Command ? 0 : -1;
         case Owner::Horn:
-            return g == Gesture::HorseCall || g == Gesture::Signs ? 0 : -1;
+            return g == Gesture::HorseCall || g == Gesture::Signs || g == Gesture::Command ? 0 : -1;
+        case Owner::Command:
+            return g == Gesture::Command ? -1 : 0;  // everything else waits while one is being made
         case Owner::Blade:
             switch (g) {
                 case Gesture::HorseCall:
                 case Gesture::MapScroll:
                 case Gesture::FocusGrip: return static_cast<int64_t>(kAfterMs);
+                case Gesture::Command: return static_cast<int64_t>(kAfterMs);
                 case Gesture::Gadget: return 0;  // only while held
                 default: return -1;
             }

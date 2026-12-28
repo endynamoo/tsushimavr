@@ -70,6 +70,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/EffectCatalogue.h"
 #include "game/GhostClones.h"
+#include "game/FollowersGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/GhostHost.h"
@@ -9683,12 +9684,14 @@ void NoteAttackerOfJin(uintptr_t attacker) {
 bool IsAlly(uintptr_t person) {
     if (ghostclones::IsClone(person)) return true;  // Ghost Host's visible clones
     if (jutsu::IsSpiritDog(person)) return true;    // the Spirit Dog (SpiritDog.h)
+    if (followers::Owns(person)) return true;       // a hired follower, seen allied (FollowersGame.h)
     const int side = SideOf(person);
     std::lock_guard lock(g_sidesLock);
     return g_hostile.Ally(side);
 }
 
 bool IsEnemy(uintptr_t person) {
+    if (followers::Owns(person)) return false;  // whatever their team component still says
     const int side = SideOf(person);
     std::lock_guard lock(g_sidesLock);
     return side != 0 && side == g_hostile.hostile();

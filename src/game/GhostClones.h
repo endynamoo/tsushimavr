@@ -66,6 +66,16 @@ SideRead ReadSide(uintptr_t person, uintptr_t other);
 // Whether the relationship query and TurnToJin were found as expected.
 bool SidesReady();
 
+// One attack asked of `person` at `foe`, as the clones are asked on each swing (a follower's,
+// FollowersGame.cpp): its archetype's learned key when its weapon has it, else an attack of its own weapon's.
+// `asker` (0 to kMostAskers - 1): the caller's place for the target spec, kept between asks. `turn` picks
+// among the attacks. 1 the game took it, 0 it said no, -1 not asked or it threw (`said`: which). The
+// game's thread.
+inline constexpr int kMostAskers = 8;
+int AskAttack(int asker, uintptr_t person, uintptr_t foe, uint32_t turn, char* said, size_t size);
+// The asker's target let go of (its follower is gone, or has nobody to fight).
+void DropAttack(int asker);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

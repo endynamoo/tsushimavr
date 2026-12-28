@@ -101,6 +101,7 @@
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "game/GestureGuard.h"
+#include "game/FollowersGame.h"
 #include "game/ThumbSense.h"
 #include "game/SenseControls.h"
 #include "game/ControlsCard.h"
@@ -7693,6 +7694,35 @@ void PollActions(XrTime time) {
     }
     // Onibi's fire in a hand (OnibiGame.h): its grip closes round the fire and takes nothing else.
     for (int side = 0; side < 2; ++side) gate.suppress[side] = gate.suppress[side] || onibi::InHand(side);
+    // A hand command to the followers (FollowerCommands.h, docs/GESTURES.md): from the image its grip closes
+    // until it opens, that grip takes nothing else. With nobody following it never takes one.
+    {
+        followers::XrHands command;
+        command.blocked = menuHoldsGrips;
+        handinteract::Scene shown;
+        command.prompt = handinteract::Hooked() && handinteract::LatestScene(&shown, 300) && handinteract::Current(shown) >= 0;
+        bool hilt[2] = {};
+        {
+            std::lock_guard lock(g_swordMutex);
+            if (g_swordTick != 0 && GetTickCount64() - g_swordTick <= 200) {
+                hilt[0] = g_sword.inReach[0];
+                hilt[1] = g_sword.inReach[1];
+            }
+        }
+        const uint64_t commandNow = GetTickCount64();
+        for (int side = 0; side < 2; ++side) {
+            command.grip[side] = ownGrip[side];
+            command.trigger[side] = ownTrigger[side];
+            command.inReach[side] = atReins[side] || ReinHeld(side) || onibi::InHand(side) || hilt[side] || GadgetHasGrip(side);
+            command.heldOff[side] = GuardOwner(gestureguard::Gesture::Command, side, commandNow) != gestureguard::Owner::Count;
+        }
+        const followers::XrOut told = followers::XrUpdate(command);
+        for (int side = 0; side < 2; ++side) {
+            gate.suppress[side] = gate.suppress[side] || told.takes[side];
+            if (told.pulse[side] > 0.0f) PulseHand(side, told.pulse[side], told.pulseNs);
+        }
+        g_gestureGuard.Note(gestureguard::Owner::Command, told.hands, commandNow);
+    }
     // Ikazuchi's aim (IkazuchiGame.h): the trigger that calls the bolt is not the game's.
     for (int side = 0; side < 2; ++side) {
         if (ikazuchi::KeepsTrigger(side, ownTrigger[side] > 0.05f)) gate.stripTrigger[side] = true;

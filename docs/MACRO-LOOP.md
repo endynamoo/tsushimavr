@@ -453,6 +453,9 @@ No NPCs are spawned for this. The roles ride the **game's own places and people*
 
 ## 7. Followers
 
+**As built (2026-12-28, untested in the headset): [FOLLOWERS.md](FOLLOWERS.md).** Straw men, the four commands and the
+slot's file; Legends as rules only.
+
 ### 7.1 Two kinds
 
 | | Straw-men | Legends |
@@ -469,6 +472,8 @@ The party size is never more than `roommove::kMostLed` = 8 (one Lead slot each).
 
 ### 7.2 Spawning them: the blocker and the way round it
 
+- **Corrected 2026-12-28:** the failure below was judged too early and the team id is no hindrance by the game's code; see
+  [FOLLOWERS.md](FOLLOWERS.md) "Where a follower can be copied from".
 - **Today's failure:** the Ghost Host clones were copied from *Mongol* donors. The faction write and
   the Buddy setter (`+0x69F4B0`) took, but the **team id** `[[+0x3E90]+0x28]+0x24C` is roster data, so
   the clone stayed on the enemies' team (bout384 08:56:25, quoted in section 0).

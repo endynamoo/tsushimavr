@@ -33,6 +33,7 @@ distances are to the controller's grip pose.
 | VR menu clap | as the jutsu clap | as the jutsu clap | since 12-07 it only closes the open menu; the `guide` seal (out, out) opens it | `VrMenu.h` |
 | Kanashibari, every jutsu | the clap's or a seal's tips | as the clap or the seal | as above | `HandSigns.h`, `JutsuSigns.h` |
 | War horn (reworked 2026-12-21, untried in the headset) | a free hand before the mouth (4-22 cm under the eyes, 3-25 cm in front, 12 cm to a side), the other hand 30 cm or more away | none: the hand holds nothing and its thumb is off the rest | armed after 0.2 s, blown at 1 s, one each 30 s (`challenge.txt horn`) | `ChallengeOverhaul.h`, `HornStep` |
+| Commands to the followers (2026-12-28, untried in the headset; only while somebody follows) | a free hand out in front: 20 cm ahead of the head, 30 cm out, 25 cm from the head, 30 cm from the other hand | that hand's grip, its trigger NOT pulled; the way the palm faces as the grip closes says which (section 4) | grip at least 0.3 s, finished within 1.5 s, 0.5 s apart | `FollowerCommands.h`, `FollowersGame.cpp XrUpdate` |
 | Hand-to-hand fist gate | anywhere | grip + trigger on an empty hand: a free fist, whose grip takes nothing | from the image the trigger closes | `FistGate.h` |
 
 ## 2. The collisions found
@@ -86,6 +87,7 @@ The owners are the stances that hold the hands. They are noted in every input fr
 | Fists | both hands | both hands free fists (grip and trigger at 0.6 or more, nothing held): Ibuki's or Raiken's chamber, the fist seal forming, a guard up |
 | Whistle | its hand | the horse call's pose is counting, pressed, or still held after its call (`PlayHorseCall`) |
 | Horn | its hand | the horn is held to the lips, from the first image there; never a hand whose thumb is down (`HornOwns`): that is the horse call's |
+| Command | its hand | a command to the followers is being made, from the grip's close until it is given or ends (`FollowerCommands.h`) |
 | Blade | both hands | Mushin's stance is held (counting, or begun and not let go): a weapon held, the hands at the ribs (`MushinStance.h`, 2026-12-18; noted in `UpdateRaikenStance`) |
 
 What each owner holds off:
@@ -99,6 +101,8 @@ What each owner holds off:
 | Clap and seals forming | Whistle, Horn | none |
 | War horn | Clap, Seal, Whistle, unless it is held already | 0.5 s |
 | Mushin's stance | Clap, Seal (0.5 s after); Whistle (none after) | as said |
+| A command to the followers | Clap, Seal, Fists, Blade (0.5 s after); Whistle, Horn (none after) | as said |
+| Everything above, on a commanding hand | Command | none |
 
 **The horn and the horse call** are at the same place, told apart by the thumb. It may go down before or
 after the hand is at the mouth: held 0.1 s it calls the horse and the horn ends (after 75 ms of thumb,
@@ -131,3 +135,30 @@ Log lines:
 - `map scroll: the grip opened within the take's 100 ms wait: no map`.
 
 Not changed: how each gesture is made when nothing collides. The 0.1 s waits are the only cost.
+
+## 4. The commands to the followers
+
+2026-12-28, [FOLLOWERS.md](FOLLOWERS.md). Four gestures of one free hand, read only while a follower is here, in play
+and on foot. As the grip closes, the palm decides which of them it can become; the four never overlap:
+
+| Palm | Then | Command |
+|---|---|---|
+| up, or toward you (within 60 deg) | drawn 12 cm toward the chest | Follow |
+| away from you (within 45 deg), the hand not hanging | still for 0.3 s | Hold |
+| down (within 37 deg) | pressed 10 cm down | Hide |
+| none of those, the pointing line ahead | still for 0.3 s, within 8 cm and 12 deg | Attack, or go there |
+
+A grip that began as something else never becomes a command, and a grip a command took takes nothing else until it
+opens. What keeps each other use of a hand apart (each has its check in `followers_selftest`):
+
+| The other use | Kept apart by |
+|---|---|
+| The jutsu clap, the seals, the fist seal | they pull the triggers, and a pulled trigger ends a command; the clap's hands are together; the guard |
+| Ibuki, Raiken, Mushin's stance, a punch | fists (triggers), at the ribs; the guard |
+| The horse call, the war horn | no grip, and at the mouth: a command's hand is at least 25 cm from the head |
+| The focus grip, the map scroll, the belt, the bow, the back slot | not out in front, or the thing is in reach and has the grip |
+| The guard (the blade held across) | that hand holds a weapon and never commands. The free hand may, 30 cm from it |
+| The second hand on a handle | the hands together |
+| The force pull | a loose weapon that this hand's pull has claimed keeps the grip (`camera::GripClaimed`) |
+| A free hand in a fight (grabs, blocks, strikes) | no commands with an enemy within 2 m of the player |
+| An enemy's weapon, a prompt, the reins, a climb | the pull's claim, a prompt shown, on foot only, both free hands gripping |

@@ -93,6 +93,21 @@ Take `probe` out of the file at any time to end it.
 | `no person was made. What was near at the end: ... Missing: ...` | no friendly donor came: what was near instead, and where one is likely |
 | `let go: member ...: left in its roster as it is` | the end. **The person stays in the world** until the game takes its group away (you far off, or a load) |
 
+**The first run (bout 411, 2026-12-28) found nobody:** [FOLLOWERS.md](FOLLOWERS.md). Since then:
+
+- **`probe turned`** looks for no friendly one: an enemy fighter 15 to 150 m away is copied and turned at once. Stand in
+  sight of a few enemies who have not seen you. Without the word this is the last resort, when every friendly group
+  came to nobody. The steps after it are the same. **Run this one first:** it needs no group and decides the most.
+- Each group the game places is followed, and says why nobody came:
+
+| Line | Means |
+|---|---|
+| `the group placed (encounter kind 1): 15 roster(s) started ...; 24 member(s) wanted: 0 allowed, 24 refused by the game's spawn manager, 0 by overrun ...: the game's own spawn manager refused everyone` | the answer in one line, every 10 s |
+| `roster ...: wants 2: 0 allowed, 2 refused by the game (first kind ..., its character NOT LOADED) ...` | each roster, when the next group is asked for and at the end |
+| `person ... of it: a person, archetype 14 PedMale, health 100; team 0, faction 0, side 1; the game says ALLIED to you` | the first eight who did come, whatever the donor search made of them |
+| `... NOT in the mod's list` | its people cannot be donors: the mod keeps 128 rosters and let this one go for a newer |
+| `nobody friendly: an ENEMY fighter is copied and turned (the last resort)` | the turned one begins |
+
 **Undo.** Nothing is saved by the mod. Load any save and the person is gone. `overrun` takes the friendly
 people out again by itself (`the follower probe is over`).
 
@@ -107,8 +122,9 @@ group; `noseed` asks the game for none and uses only who is already near.
 | A kind is refused, or the save does not keep it | the economy keeps its items in `craftbank::Ledger`, shown beside the game's |
 | Allied, stands, fights | WP6 (followers) on friendly donors; vendor people (VILLAGES.md step 6) |
 | Allied, does not stand | followers yes; vendors stay marked points |
-| Hostile even from a friendly donor | the member-data block's team id must be copied (JUTSU.md 3.2(b)): research first |
-| No friendly donor came | the log says what was near; try again by a freed village, or with `camp` |
+| A turned enemy comes out allied | followers come from any enemy near; friendly groups are only nicer to look at |
+| Hostile, friendly or turned | read `+0x955440`'s answer by its parts for that pair (team, faction, the relationship rows) |
+| Nobody friendly came | the group lines say who refused them |
 
 ## What the probes rest on
 
@@ -124,7 +140,9 @@ group; `noseed` asks the game for none and uses only who is already near.
 | The count read back | the getter's path `+0x8E3B80`, signature `CraftCountGet` | [live] (the Equipment page's Supplies 93) |
 | The horse's count of a kind | the bank's `+0x114 + kind*4` | [static]; must be 0, else the kind is left alone |
 | The relationship answer | `+0x69CBD0`, bytes checked at start | [live], bout 384 |
-| The team id comes with the roster | `[[person+0x3E90]+0x28]+0x24C` | [live], bout 384 |
+| The team id comes with the roster | `[[person+0x3E90]+0x28]+0x24C`: the live roster's own field | [live], bout 384 |
+| Different team ids: no relation. The same: the faction decides, equal is allied | `+0x955440` (`+0x95556D`, `+0x955636`) | [static] |
+| A pair's answer is kept until the table is rebuilt | `+0x954430`'s entry `+0xC`, cleared at `+0x94C38E` | [static] |
 | A person made in a roster and placed | `+0xB4BA50`, `+0x93F2E0` | [live] |
 | Placing a living person again, to turn them | `+0x93F2E0` | [guess]: the same call, not yet used on somebody already standing |
 | A group of another kind in a drawn group's place | the systemic manager's `+0x9FD696` | [live] for an outpost and Oni groups; [guess] for the friendly kinds |

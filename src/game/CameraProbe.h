@@ -117,6 +117,10 @@ bool WeaponInHand();
 // Hand `side` (0 left, 1 right) holds nothing now (no weapon, scabbard, gadget, pull, rein), from
 // the fingers' last pose; false when not known. Any thread (the one-hand seal, OneHandSeal.h).
 bool HandFree(int side);
+// A grip of hand `side` closing now would take something, as of the last pose: a force pull's claim on a
+// loose thing (ForcePull.h), the tanto or its sheath. Any thread (the hand commands to the followers,
+// FollowerCommands.h, leave such a grip alone).
+bool GripClaimed(int side);
 // Mushin's stance (MushinStance.h), any thread, from the same pose: hand `side` holds a melee
 // weapon as its real grip (the katana, the tanto, an enemy's weapon; never the scabbard, a gadget
 // or a pull on its way), or is the second grip on one's handle (two hands, TwoHand.h).

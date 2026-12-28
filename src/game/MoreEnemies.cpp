@@ -24,6 +24,7 @@
 #include "game/OniGroupsGame.h"
 #include "game/BattlefieldDead.h"  // ConstructorCount (battlefield.txt dead_cap)
 #include "game/OverrunGame.h"
+#include "game/GroupWatchGame.h"
 #include "game/PracticeYardGame.h"
 #include "game/RealHit.h"
 #include "game/SpawnSystem.h"
@@ -444,6 +445,7 @@ void OnRosterStart(SafetyHookContext& ctx) {
         ++g_rostersSeen;
     }
     onigroups::AtRosterStart(roster);  // a systemic roster may become an Oni group's own
+    groupwatch::RosterStart(roster);   // one of a group the mod asked for (GroupWatch.h)
 }
 
 void Forget(uintptr_t roster) {
@@ -456,7 +458,12 @@ void Forget(uintptr_t roster) {
 // is a copy with an Oni kind, and the answer the spawn manager's for that kind. rbp is the roster,
 // ebx the entry's index (the start's loop).
 void OnMayStart(SafetyHookContext& ctx) {
-    if (!(ctx.rax & 0xFF)) return;
+    const uintptr_t asker = static_cast<uintptr_t>(ctx.rbp);
+    const uint64_t kind = *reinterpret_cast<const uint64_t*>(ctx.r14);  // the game just read it
+    if (!(ctx.rax & 0xFF)) {
+        groupwatch::MayAnswer(asker, kind, groupwatch::Said::Game);
+        return;
+    }
     uintptr_t oniEntry = 0;
     bool oniMay = false;
     if (onigroups::EntryAtStart(static_cast<uintptr_t>(ctx.rbp),
@@ -467,14 +474,17 @@ void OnMayStart(SafetyHookContext& ctx) {
         } else {
             ctx.rax &= ~static_cast<uintptr_t>(0xFF);  // no Oni kind for it: no member
         }
+        groupwatch::MayAnswer(asker, kind, (ctx.rax & 0xFF) ? groupwatch::Said::Yes : groupwatch::Said::Oni);
         return;
     }
-    const uint64_t kind = *reinterpret_cast<const uint64_t*>(ctx.r14);  // the game just read it
-    if (overrun::RefuseStart(kind)) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
+    const bool refused = overrun::RefuseStart(kind);
+    if (refused) ctx.rax &= ~static_cast<uintptr_t>(0xFF);
+    groupwatch::MayAnswer(asker, kind, refused ? groupwatch::Said::Overrun : groupwatch::Said::Yes);
 }
 
 void OnRosterEnd(SafetyHookContext& ctx) {
     std::lock_guard lock(g_hordeLock);
+    groupwatch::RosterEnd(static_cast<uintptr_t>(ctx.rcx));
     // The members the spawn system left in it go with it (its cleanup).
     spawnsys::RosterEnded(static_cast<uintptr_t>(ctx.rcx));
     Forget(static_cast<uintptr_t>(ctx.rcx));
@@ -1232,7 +1242,9 @@ int CloneDonors(const float around[3], CloneDonor* out, int most) {
             const Person p = ReadPerson(who, heroTeam);
             if (!p.who) continue;
             const float cm = Meters(p.at, around) * 100.0f;
-            if (best.member && cm >= bestCm) continue;
+            // The living before the dead, then the nearest: a group whose nearest member has fallen still has
+            // a donor (the follower probe, 2026-12-28 09:49: 4 m from a friendly camp and "0 friendly").
+            if (best.member && (p.alive == best.alive ? cm >= bestCm : best.alive)) continue;
             best = CloneDonor{};
             best.roster = roster;
             best.member = member;
@@ -1259,6 +1271,14 @@ int CloneDonors(const float around[3], CloneDonor* out, int most) {
         if (n < most) ++n;
     }
     return n;
+}
+
+bool TracksRoster(uintptr_t roster) {
+    std::lock_guard lock(g_hordeLock);
+    for (int r = 0; r < g_rosterList.count(); ++r) {
+        if (roster && g_rosterList.at(r) == roster) return true;
+    }
+    return false;
 }
 
 uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster) {

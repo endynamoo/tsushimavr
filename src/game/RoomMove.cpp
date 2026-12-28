@@ -1325,10 +1325,10 @@ State Read() {
             g_mover.blocks()};
 }
 
-void Lead(uintptr_t person, const float to[2]) {
+bool Lead(uintptr_t person, const float to[2]) {
     if (!person || !to || person == g_jin.load(std::memory_order_relaxed) ||
         !std::isfinite(to[0] + to[1])) {
-        return;
+        return false;
     }
     std::lock_guard guard(g_ledLock);
     Led* slot = nullptr;
@@ -1339,13 +1339,14 @@ void Lead(uintptr_t person, const float to[2]) {
         }
         if (!slot && !l.who) slot = &l;
     }
-    if (!slot) return;
+    if (!slot) return false;
     if (slot->who != person) *slot = Led{};
     slot->who = person;
     slot->to[0] = to[0];
     slot->to[1] = to[1];
     slot->asked = GetTickCount64();
     g_leading.store(CountLed(), std::memory_order_relaxed);
+    return true;
 }
 
 void Unlead(uintptr_t person) {

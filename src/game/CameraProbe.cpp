@@ -204,6 +204,7 @@
 #include "game/SpiritGame.h"
 #include "game/HorseSword.h"
 #include "game/IaiFxGame.h"
+#include "game/FollowersGame.h"
 #include "game/IaiGame.h"
 #include "game/GadgetCounts.h"
 #include "game/GadgetKiGame.h"
@@ -26665,6 +26666,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
             // The Iai Flash's arc, dash line, slash and glint (IaiFxGame.h), the same painter in
             // its steel colour, after Ikazuchi's while there is room.
             iaifx::AddToScene(t_pose, &boltScene);
+            followers::AddToScene(GetTickCount64(), &boltScene);  // the line of a hand pointing for the followers
         }
         bolt::Project(boltPair.scene(), t_pose, tangents[0], tangents[1], &rendered.bolt);
     }
@@ -32878,6 +32880,17 @@ bool HandFree(int side) {
     const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
     if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
     return g_handFree[side].load(std::memory_order_relaxed);
+}
+
+bool GripClaimed(int side) {
+    if (side < 0 || side > 1) return false;
+    if (g_pullClaim[side].load(std::memory_order_relaxed) != static_cast<int>(tanto::Loose::None) ||
+        g_lentClaim[side].load(std::memory_order_relaxed) || g_katanaCatchable[side].load(std::memory_order_relaxed) ||
+        g_tantoCatchable[side].load(std::memory_order_relaxed)) {
+        return true;
+    }
+    return side == 1 ? g_tantoClaim.load(std::memory_order_relaxed)
+                     : g_tantoClaimLeft.load(std::memory_order_relaxed) || g_sheathClaim.load(std::memory_order_relaxed);
 }
 
 bool HandHoldsWeapon(int side) {

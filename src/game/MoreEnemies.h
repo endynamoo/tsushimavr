@@ -365,9 +365,13 @@ struct CloneDonor {
                              // team byte (fix/horde-sides: that byte is the enemies')
     bool maySpawn = false;   // the spawn manager takes its kind now
 };
-// One donor a roster with a person in the world now (its member nearest `around`), at most
+// One donor a roster with a person in the world now (its living member nearest `around`, else the nearest
+// dead one), at most
 // `most`; the nearest rosters first. 0 if the horde's code is not as expected.
 int CloneDonors(const float around[3], CloneDonor* out, int most);
+// Whether `roster` is in the mod's list (128 of them, the oldest let go for a new one): only its people are
+// donors.
+bool TracksRoster(uintptr_t roster);
 // The roster member `person` is, or 0 (and its roster in `roster`).
 uintptr_t RosterMemberOf(uintptr_t person, uintptr_t* roster);
 // A new member of `roster` made from the entry `member` was made from, as the roster's start

@@ -23,6 +23,7 @@
 #include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
 #include "game/FollowerProbe.h"
+#include "game/FollowersGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/KanashibariGame.h"
 #include "game/HurtReactGame.h"
@@ -285,6 +286,7 @@ void OnDamage(safetyhook::Context& ctx) {
     enemies::HordeHit(target, hit);
     // The follower probe's person (FollowerProbe.h): who hits them and whom they hit, counted.
     followerprobe::OnDamage(target, hit);
+    followers::OnDamage(target, hit);  // the same for the hired ones (FollowersGame.h)
     // chi_homura.txt: while Chi-Homura burns, a hit Jin lands gives him back a share of the
     // health it takes (ChiHomuraGame.h). Before the damage: the amount and his health now.
     chihomura::OnDamage(target, hit);

@@ -1,4 +1,5 @@
 #include "game/SpawnZonesGame.h"
+#include "game/GroupWatchGame.h"
 
 #include <windows.h>
 
@@ -529,6 +530,7 @@ void OnProxy(SafetyHookContext& ctx) {
             ctx.rax = friends;
             std::memcpy(g_groupAsk.at, spot, sizeof(g_groupAsk.at));
             g_groupAsk.state = GroupAsk::State::Placed;
+            groupwatch::Expect(g_groupAsk.encounter, spot);  // what becomes of it (GroupWatch.h)
             ++g_wc.spawned;
             if (seen == spawnview::Seen::NoView) ++g_wc.noView; else ++g_wc.outOfView;
             WorldEvent e{WorldWhat::Spawned, index, g_groupAsk.encounter, off, dist, seen};

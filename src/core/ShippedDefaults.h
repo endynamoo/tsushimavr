@@ -472,6 +472,10 @@ inline const std::vector<Default>& All() {
         // craft items): freed villages produce while you play, Collect on the War page, a raid held and a
         // camp's fall pay at once, all into the smith's purse. It writes nothing to the game's save.
         {L"economy.txt", "on\n"},
+        // The followers (FollowersGame.h, docs/FOLLOWERS.md; the owner, 2026-12-18: "recruit strong ninjas ... and
+        // make generic strawmen we can recruit and have follow us on raids"): nothing happens until somebody is
+        // hired, and hiring stays shut until a copied person was seen to come out on the player's side.
+        {L"followers.txt", "on\n"},
         // The village table (Villages.h, docs/VILLAGES.md; the owner, 2026-12-21: a player setting, hand-picked
         // trades shipped). Only the format for now: the owner picks each village's trade, roles and vendor
         // spots in the editor later, and until then every village keeps the built-in defaults.

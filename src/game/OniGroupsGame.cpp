@@ -14,6 +14,7 @@
 
 #include "common/Log.h"
 #include "game/AnimalKind.h"
+#include "game/GroupWatchGame.h"
 #include "game/IntroHorde.h"
 #include "game/LegendsBridgeGame.h"
 #include "game/LegendsEnemiesGame.h"
@@ -167,6 +168,7 @@ void OnSpawnBefore(SafetyHookContext& ctx) {
         !PlaceOk(t_spawnAt)) {
         std::memset(t_spawnAt, 0, sizeof(t_spawnAt));
     }
+    groupwatch::SpawnBefore(t_spawnAt);
 }
 
 // After it: the root object (rax); its instance record is kept, for rosters that start later.
@@ -174,6 +176,7 @@ void OnSpawnAfter(SafetyHookContext& ctx) {
     t_inSpawn = false;
     const uintptr_t root = static_cast<uintptr_t>(ctx.rax);
     const uintptr_t instance = root ? Get<uintptr_t>(root + kObjectInstance, 0) : 0;
+    groupwatch::SpawnAfter(root, instance);
     std::lock_guard lock(spawnsys::Lock());
     ++g_spawnsSeen;
     if (instance) g_spawns.Add(instance, GetTickCount64(), t_spawnAt);

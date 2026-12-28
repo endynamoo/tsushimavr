@@ -5,16 +5,24 @@
 // (a vendor)? The pure part, tested by tests/craft_bank_selftest.cpp; the game side is
 // FollowerProbe.cpp.
 //
-// Ghost Host's clones, copied from Mongols, stayed on the enemies' side after the turn (bout384
-// 08:56:25: "faction 0 Japanese, hero relationship 0 Buddy ... the game says hostile to Jin, ALLIED
-// to its enemy"): the side comes with the donor's roster. So the donor here must ALREADY be friendly
-// by the game's own answers (its RELATIONSHIP_TOWARDS and its side test), never by a faction field,
-// which the mod may have written itself.
+// Two kinds of donor. A FRIENDLY one is already on the player's side by the game's own answers (its
+// RELATIONSHIP_TOWARDS and its side test), never by a faction field, which the mod may have written itself.
+// The first run (bout 411, 2026-12-28) found none: two friendly groups were placed and nobody was there. So
+// each group placed is followed now (GroupWatch.h), and the run says who refused its people.
+//
+// A TURNED one is an enemy fighter, copied and turned (faction Japanese, hero relationship Buddy, as Ghost
+// Host's clones were) and judged a second later. Bout 384 seemed to rule this out (08:56:25.913 "the game
+// says hostile to Jin"), but its six clones were judged in the very image they were turned in, and the game
+// keeps each pair's answer until its table is rebuilt [static: +0x954430's entry +0xC, cleared by +0x94C280].
+// The team id is no hindrance either [static: +0x955440]: people of DIFFERENT teams have no relation at all,
+// and within one team the faction decides; the hero and the Mongols are both of team 0. Never yet seen.
 //
 // followers_probe.txt (nothing without it; ProbeAsk.h: the word must come in while the game runs):
 //   probe                 one run
 //   japanese camp ronin   the only friendly groups asked for (all three in this order without one)
 //   noseed                only the friendly people already near: no group is asked of the game
+//   turned                no friendly one looked for: an enemy fighter turned, at once. Without the word it is
+//                         tried last, when nobody friendly came
 // Taking `probe` out ends the run.
 
 #include <cmath>
@@ -36,12 +44,14 @@ inline constexpr const char* kSeedName[kSeeds] = {"Japanese travellers (encounte
 
 struct Config {
     bool probe = false;
+    bool turned = false;
     bool seed[kSeeds] = {true, true, true};
 };
 
 inline Config Parse(const std::string& text) {
     Config c;
     c.probe = probeask::Has(text, "probe");
+    c.turned = probeask::Has(text, "turned");
     bool any = false;
     bool named[kSeeds] = {};
     for (int i = 0; i < kSeeds; ++i) any = (named[i] = probeask::Has(text, kSeedWord[i])) || any;
@@ -112,6 +122,31 @@ inline int PickDonor(const Donor* d, int n) {
         }
         const bool a = Villager(d[i].archetype), b = Villager(d[best].archetype);
         if (a != b ? b : d[i].meters < d[best].meters) best = i;
+    }
+    return best;
+}
+
+// An enemy fighter to copy and turn. First the bandits and ronin, who look like people of the island, then the
+// plain Mongols; never an Oni, a leader or an elite (the game's own flags, AnimalKind.h). At least kTurnNearM
+// from the player: until the answer is in, the copy is one more enemy, and it stands beside its donor.
+inline constexpr float kTurnNearM = 15.0f, kTurnFarM = 150.0f;
+inline constexpr uint32_t kBanditFlag = 0x00100000, kRoninFlags = 0x01080000;
+inline constexpr uint32_t kNeverTurned = 0x01000000 | 0x00400000 | 0x00080000 | 0x00008000 | 0x00004000;
+inline int TurnRank(const Donor& d) {  // 0 the best, -1 not to be turned
+    if (!d.alive || d.ours || !d.maySpawn || !animal::Known(d.archetype) || animal::IsAnimal(d.archetype) || Villager(d.archetype)) return -1;
+    if (d.towards != 2 && !(d.sideKnown && d.enemySide)) return -1;
+    if (!(d.meters >= kTurnNearM && d.meters <= kTurnFarM)) return -1;
+    const uint32_t f = animal::Flags(d.archetype);
+    if ((f & kBanditFlag) || (f & kRoninFlags) == kRoninFlags) return 0;
+    return (f & kNeverTurned) ? -1 : 1;
+}
+inline int PickTurned(const Donor* d, int n) {
+    int best = -1;
+    for (int i = 0; i < n; ++i) {
+        const int r = TurnRank(d[i]);
+        if (r < 0) continue;
+        const int b = best < 0 ? 99 : TurnRank(d[best]);
+        if (r < b || (r == b && d[i].meters < d[best].meters)) best = i;
     }
     return best;
 }
@@ -224,6 +259,7 @@ struct In {
     bool play = true;         // the player in the world, in play
     bool otherWorld = false;  // a load or a warp: the hero is another
     bool friendNear = false;  // a donor to copy (PickDonor)
+    bool turnNear = false;    // an enemy fighter to turn (PickTurned)
     bool groupPlaced = false;
     bool groupStuck = false;  // no free proxy of the kind, or the hooks not in
     float groupM = -1.0f;     // the player from the placed group
@@ -256,6 +292,8 @@ public:
     Phase phase() const { return phase_; }
     int seed() const { return seed_; }
     int copies() const { return copies_; }
+    bool turned() const { return turned_; }  // the copy asked for now is a turned one's
+    bool askedTurned() const { return config_.turned; }
     uint64_t since() const { return since_; }
     const char* why() const { return why_; }
 
@@ -306,14 +344,26 @@ public:
     }
 
 private:
+    // Nobody friendly came: a turned one if an enemy fighter is near, else over.
+    Do Last(const In& in, const char* why) {
+        if (!in.turnNear || copies_ >= kMostCopies) return End(why);
+        ++copies_;
+        turned_ = true;
+        To(Phase::Waiting, in.now);
+        return Do::Copy;
+    }
     Do Look(const In& in) {
+        if (config_.turned || turned_) {
+            if (in.turnNear) return Last(in, "the game made no copy of an enemy fighter");
+            return in.now - started_ > kLookMostMs ? End("no enemy fighter came near in time") : Do::None;
+        }
         if (in.friendNear) {
             if (copies_ >= kMostCopies) return End("the game made no copy of a friendly person");
             ++copies_;
             To(Phase::Waiting, in.now);
             return Do::Copy;
         }
-        if (in.now - started_ > kLookMostMs) return End("no friendly person came near in time");
+        if (in.now - started_ > kLookMostMs) return Last(in, "no friendly person came near in time");
         bool next = seed_ < 0 && !seedsDone_;
         if (seed_ >= 0 && !in.groupPlaced) next = in.groupStuck || in.now - seedAt_ > kGroupWaitMs;
         if (seed_ >= 0 && in.groupPlaced) {
@@ -328,7 +378,7 @@ private:
             const bool first = seed_ < 0;
             seedsDone_ = true;
             // `noseed`: keep looking at who walks by until the time is over.
-            return first ? Do::None : End("none of the friendly groups gave a friendly person");
+            return first ? Do::None : Last(in, "none of the friendly groups gave a friendly person");
         }
         seed_ = s;
         seedAt_ = in.now;
@@ -349,7 +399,7 @@ private:
     Phase phase_ = Phase::Off;
     uint64_t since_ = 0, started_ = 0, seedAt_ = 0, metAt_ = 0, enemiesAt_ = 0, outSince_ = 0;
     int seed_ = -1, copies_ = 0;
-    bool seedsDone_ = false, judged_ = false;
+    bool seedsDone_ = false, judged_ = false, turned_ = false;
     const char* why_ = "";
 };
 
@@ -366,6 +416,9 @@ namespace tsv::followerprobe {
 // The game's damage function (HitLog.cpp's hook at its start, any thread): counts the hits on and by
 // the probe's person. Reads only; nothing while no probe runs.
 void OnDamage(uintptr_t target, uintptr_t hit);
+
+// A run is on (the followers wait with their own spawns then, FollowersGame.cpp). The game's thread.
+bool Running();
 
 // The feature table's row: followers_probe.txt, each image.
 feature::Feature& TableRow();

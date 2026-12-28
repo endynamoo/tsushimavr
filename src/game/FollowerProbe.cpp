@@ -12,7 +12,9 @@
 #include "core/SwitchFiles.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/FollowersGame.h"
 #include "game/GhostClones.h"
+#include "game/GroupWatchGame.h"
 #include "game/IntroHorde.h"
 #include "game/MoreEnemies.h"
 #include "game/OccupationGame.h"
@@ -61,6 +63,8 @@ uint64_t g_nextLook = 0, g_lastSay = 0;
 uintptr_t g_jin = 0;
 uintptr_t g_member = 0;
 enemies::CloneDonor g_donor;
+enemies::CloneDonor g_turnDonor;  // an enemy fighter to turn, when nobody friendly comes
+bool g_turnOk = false;
 bool g_askedCopy = false;
 bool g_appeared = false, g_gone = false, g_hostile = false, g_allied = false;
 bool g_groupSaid = false;
@@ -126,11 +130,15 @@ bool FindDonor(uintptr_t jin, const float at[3], enemies::CloneDonor* out, bool 
         j.meters = std::hypot(d.at[0] - at[0], d.at[1] - at[1]) / 100.0f;
         const Verdict v = JudgeDonor(j);
         ++g_seen[static_cast<int>(v)];
-        if (say && v != Verdict::Dead && v != Verdict::Hostile && v != Verdict::Animal) {
+        // A dead one only when they were no enemy: whether the friendly people came and fell.
+        if (say && v != Verdict::Hostile && v != Verdict::Animal && (v != Verdict::Dead || s.towards == 1)) {
             Log("%s: near: person %llX, %.0f m, kind %016llX: %s: %s", kTag, static_cast<unsigned long long>(d.person), j.meters,
                 static_cast<unsigned long long>(d.kind), SideText(s).c_str(), VerdictText(v));
         }
     }
+    const int turn = PickTurned(judged, n);
+    g_turnOk = turn >= 0;
+    if (g_turnOk) g_turnDonor = donors[turn];
     const int best = PickDonor(judged, n);
     if (best < 0) return false;
     *out = donors[best];
@@ -153,11 +161,13 @@ void SayLooking(const float jin[3], uint64_t now) {
         Banner(b);
     }
     Log("%s: looking (%.0f s): %s; near now: %d friendly, %d hostile, %d of no side, %d friendly too far, %d friendly not "
-        "spawnable, %d the mod's",
+        "spawnable, %d the mod's, %d group(s) with nobody alive, %d animals or of a kind not known",
         kTag, static_cast<double>(now - g_run.since()) / 1000.0, where.c_str(), g_seen[static_cast<int>(Verdict::Good)],
         g_seen[static_cast<int>(Verdict::Hostile)], g_seen[static_cast<int>(Verdict::NoSide)],
         g_seen[static_cast<int>(Verdict::TooFar)], g_seen[static_cast<int>(Verdict::MayNot)],
-        g_seen[static_cast<int>(Verdict::Ours)]);
+        g_seen[static_cast<int>(Verdict::Ours)], g_seen[static_cast<int>(Verdict::Dead)],
+        g_seen[static_cast<int>(Verdict::Animal)]);
+    groupwatch::Say(kTag, g_jin, false);
 }
 
 void TakeNotes() {
@@ -180,6 +190,12 @@ void TakeNotes() {
 
 void Copy(uint64_t now) {
     const char* why = "";
+    if (g_run.turned()) {
+        g_donor = g_turnDonor;
+        Log("%s: nobody friendly: an ENEMY fighter is copied and turned (%s): person %llX, archetype %d %s", kTag,
+            g_run.askedTurned() ? "the word `turned`" : "the last resort", static_cast<unsigned long long>(g_donor.person),
+            g_donor.archetype, animal::Name(g_donor.archetype));
+    }
     spawnsys::Request r;
     r.caller = spawnsys::Caller::Followers;
     r.faction = spawnsys::Faction::Ally;  // not in the census, nor in the death feed
@@ -227,6 +243,10 @@ void JudgeSide(uintptr_t jin) {
     Log("%s: RESULT side: %llX a second later: %s; %s; the mod's blade %s", kTag, static_cast<unsigned long long>(who),
         SideText(s).c_str(), enemy, realhit::IsAlly(who) ? "passes them by (an ally)" : "would HIT them");
     Banner(g_allied ? "Probe: allied to you" : g_hostile ? "Probe: hostile, sent away" : "Probe: on no side");
+    // Remembered for the hiring (Followers.h Proof): only an answer either way.
+    if (g_allied || g_hostile) {
+        followers::NoteSide(g_run.turned() ? followers::Source::Turned : followers::Source::Friendly, g_allied, "the follower probe");
+    }
 }
 
 void BeginStand(const float jin[3]) {
@@ -335,12 +355,16 @@ void Finish() {
             spawnsys::Release(g_member, "followers probe"));
     } else {
         Log("%s: no person was made. What was near at the end: %d hostile, %d of no side, %d friendly too far (over %.0f m), %d "
-            "friendly the spawn manager may not spawn, %d the mod's own. Missing: a living person of a roster the game itself "
+            "friendly the spawn manager may not spawn, %d the mod's own, %d group(s) with nobody alive, %d animals or of a kind "
+            "not known. Missing: a living person of a roster the game itself "
             "calls allied. Likely near a freed village's road (Japanese travellers), or at a camp of survivors by the road",
             kTag, g_seen[static_cast<int>(Verdict::Hostile)], g_seen[static_cast<int>(Verdict::NoSide)],
             g_seen[static_cast<int>(Verdict::TooFar)], kDonorFarM, g_seen[static_cast<int>(Verdict::MayNot)],
-            g_seen[static_cast<int>(Verdict::Ours)]);
+            g_seen[static_cast<int>(Verdict::Ours)], g_seen[static_cast<int>(Verdict::Dead)],
+            g_seen[static_cast<int>(Verdict::Animal)]);
     }
+    groupwatch::Say(kTag, g_jin, true);
+    groupwatch::Drop();
     Log("%s: OVER: %s", kTag, g_run.why());
     Banner(std::string("Probe over: ") + g_run.why());
     g_person.store(0, std::memory_order_release);
@@ -410,6 +434,7 @@ void NoteImage(bool gameplay, bool menu) {
     if (play && g_run.phase() == Phase::Looking) {
         const bool say = now - g_lastSay >= kSayMs;
         in.friendNear = FindDonor(jin, at, &g_donor, say);
+        in.turnNear = g_turnOk;
         const spawnzones::GroupAsk a = spawnzones::GroupAskNow();
         in.groupPlaced = a.state == spawnzones::GroupAsk::State::Placed;
         // Passed over for want of a free proxy this many draws: none will come free soon.
@@ -430,6 +455,8 @@ void NoteImage(bool gameplay, bool menu) {
     in.fightDone = g_run.phase() == Phase::Beside && FightSettled(g_fight);
     switch (g_run.Step(in)) {
         case Do::AskGroup:
+            groupwatch::Say(kTag, jin, true);  // the last group in full, before the next takes its place
+            groupwatch::Drop();
             g_groupSaid = false;
             spawnzones::AskGroup(kSeedEncounter[g_run.seed()]);
             Log("%s: no friendly person near: the game is asked for %s, 110 to 165 m away and out of view%s", kTag,
@@ -504,6 +531,8 @@ void OnDamage(uintptr_t target, uintptr_t hit) {
         g_onEnemies.fetch_add(1, std::memory_order_relaxed);
     }
 }
+
+bool Running() { return g_run.phase() != Phase::Off; }
 
 feature::Feature& TableRow() { return g_tableRow; }
 

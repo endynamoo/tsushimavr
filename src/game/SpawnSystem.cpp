@@ -2118,13 +2118,13 @@ bool Record(uintptr_t member, Member* out) {
     return m != nullptr;
 }
 
-const char* Release(uintptr_t member, const char* who) {
+const char* Release(uintptr_t member, const char* who, bool enemy) {
     if (!member) return "no member";
     std::lock_guard lock(g_lock);
     const Member* m = g_registry.Find(member);
     if (!m) return "not one of the mod's members now (left to the game)";
     const uintptr_t roster = m->roster;
-    if (!Hostile(m->faction)) {
+    if (!Hostile(m->faction) && !enemy) {
         // Still Jin's side when it falls (the defeat below), and after the registry forgets it.
         g_releasedAllies.Add(m->person ? m->person : Get<uintptr_t>(member + horde::kMemberPerson, 0));
     }

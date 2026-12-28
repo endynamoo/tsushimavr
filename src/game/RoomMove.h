@@ -128,9 +128,10 @@ State Read();
 // Ghost Host's visible clones (GhostHost.h LeadStep, GhostClones.cpp): `person` is led toward
 // `to` (the world's X and Y, cm) in his own move commit, at a walk, or in one step from far
 // away. Each call renews it; without one for half a second, he is left alone. Up to
-// kMostLed people. Never Jin. Any thread.
+// kMostLed people (false: every slot is another's, or not a place). Never Jin. Any thread. The followers
+// (FollowersGame.cpp) are led the same way.
 inline constexpr int kMostLed = 8;
-void Lead(uintptr_t person, const float to[2]);
+bool Lead(uintptr_t person, const float to[2]);
 void Unlead(uintptr_t person);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.

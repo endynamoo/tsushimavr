@@ -223,6 +223,7 @@ struct Slot {
     uint32_t asks = 0;     // attacks asked
     uint32_t taken = 0;    // that the game took
     bool told = false;     // its sides logged after the turn
+    uint64_t turnedAt = 0;
     alignas(16) uint8_t spec[kSpecSize] = {};
     bool specBuilt = false;
     uintptr_t specTarget = 0;
@@ -461,6 +462,7 @@ void Turn(uintptr_t jin, Slot& s, uint64_t now) {
     const bool wrote = pinned < 0 && WriteFaction(s.person, ghosthost::kJapanese);
     const bool set = CallSetRelation(s.person, ghosthost::kBuddy);
     s.state = ghosthost::Clone::Turned;
+    s.turnedAt = now;
     Log("%s: clone %llX for %llX appeared %.1f s after it was asked: %s. Turned: faction %s, "
         "hero relationship Buddy %s",
         ghosthost::kName, static_cast<unsigned long long>(s.person),
@@ -558,6 +560,40 @@ SideRead ReadSide(uintptr_t person, uintptr_t other) {
 }
 
 bool SidesReady() { return g_ready && g_towardsOk; }
+
+namespace {
+Slot g_askers[kMostAskers];  // the game's thread: only their specs are used
+}  // namespace
+
+int AskAttack(int asker, uintptr_t person, uintptr_t foe, uint32_t turn, char* said, size_t size) {
+    const auto no = [&](const char* why) {
+        std::snprintf(said, size, "%s", why);
+        return -1;
+    };
+    if (!g_ready || asker < 0 || asker >= kMostAskers) return no("the ability ask is not ready");
+    if (!Alive(person) || !Alive(foe)) return no("one of them is not alive");
+    uint64_t key = 0;
+    {
+        std::lock_guard lock(g_keysLock);
+        key = g_keys.Pick(Get<int32_t>(person + kArchetype, -1), turn);
+    }
+    uint64_t ask = 0;
+    uintptr_t weapon = WeaponFor(person, key, turn, &ask);
+    const bool learned = weapon && key;
+    if (!weapon && key) weapon = WeaponFor(person, 0, turn, &ask);
+    if (!weapon || !ask) return no("no weapon of theirs has an attack");
+    Slot& s = g_askers[asker];
+    if (!PointSpec(s, foe)) return no("the target spec threw");
+    const int answer = CallAsk(s.spec, weapon, ask);
+    std::snprintf(said, size, "attack %016llX (%s): %s", static_cast<unsigned long long>(ask),
+                  learned ? "learned" : "their weapon's own",
+                  answer == 1 ? "the game took it" : answer == 0 ? "the game said no" : "it threw");
+    return answer;
+}
+
+void DropAttack(int asker) {
+    if (asker >= 0 && asker < kMostAskers) DropSpec(g_askers[asker]);
+}
 
 bool TurnToJin(uintptr_t person, char* said, size_t size) {
     if (!g_ready || !IsPerson(person)) {
@@ -671,8 +707,11 @@ void Step(const ghosthost::Config& c, uintptr_t jin, const uintptr_t* foes, int 
                 if (s.state == ghosthost::Clone::Turned && placed) roommove::Lead(s.person, anchor);
                 break;
         }
-        // Its sides, once, a second after the turn (the relationship table is rebuilt by then).
-        if (s.state == ghosthost::Clone::Turned && !s.told && now - s.askedAt >= 1000) {
+        // Its sides, once, a second after the turn. The game keeps each pair's answer until its table is
+        // rebuilt (+0x954430's entry, the byte +0xC, cleared by +0x94C280 only), and Turn's own log line has
+        // just asked. Until 2026-12-28 this second was counted from the ask, some 3 to 6 s before the turn: all
+        // six clones of bout 384 were judged in the image they were turned in, by the old answer.
+        if (s.state == ghosthost::Clone::Turned && !s.told && now - s.turnedAt >= 1000) {
             s.told = true;
             char line[320];
             Sides(s.person, jin, s.foe, line, sizeof(line));

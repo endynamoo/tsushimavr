@@ -116,6 +116,9 @@ Every state has its own word and the missing icons are drawn dimmed, so nothing 
 
 ## For the followers (WP6)
 
+Built 2026-12-28 ([FOLLOWERS.md](FOLLOWERS.md)): `followers::Hire` makes these calls, and takes the Food for each
+fighter only as they arrive on your side. Nothing else should call `HireFrom`.
+
 `EconomyGame.h`, on the game's thread:
 
 | Call | When |

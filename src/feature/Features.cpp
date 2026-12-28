@@ -27,6 +27,7 @@
 #include "game/FakeAttack.h"
 #include "game/FightBlurGame.h"
 #include "game/FollowerProbe.h"
+#include "game/FollowersGame.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/FortressGame.h"
 #include "game/RaidsGame.h"
@@ -318,6 +319,10 @@ void Build(Registry& r) {
     // lines stand on the War page in this order.
     r.Add(&campaign::TableRow(), {{"liberation"}});
     r.Add(&economy::TableRow(), {{"raids", "liberation", "villages"}});
+    // The hired followers (followers.txt, Followers.h, docs/FOLLOWERS.md): after the book and the economy,
+    // whose loads and Food they go by, the probe they wait for, and overrun and the zones, which let their
+    // friendly groups through.
+    r.Add(&followers::TableRow(), {{"economy", "followerprobe", "overrun", "spawnzones", "liberation"}});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

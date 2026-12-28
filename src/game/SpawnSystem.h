@@ -102,7 +102,7 @@ inline Faction FactionOfArchetype(int32_t archetype) {
 // Relief (2026-12-18, Reinforce.h, docs/MACRO-LOOP.md 3.2): the relief director's members, added out
 // of view to a contested place's rosters or far out. It answers to the cap and the budget (its waves
 // are made a few at a time), but not to the frame-rate guard (PolicyOf, 2026-12-21).
-enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Followers, Relief, Count };
+enum class Caller : uint8_t { Groups, Horde, Legends, Oni, Fortress, Clones, Spirit, Overrun, Yard, Followers, Party, Relief, Count };
 inline constexpr int kCallers = static_cast<int>(Caller::Count);
 
 inline const char* CallerName(Caller c) {
@@ -117,6 +117,7 @@ inline const char* CallerName(Caller c) {
         case Caller::Overrun: return "overrun";  // overrun.txt towns: the garrisons (Overrun.h)
         case Caller::Yard: return "yard";  // the practice yard's dummies (PracticeYard.h)
         case Caller::Followers: return "followers";  // people on the player's side (FollowerProbe.h)
+        case Caller::Party: return "party";  // the hired followers (FollowersGame.h)
         case Caller::Relief: return "relief";  // the relief director's waves (Reinforce.h)
         default: return "?";
     }
@@ -136,6 +137,9 @@ struct Policy {
 // hostile one. The allies (the clones, the Spirit Dog) and the yard's dummies appear where the
 // player asked for them, in view.
 inline bool MustHide(Caller c, Faction f) {
+    // A follower also comes out of view, though an ally: at least SpawnView.h nearestM from the eyes, so one
+    // who turns out hostile is never made beside the player (Followers.h).
+    if (c == Caller::Party) return true;
     if (c == Caller::Clones || c == Caller::Spirit || c == Caller::Yard || c == Caller::Followers) return false;
     return Hostile(f);
 }
@@ -143,7 +147,7 @@ inline bool MustHide(Caller c, Faction f) {
 inline Policy PolicyOf(Caller c) {
     // The practice yard's three dummies are asked one at a time, by the player's pick; the followers too.
     if (c == Caller::Fortress || c == Caller::Clones || c == Caller::Spirit || c == Caller::Yard ||
-        c == Caller::Followers) {
+        c == Caller::Followers || c == Caller::Party) {
         return Policy{false, false, false};
     }
     // Relief skips the frame-rate guard like the fortress's waves (the owner, 2026-12-21): the guard
@@ -1403,8 +1407,9 @@ bool Record(uintptr_t member, Member* out);
 // A member of ours must go now (a clone sent away): if its person never appeared it is
 // retired as any unspawned member (defeated in its roster, left in its list); if its person
 // lives, the game's own "defeat this member" defeats it (the person dies; nothing is freed).
-// Returns what was done, for the log.
-const char* Release(uintptr_t member, const char* who);
+// Returns what was done, for the log. `enemy`: an ally's member whose person came out hostile (a follower,
+// FollowersGame.cpp): not remembered as an ally, so it counts as the enemy it is.
+const char* Release(uintptr_t member, const char* who, bool enemy = false);
 
 // A living person of one of the mod's members (no other) put at `at` (feet, world cm) facing `yaw`
 // (radians, 0 is +X) and standing still, with the calls that place each new person of ours. False:

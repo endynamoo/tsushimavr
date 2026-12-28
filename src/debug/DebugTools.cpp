@@ -23,6 +23,7 @@
 #include "game/CameraProbe.h"
 #include "game/CorpseProbe.h"
 #include "game/CorpseProbeGame.h"
+#include "game/FollowersGame.h"
 #include "game/GameMove.h"
 #include "game/RagdollGame.h"  // OnTakenFromWorld
 #include "game/RealHit.h"
@@ -871,7 +872,7 @@ int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count) {
         c.life = Get<int32_t>(who + gamemove::kLifeState, -9);
         c.side = realhit::SideOfPerson(who);
         c.hostileSide = learned;
-        c.ally = learned != 0 && (c.side == 1 || c.side == 2) && c.side != learned;
+        c.ally = (learned != 0 && (c.side == 1 || c.side == 2) && c.side != learned) || followers::Owns(who);
         return c;
     };
     // The census's first: they fight Jin.

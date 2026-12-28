@@ -835,7 +835,10 @@ What is needed, in order:
    ReleaseClone and removes bout 241's crash path. A **`Faction::Ally`** (or `Clone`) value in the
    registry would let the census, the death feed and the Oni logic skip the clones: one enum value
    for the spawn-system owner to add.
-2. **The side.** Faction 0 and Buddy make the relationship table call the clone allied to Jin at its
+2. **The side.** (Corrected 2026-12-28, [FOLLOWERS.md](FOLLOWERS.md) "Where a follower can be copied from": the clones of
+   bout 384 were judged in the image they were turned in, from the game's kept answer, so nothing below about the team id
+   was ever shown; by the code, different team ids mean no relation at all, and within one team the faction decides.)
+   Faction 0 and Buddy make the relationship table call the clone allied to Jin at its
    next rebuild [static]. The open risk is the **team id**: a clone made in a Mongol roster shares
    that roster's team (`[[+0x3E90]+0x28]+0x24C`), and same-team pairs are decided by +0x9553A0, which
    may keep the clone friendly to the Mongols. Mitigations, in order: (a) donors from an ally

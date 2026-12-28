@@ -79,6 +79,8 @@ add_library(tsushimavr SHARED
     src/game/VillagesCaptureGame.cpp
     src/game/CraftBank.cpp
     src/game/FollowerProbe.cpp
+    src/game/FollowersGame.cpp
+    src/game/GroupWatchGame.cpp
     src/game/CampaignGame.cpp
     src/game/EconomyGame.cpp
     src/game/RigMapGame.cpp
@@ -4358,6 +4360,12 @@ tsv_selftest(villages_capture_selftest)
 #   build\bin\craft_bank_selftest.exe
 tsv_selftest(craft_bank_selftest)
 target_compile_definitions(craft_bank_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The followers (src/game/Followers.h, FollowerCommands.h, docs/FOLLOWERS.md): the party and its limits, the
+# slot's file, deaths and wounds, where each walks, what one does under each order, hiring's reasons, the
+# remembered side, the friendly groups asked for, and the four hand commands against every other gesture.
+#   build\bin\followers_selftest.exe
+tsv_selftest(followers_selftest)
+target_compile_definitions(followers_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The people of a freed village (src/game/Dialogue.h, DialogueLines.h, InGameMenuTalk.h, docs/DIALOGUE.md):
 # every node and every line reached, no dead ends, one-word answers, nothing offered that cannot be paid,
 # a raid or a loss in the middle, the words' limits, no repeats while another line is true, the Talk page.
