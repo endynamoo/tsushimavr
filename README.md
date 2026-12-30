@@ -19,6 +19,8 @@
 
 **🌐 [Genkō's own page](https://endynamoo.github.io/poiesis/genko/)**: what a total conversion is, clips, and how to get in.
 
+[![Genkō: Fallen Tsushima is listed on UnflatVR](https://unflatvr.com/badge/mod/tsushimavr-endynamoo.svg)](https://unflatvr.com/game/pcvr/tsushimavr-endynamoo/)
+
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
 **Rolling beta: v0.4.1, Tameshigiri 試し斬り (mesh slicing)** · Total working hours: **208.5** · Update from the launcher (Auto update, or Settings → Help → Check updates).
